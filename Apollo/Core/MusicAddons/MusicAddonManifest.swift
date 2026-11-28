@@ -369,7 +369,7 @@ struct MusicAddonPackage: Sendable {
               allowsLocalNetwork || !isPrivateIPv4(host),
               allowsLocalNetwork || !disallowedSuffixes.contains(where: host.hasSuffix),
               !host.contains(":"),
-              !host.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }),
+              allowsLocalNetwork || !host.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }),
               !host.hasPrefix("-"), !host.contains("..") else { return nil }
         let rawPath = components.percentEncodedPath
         guard rawPath.hasSuffix("/manifest.json"),
