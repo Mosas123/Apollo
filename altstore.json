@@ -1,7 +1,7 @@
 {
   "name": "Apollo",
   "subtitle": "Music & podcast player for iOS (Apollo)",
-  "description": "Free and open source music and podcast player for iOS. Stable releases from GitHub — unsigned IPAs that Feather, AltStore, or SideStore re-sign with your Apple ID.",
+  "description": "Free and open source music and podcast player for iOS. Stable releases from GitHub \u2014 unsigned IPAs that Feather, AltStore, or SideStore re-sign with your Apple ID.",
   "iconURL": "https://raw.githubusercontent.com/Mosas123/Apollo/main/.github/assets/icon.png",
   "website": "https://github.com/Mosas123/Apollo",
   "tintColor": "#007AFF",
@@ -14,7 +14,7 @@
       "bundleIdentifier": "com.cl0udly.Apollo",
       "developerName": "cl0udly",
       "subtitle": "Music & podcast player for iOS (Apollo)",
-      "localizedDescription": "A free and open source music and podcast player for iOS.\\n\\n• Spotify-powered catalogue, no account required\\n• Podcasts with RSS audio, YouTube fallback, resume and downloads\\n• Artwork in 1000–1200 px with shared row/player resolution\\n• Radio with familiar/popular/discover/deep-cut/romance/party/genre mix\\n• CSV playlist import (Exportify/Soundiiz)\\n• Hide explicit content across the whole app\\n• SponsorBlock for YouTube music and YouTube-backed podcasts\\n• Lyrics, equalizer, downloads, local library and playlists\\n• Music add-ons with quality limits, retry and local-network opt-in\\n\\nRequires iOS 26.2 or later.",
+      "localizedDescription": "A free and open source music and podcast player for iOS.\\n\\n\u2022 Spotify-powered catalogue, no account required\\n\u2022 Podcasts with RSS audio, YouTube fallback, resume and downloads\\n\u2022 Artwork in 1000\u20131200 px with shared row/player resolution\\n\u2022 Radio with familiar/popular/discover/deep-cut/romance/party/genre mix\\n\u2022 CSV playlist import (Exportify/Soundiiz)\\n\u2022 Hide explicit content across the whole app\\n\u2022 SponsorBlock for YouTube music and YouTube-backed podcasts\\n\u2022 Lyrics, equalizer, downloads, local library and playlists\\n\u2022 Music add-ons with quality limits, retry and local-network opt-in\\n\\nRequires iOS 26.2 or later.",
       "iconURL": "https://raw.githubusercontent.com/Mosas123/Apollo/main/.github/assets/icon.png",
       "tintColor": "#007AFF",
       "category": "entertainment",
@@ -25,12 +25,12 @@
       ],
       "versions": [
         {
-          "version": "0.14.0",
-          "buildVersion": "862",
-          "date": "2026-11-27T03:12:00Z",
-          "localizedDescription": "Apollo 0.14.0 (862)\n\n• Nuevo nombre, bundle e icono Apollo\n• Dolby Atmos Automatic / Always On / Off\n• Calidad por red: Cellular, 5G & Wi-Fi y Downloads (High Quality / Lossless / Hi-Res)\n• Hi-Res y Atmos solo cuando se activan\n• Menos resolves duplicados en TorBox",
-          "downloadURL": "https://github.com/Mosas123/Apollo/releases/download/v0.14.0-apollo/Apollo.ipa",
-          "size": 32160084,
+          "version": "0.15.0",
+          "buildVersion": "1",
+          "date": "2026-11-28T23:27:52Z",
+          "localizedDescription": "## What's Changed\n* integration: Thrum Apolo music/radio beta and safe fixes to main (review gate) by @Mosas123 in https://github.com/Mosas123/Apollo/pull/23\n* build(audio): stage ApoloEngine for Thrum audio-only beta (no video) by @Mosas123 in https://github.com/Mosas123/Apollo/pull/10\n* feat(radio): opt-in Apolo live radio in Thrum for IPA device testing by @Mosas123 in https://github.com/Mosas123/Apollo/pull/12\n* fix(music): distinguish album audio from music-video recordings by @Mosas123 in https://github.com/Mosas123/Apollo/pull/15\n* fix(beta): consolidate UI/audio bugs and add independent Apolo podcasts by @Mosas123 in https://github.com/Mosas123/Apollo/pull/17\n* fix(music): prevent stale track flicker and honor SponsorBlock intro opt-out by @Mosas123 in https://github.com/Mosas123/Apollo/pull/13\n* fix(local): play/import offline audio, recover FLAC/MP3 and guard local queue by @Mosas123 in https://github.com/Mosas123/Apollo/pull/14\n* fix(music): honor Songs vs Videos intent and match NUEVAYoL studio track by @Mosas123 in https://github.com/Mosas123/Apollo/pull/16\n* fix: preserve user Pause through Apolo loading, EOF and mpv fallback (#013) by @Mosas123 in https://github.com/Mosas123/Apollo/pull/35\n* integration(audio): Wave 1 radio, sources, lossless, Bluetooth and foreground recovery by @Mosas123 in https://github.com/Mosas123/Apollo/pull/46\n* feat(radio): integrate advanced ICY/HLS detection and broadcaster metadata safely by @Mosas123 in https://github.com/Mosas123/Apollo/pull/25\n* test(radio): combined iPhone IPA \u2014 metadata + Bluetooth + LIVE by @Mosas123 in https://github.com/Mosas123/Apollo/pull/28\n* fix(radio): update background metadata and live Now Playing song (#012) by @Mosas123 in https://github.com/Mosas123/Apollo/pull/47\n* test(audio): iPhone IPA for ApoloEngine native Pause race (#21) by @Mosas123 in https://github.com/Mosas123/Apollo/pull/48\n* fix(queue): keep Next/Previous responsive while a source resolves by @Mosas123 in https://github.com/Mosas123/Apollo/pull/49\n* fix(history): count actual listening time, not paused wall time by @Mosas123 in https://github.com/Mosas123/Apollo/pull/50\n* fix(playback): honor rapid Pause immediately after Next by @Mosas123 in https://github.com/Mosas123/Apollo/pull/51\n* chore(audio): verify downloaded FLAC path fix with Apolo on iPhone by @Mosas123 in https://github.com/Mosas123/Apollo/pull/52\n* fix(ci): publish unique Nightly releases with immutable assets by @Mosas123 in https://github.com/Mosas123/Apollo/pull/53\n* fix(playlists): recover queue when selected song has no verified audio by @Mosas123 in https://github.com/Mosas123/Apollo/pull/54\n* fix(audio): integrate verified SponsorBlock, Eclipse/NullBeat and session-log corrections by @Mosas123 in https://github.com/Mosas123/Apollo/pull/81\n\n\n**Full Changelog**: https://github.com/Mosas123/Apollo/compare/v0.14.0...v0.15.0\n\n[Discord](https://discord.gg/QrMwZAfU97)",
+          "downloadURL": "https://github.com/Mosas123/Apollo/releases/download/v0.15.0/Apollo.ipa",
+          "size": 32352942,
           "minOSVersion": "26.2"
         }
       ]
