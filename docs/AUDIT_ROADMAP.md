@@ -36,10 +36,10 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 ## P3 — seguridad, ajustes y limpieza
 
 - [x] AI key y Podcast Index secret migrados a Keychain (borrando el valor en UserDefaults).
-- [ ] Descargas/CSV: nombres y rutas seguras, sin traversal.
-- [ ] `UIFileSharingEnabled`/document types revisados.
+- [x] Descargas/CSV: nombres seguros, sin traversal y selector de CSV corregido.
+- [x] `UIFileSharingEnabled`/document browser revisados; CSV usa fileImporter y no depende de document types.
 - [~] Logs de URLs del player redactados (sin query/firmas); queda limpieza de ramas/código muerto.
-- [ ] Tests de DownloadManager, MusicAddonClient, RSS y migraciones.
+- [~] Tests: Download, Addon manifest y RSS cubiertos; falta migración v12.
 
 ## Regla de cierre
 
