@@ -1759,6 +1759,11 @@ actor PlaybackManager {
         downloadQuality: DownloadQuality? = nil,
         song: SongItem? = nil
     ) async throws -> PlaybackResult {
+        // Downloads/previews resolve through this entry point too. Without
+        // this branch a podcast RSS enclosure was sent to the YouTube resolver.
+        if MusicPlaybackIdentity.isPodcast(videoId) {
+            return try await resolvePodcast(videoId: videoId, song: song)
+        }
         if MusicPlaybackIdentity.isLegacyPencari(videoId) {
             return try await resolveLegacyPencari(videoId: videoId, song: song)
         }

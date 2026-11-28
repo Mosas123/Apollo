@@ -663,7 +663,11 @@ actor MusicAddonClient {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else { return nil }
-        return data
+        // Add-on JSON responses are small; refuse a hostile/huge payload
+        // before it reaches JSONSerialization.
+        if let length = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init),
+           length > 8 * 1024 * 1024 { return nil }
+        return data.count <= 8 * 1024 * 1024 ? data : nil
     }
 
     private static func describe(_ stream: [String: Any]) -> String {
