@@ -126,7 +126,9 @@ struct SpotifyCatalogProvider: CatalogSearching {
                 source: .spotify,
                 title: title,
                 owner: owner,
-                artworkURL: coverURL(from: data["images"]),
+                artworkURL: coverURL(from: data["images"])
+                    ?? coverURL(from: (data["visualIdentity"] as? [String: Any])?["squareCoverImage"])
+                    ?? coverURL(from: data["coverArt"]),
                 externalURL: URL(string: "https://open.spotify.com/playlist/\(id)")
             )
         }
@@ -248,9 +250,14 @@ struct SpotifyCatalogProvider: CatalogSearching {
 
         var sources = dict["sources"] as? [[String: Any]] ?? []
         if sources.isEmpty,
+           let data = dict["data"] as? [String: Any],
+           let nested = data["sources"] as? [[String: Any]] {
+            sources = nested
+        }
+        if sources.isEmpty,
            let image = dict["image"] as? [String: Any],
-           let nested = image["data"] as? [String: Any],
-           let imageSources = nested["sources"] as? [[String: Any]] {
+           let data = image["data"] as? [String: Any],
+           let imageSources = data["sources"] as? [[String: Any]] {
             sources = imageSources
         }
 

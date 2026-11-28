@@ -33,9 +33,10 @@ final class SearchService {
 
     func localSearch(query: String) async throws -> LocalSearchResults {
         let pattern = "%\(query)%"
+        let explicitClause = ExplicitContentPolicy.hidesExplicit ? " AND is_explicit = 0" : ""
         async let songs = db.fetchAll(
             SongEntity.self,
-            sql: "SELECT * FROM song WHERE title LIKE ? OR artist_name LIKE ? ORDER BY total_play_time DESC LIMIT 50",
+            sql: "SELECT * FROM song WHERE (title LIKE ? OR artist_name LIKE ?)\(explicitClause) ORDER BY total_play_time DESC LIMIT 50",
             arguments: [pattern, pattern]
         )
         async let artists = db.fetchAll(ArtistEntity.self, sql: "SELECT * FROM artist WHERE name LIKE ? LIMIT 20", arguments: [pattern])
