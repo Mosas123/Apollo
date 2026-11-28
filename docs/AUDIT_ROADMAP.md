@@ -38,7 +38,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 - [x] AI key y Podcast Index secret migrados a Keychain (borrando el valor en UserDefaults).
 - [ ] Descargas/CSV: nombres y rutas seguras, sin traversal.
 - [ ] `UIFileSharingEnabled`/document types revisados.
-- [ ] Logs sin datos sensibles; eliminar ramas/viejos paths y código muerto.
+- [~] Logs de URLs del player redactados (sin query/firmas); queda limpieza de ramas/código muerto.
 - [ ] Tests de DownloadManager, MusicAddonClient, RSS y migraciones.
 
 ## Regla de cierre

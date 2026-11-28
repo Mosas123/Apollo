@@ -916,7 +916,7 @@ extension PlayerController {
                 self.applyPlaybackSettings()
                 if let url = self.pendingURL {
                     self.pendingURL = nil
-                    Log.player.info("mpv ready: loading deferred URL \(url.prefix(80))")
+                    Log.player.info("mpv ready: loading deferred URL \(LogRedaction.url(url))")
                     _ = self.withMpv { mpv in
                         mpv_set_property_string(mpv, "pause", "no")
                         return ["loadfile", url, "replace"].withUnsafeCArg { mpv_command(mpv, $0) }
@@ -1220,7 +1220,7 @@ extension PlayerController {
                 }
                 guard NowPlaying.shared.videoId == videoId else { return }
                 setVideoTrack()
-                Log.player.debug("TRANSITION entering video mode videoId=\(videoId) url=\(url.prefix(80))")
+                Log.player.debug("TRANSITION entering video mode videoId=\(videoId) url=\(LogRedaction.url(url))")
                 muxedVideoId = videoId
                 sharedState.withLock { $0.pendingVideoId = videoId }
                 loadFileReplacing(url, startAt: resumeAt)
@@ -1471,7 +1471,7 @@ extension PlayerController {
 
     private func loadFileReplacing(_ url: String, startAt: TimeInterval = 0) {
         pendingResumeAt = startAt
-        Log.player.debug("TRANSITION loadFileReplacing startAt=\(startAt) url=\(url.prefix(80))")
+        Log.player.debug("TRANSITION loadFileReplacing startAt=\(startAt) url=\(LogRedaction.url(url))")
         withMpv { mpv in
             let args = ["loadfile", url, "replace"]
             _ = args.withUnsafeCArg { mpv_command(mpv, $0) }

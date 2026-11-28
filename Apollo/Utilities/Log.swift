@@ -242,3 +242,15 @@ enum Log {
     static let addSong = AppLogger(logger: Logger(subsystem: subsystem, category: "AddSong"), category: "addSong")
     static let settings = AppLogger(logger: Logger(subsystem: subsystem, category: "Settings"), category: "settings")
 }
+
+
+enum LogRedaction {
+    /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
+    static func url(_ raw: String) -> String {
+        guard let components = URLComponents(string: raw) else { return "<url>" }
+        let host = components.host ?? ""
+        let path = components.path
+        let suffix = path.count > 60 ? String(path.prefix(60)) + "…" : path
+        return "\(components.scheme ?? "")://\(host)\(suffix)"
+    }
+}
