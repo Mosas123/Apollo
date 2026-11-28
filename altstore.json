@@ -1,7 +1,7 @@
 {
   "name": "Apollo",
   "subtitle": "Music & podcast player for iOS (Apollo)",
-  "description": "Free and open source music and podcast player for iOS. Stable releases from GitHub \u2014 unsigned IPAs that Feather, AltStore, or SideStore re-sign with your Apple ID.",
+  "description": "Free and open source music and podcast player for iOS. Stable releases from GitHub — unsigned IPAs that Feather, AltStore, or SideStore re-sign with your Apple ID.",
   "iconURL": "https://raw.githubusercontent.com/Mosas123/Apollo/main/.github/assets/icon.png",
   "website": "https://github.com/Mosas123/Apollo",
   "tintColor": "#007AFF",
@@ -14,7 +14,7 @@
       "bundleIdentifier": "com.cl0udly.Apollo",
       "developerName": "cl0udly",
       "subtitle": "Music & podcast player for iOS (Apollo)",
-      "localizedDescription": "A free and open source music and podcast player for iOS.\\n\\n\u2022 Spotify-powered catalogue, no account required\\n\u2022 Podcasts with RSS audio, YouTube fallback, resume and downloads\\n\u2022 Artwork in 1000\u20131200 px with shared row/player resolution\\n\u2022 Radio with familiar/popular/discover/deep-cut/romance/party/genre mix\\n\u2022 CSV playlist import (Exportify/Soundiiz)\\n\u2022 Hide explicit content across the whole app\\n\u2022 SponsorBlock for YouTube music and YouTube-backed podcasts\\n\u2022 Lyrics, equalizer, downloads, local library and playlists\\n\u2022 Music add-ons with quality limits, retry and local-network opt-in\\n\\nRequires iOS 26.2 or later.",
+      "localizedDescription": "A free and open source music and podcast player for iOS.\\n\\n• Spotify-powered catalogue, no account required\\n• Podcasts with RSS audio, YouTube fallback, resume and downloads\\n• Artwork in 1000–1200 px with shared row/player resolution\\n• Radio with familiar/popular/discover/deep-cut/romance/party/genre mix\\n• CSV playlist import (Exportify/Soundiiz)\\n• Hide explicit content across the whole app\\n• SponsorBlock for YouTube music and YouTube-backed podcasts\\n• Lyrics, equalizer, downloads, local library and playlists\\n• Music add-ons with quality limits, retry and local-network opt-in\\n\\nRequires iOS 26.2 or later.",
       "iconURL": "https://raw.githubusercontent.com/Mosas123/Apollo/main/.github/assets/icon.png",
       "tintColor": "#007AFF",
       "category": "entertainment",
@@ -26,9 +26,9 @@
       "versions": [
         {
           "version": "0.15.1",
-          "buildVersion": "3",
+          "buildVersion": "1003",
           "date": "2026-11-28T23:44:51Z",
-          "localizedDescription": "**Full Changelog**: https://github.com/Mosas123/Apollo/compare/v0.15.0...v0.15.1\n\n[Discord](https://discord.gg/QrMwZAfU97)",
+          "localizedDescription": "Apollo 0.15.1 — Spotify catalog + podcast/radio/artwork audit\n\n• Spotify-powered catalog; no account required\n• Podcasts: RSS audio, YouTube fallback, resume, downloads, official show art and YouTube SponsorBlock\n• Radio: random intent mix (familiar, popular, discover, deep cuts, romance, party, genre)\n• Artwork: shared 1000–1200 px resolver; playlist mosaics with 2–4 covers\n• CSV playlist import (Exportify/Soundiiz)\n• Hide explicit content across Home, search, albums, playlists, artists and Library\n• SponsorBlock for YouTube music and YouTube-backed podcasts\n• Lyrics, equalizer, local library, playlists and downloads\n• Music add-ons: quality limits, retry, private-IP blocking and per-addon local-network opt-in\n• Security: Keychain secrets, redacted logs, safe download filenames\n\nRequires iOS 26.2 or later. Unsigned IPA; re-sign with Feather/AltStore/SideStore.",
           "downloadURL": "https://github.com/Mosas123/Apollo/releases/download/v0.15.1/Apollo.ipa",
           "size": 32352959,
           "minOSVersion": "26.2"
