@@ -64,6 +64,9 @@ jobs:
       - name: Compile and run SponsorBlock source checks
         run: bash scripts/test-sponsorblock-source-scope.sh
 
+      - name: Compile and run download filename checks
+        run: bash scripts/test-download-policy.sh
+
       - name: Validate logging and source-scoped playback before IPA
         run: |
           bash scripts/test-apollo-log-session.sh
