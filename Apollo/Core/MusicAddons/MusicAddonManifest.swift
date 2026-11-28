@@ -213,8 +213,14 @@ struct MusicAddonPackage: Sendable {
 
     /// Hard-limit untrusted input before JSON decoding. This handles content
     /// already obtained by a separate, policy-enforcing fetcher (future PR).
-    static func parse(_ data: Data, from url: URL) throws -> MusicAddonPackage {
-        guard let canonical = canonicalManifestURL(url) else { throw MusicAddonError.insecureManifestURL }
+    static func parse(
+        _ data: Data,
+        from url: URL,
+        allowsLocalNetwork: Bool = false
+    ) throws -> MusicAddonPackage {
+        guard let canonical = canonicalManifestURL(url, allowsLocalNetwork: allowsLocalNetwork) else {
+            throw MusicAddonError.insecureManifestURL
+        }
         guard !data.isEmpty, data.count <= 64 * 1024 else {
             throw MusicAddonError.invalidManifest
         }
@@ -339,23 +345,29 @@ struct MusicAddonPackage: Sendable {
 
     /// Preflight validation must run *before* any network request.
     /// The package is fully validated again after download.
-    static func validatedManifestURL(_ url: URL) -> URL? {
-        canonicalManifestURL(url)
+    static func validatedManifestURL(
+        _ url: URL,
+        allowsLocalNetwork: Bool = false
+    ) -> URL? {
+        canonicalManifestURL(url, allowsLocalNetwork: allowsLocalNetwork)
     }
 
-    private static func canonicalManifestURL(_ url: URL) -> URL? {
+    private static func canonicalManifestURL(
+        _ url: URL,
+        allowsLocalNetwork: Bool
+    ) -> URL? {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "https",
               let rawHost = components.host,
               !rawHost.isEmpty, components.user == nil, components.password == nil,
-              components.port == nil || components.port == 443,
+              components.port == nil || components.port == 443 || allowsLocalNetwork,
               components.query == nil, components.fragment == nil else { return nil }
         let host = rawHost.lowercased()
         let disallowedSuffixes = [".local", ".localhost", ".internal", ".invalid", ".test"]
-        guard host.contains("."), host != "localhost", host != "127.0.0.1",
+        guard host.contains("."), host != "127.0.0.1",
               !host.hasSuffix("."),
-              !isPrivateIPv4(host),
-              !disallowedSuffixes.contains(where: host.hasSuffix),
+              allowsLocalNetwork || !isPrivateIPv4(host),
+              allowsLocalNetwork || !disallowedSuffixes.contains(where: host.hasSuffix),
               !host.contains(":"),
               !host.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }),
               !host.hasPrefix("-"), !host.contains("..") else { return nil }

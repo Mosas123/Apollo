@@ -7,6 +7,7 @@ struct MusicAddonsSettingsView: View {
     @State private var addonStore = MusicAddonsStore.shared
 
     @State private var manifestURL = ""
+    @State private var allowsLocalNetwork = false
     @State private var isChecking = false
     @State private var refreshingKey: String?
     @State private var pendingInstall: PendingInstall?
@@ -19,6 +20,7 @@ struct MusicAddonsSettingsView: View {
         let id = UUID()
         let data: Data
         let package: MusicAddonPackage
+        let allowsLocalNetwork: Bool
     }
 
     var body: some View {
@@ -109,9 +111,14 @@ struct MusicAddonsSettingsView: View {
 
     private func install(_ candidate: PendingInstall) {
         do {
-            try addonStore.install(candidate.data, from: candidate.package.manifestURL)
+            try addonStore.install(
+                candidate.data,
+                from: candidate.package.manifestURL,
+                allowsLocalNetwork: candidate.allowsLocalNetwork
+            )
             pendingInstall = nil
             manifestURL = ""
+            allowsLocalNetwork = false
         } catch {
             pendingInstall = nil
             show(error.localizedDescription)
@@ -169,6 +176,15 @@ struct MusicAddonsSettingsView: View {
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.go)
                     .onSubmit(checkManifest)
+
+                Toggle(isOn: $allowsLocalNetwork) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Allow local network")
+                        Text("Only for a self-hosted addon you trust. It can reach devices on your Wi-Fi.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
 
                 Button(action: checkManifest) {
                     HStack(spacing: 8) {
@@ -397,9 +413,20 @@ struct MusicAddonsSettingsView: View {
         isChecking = true
         Task {
             do {
-                let (data, canonical) = try await MusicAddonManifestDownloader().download(from: url)
-                let package = try MusicAddonPackage.parse(data, from: canonical)
-                pendingInstall = PendingInstall(data: data, package: package)
+                let (data, canonical) = try await MusicAddonManifestDownloader().download(
+                    from: url,
+                    allowsLocalNetwork: allowsLocalNetwork
+                )
+                let package = try MusicAddonPackage.parse(
+                    data,
+                    from: canonical,
+                    allowsLocalNetwork: allowsLocalNetwork
+                )
+                pendingInstall = PendingInstall(
+                    data: data,
+                    package: package,
+                    allowsLocalNetwork: allowsLocalNetwork
+                )
             } catch {
                 show(error.localizedDescription)
             }

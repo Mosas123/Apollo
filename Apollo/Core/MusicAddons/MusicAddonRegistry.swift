@@ -4,8 +4,12 @@ struct MusicAddonInstallation: Sendable, Codable, Equatable {
     let manifestURL: URL
     var manifest: MusicAddonManifest
     var isEnabled: Bool
+    /// Explicit opt-in for a self-hosted addon on the local network. Nil/false
+    /// for every entry created before this flag existed.
+    var allowsLocalNetwork: Bool? = nil
 
     var key: String { "\(manifestURL.absoluteString)#\(manifest.id)" }
+    var permitsLocalNetwork: Bool { allowsLocalNetwork == true }
 }
 
 /// Pure in-memory state machine. In a later PR a settings UI/persistence layer
@@ -25,8 +29,12 @@ struct MusicAddonRegistry: Sendable {
     }
     static let maxInstalled = 30
 
-    mutating func install(data: Data, from url: URL) throws {
-        let package = try MusicAddonPackage.parse(data, from: url)
+    mutating func install(data: Data, from url: URL, allowsLocalNetwork: Bool = false) throws {
+        let package = try MusicAddonPackage.parse(
+            data,
+            from: url,
+            allowsLocalNetwork: allowsLocalNetwork
+        )
         guard !installations.contains(where: { $0.key == package.installationKey }) else {
             throw MusicAddonError.alreadyInstalled
         }
@@ -34,12 +42,17 @@ struct MusicAddonRegistry: Sendable {
         installations.append(MusicAddonInstallation(
             manifestURL: package.manifestURL,
             manifest: package.manifest,
-            isEnabled: false // require explicit opt-in to remote providers
+            isEnabled: false, // require explicit opt-in to remote providers
+            allowsLocalNetwork: allowsLocalNetwork
         ))
     }
 
-    mutating func update(data: Data, from url: URL) throws {
-        let candidate = try MusicAddonPackage.parse(data, from: url)
+    mutating func update(data: Data, from url: URL, allowsLocalNetwork: Bool = false) throws {
+        let candidate = try MusicAddonPackage.parse(
+            data,
+            from: url,
+            allowsLocalNetwork: allowsLocalNetwork
+        )
         guard let index = installations.firstIndex(where: { $0.key == candidate.installationKey }) else {
             throw MusicAddonError.notInstalled
         }
@@ -49,6 +62,13 @@ struct MusicAddonRegistry: Sendable {
             throw MusicAddonError.requiresCapabilityApproval
         }
         installations[index].manifest = candidate.manifest
+    }
+
+    mutating func setAllowsLocalNetwork(_ allowed: Bool, for key: String) throws {
+        guard let index = installations.firstIndex(where: { $0.key == key }) else {
+            throw MusicAddonError.notInstalled
+        }
+        installations[index].allowsLocalNetwork = allowed
     }
 
     mutating func setEnabled(_ enabled: Bool, for key: String) throws {

@@ -47,8 +47,14 @@ private final class MusicAddonRedirectPolicy: NSObject, URLSessionTaskDelegate, 
 /// executes provider code, calls addon endpoints, or receives audio streams.
 /// Separate address/DNS checks are required before dynamic addon requests.
 struct MusicAddonManifestDownloader: Sendable {
-    func download(from requestedURL: URL) async throws -> (Data, URL) {
-        guard let url = MusicAddonPackage.validatedManifestURL(requestedURL) else {
+    func download(
+        from requestedURL: URL,
+        allowsLocalNetwork: Bool = false
+    ) async throws -> (Data, URL) {
+        guard let url = MusicAddonPackage.validatedManifestURL(
+            requestedURL,
+            allowsLocalNetwork: allowsLocalNetwork
+        ) else {
             throw MusicAddonDownloadError.invalidURL
         }
 
@@ -171,8 +177,13 @@ final class MusicAddonsStore {
         syncAddonAvailability()
     }
 
-    func install(_ data: Data, from url: URL) throws {
-        try registry.install(data: data, from: url)
+    func install(_ data: Data, from url: URL, allowsLocalNetwork: Bool = false) throws {
+        try registry.install(data: data, from: url, allowsLocalNetwork: allowsLocalNetwork)
+        save()
+    }
+
+    func setAllowsLocalNetwork(_ allowed: Bool, key: String) throws {
+        try registry.setAllowsLocalNetwork(allowed, for: key)
         save()
     }
 
@@ -209,8 +220,15 @@ final class MusicAddonsStore {
             throw MusicAddonError.notInstalled
         }
         guard !Self.isSample(previous) else { return }
-        let (data, url) = try await MusicAddonManifestDownloader().download(from: previous.manifestURL)
-        try registry.update(data: data, from: url)
+        let (data, url) = try await MusicAddonManifestDownloader().download(
+            from: previous.manifestURL,
+            allowsLocalNetwork: previous.permitsLocalNetwork
+        )
+        try registry.update(
+            data: data,
+            from: url,
+            allowsLocalNetwork: previous.permitsLocalNetwork
+        )
         save()
     }
 
