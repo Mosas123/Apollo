@@ -207,7 +207,7 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     var aiKey: String {
-        didSet { Self.defaults.set(aiKey, forKey: Keys.aiKey) }
+        didSet { KeychainSecret.set(aiKey, for: Keys.aiKey) }
     }
 
     var aiModel: String {
@@ -223,7 +223,7 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     var podcastIndexSecret: String {
-        didSet { Self.defaults.set(podcastIndexSecret, forKey: Keys.podcastIndexSecret) }
+        didSet { KeychainSecret.set(podcastIndexSecret, for: Keys.podcastIndexSecret) }
     }
 
     /// Source preference for a track: Auto / High / Lossless. Upgrades are
@@ -638,6 +638,18 @@ final class SettingsStore: @unchecked Sendable {
         defaults.object(forKey: key) as? T ?? defaultValue
     }
 
+    /// API secrets are Keychain-backed. Migrate a value left by older builds
+    /// in UserDefaults and delete the plaintext copy.
+    private static func loadSecret(_ key: String) -> String {
+        if let stored = KeychainSecret.string(for: key) { return stored }
+        let legacy = Self.defaults.string(forKey: key) ?? ""
+        if !legacy.isEmpty {
+            KeychainSecret.set(legacy, for: key)
+            Self.defaults.removeObject(forKey: key)
+        }
+        return legacy
+    }
+
     private static func loadString(_ key: String, default defaultValue: String) -> String {
         defaults.string(forKey: key) ?? defaultValue
     }
@@ -700,9 +712,9 @@ final class SettingsStore: @unchecked Sendable {
         }
         upgradeDuringPlayback = Self.load(Keys.upgradeDuringPlayback, default: false)
         aiProvider = Self.loadString(Keys.aiProvider, default: AIProvider.off.rawValue)
-        aiKey = Self.loadString(Keys.aiKey, default: "")
+        aiKey = Self.loadSecret(Keys.aiKey)
         aiModel = Self.loadString(Keys.aiModel, default: "")
-        podcastIndexSecret = Self.loadString(Keys.podcastIndexSecret, default: "")
+        podcastIndexSecret = Self.loadSecret(Keys.podcastIndexSecret)
         lyricsFontSize = Self.load(Keys.lyricsFontSize, default: 28)
         lyricsAlignment = Self.loadEnum(Keys.lyricsAlignment, default: .left)
         lyricsOffsetSeconds = Self.load(Keys.lyricsOffsetSeconds, default: 0)

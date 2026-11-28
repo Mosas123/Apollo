@@ -35,7 +35,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 
 ## P3 — seguridad, ajustes y limpieza
 
-- [ ] Secretos de addons en Keychain.
+- [x] AI key y Podcast Index secret migrados a Keychain (borrando el valor en UserDefaults).
 - [ ] Descargas/CSV: nombres y rutas seguras, sin traversal.
 - [ ] `UIFileSharingEnabled`/document types revisados.
 - [ ] Logs sin datos sensibles; eliminar ramas/viejos paths y código muerto.
