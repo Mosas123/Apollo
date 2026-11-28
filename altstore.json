@@ -14,7 +14,7 @@
       "bundleIdentifier": "com.cl0udly.Apollo",
       "developerName": "cl0udly",
       "subtitle": "Music & podcast player for iOS (Apollo)",
-      "localizedDescription": "A free and open source music and podcast player for iOS.\n\n• No ads\n• Spotify-powered catalogue for songs, albums, artists and playlists\n• Podcasts with publisher RSS audio and a YouTube fallback\n• Background playback with lock screen controls\n• Equalizer & audio normalization\n• Queue management & listening history\n• Synced lyrics (Musixmatch, Netease, Kugou, LRCLIB, Genius)\n• Local library, playlists, downloads and backups\n• Custom app icons\n\nRequires iOS 26 or later. No account is required for the catalogue.",
+      "localizedDescription": "A free and open source music and podcast player for iOS.\\n\\n• Spotify-powered catalogue, no account required\\n• Podcasts with RSS audio, YouTube fallback, resume and downloads\\n• Artwork in 1000–1200 px with shared row/player resolution\\n• Radio with familiar/popular/discover/deep-cut/romance/party/genre mix\\n• CSV playlist import (Exportify/Soundiiz)\\n• Hide explicit content across the whole app\\n• SponsorBlock for YouTube music and YouTube-backed podcasts\\n• Lyrics, equalizer, downloads, local library and playlists\\n• Music add-ons with quality limits, retry and local-network opt-in\\n\\nRequires iOS 26.2 or later.",
       "iconURL": "https://raw.githubusercontent.com/Mosas123/Apollo/main/.github/assets/icon.png",
       "tintColor": "#007AFF",
       "category": "entertainment",

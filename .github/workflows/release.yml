@@ -102,8 +102,6 @@ jobs:
         with:
           path: build/DerivedDataApp
           key: apollo-dd-${{ runner.os }}-${{ hashFiles('Apollo.xcodeproj/**', '**/Package.resolved', 'Apollo/**/*.swift') }}
-          restore-keys: |
-            apollo-dd-${{ runner.os }}-
 
       - name: Make build script executable
         run: chmod +x ./build_ipa.sh
