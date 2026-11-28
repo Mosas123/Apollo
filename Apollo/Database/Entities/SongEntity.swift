@@ -25,6 +25,7 @@ struct SongEntity: Codable, Hashable, FetchableRecord, PersistableRecord {
     var isVideo: Bool
     var createDate: Date
     var modifyDate: Date
+    var isExplicit: Bool = false
 
     static let databaseTableName = "song"
 
@@ -45,6 +46,7 @@ struct SongEntity: Codable, Hashable, FetchableRecord, PersistableRecord {
         case isVideo = "is_video"
         case createDate = "create_date"
         case modifyDate = "modify_date"
+        case isExplicit = "is_explicit"
     }
 }
 
@@ -67,7 +69,8 @@ extension SongEntity {
         libraryRemoveToken: String = "",
         isEpisode: Bool = false,
         isUploaded: Bool = false,
-        isVideo: Bool = false
+        isVideo: Bool = false,
+        isExplicit: Bool = false
     ) -> SongEntity {
         SongEntity(
             id: id,
@@ -85,7 +88,8 @@ extension SongEntity {
             isUploaded: existing?.isUploaded ?? isUploaded,
             isVideo: existing?.isVideo ?? isVideo,
             createDate: existing?.createDate ?? Date(),
-            modifyDate: Date()
+            modifyDate: Date(),
+            isExplicit: isExplicit || (existing?.isExplicit ?? false)
         )
     }
 }

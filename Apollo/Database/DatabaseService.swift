@@ -77,6 +77,7 @@ actor DatabaseService {
         migrator.registerMigration("v9", migrate: DatabaseMigrations.v9)
         migrator.registerMigration("v10", migrate: DatabaseMigrations.v10)
         migrator.registerMigration("v11", migrate: DatabaseMigrations.v11)
+        migrator.registerMigration("v12", migrate: DatabaseMigrations.v12)
     }
 }
 
@@ -311,6 +312,9 @@ extension DatabaseService {
     func fetchAllLikedSongs(sort: LibrarySongSort = .recentlyAdded) async throws -> [SongEntity] {
         try await dbPool.read { db in
             var request = SongEntity.filter(Column("liked") == true)
+            if ExplicitContentPolicy.hidesExplicit {
+                request = request.filter(Column("is_explicit") == false)
+            }
             switch sort {
             case .title:
                 request = request.order(Column("title").asc)
@@ -345,7 +349,11 @@ extension DatabaseService {
 
     func fetchAllLikedSongCount() async throws -> Int {
         try await dbPool.read { db in
-            try SongEntity.filter(Column("liked") == true).fetchCount(db)
+            var request = SongEntity.filter(Column("liked") == true)
+            if ExplicitContentPolicy.hidesExplicit {
+                request = request.filter(Column("is_explicit") == false)
+            }
+            return try request.fetchCount(db)
         }
     }
 

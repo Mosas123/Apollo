@@ -91,7 +91,8 @@ struct PlaylistImportService: Sendable {
                         albumName: song.album,
                         duration: song.duration,
                         thumbnailUrl: song.thumbnailUrl,
-                        isEpisode: false
+                        isEpisode: false,
+                        isExplicit: song.isExplicit
                     )
                     try entity.save(db)
                     try PlaylistSongMap(

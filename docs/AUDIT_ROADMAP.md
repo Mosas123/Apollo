@@ -27,7 +27,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 ## P2 — catálogo y metadatos
 
 - [x] Normalización Unicode (CJK/árabe/cirílico) sin colisiones.
-- [~] Filtro explícito en Search/álbum/playlist/artista; falta Library local.
+- [x] Filtro explícito en Search/álbum/playlist/artista y Library local (columna `is_explicit` + migración v12).
 - [x] Compartir canciones/álbumes/artistas/podcasts usa open.spotify.com cuando el ID es Spotify.
 - [ ] Playlist: parsear todas las formas de imagen y paginación completa.
 - [ ] Artwork: portadas de playlist y fuentes sin imagen 1200 (mosaico/placeholder consistente).

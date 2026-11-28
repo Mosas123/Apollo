@@ -183,7 +183,8 @@ actor PlaybackStateService {
                     isUploaded: false,
                     isVideo: false,
                     createDate: Date(),
-                    modifyDate: Date()
+                    modifyDate: Date(),
+                    isExplicit: queueSong?.isExplicit ?? false
                 )
                 try entity.insert(db, onConflict: .ignore)
                 Log.playbackState.debug("Ensured SongEntity for \(videoId)")

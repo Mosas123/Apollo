@@ -99,7 +99,8 @@ final class PlaylistDetailViewModel {
                         artistName: song.artists.first?.name,
                         albumName: song.album,
                         duration: song.duration,
-                        thumbnailUrl: song.thumbnailUrl
+                        thumbnailUrl: song.thumbnailUrl,
+                        isExplicit: song.isExplicit
                     )
                     try songEntity.save(db)
 
@@ -173,6 +174,7 @@ final class PlaylistDetailViewModel {
                     SELECT s.* FROM song s
                     INNER JOIN playlist_song_map m ON m.song_id = s.id
                     WHERE m.playlist_id = ?
+                    \(ExplicitContentPolicy.hidesExplicit ? "AND s.is_explicit = 0" : "")
                     ORDER BY m.position, m.id
                     """,
                 arguments: [playlistId]

@@ -677,7 +677,7 @@ extension SongItem {
         self.albumId = nil
         self.duration = entity.duration
         self.thumbnailUrl = entity.thumbnailUrl
-        self.isExplicit = false
+        self.isExplicit = entity.isExplicit
         self.playlistId = nil
         self.likeStatus = nil
         // Preserve a saved music-video identity when restoring the library.

@@ -334,4 +334,13 @@ enum DatabaseMigrations {
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_playback_event_kind ON playback_event(kind)")
         }
     }
+
+    static let v12: @Sendable (Database) throws -> Void = logged("v12") { db in
+        let columns = try db.columns(in: "song")
+        if !columns.contains(where: { $0.name == "is_explicit" }) {
+            try db.execute(
+                sql: "ALTER TABLE song ADD COLUMN is_explicit BOOLEAN NOT NULL DEFAULT 0"
+            )
+        }
+    }
 }

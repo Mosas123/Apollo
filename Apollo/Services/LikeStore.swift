@@ -91,7 +91,8 @@ class LikeStore: ObservableObject {
             albumName: song.album,
             duration: song.duration,
             thumbnailUrl: song.thumbnailUrl,
-            liked: target
+            liked: target,
+            isExplicit: song.isExplicit
         )
         entity.liked = target
         if target, entity.inLibrary == nil {
