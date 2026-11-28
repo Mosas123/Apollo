@@ -70,6 +70,9 @@ jobs:
       - name: Compile and run addon manifest checks
         run: bash scripts/test-addon-manifest.sh
 
+      - name: Compile and run podcast RSS checks
+        run: bash scripts/test-podcast-rss.sh
+
       - name: Validate logging and source-scoped playback before IPA
         run: |
           bash scripts/test-apollo-log-session.sh

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 struct PodcastEpisode: Hashable, Sendable {
     let title: String
@@ -53,22 +56,27 @@ actor PodcastRSSFeedLoader {
             return nil
         }
 
-        let parser = PodcastRSSParser()
-        let xml = XMLParser(data: data)
-        xml.delegate = parser
-        guard xml.parse(), !parser.episodes.isEmpty else {
+        guard let content = Self.parse(data: data, fallbackTitle: feedURL.host ?? "Podcast") else {
             cache[key] = Entry(content: nil, at: Date(), negative: true)
             return nil
         }
+        cache[key] = Entry(content: content, at: Date(), negative: false)
+        return content
+    }
 
-        let content = PodcastFeedContent(
-            title: parser.channelTitle ?? feedURL.host ?? "Podcast",
+    /// Pure parser used by the loader and by deterministic tests. No network,
+    /// no cache, and only http(s) enclosure/media URLs are accepted.
+    nonisolated static func parse(data: Data, fallbackTitle: String = "Podcast") -> PodcastFeedContent? {
+        let parser = PodcastRSSParser()
+        let xml = XMLParser(data: data)
+        xml.delegate = parser
+        guard xml.parse(), !parser.episodes.isEmpty else { return nil }
+        return PodcastFeedContent(
+            title: parser.channelTitle ?? fallbackTitle,
             author: parser.channelAuthor,
             artworkURL: parser.channelArtworkURL,
             episodes: parser.episodes
         )
-        cache[key] = Entry(content: content, at: Date(), negative: false)
-        return content
     }
 }
 
