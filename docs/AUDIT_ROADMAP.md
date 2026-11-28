@@ -18,7 +18,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 - [x] Carrera RSS/YouTube: primer carrier gana sin esperar al perdedor (race no estructurada).
 - [x] `startRadio` no pisa una cola si cambia la generación.
 - [x] `disableShuffle` restaura por catalogID o videoId.
-- [ ] Evitar doble conteo en upgrade en caliente / Apolo→mpv.
+- [x] Evitar doble conteo en upgrade/re-selección: `startTracking` conserva epoch si el videoId ya está activo.
 - [x] `SponsorBlockIntegration`: resetea `skipped` al repetir o rebobinar.
 - [x] Podcast: `bestEpisode` con tolerancia 120 s y desempate por duración.
 - [x] Descargas: `failedAddonKey` real, reintento y `downloadAll` con concurrencia realmente acotada.

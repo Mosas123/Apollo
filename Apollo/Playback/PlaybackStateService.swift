@@ -35,6 +35,17 @@ actor PlaybackStateService {
             Log.playbackState.debug("Skipping tracking for radio stream \(videoId)")
             return
         }
+        // A hot source upgrade or a re-selection of the same song must not
+        // start a second 30 s history clock in parallel. Keep the existing
+        // epoch and already-recorded flag; only refresh the media position.
+        if isTracking, currentVideoId == videoId {
+            listeningClock.observe(
+                position: max(0, initialPosition),
+                uptime: ProcessInfo.processInfo.systemUptime
+            )
+            return
+        }
+
         trackingEpoch &+= 1
         let epoch = trackingEpoch
         currentVideoId = videoId
