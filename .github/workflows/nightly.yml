@@ -67,6 +67,9 @@ jobs:
       - name: Compile and run download filename checks
         run: bash scripts/test-download-policy.sh
 
+      - name: Compile and run addon manifest checks
+        run: bash scripts/test-addon-manifest.sh
+
       - name: Validate logging and source-scoped playback before IPA
         run: |
           bash scripts/test-apollo-log-session.sh
