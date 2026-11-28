@@ -1080,6 +1080,10 @@ final class NowPlaying {
                         thumbnailUrl: thumb,
                         preferSourceArtwork: true
                     )
+                } else {
+                    // Clear the previous episode's artwork immediately. Its
+                    // replacement can take an iTunes/RSS round-trip.
+                    loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: nil)
                 }
                 if let show, !show.isEmpty {
                     Task {

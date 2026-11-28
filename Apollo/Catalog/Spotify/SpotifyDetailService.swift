@@ -302,7 +302,10 @@ final class SpotifyDetailService {
         let description = (show["htmlDescriptionPlain"] as? String)
             ?? (show["description"] as? String).map(Self.stripHTML)
         let cover = Self.coverURLString(show["coverArt"])
+            ?? Self.coverURLString(show["images"])
+            ?? Self.coverURLString(show["artwork"])
             ?? Self.coverURLString((show["visualIdentity"] as? [String: Any])?["squareCoverImage"])
+            ?? Self.coverURLString((show["visualIdentity"] as? [String: Any])?["wideCoverImage"])
 
         var episodes: [EpisodeItem] = []
         var offset = 0
@@ -320,13 +323,16 @@ final class SpotifyDetailService {
                       let episodeID = Self.identifier(episode) else { continue }
                 let episodeTitle = (episode["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Episode"
                 let duration = Self.intValue((episode["duration"] as? [String: Any])?["totalMilliseconds"]) / 1000
+                let episodeCover = Self.coverURLString(episode["coverArt"])
+                    ?? Self.coverURLString(episode["images"])
+                    ?? cover
                 episodes.append(
                     EpisodeItem(
                         videoId: SpotifyCatalogID.episode(episodeID),
                         title: episodeTitle,
                         artists: [YTArtist(name: title)],
                         duration: duration,
-                        thumbnailUrl: cover,
+                        thumbnailUrl: episodeCover,
                         publishDate: (episode["releaseDate"] as? [String: Any])?["isoString"] as? String,
                         descriptionText: episode["description"] as? String,
                         viewsText: nil
@@ -364,7 +370,10 @@ final class SpotifyDetailService {
             ? [YTArtist(name: ((show["publisher"] as? [String: Any])?["name"] as? String) ?? "Unknown Author")]
             : authors.map { YTArtist(name: $0.name, id: SpotifyCatalogID.artist($0.id)) }
         let cover = Self.coverURLString(show["coverArt"])
+            ?? Self.coverURLString(show["images"])
+            ?? Self.coverURLString(show["artwork"])
             ?? Self.coverURLString((show["visualIdentity"] as? [String: Any])?["squareCoverImage"])
+            ?? Self.coverURLString((show["visualIdentity"] as? [String: Any])?["wideCoverImage"])
         let year = Self.year(from: show["publishDate"])
 
         var songs: [SongItem] = []
@@ -528,6 +537,9 @@ final class SpotifyDetailService {
     }
 
     private static func coverURLString(_ node: Any?) -> String? {
+        if let array = node as? [[String: Any]] {
+            return array.compactMap { coverURLString($0) }.first
+        }
         guard let dict = node as? [String: Any] else { return nil }
         var sources = dict["sources"] as? [[String: Any]] ?? []
         if sources.isEmpty,
