@@ -21,7 +21,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 - [ ] Evitar doble conteo en upgrade en caliente / Apolo→mpv.
 - [x] `SponsorBlockIntegration`: resetea `skipped` al repetir o rebobinar.
 - [x] Podcast: `bestEpisode` con tolerancia 120 s y desempate por duración.
-- [x] Descargas: `failedAddonKey` se asigna; el reintento en otro addon ya es alcanzable.
+- [x] Descargas: `failedAddonKey` real, reintento y `downloadAll` con concurrencia realmente acotada.
 - [~] Addons: host con punto final, streams no HTTP/credenciales, downloadQuality y límite de 8 MB; falta IP privadas.
 
 ## P2 — catálogo y metadatos

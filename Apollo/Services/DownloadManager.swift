@@ -396,16 +396,24 @@ extension DownloadManager {
         let manager = DownloadManager.shared
         await withTaskGroup(of: Void.self) { group in
             var next = 0
-            while next < songs.count {
-                let batch = min(limit, songs.count - next)
-                for _ in 0..<batch {
-                    let song = songs[next]
-                    next += 1
-                    group.addTask {
-                        await manager.download(song: song, allowLosslessSource: false)
-                    }
+            let initial = min(limit, songs.count)
+            for _ in 0..<initial {
+                let song = songs[next]
+                next += 1
+                group.addTask {
+                    await manager.download(song: song, allowLosslessSource: false)
                 }
-                await group.next()
+            }
+            // Keep exactly `limit` downloads in flight. The previous loop
+            // added a new full batch after every single completion, so the
+            // outstanding task count could grow without bound.
+            while await group.next() != nil {
+                guard next < songs.count else { continue }
+                let song = songs[next]
+                next += 1
+                group.addTask {
+                    await manager.download(song: song, allowLosslessSource: false)
+                }
             }
         }
     }
