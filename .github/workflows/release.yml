@@ -106,11 +106,15 @@ jobs:
       - name: Make build script executable
         run: chmod +x ./build_ipa.sh
 
+      - name: Calculate monotonic build number
+        id: build_number
+        run: echo "value=$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_OUTPUT"
+
       - name: Build release IPA
         run: ./build_ipa.sh
         env:
           FFMPEG_KIT_TAG: ${{ env.FFMPEG_KIT_TAG }}
-          CURRENT_PROJECT_VERSION: ${{ github.run_number + 1000 }}
+          CURRENT_PROJECT_VERSION: ${{ steps.build_number.outputs.value }}
           MARKETING_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Commit release version to project
