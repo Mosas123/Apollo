@@ -31,7 +31,7 @@ Settings → Integrations → **Import playlist** accepts CSV files from [Export
 
 For Apple Music or YouTube Music, move the playlist to Spotify with a free transfer service first, then export it with Exportify. Exportify's “Export all” ZIP must be unzipped; select one CSV per playlist.
 
-## Release 0.15.0 highlights
+## Release 0.15.1 highlights
 
 - New CSV playlist import and fixed file picker for generic text/data UTIs.
 - Podcast fixes: catalogue-id progress/played state, RSS downloads, official show artwork, stale-artwork clearing and true RSS/YouTube race.
