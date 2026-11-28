@@ -531,14 +531,15 @@ struct PlaylistDetailView: View {
     @ViewBuilder
     private func header(for playlist: PlaylistDetailInfo) -> some View {
         VStack(spacing: 12) {
-            // Playlist artwork
-            if let thumbnailUrl = playlist.thumbnailUrl {
+            // Playlist artwork. A 640 px playlist cover is replaced by a
+            // collage of high-resolution song covers whenever we have 2+.
+            let songArtwork = playlist.songs.compactMap(\.thumbnailUrl)
+            if Set(songArtwork).count >= 2 {
+                ArtworkMosaicView(urls: songArtwork, onImageLoaded: { artworkSeed = $0.extractDetailBackdropColor() })
+            } else if let thumbnailUrl = playlist.thumbnailUrl {
                 HeroArtworkView(url: thumbnailUrl, onImageLoaded: { artworkSeed = $0.extractDetailBackdropColor() })
             } else {
-                let songArtwork = playlist.songs.compactMap(\.thumbnailUrl)
-                if songArtwork.count >= 4 {
-                    ArtworkMosaicView(urls: songArtwork, onImageLoaded: { artworkSeed = $0.extractDetailBackdropColor() })
-                } else if let firstArtwork = songArtwork.first {
+                if let firstArtwork = songArtwork.first {
                     HeroArtworkView(url: firstArtwork, onImageLoaded: { artworkSeed = $0.extractDetailBackdropColor() })
                 } else {
                     RoundedRectangle(cornerRadius: 12)

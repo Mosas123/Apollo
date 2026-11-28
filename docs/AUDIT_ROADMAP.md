@@ -30,8 +30,8 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 - [x] Filtro explícito en Search/álbum/playlist/artista y Library local + búsqueda local.
 - [x] Compartir canciones/álbumes/artistas/podcasts usa open.spotify.com cuando el ID es Spotify.
 - [x] Playlist: cover completo y paginación ya no se corta cuando `totalCount` viene 0 (tope 2000).
-- [ ] Artwork: portadas de playlist y fuentes sin imagen 1200 (mosaico/placeholder consistente).
-- [ ] Podcast: bio/feed y artwork con una sola identidad de show.
+- [x] Artwork: playlists con 2-4 covers usan mosaico en vez del cover 640; sin covers, placeholder.
+- [x] Podcast: artwork de Home/filas/detalle/player usa `.podcast(show:)`; feed/artwork cacheados por show. Bio sigue viniendo de Spotify/RSS.
 
 ## P3 — seguridad, ajustes y limpieza
 
