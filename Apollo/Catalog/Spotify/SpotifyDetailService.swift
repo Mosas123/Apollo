@@ -140,7 +140,11 @@ final class SpotifyDetailService {
             }
             let pageItems = Self.items(of: node["content"])
             allItems.append(contentsOf: pageItems)
-            if pageItems.isEmpty || allItems.count >= totalCount || pageItems.count < pageSize {
+            // totalCount can be 0 when the response omits it; comparing
+            // against 0 used to stop a large playlist after page one.
+            if pageItems.isEmpty
+                || pageItems.count < pageSize
+                || (totalCount > 0 && allItems.count >= totalCount) {
                 break
             }
             offset += pageSize

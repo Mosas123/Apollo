@@ -29,7 +29,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 - [x] Normalización Unicode (CJK/árabe/cirílico) sin colisiones.
 - [x] Filtro explícito en Search/álbum/playlist/artista y Library local + búsqueda local.
 - [x] Compartir canciones/álbumes/artistas/podcasts usa open.spotify.com cuando el ID es Spotify.
-- [~] Playlist: cover desde images/data/image/visualIdentity/coverArt; paginación sigue con tope de 2000.
+- [x] Playlist: cover completo y paginación ya no se corta cuando `totalCount` viene 0 (tope 2000).
 - [ ] Artwork: portadas de playlist y fuentes sin imagen 1200 (mosaico/placeholder consistente).
 - [ ] Podcast: bio/feed y artwork con una sola identidad de show.
 
