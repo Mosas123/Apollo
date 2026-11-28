@@ -354,6 +354,7 @@ struct MusicAddonPackage: Sendable {
         let disallowedSuffixes = [".local", ".localhost", ".internal", ".invalid", ".test"]
         guard host.contains("."), host != "localhost", host != "127.0.0.1",
               !host.hasSuffix("."),
+              !isPrivateIPv4(host),
               !disallowedSuffixes.contains(where: host.hasSuffix),
               !host.contains(":"),
               !host.split(separator: ".").allSatisfy({ $0.allSatisfy(\.isNumber) }),
@@ -370,5 +371,18 @@ struct MusicAddonPackage: Sendable {
         components.host = host
         if components.port == 443 { components.port = nil }
         return components.url
+    }
+
+    private static func isPrivateIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return false }
+        let first = parts[0]
+        let second = parts[1]
+        if first == 0 || first == 10 || first == 127 { return true }
+        if first == 169 && second == 254 { return true }
+        if first == 172 && (16...31).contains(second) { return true }
+        if first == 192 && second == 168 { return true }
+        if first == 100 && (64...127).contains(second) { return true }
+        return false
     }
 }
