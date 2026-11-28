@@ -589,19 +589,37 @@ actor PlaybackManager {
 
     /// Race source discovery against a deadline: never wait indefinitely
     /// for an unavailable provider when the user requested High quality.
+    private actor LossyRace {
+        private var continuation: CheckedContinuation<PlaybackResult?, Never>?
+
+        init(_ continuation: CheckedContinuation<PlaybackResult?, Never>) {
+            self.continuation = continuation
+        }
+
+        func finish(_ value: PlaybackResult?) {
+            guard let continuation else { return }
+            self.continuation = nil
+            continuation.resume(returning: value)
+        }
+    }
+
+    /// Returns the first add-on/JioSaavn result or nil after the budget. The
+    /// losing Task is intentionally unstructured: waiting for a provider that
+    /// ignores cancellation was the 30+ second cold-start hole.
     private func resolveLossyBestWithinBudget(
         videoId: String,
         seconds: Double
     ) async -> PlaybackResult? {
-        await withTaskGroup(of: PlaybackResult?.self) { group in
-            group.addTask { await self.resolveLossyBest(videoId: videoId) }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(seconds))
-                return nil
+        await withCheckedContinuation { continuation in
+            let race = LossyRace(continuation)
+            Task {
+                let result = await self.resolveLossyBest(videoId: videoId)
+                await race.finish(result)
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                await race.finish(nil)
+            }
         }
     }
 

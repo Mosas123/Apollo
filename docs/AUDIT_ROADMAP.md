@@ -11,7 +11,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 - [x] Alinear `IPHONEOS_DEPLOYMENT_TARGET` 26.2 con `minOSVersion`/README (metadata a 26.2).
 - [x] Evitar que `SearchService` cancele búsquedas de otros consumidores.
 - [x] IDs Spotify en todas las rutas de cola (quitar actual, autoplay, surprise; ahora pasan por `playCurrentSong`).
-- [~] JioSaavn: caché de stream antes y presupuesto de 1.5 s; el resto pasa a YouTube y se mejora en background.
+- [x] JioSaavn/addon AAC: timeout real sin esperar al perdedor; caché antes; YouTube arranca al agotar 1.5 s.
 
 ## P1 — playback y datos
 
