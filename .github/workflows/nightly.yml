@@ -73,6 +73,9 @@ jobs:
       - name: Compile and run podcast RSS checks
         run: bash scripts/test-podcast-rss.sh
 
+      - name: Compile and run v12 migration checks
+        run: bash scripts/test-migration-v12.sh
+
       - name: Validate logging and source-scoped playback before IPA
         run: |
           bash scripts/test-apollo-log-session.sh

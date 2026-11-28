@@ -39,7 +39,7 @@ tests de CI y una IPA; no se marca como hecha sin probarla en dispositivo.
 - [x] Descargas/CSV: nombres seguros, sin traversal y selector de CSV corregido.
 - [x] `UIFileSharingEnabled`/document browser revisados; CSV usa fileImporter y no depende de document types.
 - [~] Logs de URLs del player redactados (sin query/firmas); queda limpieza de ramas/código muerto.
-- [~] Tests: Download, Addon manifest y RSS cubiertos; falta migración v12.
+- [x] Tests: Download, Addon manifest, RSS y migración v12 (SQLite real) cubiertos.
 
 ## Regla de cierre
 
