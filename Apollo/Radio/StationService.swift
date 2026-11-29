@@ -458,26 +458,23 @@ actor StationService {
             return true
         }
 
-        // First 6–8 tracks stay in the seed's sonic universe. Exploration and
-        // live tuning only shape what comes after that lead-in.
-        let leadLimit = min(options.limit, 8)
-        let fidelityIntents: Set<StationIntent> = [.familiar, .popular, .genre, .deepCuts]
         let leadPolicy = RadioLeadInPolicy(
             seedMood: seedMood,
             energyOverride: abs(options.tuning.energy) > 0.25
         )
-        let leadOrder = scored.indices
-            .filter {
+        let arcSlots = RadioArcPolicy.slots(
+            offset: options.positionOffset,
+            limit: options.limit,
+            tuning: options.tuning
+        )
+        for slot in arcSlots {
+            guard result.count < options.limit else { break }
+            guard let slot else { break }
+            guard let index = scored.indices.first(where: {
                 !selected.contains($0)
-                    && fidelityIntents.contains(scored[$0].7)
+                    && slot.intents.contains(scored[$0].7)
                     && leadPolicy.allows(scored[$0].7)
-            }
-            .sorted {
-                leadPolicy.priority(intent: scored[$0].7, score: scored[$0].1)
-                    > leadPolicy.priority(intent: scored[$1].7, score: scored[$1].1)
-            }
-        for index in leadOrder {
-            guard result.count < leadLimit else { break }
+            }) else { continue }
             await take(index, item: scored[index])
         }
 
@@ -545,6 +542,6 @@ actor StationService {
         let suppressed = options.suppressedArtists.sorted().joined(separator: ",")
         let boosted = options.boostedArtists.sorted().joined(separator: ",")
         let excluded = options.excludedSongs.sorted().joined(separator: ",")
-        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(excluded)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
+        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(excluded)|\(options.positionOffset)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
     }
 }

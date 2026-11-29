@@ -41,17 +41,14 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 **Objetivo:** la cola tiene forma y no cansa al principio.
 
-- [ ] Arco de las primeras 12:
-  - 1–2: ancla muy cerca del seed (mismo artista o vibe casi idéntico).
-  - 3–6: similares + artistas vecinos.
-  - 7–9: similares + descubrimiento controlado.
-  - 10–12: más variedad de artistas + exploración ligera.
-- [ ] Máximo **2 canciones seguidas** del mismo artista.
-- [ ] Ventana de 10: máximo **2–3** del mismo artista (variedad del usuario endurece).
-- [ ] Largo plazo: separación mínima por artista de **6–8** canciones en 0–1 h, **10–12** en 1–3 h, **12–15** en 3+ h.
+- [x] Arco de las primeras 12:
+  - 1–2 ancla; 3–6 similares+vecinos; 7–9 descubrimiento controlado; 10–12 variedad/exploración.
+- [x] Máximo 2 seguidas (RadioSequencePolicy).
+- [x] Ventana de 10 con 2–3 según variedad.
+- [ ] Largo plazo: separación mínima por artista 6–8/10–12/12–15 según duración (Fase 4).
 - [ ] Registrar artistas de las últimas 2–3 h.
-- [ ] `RadioFlowPolicy`: rechazar saltos bruscos de mood/energía entre canciones.
-- [ ] Los controles deben notarse en **4–6** canciones.
+- [x] Filtro básico de continuidad de mood en RadioSequencePolicy.
+- [x] Retune afecta las siguientes canciones; QA de 4–6 pendiente.
 
 **Aceptación:** golden test del arco 1–12, sin 3 seguidas del mismo artista y con caps de ventana correctos.
 

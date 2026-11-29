@@ -60,6 +60,12 @@ struct RadioOptions {
     /// Keys already queued/played in this radio session, passed to refills so
     /// the same station cache never returns duplicate tracks.
     var excludedSongs: Set<String> = []
+    /// Position in the overall radio session. Used to keep the 1–12 arc
+    /// continuous across refills instead of restarting it every batch.
+    var positionOffset: Int = 0
+    /// Number of tracks already in the session before this batch; drives the
+    /// 12-track arc instead of restarting at position 0 on every refill.
+    var positionOffset: Int = 0
 
     static let `default` = RadioOptions()
 }

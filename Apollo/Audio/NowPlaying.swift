@@ -444,15 +444,17 @@ final class NowPlaying {
         isRetuningRadio = true
         radioRetuneNotice = notice
         let noticeValue = notice
+        var request = options
+        request.positionOffset = queueIndex + 1
 
         Task {
-            let station = await StationService.shared.radio(for: seed, options: options)
+            let station = await StationService.shared.radio(for: seed, options: request)
             guard generation == radioRetuneGeneration, isRadioSession else { return }
             guard !station.isEmpty else {
                 isRetuningRadio = false
                 return
             }
-            replaceUpcoming(with: station, options: options)
+            replaceUpcoming(with: station, options: request)
             isRetuningRadio = false
             if let noticeValue {
                 Task {
@@ -472,7 +474,13 @@ final class NowPlaying {
         var seen = Set(history.map { $0.catalogID ?? $0.videoId })
         var upcoming: [SongItem] = []
         let maxUpcoming = max(0, options.limit - 1)
-        for song in station {
+        let sequenced = RadioSequencePolicy.filter(
+            station,
+            against: history,
+            variety: options.tuning.artistVariety,
+            energyOverride: abs(options.tuning.energy) > 0.25
+        )
+        for song in sequenced {
             let key = song.catalogID ?? song.videoId
             guard !key.isEmpty, seen.insert(key).inserted else { continue }
             upcoming.append(song)
@@ -531,6 +539,7 @@ final class NowPlaying {
             .union(radioHistoryKeys)
         options.limit = batch
         options.excludedSongs = excluded
+        options.positionOffset = queueIndex + 1
         let request = options
 
         let task = Task {
@@ -551,7 +560,12 @@ final class NowPlaying {
                 return result
             }
 
-            var additions = unique(station)
+            var additions = unique(RadioSequencePolicy.filter(
+                station,
+                against: queueSongs,
+                variety: options.tuning.artistVariety,
+                energyOverride: abs(options.tuning.energy) > 0.25
+            ))
             if additions.isEmpty, queueSongs.indices.contains(queueIndex) {
                 // Last-resort continuity: build from the current track instead
                 // of letting the station stop at the end of the original batch.
@@ -561,7 +575,12 @@ final class NowPlaying {
                     for: queueSongs[queueIndex],
                     options: fallback
                 )
-                additions = unique(station)
+                additions = unique(RadioSequencePolicy.filter(
+                    station,
+                    against: queueSongs,
+                    variety: fallback.tuning.artistVariety,
+                    energyOverride: abs(fallback.tuning.energy) > 0.25
+                ))
             }
 
             guard isRadioSession, generation == radioRefillGeneration else {

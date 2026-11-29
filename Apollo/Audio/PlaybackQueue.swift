@@ -61,8 +61,14 @@ enum PlaybackQueue {
 
             let seed = NowPlaying.shared.queueSongs.first ?? song
             let seedKey = seed.catalogID ?? seed.videoId
+            let sequenced = RadioSequencePolicy.filter(
+                station,
+                against: [seed],
+                variety: options.tuning.artistVariety,
+                energyOverride: abs(options.tuning.energy) > 0.25
+            )
             var queue = [seed]
-            queue.append(contentsOf: station.filter {
+            queue.append(contentsOf: sequenced.filter {
                 ($0.catalogID ?? $0.videoId) != seedKey && $0.videoId != seed.videoId
             })
 
