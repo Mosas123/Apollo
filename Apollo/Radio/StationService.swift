@@ -497,34 +497,40 @@ actor StationService {
             await take(index, item: scored[index])
         }
 
-        let remaining = scored.indices.filter { !selected.contains($0) }
-        var generator = SystemRandomNumberGenerator()
-        let order = StationIntentMix.order(
-            intents: remaining.map { scored[$0].7 },
-            weights: Self.mixWeights(for: options.tuning),
-            generator: &generator
-        )
-        for offset in order {
+        // Steady state after the 12-track arc: score order, not a random
+        // flavour mixer. Discovery nudges the score; artist windows and mood
+        // continuity still filter the result.
+        let discovery = min(max(options.tuning.discovery, 0), 1)
+        let remaining = scored.indices
+            .filter { !selected.contains($0) }
+            .sorted { lhs, rhs in
+                let left = steadyScore(lhs, scored: scored, discovery: discovery)
+                let right = steadyScore(rhs, scored: scored, discovery: discovery)
+                return left > right
+            }
+        for index in remaining {
             guard result.count < options.limit else { break }
-            let index = remaining[offset]
             await take(index, item: scored[index])
         }
 
         return result
     }
 
-    private static func mixWeights(for tuning: RadioTuning) -> [StationIntent: Double] {
-        var weights = StationIntentMix.defaultWeights
-        let discovery = min(max(tuning.discovery, 0), 1)
-        let energy = min(max(tuning.energy, -1), 1)
-        weights[.discover] = 0.25 + discovery * 2.2
-        weights[.familiar] = 1.5 - discovery * 0.9
-        weights[.popular] = 1.1 - discovery * 0.4
-        weights[.deepCuts] = 0.6 + discovery * 0.6
-        weights[.genre] = 1.6
-        weights[.romance] = 0.3 + (energy < 0 ? -energy * 1.3 : 0.1)
-        weights[.party] = 0.3 + (energy > 0 ? energy * 1.3 : 0.1)
-        return weights
+    private func steadyScore(
+        _ index: Int,
+        scored: [ScoredCandidate],
+        discovery: Double
+    ) -> Double {
+        let candidate = scored[index]
+        var score = candidate.1
+        switch candidate.7 {
+        case .discover: score += discovery * 0.35
+        case .familiar: score -= discovery * 0.15
+        case .popular: score -= discovery * 0.10
+        case .deepCuts: score += discovery * 0.05
+        case .genre, .romance, .party: break
+        }
+        return score + Double.random(in: 0...0.04)
     }
 
     private func popularity(index: Int, count: Int) -> Double {
