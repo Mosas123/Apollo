@@ -644,10 +644,18 @@ actor StationService {
     }
 
     private func spotifyTopSong(artistName: String, allowExplicit: Bool) async -> SongItem? {
-        guard let results = try? await SpotifyCatalogProvider().search(artistName, limit: 3) else {
+        guard let results = try? await SpotifyCatalogProvider().search(artistName, limit: 8) else {
             return nil
         }
-        let match = results.tracks.first { allowExplicit || !$0.isExplicit }
+        let wanted = TextMatch.normalizeArtist(artistName)
+        // Do not accept an arbitrary first result: ListenBrainz can return
+        // songwriters/producers and Spotify search can surface another artist.
+        let match = results.tracks.first { track in
+            (allowExplicit || !track.isExplicit)
+                && track.artists.contains {
+                    TextMatch.normalizeArtist($0.name) == wanted
+                }
+        }
         return match.map(SpotifyCatalogMapper.song(from:))
     }
 
