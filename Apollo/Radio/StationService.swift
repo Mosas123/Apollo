@@ -435,7 +435,7 @@ actor StationService {
             let styleKey = RadioStyleKey.songKey(candidate.song)
             if options.suppressedStyles.contains(styleKey) { score *= 0.18 }
             if options.boostedStyles.contains(styleKey) { score *= 1.35 }
-            score += Double.random(in: 0...0.01)
+            score += Double.random(in: 0...0.08)
             // Do not reward artists already in the queue: that is exactly
             // what caused the same artist to appear again and again.
             if !albumKey.isEmpty, !session.1.contains(albumKey) { score += 0.03 }
@@ -489,11 +489,14 @@ actor StationService {
         for slot in arcSlots {
             guard result.count < options.limit else { break }
             guard let slot else { break }
-            guard let index = scored.indices.first(where: {
+            let viable = scored.indices.filter {
                 !selected.contains($0)
                     && slot.intents.contains(scored[$0].7)
                     && leadPolicy.allows(scored[$0].7)
-            }) else { continue }
+            }
+            // Rotate among the best few in this slot so a new radio session
+            // does not replay the exact same anchor/similarity queue.
+            guard let index = viable.prefix(4).randomElement() else { continue }
             await take(index, item: scored[index])
         }
 
@@ -679,6 +682,6 @@ actor StationService {
         let suppressedStyles = options.suppressedStyles.sorted().joined(separator: ",")
         let boostedStyles = options.boostedStyles.sorted().joined(separator: ",")
         let excluded = options.excludedSongs.sorted().joined(separator: ",")
-        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(options.tuning.mode.rawValue)|\(suppressed)|\(boosted)|\(suppressedStyles)|\(boostedStyles)|\(excluded)|\(options.positionOffset)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
+        return "\(options.sessionToken)|\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(options.tuning.mode.rawValue)|\(suppressed)|\(boosted)|\(suppressedStyles)|\(boostedStyles)|\(excluded)|\(options.positionOffset)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
     }
 }

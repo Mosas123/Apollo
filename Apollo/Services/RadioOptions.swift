@@ -32,6 +32,9 @@ enum RadioStyle: String, CaseIterable, Identifiable {
 }
 
 struct RadioOptions {
+    /// New for every station start; keeps the station cache from returning the
+    /// previous session's exact queue.
+    var sessionToken: String = UUID().uuidString
     var style: RadioStyle = .similar
     var tuning: RadioTuning = RadioTuning()
     var limit: Int = 25
