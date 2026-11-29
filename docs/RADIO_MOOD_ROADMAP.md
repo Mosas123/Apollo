@@ -1,60 +1,119 @@
-# Roadmap: radio con mood y control
+# Radio: roadmap definitivo
 
-Rama: `feat/radio-mood-controls` · base: main (0.15.1) · última build: 985.
+Rama: `feat/radio-mood-controls` · base: main 0.15.1 · última build: 990.
 
-Principio: la radio debe sentirse como **“más de esta canción, con sorpresas buenas, y que yo pueda afinar”**. Primero fidelidad al seed; después descubrimiento; nunca forzar novedad ni estancarse.
+## Principio
 
-## Fase 0 — Base (hecha en 985)
-- [x] `RadioTuning`: `discovery`, `artistVariety`, `energy`.
-- [x] Controles en Queue: Familiar/Balanced/Explore, Focused/Balanced/Varied, Calm/Balanced/Energetic.
-- [x] Lead-in de 6–8 canciones con intenciones fieles al seed.
-- [x] Pesos de descubrimiento y variedad de artistas.
-- [x] Energía aproximada por términos de mood (`party/dance` vs `chill/acoustic`).
-- [x] Retune: reconstruye solo el futuro de la cola, conservando actual e historial.
-- [x] Rama separada; no mergeada.
+La radio es una **extensión de la canción seed**, no un recomendador genérico. Debe mantener el vibe, descubrir con criterio, responder a likes/skips y acompañar durante horas sin repetirse ni fatigarse.
 
-## Fase 1 — Aprender de la sesión (prioridad)
-- [x] Detectar 2 skips manuales seguidos y corregir rumbo; mismo artista se suprime de la sesión.
-- [x] Likes refuerzan artista; 2 likes seguidos bajan descubrimiento/variedad.
-- [x] Skip temprano (<30 s) pesa más en el ajuste.
-- [x] Auto-retune solo corre en sesión radio y con cooldown de 4 s.
-- [~] Aviso “Ajustando la radio…” y motivo; falta botón Deshacer.
-- [x] Tests de RadioFeedbackTracker (skips/likes/early/reset).
-- [ ] QA: dos skips seguidos cambian las próximas 4–6 canciones.
+Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda afinar.”**
 
-## Fase 2 — Fidelidad real al seed
-- [~] Perfil del seed: tags MusicBrainz para mood; falta BPM/energía de proveedor.
-- [x] Lead-in ordena por score + afinidad de intención (familiar/álbum/género/popular).
-- [x] Mood del seed por tags; se filtran party/romance opuestos en las primeras 8 (override si el usuario cambia energía).
-- [ ] Energía real: BPM/energía de proveedor o análisis local (sin tocar ApoloEngine). Bloqueado: Spotify audio-features no disponible; Deezer por pista sería demasiadas requests.
-- [~] Toggle Pure: desactiva afinidad/bandit/recent personales; falta co-escuchas reales.
-- [x] Tests de RadioMood y RadioLeadInPolicy (mood, override, prioridad).
+## Estado actual (Fase 0, build 990)
 
-## Fase 3 — Descubrimiento y variedad
-- [ ] Co-ocurrencia/co-escucha (ListenBrainz) como fuente de descubrimiento.
-- [ ] Límite de repetición por artista/álbum/canción por sesión y por ventana temporal.
-- [ ] Diversidad real: no loop de 5–6 artistas aunque el usuario no toque controles.
-- [ ] Peso explícito familiar↔descubrir que afecte a las próximas 4–6 canciones.
-- [ ] Tests de repetición, diversidad y ratio de descubrimiento.
+- [x] `RadioTuning`: descubrimiento, variedad de artistas, energía y modo Pure.
+- [x] Controles en Queue: Familiar/Balanced/Explore, Focused/Balanced/Varied, Calm/Balanced/Energetic, Personal/Pure.
+- [x] Lead-in de hasta 8 con prioridad por intención y mood del seed.
+- [x] Mood del seed por tags MusicBrainz; filtro party/romance opuesto salvo override de energía.
+- [x] Retune del futuro de la cola, conservando actual e historial.
+- [x] Feedback inicial: 2 skips, mismo artista suprimido, likes refuerzan; cooldown.
+- [x] Cache key incluye tuning, Pure y artistas suprimidos/boosteados.
+- [x] Tests: RadioMood, RadioLeadInPolicy, RadioFeedback, StationIntentMix.
+- [ ] Energía/BPM real: Spotify audio-features no disponible; Deezer por pista es demasiado costoso.
 
-## Fase 4 — Fluidez y UX
-- [ ] Transiciones de energía graduales (no party→balada→party).
+---
+
+## Fase 1 — Motor de sesión + refill infinito
+
+**Objetivo:** la radio nunca se queda sin cola y conserva la misma sesión.
+
+- [ ] `RadioSessionState`: seed, options, tuning, feedback, inicio, última interacción, historial de artistas con timestamp, estilos, likes/skips.
+- [ ] `ensureRadioBuffer`: al quedar 1–2 canciones, añadir por detrás sin tocar actual/historial.
+- [ ] Mantener siempre **3–5 canciones por delante**.
+- [ ] Lotes: normal **8–12**; sesión larga **15–25**; usuario interactuando mucho **4–6** más frecuentes.
+- [ ] Deduplicar contra cola + historial; respetar ventanas de artistas y mood.
+- [ ] Una sola generación por vez; cancelar lotes viejos por generación.
+- [ ] Si falla, reintentar/fallback; nunca vaciar la cola.
+- [ ] Aviso invisible: sin cortes ni saltos al acabar las originales.
+
+**Aceptación:** simular llegar a la última canción; siempre hay 3–5 por delante, sin duplicados y sin pausa.
+
+## Fase 2 — Arco de 12 + ventanas de artistas + fluidez
+
+**Objetivo:** la cola tiene forma y no cansa al principio.
+
+- [ ] Arco de las primeras 12:
+  - 1–2: ancla muy cerca del seed (mismo artista o vibe casi idéntico).
+  - 3–6: similares + artistas vecinos.
+  - 7–9: similares + descubrimiento controlado.
+  - 10–12: más variedad de artistas + exploración ligera.
+- [ ] Máximo **2 canciones seguidas** del mismo artista.
+- [ ] Ventana de 10: máximo **2–3** del mismo artista (variedad del usuario endurece).
+- [ ] Largo plazo: separación mínima por artista de **6–8** canciones en 0–1 h, **10–12** en 1–3 h, **12–15** en 3+ h.
+- [ ] Registrar artistas de las últimas 2–3 h.
+- [ ] `RadioFlowPolicy`: rechazar saltos bruscos de mood/energía entre canciones.
+- [ ] Los controles deben notarse en **4–6** canciones.
+
+**Aceptación:** golden test del arco 1–12, sin 3 seguidas del mismo artista y con caps de ventana correctos.
+
+## Fase 3 — Feedback graduado y memoria corta
+
+**Objetivo:** likes/skips importan, sin volver la radio inestable.
+
+- [ ] Memoria de últimos **6–8** eventos, con más peso a lo reciente.
+- [ ] Skips por tiempo: **<20 s fuerte**, **30–60 s media**, casi al final débil.
+- [ ] 1 skip: suave; 2 del mismo artista/estilo: claro; 3 misma dirección: cambio notable.
+- [ ] 1 like: empujón suave; 2–3 seguidos: inclinación clara; **3+ = modo refuerzo** (baja exploración).
+- [ ] Like + skip del mismo artista: priorizar el **estilo de la canción liked**, no al artista completo.
+- [ ] 3 skips seguidos: ajuste agresivo (subir exploración o cambiar foco de energía/mood).
+- [ ] `styleKey` por canción (tags/álbum; embeddings después) para castigar estilos, no solo artistas.
+- [ ] Un solo retune agregado por decisión; no uno por interacción.
+- [ ] Tests de secuencias like/skip → deltas y supresiones esperadas.
+
+**Aceptación:** 3 likes seguidos entran en refuerzo; 3 skips seguidos cambian rumbo; el caso like+skip no castiga al artista entero.
+
+## Fase 4 — Sesiones largas: olas, fatiga y modos
+
+**Objetivo:** 4–6 h sin monotonía ni fatiga.
+
+- [ ] Olas de **45–75 min**: anclaje → expansión → regreso.
+- [ ] Micro-variaciones cada **40–60 min**: energía leve, subestilo cercano o deep cut; luego regresar.
+- [ ] Ventanas de artista por antigüedad (Fase 2) aplicadas al refill.
+- [ ] Detección de fatiga: tasa de skips de 20–30 min contra línea base; si sube, más variedad, menos intensidad y novedad más suave.
+- [ ] Histéresis para no oscilar.
+- [ ] Modos/presets: Dormir/Relax (estable y suave), Tienda (variedad alta sin romper mood), Trabajo (flujo estable), Fiesta (energía/dinamismo).
+- [ ] Memoria larga de sesión: artistas sobrerrepresentados, caminos rechazados y direcciones con like.
+- [ ] Guardado entre sesiones opcional y con consentimiento.
+
+**Aceptación:** simulación de 4 h con skips/likes; no loop de artistas, no degradación del mood, fatiga detectada.
+
+## Fase 5 — Descubrimiento real y diversidad
+
+- [ ] Co-escucha/co-ocurrencia (ListenBrainz) como fuente de descubrimiento.
+- [ ] Límite de repetición por canción/álbum/artista por sesión y por ventana.
+- [ ] Ratio de descubrimiento ligado al control Familiar↔Descubrir.
+- [ ] Fuentes editoriales/addons como candidatos secundarios, nunca por encima del vibe.
+- [ ] Tests de repetición, ratio de artistas nuevos y diversidad.
+
+## Fase 6 — UX, diagnóstico y QA
+
 - [ ] Razón visible por canción: “Más de X”, “Mismo género”, “Descubrimiento”, “Deep cut”.
-- [ ] Presets rápidos: “Quedarme aquí”, “Explorar un poco”, “Sorpréndeme”.
-- [ ] Controles accesibles y persistentes durante la sesión; recordar últimos valores.
-- [ ] Diagnóstico de radio: seed, tuning, fuentes y por qué se eligió cada canción.
+- [ ] Presets visibles: “Quedarme aquí”, “Explorar un poco”, “Sorpréndeme”.
+- [ ] Aviso de ajuste con **Deshacer**.
+- [ ] Diagnóstico: seed, tuning, ola, fatiga, fuentes y motivo de cada elección.
+- [ ] Golden tests de cola completa con RNG sembrado y simulaciones de sesión.
+- [ ] Métricas: skip rate, repetición, artistas nuevos, tiempo hasta primer skip.
+- [ ] QA dispositivo: salsa, reguetón, balada, rock, dormir/tienda/trabajo/fiesta.
+- [ ] Rendimiento: retune/refill sin bloquear UI; cancelar builds viejas.
+- [ ] Merge a main solo con QA y build estable.
 
-## Fase 5 — Calidad y cierre
-- [ ] Golden tests de cola completa con RNG sembrado.
-- [ ] Simulación de sesiones (likes/skips) sin red.
-- [ ] Medir: skip rate, repetición, ratio de artistas nuevos, tiempo hasta el primer skip.
-- [ ] QA en dispositivo: salsa, reguetón, balada, rock, podcast/radio en vivo.
-- [ ] Revisión de rendimiento: no bloquear UI al retunear; cancelar builds viejas.
-- [ ] Merge a main solo después de QA y build estable.
+## Dependencias
 
-## Regla de cada fase
-1. Cambio pequeño y medible.
-2. Tests de política/engine (sin red cuando sea posible).
-3. Build de rama + IPA.
-4. QA manual del flujo.
-5. Solo entonces se marca la fase como cerrada.
+1. Fase 1 (sesión + refill) es requisito de 2 y 4.
+2. Fase 2 (arco + ventanas) es requisito de 5.
+3. Fase 3 (feedback) necesita `styleKey`; puede ir en paralelo a 2.
+4. Fase 4 depende de 1 y 2.
+5. Fase 6 cierra cada fase, no solo al final.
+
+## Regla de cierre
+
+Cambio pequeño → tests de política/engine → build de rama + IPA → QA manual → marcar fase.
