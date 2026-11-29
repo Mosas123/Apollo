@@ -236,10 +236,24 @@ actor StationService {
         // Mood flavours keep the seed's genre so they stay relevant: a salsa
         // seed gets "salsa romantic" and "salsa party" rather than global hits.
         let primaryTag = tags.first
-        let moods: [(StationIntent, String)] = [
-            (.romance, primaryTag.map { "\($0) romantic" } ?? "romantic songs"),
-            (.party, primaryTag.map { "\($0) party" } ?? "party songs")
-        ]
+        let energy = options.tuning.energy
+        let moods: [(StationIntent, String)]
+        if energy >= 0.25 {
+            moods = [
+                (.party, primaryTag.map { "\($0) party" } ?? "party songs"),
+                (.discover, primaryTag.map { "\($0) dance" } ?? "dance music")
+            ]
+        } else if energy <= -0.25 {
+            moods = [
+                (.romance, primaryTag.map { "\($0) chill" } ?? "chill songs"),
+                (.discover, primaryTag.map { "\($0) acoustic" } ?? "acoustic songs")
+            ]
+        } else {
+            moods = [
+                (.romance, primaryTag.map { "\($0) romantic" } ?? "romantic songs"),
+                (.party, primaryTag.map { "\($0) party" } ?? "party songs")
+            ]
+        }
         for (intent, term) in moods {
             guard let results = try? await SpotifyCatalogProvider().search(term, limit: 10) else {
                 continue
@@ -392,29 +406,24 @@ actor StationService {
             maxPerArtist: options.maxPerArtist,
             maxPerAlbum: options.maxPerAlbum
         )
+        let varietyBonus = Int((options.tuning.artistVariety * 2).rounded())
         var diversity = StationDiversityPolicy(
-            maxPerArtist: caps.artist,
-            maxPerAlbum: caps.album
+            maxPerArtist: caps.artist + varietyBonus,
+            maxPerAlbum: caps.album + max(0, varietyBonus / 2)
         )
         var result: [SongItem] = []
+        var selected = Set<Int>()
 
-        // Ranked candidates keep their per-intent order, then the mixer draws
-        // from each flavour at random so the queue never follows a fixed
-        // pattern (familiar → popular → …). Diversity caps still apply.
-        var generator = SystemRandomNumberGenerator()
-        let order = StationIntentMix.order(
-            intents: scored.map { $0.7 },
-            generator: &generator
-        )
-
-        for index in order {
-            guard result.count < options.limit else { break }
+        @discardableResult
+        func take(_ index: Int) async -> Bool {
+            guard result.count < options.limit, !selected.contains(index) else { return false }
             let (song, _, artistKey, albumKey, reason, features, source, _) = scored[index]
-            guard diversity.select(artistKey: artistKey, albumKey: albumKey) else { continue }
+            guard diversity.select(artistKey: artistKey, albumKey: albumKey) else { return false }
 
             var stamped = song
             stamped.stationReason = reason
             result.append(stamped)
+            selected.insert(index)
 
             await learning.snapshot(
                 key: stamped.catalogID ?? stamped.videoId,
@@ -422,9 +431,46 @@ actor StationService {
                 source: source,
                 features: features
             )
+            return true
+        }
+
+        // First 6–8 tracks stay in the seed's sonic universe. Exploration and
+        // live tuning only shape what comes after that lead-in.
+        let leadLimit = min(options.limit, 8)
+        let fidelityIntents: Set<StationIntent> = [.familiar, .popular, .genre, .deepCuts]
+        for index in scored.indices
+        where !selected.contains(index) && fidelityIntents.contains(scored[index].7) {
+            guard result.count < leadLimit else { break }
+            await take(index)
+        }
+
+        let remaining = scored.indices.filter { !selected.contains($0) }
+        var generator = SystemRandomNumberGenerator()
+        let order = StationIntentMix.order(
+            intents: remaining.map { scored[$0].7 },
+            weights: Self.mixWeights(for: options.tuning),
+            generator: &generator
+        )
+        for offset in order {
+            guard result.count < options.limit else { break }
+            await take(remaining[offset])
         }
 
         return result
+    }
+
+    private static func mixWeights(for tuning: RadioTuning) -> [StationIntent: Double] {
+        var weights = StationIntentMix.defaultWeights
+        let discovery = min(max(tuning.discovery, 0), 1)
+        let energy = min(max(tuning.energy, -1), 1)
+        weights[.discover] = 0.25 + discovery * 2.2
+        weights[.familiar] = 1.5 - discovery * 0.9
+        weights[.popular] = 1.1 - discovery * 0.4
+        weights[.deepCuts] = 0.6 + discovery * 0.6
+        weights[.genre] = 1.6
+        weights[.romance] = 0.3 + (energy < 0 ? -energy * 1.3 : 0.1)
+        weights[.party] = 0.3 + (energy > 0 ? energy * 1.3 : 0.1)
+        return weights
     }
 
     private func popularity(index: Int, count: Int) -> Double {

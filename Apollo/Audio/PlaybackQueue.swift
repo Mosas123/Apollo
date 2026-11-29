@@ -68,6 +68,7 @@ enum PlaybackQueue {
 
             NowPlaying.shared.queueSongs = preservingArtists(queue, over: NowPlaying.shared.queueSongs)
             NowPlaying.shared.queueIndex = 0
+            NowPlaying.shared.beginRadioSession(seed: song, options: options)
             NowPlaying.shared.queueDidChange()
         }
     }

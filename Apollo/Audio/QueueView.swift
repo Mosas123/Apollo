@@ -58,6 +58,10 @@ struct QueueView<ProgressSlider: View>: View {
 
             queueListHeaderRow
 
+            if np.isRadioSession {
+                radioTuningBar
+            }
+
             ScrollViewReader { proxy in
                 List {
                     if np.queueSongs.isEmpty {
@@ -172,6 +176,101 @@ struct QueueView<ProgressSlider: View>: View {
     }
 
     // MARK: - Queue Sub-Views
+
+    private var radioTuningBar: some View {
+        HStack(spacing: 8) {
+            radioMenu(
+                icon: "person.2",
+                label: discoveryLabel,
+                value: np.radioTuning.discovery,
+                options: [(0.2, "Familiar"), (0.5, "Balanced"), (0.85, "Explore")]
+            ) { value in
+                var tuning = np.radioTuning
+                tuning.discovery = value
+                np.setRadioTuning(tuning)
+            }
+
+            radioMenu(
+                icon: "circle.grid.2x2",
+                label: varietyLabel,
+                value: np.radioTuning.artistVariety,
+                options: [(0.2, "Focused"), (0.5, "Balanced"), (0.85, "Varied")]
+            ) { value in
+                var tuning = np.radioTuning
+                tuning.artistVariety = value
+                np.setRadioTuning(tuning)
+            }
+
+            radioMenu(
+                icon: "bolt",
+                label: energyLabel,
+                value: np.radioTuning.energy,
+                options: [(-0.6, "Calm"), (0, "Balanced"), (0.6, "Energetic")]
+            ) { value in
+                var tuning = np.radioTuning
+                tuning.energy = value
+                np.setRadioTuning(tuning)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+    }
+
+    private var discoveryLabel: String {
+        np.radioTuning.discovery > 0.65 ? "Explore" : (np.radioTuning.discovery < 0.35 ? "Familiar" : "Balanced")
+    }
+
+    private var varietyLabel: String {
+        np.radioTuning.artistVariety > 0.65 ? "Varied" : (np.radioTuning.artistVariety < 0.35 ? "Focused" : "Balanced")
+    }
+
+    private var energyLabel: String {
+        np.radioTuning.energy > 0.25 ? "Energetic" : (np.radioTuning.energy < -0.25 ? "Calm" : "Balanced")
+    }
+
+    private func radioMenu(
+        icon: String,
+        label: String,
+        value: Double,
+        options: [(Double, String)],
+        onSelect: @escaping (Double) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button {
+                    onSelect(option.0)
+                } label: {
+                    if abs(option.0 - value) < 0.01 {
+                        Label(option.1, systemImage: "checkmark")
+                    } else {
+                        Text(option.1)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(
+                Capsule().fill(
+                    abs(value - (options.first?.0 ?? value)) < 0.01
+                        || optionIsNeutral(value)
+                        ? .white.opacity(0.07) : .white.opacity(0.15)
+                )
+            )
+        }
+        .accessibilityLabel(label)
+    }
+
+    private func optionIsNeutral(_ value: Double) -> Bool {
+        abs(value) < 0.25 || abs(value - 0.5) < 0.01
+    }
 
     private var playbackPillsRow: some View {
         HStack(spacing: 8) {

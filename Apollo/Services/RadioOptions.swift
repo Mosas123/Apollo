@@ -31,8 +31,20 @@ enum RadioStyle: String, CaseIterable, Identifiable {
     }
 }
 
+/// Live, session-only radio controls. These are not persisted; they describe
+/// how the current station should feel right now.
+struct RadioTuning: Equatable, Sendable {
+    /// 0 = familiar, 1 = exploratory.
+    var discovery: Double = 0.5
+    /// 0 = focused on the seed artist, 1 = wider artist variety.
+    var artistVariety: Double = 0.5
+    /// -1 = calmer, 0 = neutral, 1 = more energetic.
+    var energy: Double = 0
+}
+
 struct RadioOptions {
     var style: RadioStyle = .similar
+    var tuning: RadioTuning = RadioTuning()
     var limit: Int = 25
     var allowExplicit: Bool = true
     /// 0 = use the style default.

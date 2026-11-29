@@ -137,6 +137,13 @@ final class NowPlaying {
     /// queue when it runs out so it keeps suggesting on its own.
     var isSurpriseSession = false
 
+    /// Live tuning for the active radio session. Reset by a normal queue.
+    private(set) var radioTuning = RadioTuning()
+    private(set) var isRadioSession = false
+    private var radioSeed: SongItem?
+    private var radioOptions: RadioOptions?
+    private var radioRetuneGeneration = 0
+
     private var originalQueue: [SongItem]?
 
     var hasNext: Bool {
@@ -326,9 +333,64 @@ final class NowPlaying {
         queueIndex = min(max(startIndex, 0), max(songs.count - 1, 0))
         originalQueue = nil
         isShuffleOn = false
+        clearRadioSession()
         PlaybackEventRecorder.shared.startSession()
         persistQueueState()
         queueDidChange()
+    }
+
+    func beginRadioSession(seed: SongItem, options: RadioOptions) {
+        radioSeed = seed
+        radioOptions = options
+        radioTuning = options.tuning
+        isRadioSession = true
+    }
+
+    func setRadioTuning(_ tuning: RadioTuning) {
+        guard isRadioSession,
+              var options = radioOptions,
+              let seed = radioSeed else { return }
+        radioTuning = tuning
+        options.tuning = tuning
+        radioOptions = options
+        radioRetuneGeneration &+= 1
+        let generation = radioRetuneGeneration
+
+        Task {
+            let station = await StationService.shared.radio(for: seed, options: options)
+            guard !Task.isCancelled,
+                  generation == radioRetuneGeneration,
+                  isRadioSession,
+                  !station.isEmpty else { return }
+            replaceUpcoming(with: station, options: options)
+        }
+    }
+
+    private func replaceUpcoming(with station: [SongItem], options: RadioOptions) {
+        guard !queueSongs.isEmpty else { return }
+        let currentIndex = min(max(queueIndex, 0), queueSongs.count - 1)
+        let history = Array(queueSongs.prefix(currentIndex + 1))
+        var seen = Set(history.map { $0.catalogID ?? $0.videoId })
+        var upcoming: [SongItem] = []
+        let maxUpcoming = max(0, options.limit - 1)
+        for song in station {
+            let key = song.catalogID ?? song.videoId
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            upcoming.append(song)
+            if upcoming.count >= maxUpcoming { break }
+        }
+        queueSongs = history + upcoming
+        queueIndex = currentIndex
+        queueDidChange()
+        persistQueueState()
+    }
+
+    private func clearRadioSession() {
+        radioSeed = nil
+        radioOptions = nil
+        radioTuning = RadioTuning()
+        isRadioSession = false
+        radioRetuneGeneration &+= 1
     }
 
     /// Posted after any queue mutation so playback can warm the new next songs.
