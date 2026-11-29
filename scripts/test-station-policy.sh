@@ -45,6 +45,7 @@ swiftc \
 
 swiftc \
   "$ROOT/Apollo/Radio/RadioMood.swift" \
+  "$ROOT/Apollo/Radio/StationIntent.swift" \
   "$ROOT/Apollo/Radio/RadioLeadInPolicy.swift" \
   "$ROOT/tests/Radio/RadioLeadInPolicyChecks.swift" \
   -o "$OUT.lead"
