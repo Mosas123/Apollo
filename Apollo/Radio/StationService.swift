@@ -68,7 +68,7 @@ actor StationService {
         let startedAt = Date()
         var candidates: [Candidate] = []
         if let seed = await resolveSeed(song) {
-            let artistName = song.artists.first?.name ?? seed.artist.name
+            let artistName = song.artists.first?.name ?? ""
             if let mbid = await musicBrainz.artistMBID(name: artistName) {
                 Task { await ListenBrainzClient.shared.prefetch(mbid: mbid) }
             }
