@@ -178,7 +178,23 @@ struct QueueView<ProgressSlider: View>: View {
     // MARK: - Queue Sub-Views
 
     private var radioTuningBar: some View {
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
+            if np.isRetuningRadio {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Ajustando la radio…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let notice = np.radioRetuneNotice {
+                Text(notice)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            }
+
+            HStack(spacing: 8) {
             radioMenu(
                 icon: "person.2",
                 label: discoveryLabel,
@@ -210,6 +226,7 @@ struct QueueView<ProgressSlider: View>: View {
                 var tuning = np.radioTuning
                 tuning.energy = value
                 np.setRadioTuning(tuning)
+            }
             }
         }
         .padding(.horizontal, 20)

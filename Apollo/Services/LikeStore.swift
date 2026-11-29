@@ -64,6 +64,9 @@ class LikeStore: ObservableObject {
             }
             let key = song.catalogID ?? song.videoId
             PlaybackEventRecorder.shared.recordSave(song, saved: target)
+            if target {
+                NowPlaying.shared.registerRadioLike(song: song)
+            }
             Task {
                 await RadioLearningStore.shared.record(key: key, label: target ? 1 : 0)
             }

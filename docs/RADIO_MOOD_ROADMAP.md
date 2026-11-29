@@ -14,12 +14,12 @@ Principio: la radio debe sentirse como **“más de esta canción, con sorpresas
 - [x] Rama separada; no mergeada.
 
 ## Fase 1 — Aprender de la sesión (prioridad)
-- [ ] Detectar 2 skips manuales seguidos del mismo artista/estilo y corregir el rumbo automáticamente.
-- [ ] 2 likes seguidos inclinan la siguiente tanda hacia ese artista/estilo.
-- [ ] Distinguir skip temprano (<30 s) de skip tardío; pesar más el temprano.
-- [ ] Evitar que el auto-retune se dispare por saltos del usuario en la cola manual.
-- [ ] Mostrar un aviso discreto “Ajustando la radio…” y un botón para deshacer.
-- [ ] Tests: secuencias de skip/like → intención/caps esperados.
+- [x] Detectar 2 skips manuales seguidos y corregir rumbo; mismo artista se suprime de la sesión.
+- [x] Likes refuerzan artista; 2 likes seguidos bajan descubrimiento/variedad.
+- [x] Skip temprano (<30 s) pesa más en el ajuste.
+- [x] Auto-retune solo corre en sesión radio y con cooldown de 4 s.
+- [~] Aviso “Ajustando la radio…” y motivo; falta botón Deshacer.
+- [x] Tests de RadioFeedbackTracker (skips/likes/early/reset).
 - [ ] QA: dos skips seguidos cambian las próximas 4–6 canciones.
 
 ## Fase 2 — Fidelidad real al seed

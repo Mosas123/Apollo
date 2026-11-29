@@ -390,6 +390,8 @@ actor StationService {
 
             var score = weights.score(features)
             score *= banditMultipliers[candidate.group.label] ?? 1
+            if options.suppressedArtists.contains(artistKey) { score *= 0.12 }
+            if options.boostedArtists.contains(artistKey) { score *= 1.45 }
             score += Double.random(in: 0...0.01)
 
             let artistKey = candidate.song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""

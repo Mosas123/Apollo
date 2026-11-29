@@ -140,9 +140,13 @@ final class NowPlaying {
     /// Live tuning for the active radio session. Reset by a normal queue.
     private(set) var radioTuning = RadioTuning()
     private(set) var isRadioSession = false
+    private(set) var isRetuningRadio = false
+    private(set) var radioRetuneNotice: String?
     private var radioSeed: SongItem?
     private var radioOptions: RadioOptions?
     private var radioRetuneGeneration = 0
+    private var radioFeedback = RadioFeedbackTracker()
+    private var lastRadioFeedbackAt = Date.distantPast
 
     private var originalQueue: [SongItem]?
 
@@ -344,25 +348,101 @@ final class NowPlaying {
         radioOptions = options
         radioTuning = options.tuning
         isRadioSession = true
+        radioFeedback.reset()
+        radioRetuneNotice = nil
+        isRetuningRadio = false
     }
 
     func setRadioTuning(_ tuning: RadioTuning) {
-        guard isRadioSession,
-              var options = radioOptions,
-              let seed = radioSeed else { return }
+        guard isRadioSession, var options = radioOptions else { return }
         radioTuning = tuning
         options.tuning = tuning
         radioOptions = options
+        retuneRadio(options: options, notice: nil)
+    }
+
+    func registerRadioLike(song: SongItem) {
+        guard isRadioSession, queueSongs.indices.contains(queueIndex) else { return }
+        let current = queueSongs[queueIndex]
+        guard (current.catalogID ?? current.videoId) == (song.catalogID ?? song.videoId) else {
+            return
+        }
+        let artist = TextMatch.normalizeArtist(
+            song.artists.first?.name ?? song.artistNamesDisplay
+        )
+        applyRadioFeedback(radioFeedback.recordLike(artist: artist))
+    }
+
+    private func registerRadioSkip() {
+        guard isRadioSession, queueSongs.indices.contains(queueIndex) else { return }
+        let song = queueSongs[queueIndex]
+        let artist = TextMatch.normalizeArtist(
+            song.artists.first?.name ?? song.artistNamesDisplay
+        )
+        let early = duration > 0 && currentTime < 30
+        applyRadioFeedback(radioFeedback.recordSkip(artist: artist, early: early))
+    }
+
+    private func applyRadioFeedback(_ decision: RadioFeedbackDecision) {
+        guard isRadioSession, var options = radioOptions else { return }
+        var changed = false
+        if let artist = decision.suppressArtist {
+            options.suppressedArtists.insert(artist)
+            options.boostedArtists.remove(artist)
+            changed = true
+        }
+        if let artist = decision.boostArtist {
+            options.boostedArtists.insert(artist)
+            options.suppressedArtists.remove(artist)
+            changed = true
+        }
+        if decision.discoveryDelta != 0 || decision.varietyDelta != 0 {
+            var tuning = radioTuning
+            tuning.discovery = min(max(tuning.discovery + decision.discoveryDelta, 0), 1)
+            tuning.artistVariety = min(max(tuning.artistVariety + decision.varietyDelta, 0), 1)
+            radioTuning = tuning
+            options.tuning = tuning
+            changed = true
+        }
+        guard changed else { return }
+        radioOptions = options
+        let now = Date()
+        let cooldownOK = now.timeIntervalSince(lastRadioFeedbackAt) >= 4
+        guard cooldownOK || decision.suppressArtist != nil || decision.boostArtist != nil else {
+            return
+        }
+        lastRadioFeedbackAt = now
+        retuneRadio(
+            options: options,
+            notice: decision.reason ?? (decision.boostArtist != nil ? "Radio ajustada a tu like" : "Ajustando la radio")
+        )
+    }
+
+    private func retuneRadio(options: RadioOptions, notice: String?) {
+        guard let seed = radioSeed else { return }
         radioRetuneGeneration &+= 1
         let generation = radioRetuneGeneration
+        isRetuningRadio = true
+        radioRetuneNotice = notice
+        let noticeValue = notice
 
         Task {
             let station = await StationService.shared.radio(for: seed, options: options)
-            guard !Task.isCancelled,
-                  generation == radioRetuneGeneration,
-                  isRadioSession,
-                  !station.isEmpty else { return }
+            guard generation == radioRetuneGeneration, isRadioSession else { return }
+            guard !station.isEmpty else {
+                isRetuningRadio = false
+                return
+            }
             replaceUpcoming(with: station, options: options)
+            isRetuningRadio = false
+            if let noticeValue {
+                Task {
+                    try? await Task.sleep(for: .seconds(2.5))
+                    if self.radioRetuneNotice == noticeValue {
+                        self.radioRetuneNotice = nil
+                    }
+                }
+            }
         }
     }
 
@@ -390,6 +470,9 @@ final class NowPlaying {
         radioOptions = nil
         radioTuning = RadioTuning()
         isRadioSession = false
+        isRetuningRadio = false
+        radioRetuneNotice = nil
+        radioFeedback.reset()
         radioRetuneGeneration &+= 1
     }
 
@@ -493,6 +576,7 @@ final class NowPlaying {
         ) else { return }
         if !automatic {
             lastManualSkipTime = Date()
+            registerRadioSkip()
             PlaybackEventRecorder.shared.skipCurrent(position: currentTime)
             let progress = duration > 0 ? currentTime / duration : 0
             if progress < 0.5 {
