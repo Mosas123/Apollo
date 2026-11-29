@@ -417,6 +417,9 @@ actor StationService {
             let albumKey = TextMatch.normalizeTitle(candidate.song.album ?? "")
             if options.suppressedArtists.contains(artistKey) { score *= 0.12 }
             if options.boostedArtists.contains(artistKey) { score *= 1.45 }
+            let styleKey = RadioStyleKey.songKey(candidate.song)
+            if options.suppressedStyles.contains(styleKey) { score *= 0.18 }
+            if options.boostedStyles.contains(styleKey) { score *= 1.35 }
             score += Double.random(in: 0...0.01)
             if !artistKey.isEmpty, session.0.contains(artistKey) { score += 0.12 }
             if !albumKey.isEmpty, session.1.contains(albumKey) { score += 0.05 }
@@ -541,7 +544,9 @@ actor StationService {
     private func cacheKey(song: SongItem, options: RadioOptions) -> String {
         let suppressed = options.suppressedArtists.sorted().joined(separator: ",")
         let boosted = options.boostedArtists.sorted().joined(separator: ",")
+        let suppressedStyles = options.suppressedStyles.sorted().joined(separator: ",")
+        let boostedStyles = options.boostedStyles.sorted().joined(separator: ",")
         let excluded = options.excludedSongs.sorted().joined(separator: ",")
-        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(excluded)|\(options.positionOffset)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
+        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(suppressedStyles)|\(boostedStyles)|\(excluded)|\(options.positionOffset)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
     }
 }

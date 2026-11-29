@@ -56,15 +56,15 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 **Objetivo:** likes/skips importan, sin volver la radio inestable.
 
-- [ ] Memoria de últimos **6–8** eventos, con más peso a lo reciente.
-- [ ] Skips por tiempo: **<20 s fuerte**, **30–60 s media**, casi al final débil.
-- [ ] 1 skip: suave; 2 del mismo artista/estilo: claro; 3 misma dirección: cambio notable.
-- [ ] 1 like: empujón suave; 2–3 seguidos: inclinación clara; **3+ = modo refuerzo** (baja exploración).
-- [ ] Like + skip del mismo artista: priorizar el **estilo de la canción liked**, no al artista completo.
-- [ ] 3 skips seguidos: ajuste agresivo (subir exploración o cambiar foco de energía/mood).
-- [ ] `styleKey` por canción (tags/álbum; embeddings después) para castigar estilos, no solo artistas.
-- [ ] Un solo retune agregado por decisión; no uno por interacción.
-- [ ] Tests de secuencias like/skip → deltas y supresiones esperadas.
+- [x] Memoria de últimos 8 eventos con decaimiento de recencia.
+- [x] Skips <20 s fuerte, <80% media, casi al final débil.
+- [x] 1 skip suave; 2 mismo artista/estilo claro; 3 seguidos cambio de rumbo.
+- [x] 1 like empujón sin retune; 2 seguidos inclinan; 3+ modo refuerzo.
+- [x] Like + skip mismo artista castiga el estilo saltado, no el artista.
+- [x] 3 skips seguidos suben exploración/variedad y bajan energía leve.
+- [~] `styleKey` por género/álbum; embeddings reales pendientes.
+- [x] Decisiones graduadas; un retune con cooldown, single like no retunea.
+- [x] Tests de RadioFeedback v3 (likes, skips, agresivo, like+skip).
 
 **Aceptación:** 3 likes seguidos entran en refuerzo; 3 skips seguidos cambian rumbo; el caso like+skip no castiga al artista entero.
 

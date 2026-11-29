@@ -384,7 +384,8 @@ final class NowPlaying {
         let artist = TextMatch.normalizeArtist(
             song.artists.first?.name ?? song.artistNamesDisplay
         )
-        applyRadioFeedback(radioFeedback.recordLike(artist: artist))
+        let style = RadioStyleKey.songKey(song)
+        applyRadioFeedback(radioFeedback.recordLike(artist: artist, style: style))
     }
 
     private func registerRadioSkip() {
@@ -394,42 +395,65 @@ final class NowPlaying {
         let artist = TextMatch.normalizeArtist(
             song.artists.first?.name ?? song.artistNamesDisplay
         )
-        let early = duration > 0 && currentTime < 30
-        applyRadioFeedback(radioFeedback.recordSkip(artist: artist, early: early))
+        let style = RadioStyleKey.songKey(song)
+        let early = currentTime < 20
+        let progress = duration > 0 ? currentTime / duration : 0
+        applyRadioFeedback(radioFeedback.recordSkip(
+            artist: artist,
+            style: style,
+            early: early,
+            progress: progress
+        ))
     }
 
     private func applyRadioFeedback(_ decision: RadioFeedbackDecision) {
         guard isRadioSession, var options = radioOptions else { return }
         var changed = false
-        if let artist = decision.suppressArtist {
-            options.suppressedArtists.insert(artist)
-            options.boostedArtists.remove(artist)
+
+        if !decision.suppressArtists.isEmpty {
+            options.suppressedArtists.formUnion(decision.suppressArtists)
+            options.boostedArtists.subtract(decision.suppressArtists)
             changed = true
         }
-        if let artist = decision.boostArtist {
-            options.boostedArtists.insert(artist)
-            options.suppressedArtists.remove(artist)
+        if !decision.boostArtists.isEmpty {
+            options.boostedArtists.formUnion(decision.boostArtists)
+            options.suppressedArtists.subtract(decision.boostArtists)
             changed = true
         }
-        if decision.discoveryDelta != 0 || decision.varietyDelta != 0 {
+        if !decision.suppressStyles.isEmpty {
+            options.suppressedStyles.formUnion(decision.suppressStyles)
+            options.boostedStyles.subtract(decision.suppressStyles)
+            changed = true
+        }
+        if !decision.boostStyles.isEmpty {
+            options.boostedStyles.formUnion(decision.boostStyles)
+            options.suppressedStyles.subtract(decision.boostStyles)
+            changed = true
+        }
+        if decision.discoveryDelta != 0
+            || decision.varietyDelta != 0
+            || decision.energyDelta != 0 {
             var tuning = radioTuning
             tuning.discovery = min(max(tuning.discovery + decision.discoveryDelta, 0), 1)
             tuning.artistVariety = min(max(tuning.artistVariety + decision.varietyDelta, 0), 1)
+            tuning.energy = min(max(tuning.energy + decision.energyDelta, -1), 1)
             radioTuning = tuning
             options.tuning = tuning
             changed = true
         }
+
         guard changed else { return }
         radioOptions = options
+        // A single like/skip updates the session but waits for the next refill;
+        // only a graded decision rebuilds the upcoming queue immediately.
+        guard decision.shouldRetune else { return }
+
         let now = Date()
-        let cooldownOK = now.timeIntervalSince(lastRadioFeedbackAt) >= 4
-        guard cooldownOK || decision.suppressArtist != nil || decision.boostArtist != nil else {
-            return
-        }
+        guard now.timeIntervalSince(lastRadioFeedbackAt) >= 4 else { return }
         lastRadioFeedbackAt = now
         retuneRadio(
             options: options,
-            notice: decision.reason ?? (decision.boostArtist != nil ? "Radio ajustada a tu like" : "Ajustando la radio")
+            notice: decision.reason ?? "Ajustando la radio"
         )
     }
 

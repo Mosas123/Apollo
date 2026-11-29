@@ -57,6 +57,8 @@ struct RadioOptions {
     /// Session-only negative/positive artist signals from skips and likes.
     var suppressedArtists: Set<String> = []
     var boostedArtists: Set<String> = []
+    var suppressedStyles: Set<String> = []
+    var boostedStyles: Set<String> = []
     /// Keys already queued/played in this radio session, passed to refills so
     /// the same station cache never returns duplicate tracks.
     var excludedSongs: Set<String> = []
