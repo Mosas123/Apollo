@@ -26,9 +26,9 @@ Principio: la radio debe sentirse como **“más de esta canción, con sorpresas
 - [~] Perfil del seed: tags MusicBrainz para mood; falta BPM/energía de proveedor.
 - [x] Lead-in ordena por score + afinidad de intención (familiar/álbum/género/popular).
 - [x] Mood del seed por tags; se filtran party/romance opuestos en las primeras 8 (override si el usuario cambia energía).
-- [ ] Energía con una señal mejor que tags: BPM/energía de proveedor o análisis local (sin tocar ApoloEngine).
+- [ ] Energía real: BPM/energía de proveedor o análisis local (sin tocar ApoloEngine). Bloqueado: Spotify audio-features no disponible; Deezer por pista sería demasiadas requests.
 - [~] Toggle Pure: desactiva afinidad/bandit/recent personales; falta co-escuchas reales.
-- [~] Test de RadioMood; falta golden completo de lead-in.
+- [x] Tests de RadioMood y RadioLeadInPolicy (mood, override, prioridad).
 
 ## Fase 3 — Descubrimiento y variedad
 - [ ] Co-ocurrencia/co-escucha (ListenBrainz) como fuente de descubrimiento.

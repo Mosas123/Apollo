@@ -458,28 +458,22 @@ actor StationService {
         // live tuning only shape what comes after that lead-in.
         let leadLimit = min(options.limit, 8)
         let fidelityIntents: Set<StationIntent> = [.familiar, .popular, .genre, .deepCuts]
-        let allowEnergyOverride = abs(options.tuning.energy) > 0.25
-        func leadScore(_ index: Int) -> Double {
-            let bonus: Double
-            switch scored[index].7 {
-            case .familiar: bonus = 1.0
-            case .deepCuts: bonus = 0.9
-            case .genre: bonus = 0.85
-            case .popular: bonus = 0.6
-            case .discover: bonus = 0.2
-            case .romance, .party: bonus = 0.1
-            }
-            return scored[index].1 + bonus
-        }
+        let leadPolicy = RadioLeadInPolicy(
+            seedMood: seedMood,
+            energyOverride: abs(options.tuning.energy) > 0.25
+        )
         let leadOrder = scored.indices
-            .filter { !selected.contains($0) && fidelityIntents.contains(scored[$0].7) }
-            .sorted { leadScore($0) > leadScore($1) }
+            .filter {
+                !selected.contains($0)
+                    && fidelityIntents.contains(scored[$0].7)
+                    && leadPolicy.allows(scored[$0].7)
+            }
+            .sorted {
+                leadPolicy.priority(intent: scored[$0].7, score: scored[$0].1)
+                    > leadPolicy.priority(intent: scored[$1].7, score: scored[$1].1)
+            }
         for index in leadOrder {
             guard result.count < leadLimit else { break }
-            if !allowEnergyOverride {
-                if seedMood == .calm, scored[index].7 == .party { continue }
-                if seedMood == .energetic, scored[index].7 == .romance { continue }
-            }
             await take(index, item: scored[index])
         }
 
