@@ -317,16 +317,21 @@ actor StationService {
         let seedText = CatalogEmbeddingStore.text(for: seedSong)
         let weights = await learning.weights(for: options.style.rawValue)
         let style = options.style.rawValue
-        let artistMultiplier = await bandit.multiplier(style: style, source: "artist")
-        let albumMultiplier = await bandit.multiplier(style: style, source: "album")
-        let relatedMultiplier = await bandit.multiplier(style: style, source: "related")
-        let searchMultiplier = await bandit.multiplier(style: style, source: "search")
+        let pure = options.tuning.pure
+        let artistMultiplier = pure ? 1.0 : await bandit.multiplier(style: style, source: "artist")
+        let albumMultiplier = pure ? 1.0 : await bandit.multiplier(style: style, source: "album")
+        let relatedMultiplier = pure ? 1.0 : await bandit.multiplier(style: style, source: "related")
+        let searchMultiplier = pure ? 1.0 : await bandit.multiplier(style: style, source: "search")
         let banditMultipliers: [String: Double] = [
             "artist": artistMultiplier,
             "album": albumMultiplier,
             "related": relatedMultiplier,
             "search": searchMultiplier
         ]
+        let seedMood = RadioMood.from(tags: await musicBrainz.artistTags(
+            name: seedSong.artists.first?.name ?? "",
+            limit: 6
+        ))
         let session = await MainActor.run {
             let recent = NowPlaying.shared.queueSongs.suffix(6)
             var artists = Set<String>()
@@ -351,13 +356,22 @@ actor StationService {
                 + "\(candidate.song.duration / 2)"
             guard seen.insert(identity).inserted else { continue }
 
-            let affinity = await taste.affinity(for: candidate.song.artists)
-            let recent = await taste.isRecent(title: candidate.song.title, artists: candidate.song.artists)
+            let affinity = pure ? 0 : await taste.affinity(for: candidate.song.artists)
+            let recent = pure ? false : await taste.isRecent(
+                title: candidate.song.title,
+                artists: candidate.song.artists
+            )
             let artistNames = candidate.song.artists.map(\.name)
-            let profile = await MainActor.run {
-                TasteProfileStore.shared.signals(for: artistNames)
+            var profileWeight = 0.0
+            var profileSkips = 0
+            if !pure {
+                let profile = await MainActor.run {
+                    TasteProfileStore.shared.signals(for: artistNames)
+                }
+                guard profile.skips < 5 else { continue }
+                profileWeight = profile.weight
+                profileSkips = profile.skips
             }
-            guard profile.skips < 5 else { continue }
 
             let candidateText = CatalogEmbeddingStore.text(for: candidate.song)
             let rawSimilarity = await embeddings.similarity(seedText, candidateText)
@@ -377,7 +391,7 @@ actor StationService {
             let features = RadioFeatureVector(values: [
                 1,
                 affinity,
-                min(max(profile.weight / 12, 0), 1),
+                min(max(profileWeight / 12, 0), 1),
                 candidate.popularity,
                 recent ? 0 : 1,
                 embeddingSimilarity,
@@ -385,7 +399,7 @@ actor StationService {
                 isAlbum,
                 isRelated,
                 isSearch,
-                min(Double(profile.skips) / 5, 1)
+                min(Double(profileSkips) / 5, 1)
             ])
 
             var score = weights.score(features)
@@ -440,9 +454,28 @@ actor StationService {
         // live tuning only shape what comes after that lead-in.
         let leadLimit = min(options.limit, 8)
         let fidelityIntents: Set<StationIntent> = [.familiar, .popular, .genre, .deepCuts]
-        for index in scored.indices
-        where !selected.contains(index) && fidelityIntents.contains(scored[index].7) {
+        let allowEnergyOverride = abs(options.tuning.energy) > 0.25
+        func leadScore(_ index: Int) -> Double {
+            let bonus: Double
+            switch scored[index].7 {
+            case .familiar: bonus = 1.0
+            case .deepCuts: bonus = 0.9
+            case .genre: bonus = 0.85
+            case .popular: bonus = 0.6
+            case .discover: bonus = 0.2
+            case .romance, .party: bonus = 0.1
+            }
+            return scored[index].1 + bonus
+        }
+        let leadOrder = scored.indices
+            .filter { !selected.contains($0) && fidelityIntents.contains(scored[$0].7) }
+            .sorted { leadScore($0) > leadScore($1) }
+        for index in leadOrder {
             guard result.count < leadLimit else { break }
+            if !allowEnergyOverride {
+                if seedMood == .calm, scored[index].7 == .party { continue }
+                if seedMood == .energetic, scored[index].7 == .romance { continue }
+            }
             await take(index)
         }
 
@@ -506,6 +539,8 @@ actor StationService {
     }
 
     private func cacheKey(song: SongItem, options: RadioOptions) -> String {
-        "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)"
+        let suppressed = options.suppressedArtists.sorted().joined(separator: ",")
+        let boosted = options.boostedArtists.sorted().joined(separator: ",")
+        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
     }
 }

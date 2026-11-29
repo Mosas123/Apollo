@@ -23,12 +23,12 @@ Principio: la radio debe sentirse como **“más de esta canción, con sorpresas
 - [ ] QA: dos skips seguidos cambian las próximas 4–6 canciones.
 
 ## Fase 2 — Fidelidad real al seed
-- [ ] Perfil del seed: artista, álbum, tags MusicBrainz, popularidad, duración y energía.
-- [ ] Scoring de lead-in por similitud con el seed, no solo por grupo/intención.
-- [ ] Evitar saltos de mood: detectar romance/party/calma y penalizar opuestos en las primeras 8.
+- [~] Perfil del seed: tags MusicBrainz para mood; falta BPM/energía de proveedor.
+- [x] Lead-in ordena por score + afinidad de intención (familiar/álbum/género/popular).
+- [x] Mood del seed por tags; se filtran party/romance opuestos en las primeras 8 (override si el usuario cambia energía).
 - [ ] Energía con una señal mejor que tags: BPM/energía de proveedor o análisis local (sin tocar ApoloEngine).
-- [ ] “Radio pura”: solo seed + co-escuchas, sin historial personal.
-- [ ] Tests dorados de lead-in y continuidad.
+- [~] Toggle Pure: desactiva afinidad/bandit/recent personales; falta co-escuchas reales.
+- [~] Test de RadioMood; falta golden completo de lead-in.
 
 ## Fase 3 — Descubrimiento y variedad
 - [ ] Co-ocurrencia/co-escucha (ListenBrainz) como fuente de descubrimiento.

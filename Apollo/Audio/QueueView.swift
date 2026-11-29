@@ -227,6 +227,17 @@ struct QueueView<ProgressSlider: View>: View {
                 tuning.energy = value
                 np.setRadioTuning(tuning)
             }
+
+            radioMenu(
+                icon: "circle.hexagongrid",
+                label: np.radioTuning.pure ? "Pure" : "Personal",
+                value: np.radioTuning.pure ? 1 : 0,
+                options: [(0, "Personal"), (1, "Pure")]
+            ) { value in
+                var tuning = np.radioTuning
+                tuning.pure = value > 0.5
+                np.setRadioTuning(tuning)
+            }
             }
         }
         .padding(.horizontal, 20)

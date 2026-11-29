@@ -40,6 +40,9 @@ struct RadioTuning: Equatable, Sendable {
     var artistVariety: Double = 0.5
     /// -1 = calmer, 0 = neutral, 1 = more energetic.
     var energy: Double = 0
+    /// Pure radio uses only the seed + co-listening signals, not the user's
+    /// personal affinity/history.
+    var pure: Bool = false
 }
 
 struct RadioOptions {
