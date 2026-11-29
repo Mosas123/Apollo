@@ -68,6 +68,10 @@ actor StationService {
         let startedAt = Date()
         var candidates: [Candidate] = []
         if let seed = await resolveSeed(song) {
+            let artistName = song.artists.first?.name ?? seed.artist.name
+            if let mbid = await musicBrainz.artistMBID(name: artistName) {
+                Task { await ListenBrainzClient.shared.prefetch(mbid: mbid) }
+            }
             candidates = await candidatePool(seed: seed, seedSong: song, options: options)
         }
 
@@ -208,9 +212,20 @@ actor StationService {
             }
         }
 
+        let seedArtistName = seedSong.artists.first?.name ?? snapshot.artist.name
+        candidates.append(contentsOf: await deezerCandidates(
+            seedArtistName: seedArtistName,
+            allowExplicit: options.allowExplicit,
+            limit: 6
+        ))
+        candidates.append(contentsOf: await listenBrainzCandidates(
+            seedArtistName: seedArtistName,
+            allowExplicit: options.allowExplicit,
+            limit: 4
+        ))
+
         // Genre continuity: MusicBrainz tags of the seed artist are searched in
         // Spotify so a salsa station keeps serving salsa, not just one artist.
-        let seedArtistName = seedSong.artists.first?.name ?? snapshot.artist.name
         var tags = await musicBrainz.artistTags(name: seedArtistName, limit: 6)
         if tags.isEmpty,
            let catalogID = seedSong.catalogID,
@@ -514,6 +529,116 @@ actor StationService {
     private func popularity(index: Int, count: Int) -> Double {
         guard count > 1 else { return 1 }
         return max(0, 1 - Double(index) / Double(count - 1))
+    }
+
+    private func deezerCandidates(
+        seedArtistName: String,
+        allowExplicit: Bool,
+        limit: Int
+    ) async -> [Candidate] {
+        var tracks = await DeezerRadioClient.shared.radioTracks(
+            artistName: seedArtistName,
+            limit: max(limit * 3, 18)
+        )
+        if tracks.isEmpty {
+            // /related is the fallback when /radio has no data for the artist.
+            let names = await DeezerRadioClient.shared.relatedArtistNames(
+                artistName: seedArtistName,
+                limit: 5
+            )
+            for name in names.prefix(2) {
+                if let song = await spotifyTopSong(artistName: name, allowExplicit: allowExplicit) {
+                    tracks.append(DeezerRadioTrack(
+                        id: 0,
+                        title: song.title,
+                        duration: song.duration,
+                        explicit_lyrics: song.isExplicit,
+                        artist: DeezerRadioArtist(id: 0, name: name)
+                    ))
+                }
+            }
+        }
+
+        var result: [Candidate] = []
+        for (index, track) in tracks.prefix(limit).enumerated() {
+            if !allowExplicit, track.explicit_lyrics == true { continue }
+            guard let song = await spotifySong(
+                title: track.title,
+                artist: track.artist?.name ?? seedArtistName,
+                allowExplicit: allowExplicit
+            ) else { continue }
+            result.append(Candidate(
+                song: song,
+                base: 0.74 - Double(index) * 0.02,
+                popularity: 0.65,
+                group: .related,
+                reason: "Deezer Radio",
+                intent: .discover
+            ))
+        }
+        return result
+    }
+
+    private func listenBrainzCandidates(
+        seedArtistName: String,
+        allowExplicit: Bool,
+        limit: Int
+    ) async -> [Candidate] {
+        guard let mbid = await musicBrainz.artistMBID(name: seedArtistName) else { return [] }
+        let names = await ListenBrainzClient.shared.cachedSimilarArtistNames(
+            mbid: mbid,
+            limit: max(limit, 5)
+        )
+        guard !names.isEmpty else { return [] }
+
+        var result: [Candidate] = []
+        for (index, name) in names.prefix(limit).enumerated() {
+            guard let song = await spotifyTopSong(artistName: name, allowExplicit: allowExplicit) else {
+                continue
+            }
+            result.append(Candidate(
+                song: song,
+                base: 0.66 - Double(index) * 0.02,
+                popularity: 0.55,
+                group: .related,
+                reason: "Co-escucha · \(name)",
+                intent: .discover
+            ))
+        }
+        return result
+    }
+
+    private func spotifySong(
+        title: String,
+        artist: String,
+        allowExplicit: Bool
+    ) async -> SongItem? {
+        let query = [title, artist].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !query.isEmpty,
+              let results = try? await SpotifyCatalogProvider().search(query, limit: 5) else {
+            return nil
+        }
+        let wantedTitle = TextMatch.normalizeTitle(title)
+        let wantedArtist = TextMatch.normalizeArtist(artist)
+        let match = results.tracks.first { track in
+            (wantedTitle.isEmpty || TextMatch.normalizeTitle(track.title) == wantedTitle)
+                && (wantedArtist.isEmpty
+                    || track.artists.contains { TextMatch.normalizeArtist($0.name) == wantedArtist })
+                && (allowExplicit || !track.isExplicit)
+                && MusicVersionPolicy.isCompatible(
+                    candidateTitle: track.title,
+                    requestedExplicit: track.isExplicit
+                )
+        }
+        return match.map(SpotifyCatalogMapper.song(from:))
+    }
+
+    private func spotifyTopSong(artistName: String, allowExplicit: Bool) async -> SongItem? {
+        guard let results = try? await SpotifyCatalogProvider().search(artistName, limit: 3) else {
+            return nil
+        }
+        let match = results.tracks.first { allowExplicit || !$0.isExplicit }
+        return match.map(SpotifyCatalogMapper.song(from:))
     }
 
     // MARK: - Fallback

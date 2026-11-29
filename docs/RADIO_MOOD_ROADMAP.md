@@ -85,10 +85,10 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 ## Fase 5 — Descubrimiento real y diversidad
 
-- [ ] ListenBrainz similar-artists/json como descubrimiento global (6–11 s, cacheado).
+- [x] ListenBrainz similar-artists/json cacheado en disco por MBID; prefetch en background, uso en siguiente refill.
 - [x] Ventana de 10 + gap por artista; falta canción/álbum por ventana.
 - [~] Co-ocurrencia solo si discovery ≥0.35; mixer y arco ponderan; falta métrica/ratio explícito.
-- [ ] Deezer related como fallback de descubrimiento.
+- [x] Deezer Radio primario + related fallback; artista Deezer cacheado en disco.
 - [~] Tests de políticas; falta test con SongItem/DB de repetición.
 
 ## Fase 6 — UX, diagnóstico y QA

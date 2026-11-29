@@ -21,16 +21,21 @@ actor MusicBrainzTagCache {
     private var entries: [String: Entry] = [:]
     private let ttl: TimeInterval = 24 * 60 * 60
 
-    func tags(for key: String) -> [String]? {
-        guard let entry = entries[key], Date().timeIntervalSince(entry.at) < ttl else {
-            entries[key] = nil
-            return nil
+    func tags(for key: String) async -> [String]? {
+        if let entry = entries[key], Date().timeIntervalSince(entry.at) < ttl {
+            return entry.tags
         }
-        return entry.tags
+        if let disk = await RadioDiscoveryCache.shared.load([String].self, for: "tags.\(key)") {
+            entries[key] = Entry(tags: disk, at: Date())
+            return disk
+        }
+        entries[key] = nil
+        return nil
     }
 
-    func store(_ tags: [String], for key: String) {
+    func store(_ tags: [String], for key: String) async {
         entries[key] = Entry(tags: tags, at: Date())
+        await RadioDiscoveryCache.shared.store(tags, for: "tags.\(key)", ttl: 7 * 24 * 60 * 60)
     }
 }
 
@@ -168,7 +173,7 @@ struct MusicBrainzClient: @unchecked Sendable {
             return Array(cached.prefix(limit))
         }
 
-        guard let artistID = await artistID(for: trimmed) else {
+        guard let artistID = await artistMBID(name: trimmed) else {
             await MusicBrainzTagCache.shared.store([], for: key)
             return []
         }
@@ -250,6 +255,16 @@ struct MusicBrainzClient: @unchecked Sendable {
             for tag in group.tags ?? [] { add(tag.name, tag.count ?? 0) }
         }
         return weights.values.map { MusicBrainzTagCandidate(name: $0.name, weight: $0.weight) }
+    }
+
+    func artistMBID(name: String) async -> String? {
+        let key = "mbid.\(name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines))"
+        if let cached = await RadioDiscoveryCache.shared.load(String.self, for: key) {
+            return cached
+        }
+        guard let id = await artistID(for: name) else { return nil }
+        await RadioDiscoveryCache.shared.store(id, for: key, ttl: 30 * 24 * 60 * 60)
+        return id
     }
 
     private func artistID(for name: String) async -> String? {
