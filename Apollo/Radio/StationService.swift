@@ -12,6 +12,10 @@ actor StationService {
         let trackID: String?
     }
 
+    private typealias ScoredCandidate = (
+        SongItem, Double, String, String, String, RadioFeatureVector, String, StationIntent
+    )
+
     private struct Candidate {
         let song: SongItem
         let base: Double
@@ -346,7 +350,7 @@ actor StationService {
         }
 
         var seen = Set<String>()
-        var scored: [(SongItem, Double, String, String, String, RadioFeatureVector, String, StationIntent)] = []
+        var scored: [ScoredCandidate] = []
 
         for candidate in candidates {
             if !options.allowExplicit, candidate.song.isExplicit == true { continue }
@@ -431,9 +435,9 @@ actor StationService {
         var selected = Set<Int>()
 
         @discardableResult
-        func take(_ index: Int) async -> Bool {
+        func take(_ index: Int, item: ScoredCandidate) async -> Bool {
             guard result.count < options.limit, !selected.contains(index) else { return false }
-            let (song, _, artistKey, albumKey, reason, features, source, _) = scored[index]
+            let (song, _, artistKey, albumKey, reason, features, source, _) = item
             guard diversity.select(artistKey: artistKey, albumKey: albumKey) else { return false }
 
             var stamped = song
@@ -476,7 +480,7 @@ actor StationService {
                 if seedMood == .calm, scored[index].7 == .party { continue }
                 if seedMood == .energetic, scored[index].7 == .romance { continue }
             }
-            await take(index)
+            await take(index, item: scored[index])
         }
 
         let remaining = scored.indices.filter { !selected.contains($0) }
@@ -488,7 +492,8 @@ actor StationService {
         )
         for offset in order {
             guard result.count < options.limit else { break }
-            await take(remaining[offset])
+            let index = remaining[offset]
+            await take(index, item: scored[index])
         }
 
         return result
