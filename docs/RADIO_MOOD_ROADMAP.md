@@ -30,9 +30,9 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 - [x] `ensureRadioBuffer`: se dispara al quedar ≤3, añade por detrás sin tocar actual/historial.
 - [x] Mantiene 3–5 por delante (refill normal 10, largo 18, activo 6).
 - [x] Lotes 8–12 / 15–25 / 4–6; `RadioRefillPolicy` + tests.
-- [~] Deduplicación por cola/historial y exclusión en StationService; falta ventana de artistas (Fase 2).
+- [x] Deduplicación por cola/historial + ventana de artistas en RadioSequencePolicy.
 - [x] Una generación; cancela refill al retunear/terminar sesión.
-- [~] Fallback con la canción actual; falta retry explícito si también queda vacío.
+- [~] Fallback con canción actual; falta reintento explícito si también queda vacío.
 - [~] Refill invisible; falta QA de continuación al final.
 
 **Aceptación:** simular llegar a la última canción; siempre hay 3–5 por delante, sin duplicados y sin pausa.
@@ -45,8 +45,8 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
   - 1–2 ancla; 3–6 similares+vecinos; 7–9 descubrimiento controlado; 10–12 variedad/exploración.
 - [x] Máximo 2 seguidas (RadioSequencePolicy).
 - [x] Ventana de 10 con 2–3 según variedad.
-- [ ] Largo plazo: separación mínima por artista 6–8/10–12/12–15 según duración (Fase 4).
-- [ ] Registrar artistas de las últimas 2–3 h.
+- [x] Separación mínima por artista 6/10/12 según duración de sesión.
+- [~] Se usa el orden de la cola para el gap; falta historial de artistas con timestamp de 2–3 h.
 - [x] Filtro básico de continuidad de mood en RadioSequencePolicy.
 - [x] Retune afecta las siguientes canciones; QA de 4–6 pendiente.
 
