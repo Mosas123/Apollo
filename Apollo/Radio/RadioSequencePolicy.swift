@@ -8,7 +8,9 @@ enum RadioSequencePolicy {
     static let windowSize = 10
 
     static func maxPerWindow(variety: Double) -> Int {
-        variety >= 0.65 ? 2 : 3
+        // Balanced radio is strict by default; only the explicit low-variety
+        // end allows a third appearance in a 10-track window.
+        variety >= 0.35 ? 2 : 3
     }
 
     static func filter(

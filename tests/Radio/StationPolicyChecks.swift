@@ -35,7 +35,7 @@ struct StationPolicyChecks {
     }
 
     private static func diversityCapsAreEnforced() {
-        precondition(StationDiversityPolicy.caps(style: "similar", maxPerArtist: 0, maxPerAlbum: 0) == (3, 2))
+        precondition(StationDiversityPolicy.caps(style: "similar", maxPerArtist: 0, maxPerAlbum: 0) == (2, 2))
         precondition(StationDiversityPolicy.caps(style: "variety", maxPerArtist: 0, maxPerAlbum: 0) == (1, 1))
         precondition(StationDiversityPolicy.caps(style: "deepCuts", maxPerArtist: 0, maxPerAlbum: 0) == (2, 2))
         precondition(StationDiversityPolicy.caps(style: "similar", maxPerArtist: 5, maxPerAlbum: 4) == (5, 4))

@@ -436,8 +436,9 @@ actor StationService {
             if options.suppressedStyles.contains(styleKey) { score *= 0.18 }
             if options.boostedStyles.contains(styleKey) { score *= 1.35 }
             score += Double.random(in: 0...0.01)
-            if !artistKey.isEmpty, session.0.contains(artistKey) { score += 0.12 }
-            if !albumKey.isEmpty, session.1.contains(albumKey) { score += 0.05 }
+            // Do not reward artists already in the queue: that is exactly
+            // what caused the same artist to appear again and again.
+            if !albumKey.isEmpty, !session.1.contains(albumKey) { score += 0.03 }
             scored.append((candidate.song, score, artistKey, albumKey, candidate.reason, features, candidate.group.label, candidate.intent))
         }
 

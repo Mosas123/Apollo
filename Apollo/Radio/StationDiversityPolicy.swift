@@ -18,7 +18,7 @@ struct StationDiversityPolicy {
         maxPerArtist: Int,
         maxPerAlbum: Int
     ) -> (artist: Int, album: Int) {
-        let artistDefault = style == "variety" ? 1 : (style == "deepCuts" ? 2 : 3)
+        let artistDefault = style == "variety" ? 1 : 2
         let albumDefault = style == "variety" ? 1 : 2
         return (
             maxPerArtist > 0 ? maxPerArtist : artistDefault,
