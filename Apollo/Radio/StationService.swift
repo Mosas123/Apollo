@@ -274,6 +274,20 @@ actor StationService {
             }
         }
 
+        if options.tuning.discovery >= 0.35 {
+            let coListened = await localCoOccurrence(seedSong: seedSong, limit: 16)
+            for (index, song) in coListened.enumerated() {
+                candidates.append(Candidate(
+                    song: song,
+                    base: 0.55,
+                    popularity: popularity(index: index, count: max(coListened.count, 1)),
+                    group: .search,
+                    reason: "Escuchado con este tema",
+                    intent: .discover
+                ))
+            }
+        }
+
         let excluded = options.excludedSongs
         return candidates.filter {
             !isSeed($0.song, seedSong: seedSong, seedTrackID: seed.trackID)
@@ -514,6 +528,27 @@ actor StationService {
     private func popularity(index: Int, count: Int) -> Double {
         guard count > 1 else { return 1 }
         return max(0, 1 - Double(index) / Double(count - 1))
+    }
+
+    /// Local collaborative signal: songs that share a playlist with the seed.
+    /// This stays on-device; ListenBrainz Labs currently exposes HTML, not a
+    /// stable JSON endpoint, so it is not used as a hard dependency.
+    private func localCoOccurrence(seedSong: SongItem, limit: Int) async -> [SongItem] {
+        let seedKey = seedSong.catalogID ?? seedSong.videoId
+        guard !seedKey.isEmpty else { return [] }
+        let rows = (try? await DatabaseService.shared.fetchAll(
+            SongEntity.self,
+            sql: """
+                SELECT DISTINCT s.*
+                FROM song s
+                INNER JOIN playlist_song_map candidate ON candidate.song_id = s.id
+                INNER JOIN playlist_song_map seed ON seed.playlist_id = candidate.playlist_id
+                WHERE seed.song_id = ? AND s.id != ?
+                LIMIT ?
+                """,
+            arguments: [seedKey, seedKey, limit]
+        )) ?? []
+        return rows.map(SongItem.init(entity:))
     }
 
     // MARK: - Fallback

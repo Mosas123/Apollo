@@ -188,10 +188,18 @@ struct QueueView<ProgressSlider: View>: View {
                         .foregroundStyle(.secondary)
                 }
             } else if let notice = np.radioRetuneNotice {
-                Text(notice)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .transition(.opacity)
+                HStack {
+                    Text(notice)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if np.canUndoRadioAdjustment {
+                        Button("Deshacer") {
+                            np.undoRadioAdjustment()
+                        }
+                        .font(.caption2.weight(.semibold))
+                    }
+                }
+                .transition(.opacity)
             }
 
             HStack(spacing: 8) {

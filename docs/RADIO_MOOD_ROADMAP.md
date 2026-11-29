@@ -85,22 +85,22 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 ## Fase 5 — Descubrimiento real y diversidad
 
-- [ ] Co-escucha/co-ocurrencia (ListenBrainz) como fuente de descubrimiento.
-- [ ] Límite de repetición por canción/álbum/artista por sesión y por ventana.
-- [ ] Ratio de descubrimiento ligado al control Familiar↔Descubrir.
-- [ ] Fuentes editoriales/addons como candidatos secundarios, nunca por encima del vibe.
-- [ ] Tests de repetición, ratio de artistas nuevos y diversidad.
+- [~] Co-ocurrencia local (playlists) como descubrimiento; ListenBrainz Labs devuelve HTML, no JSON estable.
+- [x] Ventana de 10 + gap por artista; falta canción/álbum por ventana.
+- [~] Co-ocurrencia solo si discovery ≥0.35; mixer y arco ponderan; falta métrica/ratio explícito.
+- [ ] Fuentes editoriales/addons (no implementado).
+- [~] Tests de políticas; falta test con SongItem/DB de repetición.
 
 ## Fase 6 — UX, diagnóstico y QA
 
-- [ ] Razón visible por canción: “Más de X”, “Mismo género”, “Descubrimiento”, “Deep cut”.
-- [ ] Presets visibles: “Quedarme aquí”, “Explorar un poco”, “Sorpréndeme”.
-- [ ] Aviso de ajuste con **Deshacer**.
-- [ ] Diagnóstico: seed, tuning, ola, fatiga, fuentes y motivo de cada elección.
-- [ ] Golden tests de cola completa con RNG sembrado y simulaciones de sesión.
-- [ ] Métricas: skip rate, repetición, artistas nuevos, tiempo hasta primer skip.
-- [ ] QA dispositivo: salsa, reguetón, balada, rock, dormir/tienda/trabajo/fiesta.
-- [ ] Rendimiento: retune/refill sin bloquear UI; cancelar builds viejas.
+- [x] stationReason ya muestra más de/género/similar; descubrimiento/co-ocurrencia añadido.
+- [~] Presets de modo (Sleep/Store/Work/Party); faltan los 3 atajos exactos.
+- [x] Aviso de ajuste con Deshacer.
+- [ ] Diagnóstico completo (no implementado).
+- [~] Tests puros de arco/refill/mood/feedback/wave/fatigue; falta simulación completa.
+- [ ] Métricas de sesión.
+- [ ] QA dispositivo.
+- [~] Refill/retune con generación y cancelación; falta QA de rendimiento.
 - [ ] Merge a main solo con QA y build estable.
 
 ## Dependencias

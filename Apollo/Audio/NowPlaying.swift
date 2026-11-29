@@ -142,6 +142,7 @@ final class NowPlaying {
     private(set) var isRadioSession = false
     private(set) var isRetuningRadio = false
     private(set) var radioRetuneNotice: String?
+    private(set) var canUndoRadioAdjustment = false
     private var radioSeed: SongItem?
     private var radioOptions: RadioOptions?
     private var radioRetuneGeneration = 0
@@ -158,6 +159,7 @@ final class NowPlaying {
     private var radioSkipTimestamps: [Date] = []
     private var lastRadioTrackKey: String?
     private var lastRadioFatigueAt = Date.distantPast
+    private var radioUndoSnapshot: (RadioOptions, RadioTuning)?
 
     private var originalQueue: [SongItem]?
 
@@ -362,6 +364,8 @@ final class NowPlaying {
         radioFeedback.reset()
         radioRetuneNotice = nil
         isRetuningRadio = false
+        canUndoRadioAdjustment = false
+        radioUndoSnapshot = nil
         radioStartedAt = Date()
         radioLastInteractionAt = Date()
         radioHistoryKeys = Set(queueSongs.map { $0.catalogID ?? $0.videoId })
@@ -373,6 +377,8 @@ final class NowPlaying {
 
     func setRadioTuning(_ tuning: RadioTuning) {
         guard isRadioSession, var options = radioOptions else { return }
+        canUndoRadioAdjustment = false
+        radioUndoSnapshot = nil
         radioTuning = tuning
         options.tuning = tuning
         radioOptions = options
@@ -417,6 +423,8 @@ final class NowPlaying {
 
     private func applyRadioFeedback(_ decision: RadioFeedbackDecision) {
         guard isRadioSession, var options = radioOptions else { return }
+        let previousOptions = options
+        let previousTuning = radioTuning
         var changed = false
 
         if !decision.suppressArtists.isEmpty {
@@ -453,6 +461,10 @@ final class NowPlaying {
 
         guard changed else { return }
         radioOptions = options
+        if decision.shouldRetune {
+            radioUndoSnapshot = (previousOptions, previousTuning)
+            canUndoRadioAdjustment = true
+        }
         // A single like/skip updates the session but waits for the next refill;
         // only a graded decision rebuilds the upcoming queue immediately.
         guard decision.shouldRetune else { return }
@@ -464,6 +476,15 @@ final class NowPlaying {
             options: options,
             notice: decision.reason ?? "Ajustando la radio"
         )
+    }
+
+    func undoRadioAdjustment() {
+        guard let snapshot = radioUndoSnapshot else { return }
+        radioUndoSnapshot = nil
+        canUndoRadioAdjustment = false
+        radioOptions = snapshot.0
+        radioTuning = snapshot.1
+        retuneRadio(options: snapshot.0, notice: "Ajuste deshecho")
     }
 
     private func retuneRadio(options: RadioOptions, notice: String?) {
@@ -534,6 +555,8 @@ final class NowPlaying {
         isRadioSession = false
         isRetuningRadio = false
         radioRetuneNotice = nil
+        canUndoRadioAdjustment = false
+        radioUndoSnapshot = nil
         radioFeedback.reset()
         radioHistoryKeys.removeAll(keepingCapacity: true)
         radioRefillTask?.cancel()
