@@ -13,6 +13,7 @@ struct RadioSessionDiagnostics: Identifiable, Sendable {
     let skips: Int
     let uniqueArtists: Int
     let discoveryItems: Int
+    let discoveryRatio: Double
     let fatigued: Bool
     let suppressedArtists: Int
     let boostedArtists: Int

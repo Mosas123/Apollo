@@ -32,7 +32,7 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 - [x] Lotes 8–12 / 15–25 / 4–6; `RadioRefillPolicy` + tests.
 - [x] Deduplicación por cola/historial + ventana de artistas en RadioSequencePolicy.
 - [x] Una generación; cancela refill al retunear/terminar sesión.
-- [~] Fallback con canción actual; falta reintento explícito si también queda vacío.
+- [x] Fallback con canción actual, emergencia por búsqueda directa, reintentos y espera al EOF.
 - [~] Refill invisible; falta QA de continuación al final.
 
 **Aceptación:** simular llegar a la última canción; siempre hay 3–5 por delante, sin duplicados y sin pausa.
@@ -46,7 +46,7 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 - [x] Máximo 2 seguidas (RadioSequencePolicy).
 - [x] Ventana de 10 con 2–3 según variedad.
 - [x] Separación mínima por artista 6/10/12 según duración de sesión.
-- [~] Se usa el orden de la cola para el gap; falta historial de artistas con timestamp de 2–3 h.
+- [~] Historial de artistas con timestamp 3 h registrado; el gap aún usa orden de cola.
 - [x] Filtro básico de continuidad de mood en RadioSequencePolicy.
 - [x] Retune afecta las siguientes canciones; QA de 4–6 pendiente.
 
@@ -73,7 +73,7 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 **Objetivo:** 4–6 h sin monotonía ni fatiga.
 
 - [x] Olas de 60 min: anclaje → expansión → regreso (RadioWavePolicy).
-- [~] La fase de expansión/regreso aporta la micro-variación; falta subestilo/deep cut explícito.
+- [~] Olas aportan micro-variación; falta subestilo/deep cut explícito.
 - [x] Gap mínimo por artista 6/10/12 canciones según <1h/1-3h/3h+.
 - [x] Fatiga: ≥2h, ≥8 tracks y ≥50% skips recientes → más variedad, menos energía; cooldown 10 min.
 - [x] Cooldown/histéresis de fatiga.
@@ -87,7 +87,7 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 - [x] ListenBrainz similar-artists/json cacheado en disco por MBID; prefetch en background, uso en siguiente refill.
 - [x] Ventana de 10 + gap por artista; falta canción/álbum por ventana.
-- [~] Co-ocurrencia solo si discovery ≥0.35; mixer y arco ponderan; falta métrica/ratio explícito.
+- [x] Ratio de descubrimiento visible en diagnóstico.
 - [x] Deezer Radio primario + related fallback; artista Deezer cacheado en disco.
 - [~] Tests de políticas; falta test con SongItem/DB de repetición.
 
@@ -97,7 +97,7 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 - [x] Modos Sleep/Store/Work/Party + presets Quedarme aquí/Explorar/Sorpréndeme.
 - [x] Aviso de ajuste con Deshacer.
 - [x] Diagnóstico live en Ajustes → Radio: seed, tiempo, ola, modo, cola, refills, likes/skips, artistas, discovery, fatiga, tuning.
-- [~] Tests puros de arco/refill/mood/feedback/wave/fatigue/presets; falta simulación completa.
+- [~] Tests puros + simulación de 4h; falta simulación con SongItem/DB real.
 - [x] Métricas live de sesión en el diagnóstico.
 - [ ] QA dispositivo.
 - [~] Refill/retune con generación y cancelación; falta QA de rendimiento.

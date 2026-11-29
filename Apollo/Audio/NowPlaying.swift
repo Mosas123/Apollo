@@ -155,6 +155,8 @@ final class NowPlaying {
     private var radioRefillTask: Task<Void, Never>?
     private var radioRefillGeneration = 0
     private var lastRadioRefillAttemptAt = Date.distantPast
+    private var radioRefillFailures = 0
+    private var radioArtistHistory: [(String, Date)] = []
     private var radioTrackTimestamps: [Date] = []
     private var radioSkipTimestamps: [Date] = []
     private var lastRadioTrackKey: String?
@@ -374,6 +376,8 @@ final class NowPlaying {
         radioHistoryKeys = Set(queueSongs.map { $0.catalogID ?? $0.videoId })
         radioTrackTimestamps = [Date()]
         radioSkipTimestamps.removeAll(keepingCapacity: true)
+        radioArtistHistory.removeAll(keepingCapacity: true)
+        radioRefillFailures = 0
         radioLikeCount = 0
         radioSkipCount = 0
         radioRefillCount = 0
@@ -580,7 +584,10 @@ final class NowPlaying {
         let key = song.catalogID ?? song.videoId
         guard key != lastRadioTrackKey else { return }
         lastRadioTrackKey = key
-        radioTrackTimestamps.append(Date())
+        let now = Date()
+        radioTrackTimestamps.append(now)
+        let artist = RadioSequencePolicy.artistKey(song)
+        if !artist.isEmpty { radioArtistHistory.append((artist, now)) }
         trimRadioTimestamps()
     }
 
@@ -588,6 +595,7 @@ final class NowPlaying {
         let cutoff = Date().addingTimeInterval(-3 * 60 * 60)
         radioTrackTimestamps.removeAll { $0 < cutoff }
         radioSkipTimestamps.removeAll { $0 < cutoff }
+        radioArtistHistory.removeAll { $0.1 < cutoff }
     }
 
     private func effectiveRadioTuning(_ base: RadioTuning) -> RadioTuning {
@@ -626,6 +634,33 @@ final class NowPlaying {
         return 6
     }
 
+    private func emergencyRadioSongs(seed: SongItem, excluded: Set<String>) async -> [SongItem] {
+        let artist = seed.artists.first?.name ?? seed.artistNamesDisplay
+        let queries = [
+            "\(seed.title) \(artist)",
+            "\(artist) radio",
+            artist
+        ].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        var result: [SongItem] = []
+        var seen = excluded
+        for query in queries {
+            guard !query.isEmpty,
+                  let results = try? await SpotifyCatalogProvider().search(query, limit: 12) else {
+                continue
+            }
+            for track in results.tracks {
+                if !(radioOptions?.allowExplicit ?? true), track.isExplicit { continue }
+                let song = SpotifyCatalogMapper.song(from: track)
+                let key = song.catalogID ?? song.videoId
+                guard seen.insert(key).inserted else { continue }
+                result.append(song)
+            }
+            if result.count >= 4 { break }
+        }
+        return result
+    }
+
     var radioSessionDiagnostics: RadioSessionDiagnostics? {
         guard isRadioSession, let seed = radioSeed else { return nil }
         let elapsed = Date().timeIntervalSince(radioStartedAt)
@@ -643,6 +678,7 @@ final class NowPlaying {
             let reason = $0.stationReason?.lowercased() ?? ""
             return reason.contains("deezer") || reason.contains("co-escucha") || reason.contains("discover")
         }.count
+        let ratio = queueSongs.isEmpty ? 0 : Double(discovery) / Double(queueSongs.count)
         return RadioSessionDiagnostics(
             seedTitle: seed.title,
             elapsed: elapsed,
@@ -655,6 +691,7 @@ final class NowPlaying {
             skips: radioSkipCount,
             uniqueArtists: artists.count,
             discoveryItems: discovery,
+            discoveryRatio: ratio,
             fatigued: fatigue.fatigued,
             suppressedArtists: radioOptions?.suppressedArtists.count ?? 0,
             boostedArtists: radioOptions?.boostedArtists.count ?? 0,
@@ -738,6 +775,21 @@ final class NowPlaying {
                     minArtistGap: radioMinArtistGap()
                 ))
             }
+            if additions.isEmpty, queueSongs.indices.contains(queueIndex) {
+                // Last resort: a direct Spotify search keeps the session alive
+                // even if every catalogue station source returns nothing.
+                let emergency = await emergencyRadioSongs(
+                    seed: queueSongs[queueIndex],
+                    excluded: excluded
+                )
+                additions = unique(RadioSequencePolicy.filter(
+                    emergency,
+                    against: queueSongs,
+                    variety: request.tuning.artistVariety,
+                    energyOverride: abs(request.tuning.energy) > 0.25,
+                    minArtistGap: 0
+                ))
+            }
 
             guard isRadioSession, generation == radioRefillGeneration else {
                 isRefillingRadio = false
@@ -746,11 +798,20 @@ final class NowPlaying {
             if !additions.isEmpty {
                 queueSongs.append(contentsOf: additions)
                 radioRefillCount += 1
+                radioRefillFailures = 0
                 for song in additions {
                     radioHistoryKeys.insert(song.catalogID ?? song.videoId)
                 }
                 queueDidChange()
                 persistQueueState()
+            } else {
+                radioRefillFailures &+= 1
+                if radioRefillFailures <= 3 {
+                    Task {
+                        try? await Task.sleep(for: .seconds(5))
+                        ensureRadioBuffer()
+                    }
+                }
             }
             isRefillingRadio = false
             radioRefillTask = nil
@@ -1259,6 +1320,24 @@ final class NowPlaying {
         }
         if hasNext {
             playNext(automatic: true)
+        } else if isRadioSession {
+            // Hold the session while the invisible buffer catches up instead
+            // of ending the queue at the first empty slot.
+            ensureRadioBuffer()
+            Task {
+                for _ in 0..<6 {
+                    if hasNext {
+                        playNext(automatic: true)
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(2))
+                    ensureRadioBuffer()
+                }
+                isPlaying = false
+                stopTimer()
+                PlayerController.shared.updateNowPlayingProgress()
+                Task { await PlaybackStateService.shared.stopTracking() }
+            }
         } else if isSurpriseSession {
             continueSurprise()
         } else if SettingsStore.shared.autoplaySimilar,

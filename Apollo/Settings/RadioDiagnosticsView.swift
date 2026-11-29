@@ -22,6 +22,7 @@ struct RadioDiagnosticsView: View {
                     LabeledContent("Likes / skips", value: "\(live.likes) / \(live.skips)")
                     LabeledContent("Unique artists", value: "\(live.uniqueArtists)")
                     LabeledContent("Discovery items", value: "\(live.discoveryItems)")
+                    LabeledContent("Discovery ratio", value: String(format: "%.0f%%", live.discoveryRatio * 100))
                     LabeledContent("Suppressed / boosted", value: "\(live.suppressedArtists) / \(live.boostedArtists)")
                     LabeledContent("Fatigue", value: live.fatigued ? "yes" : "no")
                     LabeledContent(

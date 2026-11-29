@@ -57,3 +57,12 @@ swiftc \
   "$ROOT/tests/Radio/RadioLongSessionChecks.swift" \
   -o "$OUT.long"
 "$OUT.long"
+
+swiftc \
+  "$ROOT/Apollo/Radio/RadioRefillPolicy.swift" \
+  "$ROOT/Apollo/Radio/RadioWavePolicy.swift" \
+  "$ROOT/Apollo/Radio/RadioFatiguePolicy.swift" \
+  "$ROOT/Apollo/Radio/RadioFeedback.swift" \
+  "$ROOT/tests/Radio/RadioSessionSimulationChecks.swift" \
+  -o "$OUT.simulation"
+"$OUT.simulation"
