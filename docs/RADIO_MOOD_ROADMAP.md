@@ -85,10 +85,10 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 ## Fase 5 — Descubrimiento real y diversidad
 
-- [~] Co-ocurrencia local (playlists) como descubrimiento; ListenBrainz Labs devuelve HTML, no JSON estable.
+- [ ] ListenBrainz similar-artists/json como descubrimiento global (6–11 s, cacheado).
 - [x] Ventana de 10 + gap por artista; falta canción/álbum por ventana.
 - [~] Co-ocurrencia solo si discovery ≥0.35; mixer y arco ponderan; falta métrica/ratio explícito.
-- [ ] Fuentes editoriales/addons (no implementado).
+- [ ] Deezer related como fallback de descubrimiento.
 - [~] Tests de políticas; falta test con SongItem/DB de repetición.
 
 ## Fase 6 — UX, diagnóstico y QA
