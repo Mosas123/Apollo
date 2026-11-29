@@ -4,13 +4,15 @@ import Foundation
 /// This is what prevents three identical artists in a row even when the ranker
 /// likes them.
 enum RadioSequencePolicy {
-    static let consecutiveLimit = 2
+    /// Radio must never put the same primary artist back-to-back. The old
+    /// value of 2 was technically allowed by the spec but sounds broken.
+    static let consecutiveLimit = 1
     static let windowSize = 10
 
     static func maxPerWindow(variety: Double) -> Int {
-        // Balanced radio is strict by default; only the explicit low-variety
-        // end allows a third appearance in a 10-track window.
-        variety >= 0.35 ? 2 : 3
+        if variety >= 0.65 { return 1 }
+        if variety >= 0.35 { return 2 }
+        return 3
     }
 
     static func filter(
