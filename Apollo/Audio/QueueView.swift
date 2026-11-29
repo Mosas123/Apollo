@@ -196,6 +196,18 @@ struct QueueView<ProgressSlider: View>: View {
 
             HStack(spacing: 8) {
             radioMenu(
+                icon: "slider.horizontal.3",
+                label: np.radioTuning.mode.displayName,
+                value: Double(RadioUsageMode.allCases.firstIndex(of: np.radioTuning.mode) ?? 0),
+                options: modeOptions
+            ) { value in
+                var tuning = np.radioTuning
+                let index = min(max(Int(value.rounded()), 0), RadioUsageMode.allCases.count - 1)
+                tuning.mode = RadioUsageMode.allCases[index]
+                np.setRadioTuning(tuning)
+            }
+
+            radioMenu(
                 icon: "person.2",
                 label: discoveryLabel,
                 value: np.radioTuning.discovery,
@@ -242,6 +254,12 @@ struct QueueView<ProgressSlider: View>: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
+    }
+
+    private var modeOptions: [(Double, String)] {
+        RadioUsageMode.allCases.enumerated().map { index, mode in
+            (Double(index), mode.displayName)
+        }
     }
 
     private var discoveryLabel: String {

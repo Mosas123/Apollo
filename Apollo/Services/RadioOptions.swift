@@ -31,6 +31,46 @@ enum RadioStyle: String, CaseIterable, Identifiable {
     }
 }
 
+enum RadioUsageMode: String, CaseIterable, Identifiable, Sendable {
+    case balanced
+    case sleep
+    case store
+    case work
+    case party
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .balanced: return "Balanced"
+        case .sleep: return "Sleep"
+        case .store: return "Store"
+        case .work: return "Work"
+        case .party: return "Party"
+        }
+    }
+
+    func applied(to tuning: RadioTuning) -> RadioTuning {
+        var result = tuning
+        switch self {
+        case .balanced:
+            break
+        case .sleep:
+            result.discovery = max(0, result.discovery - 0.1)
+            result.artistVariety = max(0, result.artistVariety - 0.1)
+            result.energy = max(-1, result.energy - 0.3)
+        case .store:
+            result.discovery = min(1, result.discovery + 0.15)
+            result.artistVariety = min(1, result.artistVariety + 0.2)
+        case .work:
+            result.artistVariety = min(1, result.artistVariety + 0.05)
+        case .party:
+            result.energy = min(1, result.energy + 0.25)
+            result.discovery = min(1, result.discovery + 0.05)
+        }
+        return result
+    }
+}
+
 /// Live, session-only radio controls. These are not persisted; they describe
 /// how the current station should feel right now.
 struct RadioTuning: Equatable, Sendable {
@@ -43,6 +83,7 @@ struct RadioTuning: Equatable, Sendable {
     /// Pure radio uses only the seed + co-listening signals, not the user's
     /// personal affinity/history.
     var pure: Bool = false
+    var mode: RadioUsageMode = .balanced
 }
 
 struct RadioOptions {

@@ -15,7 +15,8 @@ enum RadioSequencePolicy {
         _ candidates: [SongItem],
         against history: [SongItem],
         variety: Double,
-        energyOverride: Bool
+        energyOverride: Bool,
+        minArtistGap: Int = 0
     ) -> [SongItem] {
         var accepted: [SongItem] = []
         for candidate in candidates {
@@ -23,7 +24,8 @@ enum RadioSequencePolicy {
                 candidate,
                 in: history + accepted,
                 variety: variety,
-                energyOverride: energyOverride
+                energyOverride: energyOverride,
+                minArtistGap: minArtistGap
             ) else { continue }
             accepted.append(candidate)
         }
@@ -34,7 +36,8 @@ enum RadioSequencePolicy {
         _ candidate: SongItem,
         in history: [SongItem],
         variety: Double,
-        energyOverride: Bool
+        energyOverride: Bool,
+        minArtistGap: Int = 0
     ) -> Bool {
         let artist = artistKey(candidate)
         if !artist.isEmpty {
@@ -46,6 +49,11 @@ enum RadioSequencePolicy {
             let window = history.suffix(windowSize)
             let count = window.filter { artistKey($0) == artist }.count
             if count >= maxPerWindow(variety: variety) { return false }
+            if minArtistGap > 0,
+               let last = history.lastIndex(where: { artistKey($0) == artist }),
+               history.count - 1 - last < minArtistGap {
+                return false
+            }
         }
 
         if !energyOverride,

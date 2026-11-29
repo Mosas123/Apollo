@@ -72,14 +72,14 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 **Objetivo:** 4–6 h sin monotonía ni fatiga.
 
-- [ ] Olas de **45–75 min**: anclaje → expansión → regreso.
-- [ ] Micro-variaciones cada **40–60 min**: energía leve, subestilo cercano o deep cut; luego regresar.
-- [ ] Ventanas de artista por antigüedad (Fase 2) aplicadas al refill.
-- [ ] Detección de fatiga: tasa de skips de 20–30 min contra línea base; si sube, más variedad, menos intensidad y novedad más suave.
-- [ ] Histéresis para no oscilar.
-- [ ] Modos/presets: Dormir/Relax (estable y suave), Tienda (variedad alta sin romper mood), Trabajo (flujo estable), Fiesta (energía/dinamismo).
-- [ ] Memoria larga de sesión: artistas sobrerrepresentados, caminos rechazados y direcciones con like.
-- [ ] Guardado entre sesiones opcional y con consentimiento.
+- [x] Olas de 60 min: anclaje → expansión → regreso (RadioWavePolicy).
+- [~] La fase de expansión/regreso aporta la micro-variación; falta subestilo/deep cut explícito.
+- [x] Gap mínimo por artista 6/10/12 canciones según <1h/1-3h/3h+.
+- [x] Fatiga: ≥2h, ≥8 tracks y ≥50% skips recientes → más variedad, menos energía; cooldown 10 min.
+- [x] Cooldown/histéresis de fatiga.
+- [x] Presets Balanced/Sleep/Store/Work/Party en Queue.
+- [~] Memoria de sesión de 3h para tracks/skips; falta persistencia entre sesiones.
+- [ ] Guardado entre sesiones opcional (no implementado).
 
 **Aceptación:** simulación de 4 h con skips/likes; no loop de artistas, no degradación del mood, fatiga detectada.
 

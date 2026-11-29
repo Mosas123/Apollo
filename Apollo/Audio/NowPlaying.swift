@@ -150,11 +150,14 @@ final class NowPlaying {
     private var radioStartedAt = Date()
     private var radioLastInteractionAt = Date()
     private var radioHistoryKeys = Set<String>()
-    private var radioArtistHistory: [String] = []
     private var isRefillingRadio = false
     private var radioRefillTask: Task<Void, Never>?
     private var radioRefillGeneration = 0
     private var lastRadioRefillAttemptAt = Date.distantPast
+    private var radioTrackTimestamps: [Date] = []
+    private var radioSkipTimestamps: [Date] = []
+    private var lastRadioTrackKey: String?
+    private var lastRadioFatigueAt = Date.distantPast
 
     private var originalQueue: [SongItem]?
 
@@ -362,7 +365,9 @@ final class NowPlaying {
         radioStartedAt = Date()
         radioLastInteractionAt = Date()
         radioHistoryKeys = Set(queueSongs.map { $0.catalogID ?? $0.videoId })
-        radioArtistHistory.removeAll(keepingCapacity: true)
+        radioTrackTimestamps = [Date()]
+        radioSkipTimestamps.removeAll(keepingCapacity: true)
+        lastRadioTrackKey = queueSongs.first.map { $0.catalogID ?? $0.videoId }
         ensureRadioBuffer()
     }
 
@@ -381,6 +386,8 @@ final class NowPlaying {
             return
         }
         radioLastInteractionAt = Date()
+        radioSkipTimestamps.append(Date())
+        trimRadioTimestamps()
         let artist = TextMatch.normalizeArtist(
             song.artists.first?.name ?? song.artistNamesDisplay
         )
@@ -392,6 +399,8 @@ final class NowPlaying {
         guard isRadioSession, queueSongs.indices.contains(queueIndex) else { return }
         let song = queueSongs[queueIndex]
         radioLastInteractionAt = Date()
+        radioSkipTimestamps.append(Date())
+        trimRadioTimestamps()
         let artist = TextMatch.normalizeArtist(
             song.artists.first?.name ?? song.artistNamesDisplay
         )
@@ -470,6 +479,7 @@ final class NowPlaying {
         let noticeValue = notice
         var request = options
         request.positionOffset = queueIndex + 1
+        request.tuning = effectiveRadioTuning(options.tuning)
 
         Task {
             let station = await StationService.shared.radio(for: seed, options: request)
@@ -502,7 +512,8 @@ final class NowPlaying {
             station,
             against: history,
             variety: options.tuning.artistVariety,
-            energyOverride: abs(options.tuning.energy) > 0.25
+            energyOverride: abs(options.tuning.energy) > 0.25,
+            minArtistGap: radioMinArtistGap()
         )
         for song in sequenced {
             let key = song.catalogID ?? song.videoId
@@ -525,12 +536,63 @@ final class NowPlaying {
         radioRetuneNotice = nil
         radioFeedback.reset()
         radioHistoryKeys.removeAll(keepingCapacity: true)
-        radioArtistHistory.removeAll(keepingCapacity: true)
         radioRefillTask?.cancel()
         radioRefillTask = nil
         isRefillingRadio = false
         radioRefillGeneration &+= 1
         radioRetuneGeneration &+= 1
+    }
+
+    private func noteRadioTrack() {
+        guard isRadioSession, queueSongs.indices.contains(queueIndex) else { return }
+        let song = queueSongs[queueIndex]
+        let key = song.catalogID ?? song.videoId
+        guard key != lastRadioTrackKey else { return }
+        lastRadioTrackKey = key
+        radioTrackTimestamps.append(Date())
+        trimRadioTimestamps()
+    }
+
+    private func trimRadioTimestamps() {
+        let cutoff = Date().addingTimeInterval(-3 * 60 * 60)
+        radioTrackTimestamps.removeAll { $0 < cutoff }
+        radioSkipTimestamps.removeAll { $0 < cutoff }
+    }
+
+    private func effectiveRadioTuning(_ base: RadioTuning) -> RadioTuning {
+        var tuning = base.mode.applied(to: base)
+        let wave = RadioWavePolicy.adjustment(
+            elapsed: Date().timeIntervalSince(radioStartedAt)
+        )
+        tuning.discovery += wave.discovery
+        tuning.artistVariety += wave.variety
+        tuning.energy += wave.energy
+
+        let recentCutoff = Date().addingTimeInterval(-20 * 60)
+        let recentTracks = radioTrackTimestamps.filter { $0 >= recentCutoff }.count
+        let recentSkips = radioSkipTimestamps.filter { $0 >= recentCutoff }.count
+        let fatigue = RadioFatiguePolicy.adjustment(
+            elapsed: Date().timeIntervalSince(radioStartedAt),
+            recentSkips: recentSkips,
+            recentTracks: recentTracks
+        )
+        if fatigue.fatigued, Date().timeIntervalSince(lastRadioFatigueAt) >= 10 * 60 {
+            lastRadioFatigueAt = Date()
+            tuning.discovery += fatigue.discovery
+            tuning.artistVariety += fatigue.variety
+            tuning.energy += fatigue.energy
+        }
+        tuning.discovery = min(max(tuning.discovery, 0), 1)
+        tuning.artistVariety = min(max(tuning.artistVariety, 0), 1)
+        tuning.energy = min(max(tuning.energy, -1), 1)
+        return tuning
+    }
+
+    private func radioMinArtistGap() -> Int {
+        let hours = Date().timeIntervalSince(radioStartedAt) / 3600
+        if hours >= 3 { return 12 }
+        if hours >= 1 { return 10 }
+        return 6
     }
 
     private func radioBatchSize() -> Int {
@@ -564,6 +626,7 @@ final class NowPlaying {
         options.limit = batch
         options.excludedSongs = excluded
         options.positionOffset = queueIndex + 1
+        options.tuning = effectiveRadioTuning(options.tuning)
         let request = options
 
         let task = Task {
@@ -588,7 +651,8 @@ final class NowPlaying {
                 station,
                 against: queueSongs,
                 variety: options.tuning.artistVariety,
-                energyOverride: abs(options.tuning.energy) > 0.25
+                energyOverride: abs(options.tuning.energy) > 0.25,
+                minArtistGap: radioMinArtistGap()
             ))
             if additions.isEmpty, queueSongs.indices.contains(queueIndex) {
                 // Last-resort continuity: build from the current track instead
@@ -603,7 +667,8 @@ final class NowPlaying {
                     station,
                     against: queueSongs,
                     variety: fallback.tuning.artistVariety,
-                    energyOverride: abs(fallback.tuning.energy) > 0.25
+                    energyOverride: abs(fallback.tuning.energy) > 0.25,
+                    minArtistGap: radioMinArtistGap()
                 ))
             }
 
@@ -759,6 +824,7 @@ final class NowPlaying {
         afterResolve: (() -> Void)? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
+        noteRadioTrack()
         ensureRadioBuffer()
         playbackGeneration += 1
         let intent = playbackGeneration

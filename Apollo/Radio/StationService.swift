@@ -547,6 +547,6 @@ actor StationService {
         let suppressedStyles = options.suppressedStyles.sorted().joined(separator: ",")
         let boostedStyles = options.boostedStyles.sorted().joined(separator: ",")
         let excluded = options.excludedSongs.sorted().joined(separator: ",")
-        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(suppressedStyles)|\(boostedStyles)|\(excluded)|\(options.positionOffset)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
+        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(options.tuning.mode.rawValue)|\(suppressed)|\(boosted)|\(suppressedStyles)|\(boostedStyles)|\(excluded)|\(options.positionOffset)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
     }
 }
