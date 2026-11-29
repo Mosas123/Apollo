@@ -147,6 +147,14 @@ final class NowPlaying {
     private var radioRetuneGeneration = 0
     private var radioFeedback = RadioFeedbackTracker()
     private var lastRadioFeedbackAt = Date.distantPast
+    private var radioStartedAt = Date()
+    private var radioLastInteractionAt = Date()
+    private var radioHistoryKeys = Set<String>()
+    private var radioArtistHistory: [String] = []
+    private var isRefillingRadio = false
+    private var radioRefillTask: Task<Void, Never>?
+    private var radioRefillGeneration = 0
+    private var lastRadioRefillAttemptAt = Date.distantPast
 
     private var originalQueue: [SongItem]?
 
@@ -351,6 +359,11 @@ final class NowPlaying {
         radioFeedback.reset()
         radioRetuneNotice = nil
         isRetuningRadio = false
+        radioStartedAt = Date()
+        radioLastInteractionAt = Date()
+        radioHistoryKeys = Set(queueSongs.map { $0.catalogID ?? $0.videoId })
+        radioArtistHistory.removeAll(keepingCapacity: true)
+        ensureRadioBuffer()
     }
 
     func setRadioTuning(_ tuning: RadioTuning) {
@@ -367,6 +380,7 @@ final class NowPlaying {
         guard (current.catalogID ?? current.videoId) == (song.catalogID ?? song.videoId) else {
             return
         }
+        radioLastInteractionAt = Date()
         let artist = TextMatch.normalizeArtist(
             song.artists.first?.name ?? song.artistNamesDisplay
         )
@@ -376,6 +390,7 @@ final class NowPlaying {
     private func registerRadioSkip() {
         guard isRadioSession, queueSongs.indices.contains(queueIndex) else { return }
         let song = queueSongs[queueIndex]
+        radioLastInteractionAt = Date()
         let artist = TextMatch.normalizeArtist(
             song.artists.first?.name ?? song.artistNamesDisplay
         )
@@ -420,6 +435,10 @@ final class NowPlaying {
 
     private func retuneRadio(options: RadioOptions, notice: String?) {
         guard let seed = radioSeed else { return }
+        radioRefillTask?.cancel()
+        radioRefillTask = nil
+        isRefillingRadio = false
+        radioRefillGeneration &+= 1
         radioRetuneGeneration &+= 1
         let generation = radioRetuneGeneration
         isRetuningRadio = true
@@ -473,7 +492,94 @@ final class NowPlaying {
         isRetuningRadio = false
         radioRetuneNotice = nil
         radioFeedback.reset()
+        radioHistoryKeys.removeAll(keepingCapacity: true)
+        radioArtistHistory.removeAll(keepingCapacity: true)
+        radioRefillTask?.cancel()
+        radioRefillTask = nil
+        isRefillingRadio = false
+        radioRefillGeneration &+= 1
         radioRetuneGeneration &+= 1
+    }
+
+    private func radioBatchSize() -> Int {
+        RadioRefillPolicy.batchSize(
+            startedAt: radioStartedAt,
+            lastInteractionAt: radioLastInteractionAt
+        )
+    }
+
+    /// Keeps at least 3–5 upcoming songs. Runs invisibly while the current
+    /// track plays; a failed refill retries without emptying the queue.
+    func ensureRadioBuffer() {
+        guard isRadioSession,
+              let seed = radioSeed,
+              var options = radioOptions,
+              !isRefillingRadio,
+              Date().timeIntervalSince(lastRadioRefillAttemptAt) >= 1 else { return }
+        let remaining = RadioRefillPolicy.remaining(
+            queueCount: queueSongs.count,
+            queueIndex: queueIndex
+        )
+        guard remaining <= RadioRefillPolicy.upcomingThreshold else { return }
+
+        lastRadioRefillAttemptAt = Date()
+        isRefillingRadio = true
+        radioRefillGeneration &+= 1
+        let generation = radioRefillGeneration
+        let batch = radioBatchSize()
+        let excluded = Set(queueSongs.map { $0.catalogID ?? $0.videoId })
+            .union(radioHistoryKeys)
+        options.limit = batch
+        options.excludedSongs = excluded
+        let request = options
+
+        let task = Task {
+            var station = await StationService.shared.radio(for: seed, options: request)
+            guard isRadioSession, generation == radioRefillGeneration else {
+                isRefillingRadio = false
+                return
+            }
+
+            func unique(_ songs: [SongItem]) -> [SongItem] {
+                var seen = excluded
+                var result: [SongItem] = []
+                for song in songs {
+                    let key = song.catalogID ?? song.videoId
+                    guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                    result.append(song)
+                }
+                return result
+            }
+
+            var additions = unique(station)
+            if additions.isEmpty, queueSongs.indices.contains(queueIndex) {
+                // Last-resort continuity: build from the current track instead
+                // of letting the station stop at the end of the original batch.
+                var fallback = request
+                fallback.excludedSongs = excluded
+                station = await StationService.shared.radio(
+                    for: queueSongs[queueIndex],
+                    options: fallback
+                )
+                additions = unique(station)
+            }
+
+            guard isRadioSession, generation == radioRefillGeneration else {
+                isRefillingRadio = false
+                return
+            }
+            if !additions.isEmpty {
+                queueSongs.append(contentsOf: additions)
+                for song in additions {
+                    radioHistoryKeys.insert(song.catalogID ?? song.videoId)
+                }
+                queueDidChange()
+                persistQueueState()
+            }
+            isRefillingRadio = false
+            radioRefillTask = nil
+        }
+        radioRefillTask = task
     }
 
     /// Posted after any queue mutation so playback can warm the new next songs.
@@ -610,6 +716,7 @@ final class NowPlaying {
         afterResolve: (() -> Void)? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
+        ensureRadioBuffer()
         playbackGeneration += 1
         let intent = playbackGeneration
         // A genuine Next/Previous/queue tap should recover a stale session.

@@ -26,14 +26,14 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 
 **Objetivo:** la radio nunca se queda sin cola y conserva la misma sesión.
 
-- [ ] `RadioSessionState`: seed, options, tuning, feedback, inicio, última interacción, historial de artistas con timestamp, estilos, likes/skips.
-- [ ] `ensureRadioBuffer`: al quedar 1–2 canciones, añadir por detrás sin tocar actual/historial.
-- [ ] Mantener siempre **3–5 canciones por delante**.
-- [ ] Lotes: normal **8–12**; sesión larga **15–25**; usuario interactuando mucho **4–6** más frecuentes.
-- [ ] Deduplicar contra cola + historial; respetar ventanas de artistas y mood.
-- [ ] Una sola generación por vez; cancelar lotes viejos por generación.
-- [ ] Si falla, reintentar/fallback; nunca vaciar la cola.
-- [ ] Aviso invisible: sin cortes ni saltos al acabar las originales.
+- [~] Estado de sesión en NowPlaying: seed/options/tuning/feedback/inicio/última interacción/historial de claves; falta historial de artistas con timestamp (Fase 2/4).
+- [x] `ensureRadioBuffer`: se dispara al quedar ≤3, añade por detrás sin tocar actual/historial.
+- [x] Mantiene 3–5 por delante (refill normal 10, largo 18, activo 6).
+- [x] Lotes 8–12 / 15–25 / 4–6; `RadioRefillPolicy` + tests.
+- [~] Deduplicación por cola/historial y exclusión en StationService; falta ventana de artistas (Fase 2).
+- [x] Una generación; cancela refill al retunear/terminar sesión.
+- [~] Fallback con la canción actual; falta retry explícito si también queda vacío.
+- [~] Refill invisible; falta QA de continuación al final.
 
 **Aceptación:** simular llegar a la última canción; siempre hay 3–5 por delante, sin duplicados y sin pausa.
 

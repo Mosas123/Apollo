@@ -274,7 +274,11 @@ actor StationService {
             }
         }
 
-        return candidates.filter { !isSeed($0.song, seedSong: seedSong, seedTrackID: seed.trackID) }
+        let excluded = options.excludedSongs
+        return candidates.filter {
+            !isSeed($0.song, seedSong: seedSong, seedTrackID: seed.trackID)
+                && !excluded.contains($0.song.catalogID ?? $0.song.videoId)
+        }
     }
 
     private func relatedSnapshots(
@@ -540,6 +544,7 @@ actor StationService {
     private func cacheKey(song: SongItem, options: RadioOptions) -> String {
         let suppressed = options.suppressedArtists.sorted().joined(separator: ",")
         let boosted = options.boostedArtists.sorted().joined(separator: ",")
-        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
+        let excluded = options.excludedSongs.sorted().joined(separator: ",")
+        return "\(song.catalogID ?? song.videoId)|\(options.style.rawValue)|\(options.limit)|\(options.allowExplicit)|\(options.tuning.discovery)|\(options.tuning.artistVariety)|\(options.tuning.energy)|\(options.tuning.pure)|\(suppressed)|\(boosted)|\(excluded)|\(options.maxPerArtist)|\(options.maxPerAlbum)"
     }
 }
