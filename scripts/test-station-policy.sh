@@ -18,7 +18,7 @@ swiftc \
 "$OUT.version"
 
 swiftc \
-  "$ROOT/Apollo/Services/RadioOptions.swift" \
+  "$ROOT/Apollo/Services/RadioTuning.swift" \
   "$ROOT/Apollo/Radio/StationIntent.swift" \
   "$ROOT/Apollo/Radio/RadioArcPolicy.swift" \
   "$ROOT/tests/Radio/RadioArcPolicyChecks.swift" \
@@ -51,7 +51,7 @@ swiftc \
 "$OUT.lead"
 
 swiftc \
-  "$ROOT/Apollo/Services/RadioOptions.swift" \
+  "$ROOT/Apollo/Services/RadioTuning.swift" \
   "$ROOT/Apollo/Radio/RadioWavePolicy.swift" \
   "$ROOT/Apollo/Radio/RadioFatiguePolicy.swift" \
   "$ROOT/tests/Radio/RadioLongSessionChecks.swift" \
