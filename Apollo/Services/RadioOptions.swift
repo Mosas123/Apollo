@@ -71,6 +71,43 @@ enum RadioUsageMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum RadioPreset: String, CaseIterable, Identifiable, Sendable {
+    case stay
+    case explore
+    case surprise
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .stay: return "Quedarme aquí"
+        case .explore: return "Explorar un poco"
+        case .surprise: return "Sorpréndeme"
+        }
+    }
+
+    func applied(to tuning: RadioTuning) -> RadioTuning {
+        var result = tuning
+        switch self {
+        case .stay:
+            result.discovery = 0.20
+            result.artistVariety = 0.35
+            result.energy = -0.05
+            result.pure = false
+        case .explore:
+            result.discovery = 0.70
+            result.artistVariety = 0.65
+            result.energy = 0
+            result.pure = false
+        case .surprise:
+            result.discovery = 0.90
+            result.artistVariety = 0.80
+            result.energy = 0.15
+            result.pure = false
+        }
+        return result
+    }
+}
+
 /// Live, session-only radio controls. These are not persisted; they describe
 /// how the current station should feel right now.
 struct RadioTuning: Equatable, Sendable {

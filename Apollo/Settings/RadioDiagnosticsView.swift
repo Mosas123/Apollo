@@ -5,11 +5,37 @@ struct RadioDiagnosticsView: View {
     @State private var metrics: [RadioStationMetric] = []
     @State private var weights: [String: RadioWeights] = [:]
     @State private var isLoading = true
+    @State private var np = NowPlaying.shared
 
     private let styles = ["similar", "variety", "deepCuts"]
 
     var body: some View {
         List {
+            if let live = np.radioSessionDiagnostics {
+                Section("Live session") {
+                    LabeledContent("Seed", value: live.seedTitle)
+                    LabeledContent("Time", value: duration(live.elapsed))
+                    LabeledContent("Wave", value: live.phase)
+                    LabeledContent("Mode", value: live.mode)
+                    LabeledContent("Queue ahead", value: "\(live.queueAhead)")
+                    LabeledContent("Refills", value: "\(live.refills)")
+                    LabeledContent("Likes / skips", value: "\(live.likes) / \(live.skips)")
+                    LabeledContent("Unique artists", value: "\(live.uniqueArtists)")
+                    LabeledContent("Discovery items", value: "\(live.discoveryItems)")
+                    LabeledContent("Suppressed / boosted", value: "\(live.suppressedArtists) / \(live.boostedArtists)")
+                    LabeledContent("Fatigue", value: live.fatigued ? "yes" : "no")
+                    LabeledContent(
+                        "Tuning",
+                        value: "disc \(format(live.tuning.discovery)) · var \(format(live.tuning.artistVariety)) · energy \(format(live.tuning.energy))"
+                    )
+                    if live.isRefilling {
+                        Text("Refilling…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             if isLoading {
                 Section {
                     ProgressView()
@@ -123,6 +149,12 @@ struct RadioDiagnosticsView: View {
 
     private func format(_ value: Double) -> String {
         String(format: "%.2f", value)
+    }
+
+    private func duration(_ value: TimeInterval) -> String {
+        let minutes = Int(value) / 60
+        let seconds = Int(value) % 60
+        return String(format: "%d:%02d", minutes, seconds)
     }
 
     private func loadWeights() async {

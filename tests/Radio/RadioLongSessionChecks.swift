@@ -30,6 +30,11 @@ struct RadioLongSessionChecks {
         precondition(sleep.energy < tuning.energy)
         let store = RadioUsageMode.store.applied(to: tuning)
         precondition(store.artistVariety > tuning.artistVariety)
+
+        let stay = RadioPreset.stay.applied(to: tuning)
+        let explore = RadioPreset.explore.applied(to: tuning)
+        precondition(stay.discovery < explore.discovery)
+        precondition(explore.artistVariety > stay.artistVariety)
         print("RadioLongSessionChecks passed")
     }
 }

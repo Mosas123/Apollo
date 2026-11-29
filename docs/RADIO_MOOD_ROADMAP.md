@@ -94,11 +94,11 @@ Frase guía: **“Más de esta canción, con sorpresas buenas, y que yo pueda af
 ## Fase 6 — UX, diagnóstico y QA
 
 - [x] stationReason ya muestra más de/género/similar; descubrimiento/co-ocurrencia añadido.
-- [~] Presets de modo (Sleep/Store/Work/Party); faltan los 3 atajos exactos.
+- [x] Modos Sleep/Store/Work/Party + presets Quedarme aquí/Explorar/Sorpréndeme.
 - [x] Aviso de ajuste con Deshacer.
-- [ ] Diagnóstico completo (no implementado).
-- [~] Tests puros de arco/refill/mood/feedback/wave/fatigue; falta simulación completa.
-- [ ] Métricas de sesión.
+- [x] Diagnóstico live en Ajustes → Radio: seed, tiempo, ola, modo, cola, refills, likes/skips, artistas, discovery, fatiga, tuning.
+- [~] Tests puros de arco/refill/mood/feedback/wave/fatigue/presets; falta simulación completa.
+- [x] Métricas live de sesión en el diagnóstico.
 - [ ] QA dispositivo.
 - [~] Refill/retune con generación y cancelación; falta QA de rendimiento.
 - [ ] Merge a main solo con QA y build estable.

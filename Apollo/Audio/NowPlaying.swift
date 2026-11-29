@@ -160,6 +160,9 @@ final class NowPlaying {
     private var lastRadioTrackKey: String?
     private var lastRadioFatigueAt = Date.distantPast
     private var radioUndoSnapshot: (RadioOptions, RadioTuning)?
+    private var radioLikeCount = 0
+    private var radioSkipCount = 0
+    private var radioRefillCount = 0
 
     private var originalQueue: [SongItem]?
 
@@ -371,6 +374,9 @@ final class NowPlaying {
         radioHistoryKeys = Set(queueSongs.map { $0.catalogID ?? $0.videoId })
         radioTrackTimestamps = [Date()]
         radioSkipTimestamps.removeAll(keepingCapacity: true)
+        radioLikeCount = 0
+        radioSkipCount = 0
+        radioRefillCount = 0
         lastRadioTrackKey = queueSongs.first.map { $0.catalogID ?? $0.videoId }
         ensureRadioBuffer()
     }
@@ -392,6 +398,7 @@ final class NowPlaying {
             return
         }
         radioLastInteractionAt = Date()
+        radioSkipCount += 1
         radioSkipTimestamps.append(Date())
         trimRadioTimestamps()
         let artist = TextMatch.normalizeArtist(
@@ -405,6 +412,7 @@ final class NowPlaying {
         guard isRadioSession, queueSongs.indices.contains(queueIndex) else { return }
         let song = queueSongs[queueIndex]
         radioLastInteractionAt = Date()
+        radioSkipCount += 1
         radioSkipTimestamps.append(Date())
         trimRadioTimestamps()
         let artist = TextMatch.normalizeArtist(
@@ -618,6 +626,42 @@ final class NowPlaying {
         return 6
     }
 
+    var radioSessionDiagnostics: RadioSessionDiagnostics? {
+        guard isRadioSession, let seed = radioSeed else { return nil }
+        let elapsed = Date().timeIntervalSince(radioStartedAt)
+        let wave = RadioWavePolicy.adjustment(elapsed: elapsed)
+        let cutoff = Date().addingTimeInterval(-20 * 60)
+        let recentTracks = radioTrackTimestamps.filter { $0 >= cutoff }.count
+        let recentSkips = radioSkipTimestamps.filter { $0 >= cutoff }.count
+        let fatigue = RadioFatiguePolicy.adjustment(
+            elapsed: elapsed,
+            recentSkips: recentSkips,
+            recentTracks: recentTracks
+        )
+        let artists = Set(queueSongs.map { RadioSequencePolicy.artistKey($0) }).filter { !$0.isEmpty }
+        let discovery = queueSongs.filter {
+            let reason = $0.stationReason?.lowercased() ?? ""
+            return reason.contains("deezer") || reason.contains("co-escucha") || reason.contains("discover")
+        }.count
+        return RadioSessionDiagnostics(
+            seedTitle: seed.title,
+            elapsed: elapsed,
+            phase: wave.phase,
+            mode: radioTuning.mode.displayName,
+            tuning: radioTuning,
+            queueAhead: max(0, queueSongs.count - queueIndex - 1),
+            refills: radioRefillCount,
+            likes: radioLikeCount,
+            skips: radioSkipCount,
+            uniqueArtists: artists.count,
+            discoveryItems: discovery,
+            fatigued: fatigue.fatigued,
+            suppressedArtists: radioOptions?.suppressedArtists.count ?? 0,
+            boostedArtists: radioOptions?.boostedArtists.count ?? 0,
+            isRefilling: isRefillingRadio
+        )
+    }
+
     private func radioBatchSize() -> Int {
         RadioRefillPolicy.batchSize(
             startedAt: radioStartedAt,
@@ -701,6 +745,7 @@ final class NowPlaying {
             }
             if !additions.isEmpty {
                 queueSongs.append(contentsOf: additions)
+                radioRefillCount += 1
                 for song in additions {
                     radioHistoryKeys.insert(song.catalogID ?? song.videoId)
                 }
