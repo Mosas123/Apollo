@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 /// Apollo's own station engine. It builds a seed-based queue from Spotify's
 /// catalogue, ranks it with local taste and diversifies the result. Audio is
