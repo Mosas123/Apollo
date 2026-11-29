@@ -51,6 +51,9 @@ struct RadioOptions {
     var maxPerArtist: Int = 0
     /// 0 = use the style default.
     var maxPerAlbum: Int = 0
+    /// Session-only negative/positive artist signals from skips and likes.
+    var suppressedArtists: Set<String> = []
+    var boostedArtists: Set<String> = []
 
     static let `default` = RadioOptions()
 }

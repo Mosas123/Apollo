@@ -390,12 +390,12 @@ actor StationService {
 
             var score = weights.score(features)
             score *= banditMultipliers[candidate.group.label] ?? 1
-            if options.suppressedArtists.contains(artistKey) { score *= 0.12 }
-            if options.boostedArtists.contains(artistKey) { score *= 1.45 }
-            score += Double.random(in: 0...0.01)
 
             let artistKey = candidate.song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
             let albumKey = TextMatch.normalizeTitle(candidate.song.album ?? "")
+            if options.suppressedArtists.contains(artistKey) { score *= 0.12 }
+            if options.boostedArtists.contains(artistKey) { score *= 1.45 }
+            score += Double.random(in: 0...0.01)
             if !artistKey.isEmpty, session.0.contains(artistKey) { score += 0.12 }
             if !albumKey.isEmpty, session.1.contains(albumKey) { score += 0.05 }
             scored.append((candidate.song, score, artistKey, albumKey, candidate.reason, features, candidate.group.label, candidate.intent))
