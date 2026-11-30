@@ -135,26 +135,35 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 
 No hay datos de energía gratis y completos desde que Spotify cerró `audio-features` (nov. 2024). La energía **no depende de un solo servicio**: es una cadena de fuentes (`RadioEnergySource`) que se consulta en orden, y cada fuente nueva (un provider, un add-on) se enchufa sin tocar la radio.
 
+**Regla:** esta fase **no toca los motores de reproducción**. ApoloEngine está en desarrollo y será el motor único; mpv se va a retirar. Todo lo de abajo funciona sin depender de ninguno de los dos.
+
+### Cadena actual (sin motores)
+
 | Orden | Fuente | Qué da | Datos que gasta |
 |---|---|---|---|
 | 1 | Caché en disco (por canción, 30 días) | Lo que ya se midió antes | Nada |
-| 2 | **El audio que ya suena** (ApoloEngine): las dos rutas (AVPlayer con `MTAudioProcessingTap` y libavcodec con PCM Float32) exponen los buffers a un observador. iOS 27: Music Understanding en modo stream. iOS 26: analizador propio (volumen con `LoudnessAnalyzer` + densidad de ataques) | Energía real de cada canción que suena, y por artista para estimar las que vienen | Nada |
-| 3 | **Prefetch de la siguiente** (ApoloEngine): cuando Apollo pre-resuelve la siguiente canción, el motor baja su primera ventana de 1 MB, la analiza y la reutiliza al reproducir | Energía de la siguiente antes de que suene | Nada extra (son los mismos bytes), y además arranca más rápido |
-| 4 | **Add-ons del usuario** con la capacidad `metadata` | `bpm`, `energy` (0–1), `loudness`: campos opcionales en la respuesta de metadata | Lo que decida el add-on |
-| 5 | **Archivos descargados** + Music Understanding (iOS 27+, en el dispositivo) | BPM (Rhythm), energía y empuje (Pace), volumen (Loudness) | Nada, el audio ya está en el iPhone |
-| 6 | Deezer `/track/isrc:{isrc}` (coincidencia exacta por ISRC) | `bpm` + `gain` | Un JSON pequeño por canción |
-| 7 | Volumen de los formatos que ya se reprodujeron (`FormatEntity.loudnessDb`) | Volumen | Nada |
-| 8 | Tags de MusicBrainz | Energía aproximada | Ya en caché |
-| Opcional | Preview de 30 s de Deezer + Music Understanding | Análisis completo | ~0,5 MB por canción; apagado por defecto, con un ajuste "Mejor precisión de energía (usa más datos)" |
+| 2 | **Add-ons del usuario** con la capacidad `metadata` | `bpm`, `energy` (0–1), `loudness`: campos opcionales en la respuesta de metadata | Lo que decida el add-on |
+| 3 | **Archivos descargados** + Music Understanding (iOS 27+, en el dispositivo) | BPM (Rhythm), energía y empuje (Pace), volumen (Loudness) | Nada, el audio ya está en el iPhone |
+| 4 | Deezer `/track/isrc:{isrc}` (coincidencia exacta por ISRC) | `bpm` + `gain` | Un JSON pequeño por canción |
+| 5 | Volumen ya guardado de los formatos reproducidos (`FormatEntity.loudnessDb`) | Volumen | Nada |
+| 6 | Tags de MusicBrainz | Energía aproximada | Ya en caché |
+| Opcional | Preview de 30 s de Deezer + Music Understanding (iOS 27) | Análisis completo | ~0,5 MB por canción; apagado por defecto, con un ajuste "Mejor precisión de energía (usa más datos)" |
 
 - Solo se mide el seed y las **próximas ~10** canciones.
-- Las fuentes 2 y 3 requieren un PR en **ApoloEngine** (API pública de observador de PCM y precarga de la primera ventana). Con mpv, la ruta por defecto, se puede leer el volumen con filtros lavfi (`astats`/`ebur128`) mediante `af-metadata` (por verificar); el ritmo, no.
-- La energía medida al sonar mejora la estimación de las siguientes canciones del mismo artista, y la regla de fluidez compara con la energía **real** de la canción actual.
 - El BPM puede venir a la mitad o al doble: se normaliza contra el seed.
+- La energía medida de una canción mejora la estimación de las siguientes del mismo artista.
 - Energía "Igual" = la del seed ±0.15; "Más calmada" la baja 0.25; "Más energía" la sube 0.25.
 - **Fluidez:** salto máximo de 0.25 en energía entre dos canciones seguidas.
 - La capacidad `metadata` de los add-ons ya está reservada en el manifiesto pero no tiene endpoint: esta fase define su respuesta (campos opcionales) y documenta cómo un add-on puede aportar características de audio.
 - Descartadas por ahora: ReccoBeats (poco confiable según los foros), GetSongBPM (solo da BPM y exige un enlace de vuelta), y las de pago (FreqBlog, Soundcharts, Cyanite). Un add-on del usuario puede envolver cualquiera de ellas si quiere.
+
+### Cuando ApoloEngine sea el motor único (más adelante)
+
+Se suman dos fuentes al inicio de la cadena, sin gastar datos extra:
+- **El audio que ya suena:** las dos rutas de ApoloEngine (AVPlayer con `MTAudioProcessingTap` y libavcodec con PCM Float32) exponen los buffers a un observador. iOS 27: Music Understanding en modo stream. iOS 26: analizador propio (volumen con `LoudnessAnalyzer` + densidad de ataques).
+- **Prefetch de la siguiente:** cuando Apollo pre-resuelve la siguiente canción, el motor baja su primera ventana de 1 MB, la analiza y la reutiliza al reproducir.
+
+Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 **Aceptación:** QA en iPhone con iOS 27 y con iOS 26; cobertura de energía y fuente usada visibles en el diagnóstico.
 
