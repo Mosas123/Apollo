@@ -241,7 +241,7 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 ## Fase 7: diagnóstico, QA y merge
 
-**Estado:** diagnóstico implementado (`RadioDiagnostics` + `RadioDiagnosticsView`). Falta el QA y el merge.
+**Estado:** ✅ terminada. Diagnóstico implementado (`RadioDiagnostics` + `RadioDiagnosticsView`, oculto tras el modo desarrollador desde Apollo Brain B0), QA en el iPhone y **merge a `main` el 30 de nov. de 2026 (squash d57b904, PR #84)**.
 
 - [x] Diagnóstico en Ajustes → Reproductor → Radio → **Diagnóstico de la radio**, en vivo mientras está abierto (se actualiza cada 2 s, solo números locales):
   - Sesión: semilla, estado (activa, escucha pasiva o terminada hace X min) y controles.
