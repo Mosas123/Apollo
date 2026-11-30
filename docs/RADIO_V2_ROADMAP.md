@@ -226,7 +226,8 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 **Estado:** implementada (PR #84). Falta QA en el iPhone.
 
 - Likes, skips y canciones completas se recuerdan **por artista** entre sesiones y se desvanecen (vida media de un mes). En una radio nueva son un empujón suave (×0.55 a ×1.6), nunca un bloqueo.
-- Las canciones que una radio ya puso varias veces esta semana bajan un poco, para que no se sienta repetitiva.
+- Las canciones que una radio ya puso esta semana bajan: ×0.9 después de una vez, ×0.8 después de dos y ×0.7 desde tres.
+- **Apertura rotativa:** se recuerdan las canciones con las que abrió cada radio (por canción semilla). Si inicias otra vez la radio de la misma canción, esas canciones se quedan atrás (×0.7 los primeros 3 días, ×0.85 hasta una semana) y la apertura sale de otras igual de seguras. Pueden sonar más adelante en la sesión. El diagnóstico muestra cuántas se quedaron atrás.
 - Todo vive en el dispositivo (Application Support). Botón "Borrar la memoria de la radio" en Ajustes → Reproductor → Radio.
 
 ## Fase 10: radio desde varias canciones

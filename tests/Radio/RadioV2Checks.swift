@@ -16,6 +16,7 @@ struct SplitMix64: RandomNumberGenerator {
 struct RadioV2Checks {
     static func main() {
         diagnosticsReport()
+        openingRotates()
         artistRule()
         artistCredits()
         guestAppearancesCount()
@@ -91,6 +92,7 @@ struct RadioV2Checks {
         input.energyOrigin = "neighbours"
         input.referenceEnergy = 0.684
         input.youTube = .done(matched: 7, added: 3)
+        input.heldBack = 6
         input.events = [RadioDiagnosticEvent(second: 75, message: "RADIO_START seed=NÁUFRAGOS")]
         let report = RadioDiagnostics(input).report
         for expected in [
@@ -103,6 +105,7 @@ struct RadioV2Checks {
             "Removed artists: w, z",
             "reference 0.68 from neighbours",
             "7 songs listened together (3 new)",
+            "Held back (opened a recent radio from this seed): 6",
             "+01:15 RADIO_START seed=NÁUFRAGOS"
         ] {
             precondition(report.contains(expected), "report misses: \(expected)")
@@ -710,7 +713,7 @@ struct RadioV2Checks {
         let day: TimeInterval = 24 * 60 * 60
         let now = start.addingTimeInterval(10 * day)
         let plays = [start, start.addingTimeInterval(8 * day), start.addingTimeInterval(9 * day)]
-        precondition(RadioMemoryPolicy.overplayFactor(plays: plays, now: now) == 0.85, "only this week's plays count")
+        precondition(RadioMemoryPolicy.overplayFactor(plays: plays, now: now) == 0.8, "only this week's plays count")
         precondition(RadioMemoryPolicy.overplayFactor(plays: nil, now: now) == 1)
 
         var snapshot = RadioMemorySnapshot()
@@ -718,9 +721,53 @@ struct RadioV2Checks {
         snapshot.plays["new"] = [start.addingTimeInterval(9 * day)]
         snapshot.artists["faded"] = RadioArtistMemory(score: 0.01, updatedAt: start)
         snapshot.artists["kept"] = RadioArtistMemory(score: 3, updatedAt: start)
+        snapshot = RadioMemoryPolicy.recordingOpening(["o1"], seed: "seed", into: snapshot, now: start)
+        snapshot = RadioMemoryPolicy.recordingOpening(["o2"], seed: "seed", into: snapshot, now: now)
         let pruned = RadioMemoryPolicy.pruned(snapshot, now: now)
         precondition(pruned.plays.keys.sorted() == ["new"])
         precondition(pruned.artists.keys.sorted() == ["kept"])
+        precondition(pruned.openings["seed"]?.keys.sorted() == ["o2"], "openings older than a week are forgotten")
+
+        // Starting the same radio again: the last opening steps back.
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: nil, now: now) == 1)
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: now.addingTimeInterval(-day), now: now) == 0.7)
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: now.addingTimeInterval(-5 * day), now: now) == 0.85)
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: now.addingTimeInterval(-8 * day), now: now) == 1)
+        let unchanged = RadioMemoryPolicy.recordingOpening(["x"], seed: "", into: pruned, now: now)
+        precondition(unchanged == pruned, "no seed, nothing recorded")
+
+        // Memory files from before openings existed still load.
+        let old = Data(#"{"artists":{},"plays":{"k":[0]}}"#.utf8)
+        let decoded = try? JSONDecoder().decode(RadioMemorySnapshot.self, from: old)
+        precondition(decoded?.plays["k"]?.count == 1 && decoded?.openings.isEmpty == true, "old memory loads")
+        let encoded = try? JSONEncoder().encode(pruned)
+        let roundTrip = encoded.flatMap { try? JSONDecoder().decode(RadioMemorySnapshot.self, from: $0) }
+        precondition(roundTrip == pruned, "memory round-trips with openings")
+    }
+
+    /// Picks with a rotated opening: the songs that opened the last radio
+    /// from this seed (weight ×0.7) give way to other safe songs.
+    static func openingRotates() {
+        // Enough safe songs that the rotated ones are never needed.
+        var pool: [RadioCandidate] = []
+        for index in 0..<20 {
+            pool.append(RadioCandidate(
+                key: "s\(index)", artistKey: "a\(index)", ring: .near,
+                vibe: 0.9 - Double(index) * 0.01, popularity: 0.5
+            ))
+        }
+        var first = RadioPicker()
+        var generator = SplitMix64(state: 21)
+        let opening = Set(first.pick(RadioPicker.leadInCount, from: pool, using: &generator).map(\.key))
+        let factor = RadioMemoryPolicy.openingFactor(openedAt: Date(), now: Date())
+        let rotated = pool.map { candidate -> RadioCandidate in
+            var weighted = candidate
+            if opening.contains(candidate.key) { weighted.weight = factor }
+            return weighted
+        }
+        var second = RadioPicker()
+        let next = Set(second.pick(RadioPicker.leadInCount, from: rotated, using: &generator).map(\.key))
+        precondition(next.isDisjoint(with: opening), "the next opening uses other safe songs")
     }
 
     static func seedSelection() {

@@ -41,6 +41,11 @@ actor RadioMemoryStore {
         save(current)
     }
 
+    /// The songs a radio from `seed` opened with, so the next one rotates.
+    func recordOpening(_ keys: [String], seed: String) {
+        save(RadioMemoryPolicy.recordingOpening(keys, seed: seed, into: load(), now: Date()))
+    }
+
     /// Forgets everything (Settings → Player → Radio).
     func reset() {
         snapshot = RadioMemorySnapshot()

@@ -11,6 +11,23 @@ struct RadioMemorySnapshot: Codable, Equatable, Sendable {
     var artists: [String: RadioArtistMemory] = [:]
     /// When each song was played by a radio, for the last week.
     var plays: [String: [Date]] = [:]
+    /// Seed song → the songs that opened a radio from it, and when. Starting
+    /// the same radio again opens with other safe picks.
+    var openings: [String: [String: Date]] = [:]
+
+    private enum CodingKeys: String, CodingKey {
+        case artists, plays, openings
+    }
+}
+
+extension RadioMemorySnapshot {
+    /// Memory files written before `openings` existed still load.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        artists = try container.decodeIfPresent([String: RadioArtistMemory].self, forKey: .artists) ?? [:]
+        plays = try container.decodeIfPresent([String: [Date]].self, forKey: .plays) ?? [:]
+        openings = try container.decodeIfPresent([String: [String: Date]].self, forKey: .openings) ?? [:]
+    }
 }
 
 /// Pure rules of the long-term memory. Likes and skips from past sessions
@@ -44,15 +61,47 @@ enum RadioMemoryPolicy {
         return min(max(exp(decayed(memory, now: now) * 0.12), 0.55), 1.6)
     }
 
-    /// Songs a radio already played this week step back a little.
+    /// Songs a radio already played this week step back.
     static func overplayFactor(plays: [Date]?, now: Date) -> Double {
         let recent = (plays ?? []).filter { now.timeIntervalSince($0) < playWindow }.count
         switch recent {
         case 0: return 1
-        case 1: return 0.95
-        case 2: return 0.85
+        case 1: return 0.9
+        case 2: return 0.8
         default: return 0.7
         }
+    }
+
+    /// How long the songs that opened a radio stay out of the next openings
+    /// of a radio from the same seed.
+    static let openingMemory: TimeInterval = 3 * 24 * 60 * 60
+
+    /// Songs that opened a recent radio from the same seed step back (they
+    /// can still play later), so starting it again doesn't show the same
+    /// opening. Nil means the song never opened that radio.
+    static func openingFactor(openedAt: Date?, now: Date) -> Double {
+        guard let openedAt else { return 1 }
+        let age = now.timeIntervalSince(openedAt)
+        if age < openingMemory { return 0.7 }
+        if age < playWindow { return 0.85 }
+        return 1
+    }
+
+    /// Remembers the songs a radio from `seed` opened with.
+    static func recordingOpening(
+        _ keys: [String],
+        seed: String,
+        into snapshot: RadioMemorySnapshot,
+        now: Date
+    ) -> RadioMemorySnapshot {
+        guard !seed.isEmpty else { return snapshot }
+        var result = snapshot
+        var opened = result.openings[seed] ?? [:]
+        for key in keys where !key.isEmpty {
+            opened[key] = now
+        }
+        result.openings[seed] = opened
+        return result
     }
 
     /// Drops plays older than a week and artists whose memory has faded.
@@ -65,6 +114,12 @@ enum RadioMemoryPolicy {
             let recent = dates.filter { now.timeIntervalSince($0) < playWindow }
             if !recent.isEmpty {
                 result.plays[key] = recent
+            }
+        }
+        for (seed, opened) in snapshot.openings {
+            let recent = opened.filter { now.timeIntervalSince($0.value) < playWindow }
+            if !recent.isEmpty {
+                result.openings[seed] = recent
             }
         }
         return result

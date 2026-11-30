@@ -40,6 +40,9 @@ struct RadioDiagnosticsInput: Sendable {
     /// Credited acts of every queue song from the radio's start, in order.
     var queueArtists: [[String]] = []
     var played = 0
+    /// Pool songs stepping back because they opened a recent radio from
+    /// the same seed.
+    var heldBack = 0
 
     var likes = 0
     var earlySkips = 0
@@ -142,7 +145,8 @@ struct RadioDiagnostics: Equatable, Sendable {
             "Picked: \(picked) (\(pickedRings)) · played: \(input.played)",
             "Mix: \(mix) · target: \(target)",
             "Smallest gap between songs sharing an artist: \(gap) (\(ruleText))",
-            "Songs with guest artists: \(guests)"
+            "Songs with guest artists: \(guests)",
+            "Held back (opened a recent radio from this seed): \(input.heldBack)"
         ]))
 
         var feedback = [

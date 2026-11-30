@@ -180,6 +180,11 @@ final class RadioSession {
         // The picker mirrors the radio queue (synced on every refill).
         input.queueArtists = picker.artistHistory
         input.played = stats.played
+        if let seed, let opened = longTermMemory.openings[RadioKeys.key(seed)] {
+            input.heldBack = candidates.filter { candidate in
+                RadioMemoryPolicy.openingFactor(openedAt: opened[candidate.key], now: now) < 1
+            }.count
+        }
 
         input.likes = stats.likes
         input.earlySkips = stats.earlySkips
@@ -685,6 +690,12 @@ final class RadioSession {
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
+        // The next radio from this seed opens with other safe picks.
+        if let seed {
+            let opening = picks.map(RadioKeys.key)
+            let seedKey = RadioKeys.key(seed)
+            Task { await RadioMemoryStore.shared.recordOpening(opening, seed: seedKey) }
+        }
         trace("RADIO_QUEUE installed picks=\(picks.count) pool=\(candidates.count)")
         expandIfNeeded()
     }
@@ -799,8 +810,10 @@ final class RadioSession {
         let now = Date()
         let artist = RadioMemoryPolicy.artistWeight(longTermMemory.artists[candidate.artistKey], now: now)
         let overplay = RadioMemoryPolicy.overplayFactor(plays: longTermMemory.plays[candidate.key], now: now)
+        let opened = seed.flatMap { longTermMemory.openings[RadioKeys.key($0)]?[candidate.key] }
+        let rotation = RadioMemoryPolicy.openingFactor(openedAt: opened, now: now)
         let consensus = 1 + 0.08 * Double(max((seedArtistHits[candidate.artistKey] ?? 1) - 1, 0))
-        return artist * overplay * consensus
+        return artist * overplay * rotation * consensus
     }
 
     private func remember(artist: String, delta: Double) {
