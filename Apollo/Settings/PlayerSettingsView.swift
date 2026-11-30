@@ -111,6 +111,7 @@ struct PlayerSettingsView: View {
                         await RadioMemoryStore.shared.reset()
                         await BrainSignalLog.shared.reset()
                         await BrainModelStore.shared.reset()
+                        await BrainFatigueStore.shared.reset()
                     }
                 }
             } header: {

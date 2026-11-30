@@ -15,6 +15,8 @@ struct BrainChecks {
         controlHabits()
         momentsFallBack()
         diagnosticsReport()
+        fatigueAcrossShelves()
+        fatigueKeysAndArrangement()
         print("Brain checks passed")
     }
 
@@ -314,5 +316,76 @@ struct BrainChecks {
         ] {
             precondition(report.contains(expected), "report misses: \(expected)")
         }
+    }
+
+    // MARK: - Memory against repetition (B4a)
+
+    static func utcCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        return calendar
+    }
+
+    static func fatigueAcrossShelves() {
+        let calendar = utcCalendar()
+        // Monday Nov 30, 2026 08:00 UTC.
+        let morning = now
+        let evening = morning.addingTimeInterval(12 * 60 * 60)
+        let yesterday = morning.addingTimeInterval(-10 * 60 * 60)
+
+        var memory = BrainFatigueMemory()
+        memory.record(["a", "b"], shelf: .dailyDiscover, at: morning, calendar: calendar)
+        memory.record(["c"], shelf: .radio, at: morning, calendar: calendar)
+        memory.record(["p"], shelf: .played, at: morning, calendar: calendar)
+        memory.record(["old"], shelf: .forYou, at: yesterday, calendar: calendar)
+
+        let surprise = memory.tiredKeys(for: .surprise, now: evening, calendar: calendar)
+        precondition(surprise == ["a", "b", "c", "p"], "other shelves' offers and plays are tired today")
+        let daily = memory.tiredKeys(for: .dailyDiscover, now: evening, calendar: calendar)
+        precondition(daily == ["c", "p"], "a shelf's own offers stay fresh for it")
+        precondition(!surprise.contains("old"), "yesterday is forgotten")
+        let nextMorning = morning.addingTimeInterval(24 * 60 * 60)
+        let tomorrow = memory.tiredKeys(for: .surprise, now: nextMorning, calendar: calendar)
+        precondition(tomorrow.isEmpty, "a new day starts fresh")
+
+        // Recording the same song twice for a shelf on the same day keeps one entry.
+        let count = memory.exposures.count
+        memory.record(["a", "a", ""], shelf: .dailyDiscover, at: evening, calendar: calendar)
+        precondition(memory.exposures.count == count, "no duplicates, no empty keys")
+
+        // Old entries and overflow are pruned.
+        let later = memory.pruned(now: morning.addingTimeInterval(3 * 24 * 60 * 60))
+        precondition(later.exposures.isEmpty)
+        var crowded = BrainFatigueMemory()
+        let keys = (0..<(BrainFatigueMemory.maximumExposures + 10)).map { "k\($0)" }
+        crowded.record(keys, shelf: .radio, at: morning, calendar: calendar)
+        precondition(crowded.exposures.count == BrainFatigueMemory.maximumExposures)
+        precondition(crowded.exposures.last?.key == keys.last, "the newest are kept")
+
+        let data = try? JSONEncoder().encode(memory)
+        let back = data.flatMap { try? JSONDecoder().decode(BrainFatigueMemory.self, from: $0) }
+        precondition(back == memory, "the memory survives the disk")
+    }
+
+    static func fatigueKeysAndArrangement() {
+        precondition(BrainFatigueMemory.fold("Tití Me Preguntó (Remix)") == "titi me pregunto")
+        precondition(BrainFatigueMemory.fold("  HUMBLE.  [Explicit]") == "humble")
+        precondition(BrainFatigueMemory.fold("") == "")
+        let spotify = BrainFatigueMemory.keys(id: "spotify:1", title: "Tití Me Preguntó", artist: "Bad Bunny")
+        let youtube = BrainFatigueMemory.keys(
+            id: "yt123", title: "TITÍ ME PREGUNTÓ (Official Video)", artist: "Bad Bunny"
+        )
+        precondition(spotify.count == 2 && spotify[0] == "spotify:1")
+        precondition(spotify[1] == youtube[1], "the same song from two sources meets by title and artist")
+        precondition(BrainFatigueMemory.keys(id: "", title: "", artist: "x").isEmpty)
+
+        let items = ["a", "b", "c", "d", "e"]
+        let tired: Set<String> = ["b", "d"]
+        let arranged = BrainFatigueMemory.arrange(items, keys: { [$0] }, tired: tired, minimum: 2)
+        precondition(arranged == ["a", "c", "e"], "tired songs go when enough fresh ones are left")
+        let topped = BrainFatigueMemory.arrange(items, keys: { [$0] }, tired: tired, minimum: 4)
+        precondition(topped == ["a", "c", "e", "b"], "tired songs fill up to the minimum, in order")
+        let allTired = BrainFatigueMemory.arrange(["b", "d"], keys: { [$0] }, tired: tired, minimum: 10)
+        precondition(allTired == ["b", "d"], "a shelf never ends up empty")
     }
 }

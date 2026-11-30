@@ -108,9 +108,26 @@ How it works:
 
 ## Phase B4: one engine and memory against repetition
 
-- `Brain.recommend(objective:)`: the Radio v2 pool, generalized. `ForYouService`, `LocalDiscoveryService`, `DiscoveryService` and the Spotify Home become **sources** of the engine, not separate recommenders.
-- **Global fatigue memory:** a song shown or played on one screen doesn't repeat on another the same day (Home, Daily Discover, Surprise me, radio and autoplay).
-- **Blocks that really block:** a blocked artist appears nowhere, not even as a guest.
+Split in three steps, one push each:
+
+### B4a: memory against repetition
+
+**Status:** done locally (`BrainFatigueMemory`, `BrainFatigueStore`), not pushed yet.
+
+- [x] Every shelf that recommends songs records what it offered today: Daily Discover, For you, Surprise me, radio and autoplay. Every song that plays, from anywhere, is recorded too.
+- [x] A shelf doesn't offer what **another** shelf offered today, or what played today. Its own offers stay fresh for it, so rebuilding a shelf keeps it stable. Tired songs only come back to reach a minimum (10 for Daily Discover and Surprise me, 8 for For you), so a shelf never ends up empty.
+- [x] The radio and autoplay don't drop them: they weigh ×0.7, so they play later rather than sooner.
+- [x] Songs meet by id, and by folded title + first artist ("Tití Me Preguntó (Remix)" = "titi me pregunto"), so the same song from Spotify and YouTube counts once.
+- [x] Daily Discover now gathers 20 candidates to show 10. A new day starts fresh. Kept on the device for two days (Application Support/Brain/fatigue.json); "Forget radio memory" clears it.
+- "Similar to this song" is left alone: the listener asked for it.
+
+### B4b: blocks that really block
+
+The app has no blocking yet. A "Don't recommend this artist / song" action comes first, then: a blocked artist appears nowhere, not even as a guest. The list with Undo stays in B6.
+
+### B4c: one engine
+
+`Brain.recommend(objective:)`: the Radio v2 pool, generalized. `ForYouService`, `LocalDiscoveryService`, `DiscoveryService` and the Spotify Home become **sources** of the engine, not separate recommenders.
 
 ## Phase B5: Home by objectives
 

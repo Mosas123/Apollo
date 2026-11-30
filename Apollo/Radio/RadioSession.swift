@@ -143,6 +143,10 @@ final class RadioSession {
     @ObservationIgnored private var brainPlan = RadioBrainPlan.neutral
     /// The listener changed a control: their choice wins over the brain's.
     @ObservationIgnored private var tunedByListener = false
+    /// Songs other shelves offered today or that played today (B4a): they
+    /// can still play, but later.
+    @ObservationIgnored private var tiredKeys = Set<String>()
+    @ObservationIgnored private var tiredByKey: [String: Bool] = [:]
     @ObservationIgnored private var lastSession: RadioDiagnosticsInput?
     /// The songs this radio opened with (the lead-in), for the brain.
     @ObservationIgnored private var openingKeys = Set<String>()
@@ -285,6 +289,9 @@ final class RadioSession {
         picker = RadioPicker(tuning: tuning)
         brainPlan = .neutral
         tunedByListener = false
+        tiredKeys = []
+        tiredByKey = [:]
+        let shelf: BrainShelf = advanceWhenReady ? .autoplay : .radio
         sessionStartedAt = Date()
         lastInteractionAt = Date()
         let allowExplicit = !ExplicitContentPolicy.hidesExplicit
@@ -316,9 +323,11 @@ final class RadioSession {
             // What the brain learned about this listener at this moment; it
             // is ready long before the pool.
             async let plan = Self.brainPlan()
+            async let tired = BrainFatigueStore.shared.tiredKeys(for: shelf)
             let extraPools = await Self.quickPools(for: extraSeeds, allowExplicit: allowExplicit)
             let pool = await primaryPool
             let brain = await plan
+            let tiredToday = await tired
             guard session == generation, isActive else { return }
             isPreparing = false
             // The listener moved on while the station was being built.
@@ -328,6 +337,7 @@ final class RadioSession {
                 return
             }
             applyBrainPlan(brain)
+            tiredKeys = tiredToday
             absorb(pool)
             for extra in extraPools {
                 absorb(extra)
@@ -878,7 +888,25 @@ final class RadioSession {
         let chosen = tuning.discovery
         picker.tuning.discovery = RadioLongSessionPolicy.effectiveDiscovery(chosen, passive: passive)
         defer { picker.tuning.discovery = chosen }
-        return picker.pick(count, from: weightedPool(), using: &generator).compactMap { songs[$0.key] }
+        let picked = picker.pick(count, from: weightedPool(), using: &generator).compactMap { songs[$0.key] }
+        // Other shelves don't offer these again today.
+        let shelf: BrainShelf = isAutoplay ? .autoplay : .radio
+        Task { await BrainFatigueStore.shared.record(picked, shelf: shelf) }
+        return picked
+    }
+
+    /// Songs another shelf offered today, or that played today, step back.
+    private func fatigueWeight(for candidate: RadioCandidate) -> Double {
+        guard !tiredKeys.isEmpty else { return 1 }
+        let tired: Bool
+        if let known = tiredByKey[candidate.key] {
+            tired = known
+        } else {
+            let keys = songs[candidate.key].map(BrainFatigueStore.keys(for:)) ?? [candidate.key]
+            tired = keys.contains { tiredKeys.contains($0) }
+            tiredByKey[candidate.key] = tired
+        }
+        return tired ? BrainFatigueMemory.radioWeight : 1
     }
 
     /// The pool as feedback sees it: removed artists are gone, liked and
@@ -891,6 +919,7 @@ final class RadioSession {
             var weighted = candidate
             weighted.weight = feedback.weight(for: candidate.artistKey)
                 * longTermWeight(for: candidate, opening: inOpening)
+                * fatigueWeight(for: candidate)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.genre = genreByKey[candidate.key]
             weighted.language = languageByKey[candidate.key]

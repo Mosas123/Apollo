@@ -12,7 +12,8 @@ enum SurpriseMeService {
     static func musicQueue(
         seedVideoId: String?,
         excluding: String? = nil,
-        refreshAI: Bool = false
+        refreshAI: Bool = false,
+        shelf: BrainShelf = .surprise
     ) async -> [SongItem] {
         var items: [SongItem] = []
         var seen = Set<String>()
@@ -58,7 +59,9 @@ enum SurpriseMeService {
             }
         }
 
-        return items
+        // Songs another shelf offered today (or that played today) go,
+        // as long as enough are left.
+        return await BrainFatigueStore.shared.fresh(items, shelf: shelf, minimum: min(items.count, 10))
     }
 
     /// Top-played and liked songs act as station seeds (not as the queue itself).

@@ -33,6 +33,10 @@ final class BrainSignals {
     func record(_ kind: BrainSignalKind, song: SongItem) {
         // Podcasts don't say anything about music taste.
         guard song.contentKind != .episode, !song.videoId.hasPrefix("podcast:") else { return }
+        // Whatever plays, from anywhere, isn't recommended again today.
+        if kind == .play {
+            Task { await BrainFatigueStore.shared.record([song], shelf: .played) }
+        }
         var signal = makeSignal(kind, songKey: RadioKeys.key(song), artistKeys: RadioKeys.artistKeys(song))
         let radio = RadioSession.shared
         if radio.isActive {
