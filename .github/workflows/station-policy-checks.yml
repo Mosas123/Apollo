@@ -8,6 +8,7 @@ on:
       - "Apollo/Catalog/Spotify/SpotifyAudioResolver.swift"
       - "tests/Metadata/AudioCarrierMatchChecks.swift"
       - "scripts/test-audio-match.sh"
+      - "ApolloTube/ApolloTube/Sync/ArtistCredits.swift"
       - "tests/Radio/RadioV2Checks.swift"
       - "scripts/test-radio-v2.sh"
       - "Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift"

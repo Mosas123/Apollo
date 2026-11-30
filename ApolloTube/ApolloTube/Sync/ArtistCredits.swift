@@ -52,6 +52,17 @@ public enum ArtistCredits {
         return true
     }
 
+    /// A run that links to an artist (or user channel) page names a performer
+    /// even when its text looks like a count or a year: the bands 311 and
+    /// 1349, the groups 112 and 702. Unlinked numbers stay junk.
+    public static func isArtistLink(_ run: [String: Any]) -> Bool {
+        guard let browseId = browseId(in: run) else { return false }
+        if let pageType = musicPageType(in: run) {
+            return pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+        }
+        return browseId.hasPrefix("UC")
+    }
+
     /// Display form of a raw credit name: topic suffix and bare years off.
     public static func cleanedName(_ name: String) -> String {
         var s = name
@@ -74,7 +85,7 @@ public enum ArtistCredits {
         for run in runs {
             guard let text = run["text"] as? String else { continue }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isArtistName(trimmed) else { continue }
+            guard isArtistName(trimmed) || isArtistLink(run) else { continue }
             if let browseId = browseId(in: run), isAlbumOrPlaylistLink(browseId: browseId, run: run) {
                 continue
             }
