@@ -87,6 +87,7 @@
 "Best FLAC" = "Best FLAC";
 "Bitrate" = "Bitrate";
 "Blue" = "Blue";
+"Brain diagnostics" = "Brain diagnostics";
 "Brown" = "Brown";
 "Button 1" = "Button 1";
 "Button 2" = "Button 2";
@@ -744,6 +745,7 @@
 "Vocal" = "Vocal";
 "Waiting for login…" = "Waiting for login…";
 "Watching" = "Watching";
+"What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes." = "What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes.";
 "What's going on?" = "What's going on?";
 "When off, lyrics are not fetched or shown in the player." = "When off, lyrics are not fetched or shown in the player.";
 "When off, searches and playback are not recorded locally." = "When off, searches and playback are not recorded locally.";

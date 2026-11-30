@@ -768,5 +768,7 @@
   "Don't learn from this session": "不从本次播放中学习",
   "Learning paused for this session": "本次播放已暂停学习",
   "For sleep, kids or a party": "适用于睡眠、孩子或派对",
-  "Tap to learn from it again": "轻点以重新开始学习"
+  "Tap to learn from it again": "轻点以重新开始学习",
+  "Brain diagnostics": "大脑诊断",
+  "What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes.": "Apollo 在这台 iPhone 上学到的内容。结论需要多次收听才会出现，如果你的收听习惯改变，它们会逐渐淡化。"
 }

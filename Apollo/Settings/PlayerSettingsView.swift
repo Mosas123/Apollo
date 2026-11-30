@@ -100,11 +100,17 @@ struct PlayerSettingsView: View {
                     } label: {
                         Label("Radio diagnostics", systemImage: "waveform.path.ecg")
                     }
+                    NavigationLink {
+                        BrainDiagnosticsView()
+                    } label: {
+                        Label("Brain diagnostics", systemImage: "brain")
+                    }
                 }
                 Button("Forget radio memory", role: .destructive) {
                     Task {
                         await RadioMemoryStore.shared.reset()
                         await BrainSignalLog.shared.reset()
+                        await BrainModelStore.shared.reset()
                     }
                 }
             } header: {

@@ -45,7 +45,7 @@ LikeStore / blocks ────┘                         │
 
 ## Phase B1: signals in one place
 
-**Status:** done locally (`BrainSignal`, `BrainSignals`, `BrainSignalLog`), not pushed yet.
+**Status:** done (`BrainSignal`, `BrainSignals`, `BrainSignalLog`). In PR #85, waiting for QA on the iPhone.
 
 - [x] `BrainSignals` (main actor) is the single way in: plays, completions, early and late skips, likes and unlikes from `NowPlaying` and `LikeStore`, and radio control changes from `RadioSession`. Podcasts are left out.
 - [x] Each signal carries its **surface**, classified from the queue's context label and the current tab (`BrainSurface.classify`), with radio and autoplay taking over while a radio runs; plus the time slot, weekday or weekend, and for radio songs the ring, whether it opened the radio, and the energy jump from the previous song.
@@ -61,6 +61,8 @@ LikeStore / blocks ────┘                         │
 
 ## Phase B2: listener model v1
 
+**Status:** done locally (`ListenerModel`, `BrainDiagnostics`, `BrainModelStore`, `BrainDiagnosticsView`), not pushed yet. Nothing uses the model yet: that is B3.
+
 Conclusions learned slowly, with caps and fading (half-life of one month):
 
 | Conclusion | Learned from | Range |
@@ -73,6 +75,16 @@ Conclusions learned slowly, with caps and fading (half-life of one month):
 
 - A minimum of evidence before anything changes (for example, 5 radios or 40 songs).
 - Brain diagnostics (developer mode only): each conclusion, its value, its evidence and why.
+
+How it is built (`ListenerModelPolicy`, pure):
+- [x] Only signals that count; sessions marked "don't learn" are listed in the diagnostics but teach nothing. Every signal fades with a one-month half-life, so a 3-month-old habit no longer reaches the minimum.
+- [x] Each song's outcome: completed and liked count for it; an early skip against it; a late skip is a weak no (0.3). Rates are pulled towards 50 % when there is little data.
+- [x] **Discovery appetite:** new songs (discovery ring) vs familiar ones (anchor and near), at least 40 radio songs with 10 of each. Familiar when new songs go 30 points worse; Explore when they go within 10 points and at least 65 % well; otherwise neutral (no change).
+- [x] **Opening:** early-skip rate of opening songs, at least 15 (3 radios): 25 % or more is "safer", 40 % or more "very safe".
+- [x] **Energy smoothness:** early skips after a big jump (≥ 0.15) vs a small one (< 0.1), at least 10 of each: 12 points worse gives a tolerance of 0.2, 25 points 0.15; otherwise today's 0.25.
+- [x] **Control habits:** the value each control is left on, at least 3 changes and a 60 % share. A change undone within 2 minutes was a try and doesn't count.
+- [x] **Moments:** the same conclusions for each time slot (any day, weekdays, weekends) that has enough data of its own. Asking for a moment falls back to the slot on any day, then to overall, one conclusion at a time.
+- [x] Settings → Player → Radio → **Brain diagnostics** (developer mode): every conclusion with its reason, or how far it is from having one, plus the moments, with **Copy report**. "Forget radio memory" also forgets the model.
 
 **Acceptance:** pure simulations. A listener who skips everything new ends up at Familiar, one who likes new songs ends up at Explore, and with mixed data the model doesn't move.
 

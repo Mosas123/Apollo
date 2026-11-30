@@ -87,6 +87,7 @@
 "Best FLAC" = "最佳 FLAC 音质";
 "Bitrate" = "比特率";
 "Blue" = "蓝色";
+"Brain diagnostics" = "大脑诊断";
 "Brown" = "棕色";
 "Button 1" = "按钮 1";
 "Button 2" = "按钮 2";
@@ -744,6 +745,7 @@
 "Vocal" = "人声";
 "Waiting for login…" = "等待登录…";
 "Watching" = "观看中";
+"What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes." = "Apollo 在这台 iPhone 上学到的内容。结论需要多次收听才会出现，如果你的收听习惯改变，它们会逐渐淡化。";
 "What's going on?" = "发生了什么？";
 "When off, lyrics are not fetched or shown in the player." = "关闭后，播放器不再获取或显示歌词。";
 "When off, searches and playback are not recorded locally." = "关闭后，搜索和播放记录不会保存在本地。";

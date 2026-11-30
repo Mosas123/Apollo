@@ -8,6 +8,13 @@ struct BrainChecks {
         surfacesAreClassified()
         momentsAndSkips()
         signalLogIsPrunedAndCodable()
+        discoveryAppetite()
+        excludedAndOldSignals()
+        openingCaution()
+        energyTolerance()
+        controlHabits()
+        momentsFallBack()
+        diagnosticsReport()
         print("Brain checks passed")
     }
 
@@ -89,5 +96,223 @@ struct BrainChecks {
         let data = try? JSONEncoder().encode(radio)
         let back = data.flatMap { try? JSONDecoder().decode(BrainSignal.self, from: $0) }
         precondition(back == radio, "signals round-trip")
+    }
+
+    // MARK: - Listener model (B2)
+
+    static let now = Date(timeIntervalSince1970: 1_796_025_600)
+
+    /// One radio song: a play, an optional like, then how it ended.
+    static func radioSong(
+        _ key: String,
+        ring: Int,
+        _ outcome: BrainSignalKind,
+        liked: Bool = false,
+        opening: Bool = false,
+        jump: Double? = nil,
+        daysAgo: Double = 0,
+        slot: BrainTimeSlot = .night,
+        weekend: Bool = false,
+        counts: Bool = true
+    ) -> [BrainSignal] {
+        let at = now.addingTimeInterval(-daysAgo * 24 * 60 * 60)
+        func make(_ kind: BrainSignalKind) -> BrainSignal {
+            var signal = BrainSignal(
+                kind: kind, at: at, songKey: key, artistKeys: ["artist-\(key)"], surface: .radio,
+                slot: slot, weekend: weekend, counts: counts
+            )
+            signal.ring = ring
+            signal.inOpening = opening
+            signal.energyJump = jump
+            return signal
+        }
+        return [make(.play)] + (liked ? [make(.like)] : []) + [make(outcome)]
+    }
+
+    /// `count` songs of one ring with the same outcome.
+    static func songs(
+        _ count: Int,
+        ring: Int,
+        _ outcome: BrainSignalKind,
+        liked: Bool = false,
+        daysAgo: Double = 0,
+        slot: BrainTimeSlot = .night,
+        weekend: Bool = false,
+        counts: Bool = true
+    ) -> [BrainSignal] {
+        (0..<count).flatMap { index in
+            radioSong(
+                "r\(ring)-\(outcome.rawValue)-\(slot.rawValue)-\(daysAgo)-\(index)", ring: ring, outcome,
+                liked: liked, daysAgo: daysAgo, slot: slot, weekend: weekend, counts: counts
+            )
+        }
+    }
+
+    static func lean(_ signals: [BrainSignal]) -> BrainDiscoveryLean? {
+        ListenerModelPolicy.build(from: signals, now: now).overall.discovery?.value
+    }
+
+    static func discoveryAppetite() {
+        // Skips everything new: Familiar.
+        let skipsNew = songs(30, ring: 2, .earlySkip) + songs(30, ring: 1, .complete)
+        precondition(lean(skipsNew) == .familiar, "a listener who skips new songs ends up at Familiar")
+
+        // Likes new songs: Explore.
+        let likesNew = songs(30, ring: 2, .complete, liked: true) + songs(30, ring: 1, .complete)
+        precondition(lean(likesNew) == .explore, "a listener who likes new songs ends up at Explore")
+
+        // Mixed data: no move.
+        let mixed = songs(15, ring: 2, .complete) + songs(15, ring: 2, .earlySkip)
+            + songs(15, ring: 1, .complete) + songs(15, ring: 1, .earlySkip)
+        precondition(lean(mixed) == .neutral, "half and half everywhere doesn't move the model")
+        let slightlyWorse = songs(15, ring: 2, .complete) + songs(15, ring: 2, .earlySkip)
+            + songs(21, ring: 0, .complete) + songs(9, ring: 1, .earlySkip)
+        precondition(lean(slightlyWorse) == .neutral, "new songs a bit worse than familiar is normal")
+
+        // Too little data: no conclusion at all.
+        precondition(lean(songs(10, ring: 2, .earlySkip) + songs(10, ring: 1, .complete)) == nil)
+        precondition(lean(songs(60, ring: 1, .complete)) == nil, "no new songs heard: nothing to say")
+        precondition(lean([]) == nil)
+    }
+
+    static func excludedAndOldSignals() {
+        // A party session marked "don't learn" changes nothing.
+        let likesNew = songs(30, ring: 2, .complete, liked: true) + songs(30, ring: 1, .complete)
+        let party = songs(80, ring: 2, .earlySkip, counts: false)
+        let model = ListenerModelPolicy.build(from: likesNew + party, now: now)
+        precondition(model.overall.discovery?.value == .explore, "excluded sessions teach nothing")
+        precondition(model.signals == model.teaching + party.count)
+
+        // Old habits fade: three months later the same data is not enough.
+        let old = songs(30, ring: 2, .earlySkip, daysAgo: 90) + songs(30, ring: 1, .complete, daysAgo: 90)
+        precondition(lean(old) == nil, "old evidence fades below the minimum")
+
+        // A listener who changed leaves the old conclusion.
+        let before = songs(100, ring: 2, .earlySkip, daysAgo: 60) + songs(100, ring: 1, .complete, daysAgo: 60)
+        let recent = songs(40, ring: 2, .complete, liked: true) + songs(40, ring: 1, .complete)
+        precondition(lean(before) == .familiar)
+        precondition(lean(before + recent) != .familiar, "recent listening outweighs a faded habit")
+    }
+
+    static func openingCaution() {
+        func opening(skipped: Int, of total: Int) -> BrainOpeningCaution? {
+            let signals = (0..<total).flatMap { index in
+                radioSong("o\(index)", ring: index % 2, index < skipped ? .earlySkip : .complete, opening: true)
+            }
+            return ListenerModelPolicy.build(from: signals, now: now).overall.opening?.value
+        }
+        precondition(opening(skipped: 10, of: 20) == .verySafe)
+        precondition(opening(skipped: 6, of: 20) == .safer)
+        precondition(opening(skipped: 2, of: 20) == .normal)
+        precondition(opening(skipped: 5, of: 10) == nil, "two radios are not enough")
+    }
+
+    static func energyTolerance() {
+        func tolerance(bigSkipped: Int, smallSkipped: Int) -> Double? {
+            let big = (0..<15).flatMap { index in
+                radioSong("b\(index)", ring: 1, index < bigSkipped ? .earlySkip : .complete, jump: 0.2)
+            }
+            let small = (0..<15).flatMap { index in
+                radioSong("s\(index)", ring: 1, index < smallSkipped ? .earlySkip : .complete, jump: 0.05)
+            }
+            return ListenerModelPolicy.build(from: big + small, now: now).overall.energyTolerance?.value
+        }
+        precondition(tolerance(bigSkipped: 8, smallSkipped: 1) == 0.15, "jumps hurt: smoother radio")
+        precondition(tolerance(bigSkipped: 4, smallSkipped: 1) == 0.2)
+        precondition(tolerance(bigSkipped: 2, smallSkipped: 2) == 0.25, "jumps don't matter: today's tolerance")
+        let few = (0..<5).flatMap { radioSong("f\($0)", ring: 1, .earlySkip, jump: 0.3) }
+        precondition(ListenerModelPolicy.build(from: few, now: now).overall.energyTolerance == nil)
+    }
+
+    static func controlHabits() {
+        func control(_ detail: String, at date: Date) -> BrainSignal {
+            var signal = BrainSignal(
+                kind: .control, at: date, songKey: "", artistKeys: [], surface: .radio,
+                slot: .night, weekend: false, counts: true
+            )
+            signal.detail = detail
+            return signal
+        }
+        let day: TimeInterval = 24 * 60 * 60
+        let explorer = (1...4).map { control("discovery=explore", at: now.addingTimeInterval(-Double($0) * day)) }
+            + [control("discovery=balanced", at: now.addingTimeInterval(-5 * day))]
+        let habits = ListenerModelPolicy.build(from: explorer, now: now).overall.controls
+        precondition(habits["discovery"]?.value == "explore", "left on Explore 4 times out of 5")
+
+        // Trying Explore and going back within seconds is not a habit.
+        let tries = (1...3).flatMap { index -> [BrainSignal] in
+            let start = now.addingTimeInterval(-Double(index) * 60 * 60)
+            return [
+                control("discovery=explore", at: start),
+                control("variety=varied", at: start.addingTimeInterval(10)),
+                control("discovery=balanced", at: start.addingTimeInterval(30))
+            ]
+        }
+        let tried = ListenerModelPolicy.build(from: tries, now: now).overall
+        precondition(tried.controls["discovery"]?.value == "balanced", "a quick try doesn't count")
+        precondition(tried.controls["variety"]?.value == "varied", "other controls are independent")
+        precondition(tried.evidence.controlChanges > 5.5 && tried.evidence.controlChanges < 6.5)
+
+        let unsure = [control("energy=more", at: now), control("energy=calmer", at: now.addingTimeInterval(-day))]
+        let unsureHabits = ListenerModelPolicy.build(from: unsure, now: now).overall.controls
+        precondition(unsureHabits.isEmpty, "two changes: no habit")
+        let split = (1...6).map { index in
+            control(index % 2 == 0 ? "energy=more" : "energy=calmer", at: now.addingTimeInterval(-Double(index) * day))
+        }
+        let splitHabits = ListenerModelPolicy.build(from: split, now: now).overall.controls
+        precondition(splitHabits["energy"] == nil, "no clear winner")
+    }
+
+    static func momentsFallBack() {
+        // Weekday nights: skips new songs. Weekday mornings: loves them.
+        let nights = songs(30, ring: 2, .earlySkip, slot: .night) + songs(30, ring: 1, .complete, slot: .night)
+        let mornings = songs(30, ring: 2, .complete, liked: true, slot: .morning)
+            + songs(30, ring: 1, .complete, slot: .morning)
+        let model = ListenerModelPolicy.build(from: nights + mornings, now: now)
+
+        let night = model.profile(slot: .night, weekend: false).discovery
+        precondition(night?.value == .familiar && night?.scope == "weekday nights")
+        let morning = model.profile(slot: .morning, weekend: false).discovery
+        precondition(morning?.value == .explore && morning?.scope == "weekday mornings")
+        let saturdayMorning = model.profile(slot: .morning, weekend: true).discovery
+        precondition(saturdayMorning?.value == .explore && saturdayMorning?.scope == "mornings",
+                     "no weekend data: the time slot on any day stands in")
+        let afternoon = model.profile(slot: .afternoon, weekend: false).discovery
+        precondition(afternoon?.scope == "overall", "no data at all for the moment: overall stands in")
+        precondition(model.moments[BrainMoment(slot: .afternoon, weekend: nil)] == nil, "empty moments are not kept")
+
+        // Merging keeps each conclusion from the most specific scope that has it.
+        var specific = ListenerProfile()
+        specific.controls["variety"] = BrainConclusion(value: "varied", evidence: 3, reason: "", scope: "a")
+        var general = ListenerProfile()
+        general.controls["variety"] = BrainConclusion(value: "focused", evidence: 9, reason: "", scope: "b")
+        general.controls["energy"] = BrainConclusion(value: "more", evidence: 9, reason: "", scope: "b")
+        let merged = specific.filling(from: general)
+        precondition(merged.controls["variety"]?.value == "varied" && merged.controls["energy"]?.value == "more")
+    }
+
+    static func diagnosticsReport() {
+        let empty = BrainDiagnostics(.empty).report
+        for expected in [
+            "Apollo brain report",
+            "Kept on this iPhone: 0",
+            "Discovery: learning (0 of 40 radio songs",
+            "Opening: learning (0 of 15 opening songs)",
+            "Controls: no clear habit yet",
+            "none yet: each moment needs enough data of its own"
+        ] {
+            precondition(empty.contains(expected), "empty report misses: \(expected)")
+        }
+
+        let signals = songs(30, ring: 2, .earlySkip) + songs(30, ring: 1, .complete)
+        let report = BrainDiagnostics(ListenerModelPolicy.build(from: signals, now: now)).report
+        for expected in [
+            "Kept on this iPhone: 120",
+            "Discovery: familiar — new songs went 3% vs familiar 97% (60 radio songs)",
+            "weekday nights: discovery familiar",
+            "nights: discovery familiar"
+        ] {
+            precondition(report.contains(expected), "report misses: \(expected)")
+        }
     }
 }

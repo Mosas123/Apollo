@@ -87,6 +87,7 @@
 "Best FLAC" = "Melhor qualidade FLAC";
 "Bitrate" = "Taxa de bits";
 "Blue" = "Azul";
+"Brain diagnostics" = "Diagnóstico do cérebro";
 "Brown" = "Marrom";
 "Button 1" = "Botão 1";
 "Button 2" = "Botão 2";
@@ -744,6 +745,7 @@
 "Vocal" = "Voz";
 "Waiting for login…" = "Aguardando login…";
 "Watching" = "Assistindo";
+"What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes." = "O que o Apollo aprendeu neste iPhone. As conclusões precisam de várias sessões e se apagam se o seu jeito de ouvir mudar.";
 "What's going on?" = "O que está acontecendo?";
 "When off, lyrics are not fetched or shown in the player." = "Quando desativado, as letras não são buscadas nem exibidas no player.";
 "When off, searches and playback are not recorded locally." = "Quando desativado, as buscas e reproduções não são registradas neste dispositivo.";
