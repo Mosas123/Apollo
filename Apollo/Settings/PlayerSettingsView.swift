@@ -89,6 +89,29 @@ struct PlayerSettingsView: View {
             }
 
             Section {
+                SettingsToggleRow(
+                    "YouTube Music co-listening",
+                    icon: "dot.radiowaves.left.and.right",
+                    isOn: $settings.radioYouTubeSignal
+                )
+                NavigationLink {
+                    RadioDiagnosticsView()
+                } label: {
+                    Label("Radio diagnostics", systemImage: "waveform.path.ecg")
+                }
+                Button("Forget radio memory", role: .destructive) {
+                    Task { await RadioMemoryStore.shared.reset() }
+                }
+            } header: {
+                Text("Radio")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.")
+                    Text("Radios also remember your likes and skips on this device, fading over a month.")
+                }
+            }
+
+            Section {
                 SettingsToggleRow("Swipe Artwork to Skip", icon: "hand.draw", isOn: $settings.artworkSwipeNavigation)
             } header: {
                 Text("Gestures")

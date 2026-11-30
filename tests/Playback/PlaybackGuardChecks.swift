@@ -5,7 +5,9 @@ import Foundation
 @main
 struct PlaybackGuardChecks {
     static func main() {
-        let segment = SponsorBlockSkipPolicy.shouldSkip
+        let segment: (Double, Double, Double, Bool) -> Bool = {
+            SponsorBlockSkipPolicy.shouldSkip(start: $0, end: $1, position: $2, skipIntroAtStart: $3)
+        }
         precondition(
             !segment(0, 20, 0, false),
             "Disabled intro opt-in must prevent the startup skip"

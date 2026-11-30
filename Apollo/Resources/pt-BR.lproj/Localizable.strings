@@ -10,6 +10,7 @@
 "2010s" = "Anos 2010";
 "30 minutes" = "30 minutos";
 "45 minutes" = "45 minutos";
+"A radio from the songs of this playlist" = "Uma rádio com as músicas desta playlist";
 "AI Provider" = "Provedor de IA";
 "API Key" = "Chave de API";
 "API Secret" = "Segredo da API";
@@ -78,6 +79,9 @@
 "Autoplay Similar" = "Continuar com músicas parecidas";
 "Back" = "Voltar";
 "Back to player" = "Voltar ao player";
+"Back to the vibe of “%@”" = "De volta à vibe de “%@”";
+"Balanced" = "Equilibrada";
+"Based on “%@”" = "Baseada em “%@”";
 "Bass Boost" = "Reforço de graves";
 "Bass Reducer" = "Redução de graves";
 "Best FLAC" = "Melhor qualidade FLAC";
@@ -89,6 +93,7 @@
 "Buttons" = "Botões";
 "CD (16/44)" = "CD (16 bits/44,1 kHz)";
 "Cached format" = "Formato em cache";
+"Calmer" = "Mais calma";
 "Cancel" = "Cancelar";
 "Canvas" = "Canvas";
 "Catalog" = "Catálogo";
@@ -132,8 +137,10 @@
 "Content & Lyrics" = "Conteúdo e letras";
 "Content Filtering" = "Filtro de conteúdo";
 "Controls the region used for YouTube Music requests." = "Define a região usada nas solicitações ao YouTube Music.";
+"Copied" = "Copiado";
 "Copy" = "Copiar";
 "Copy Link" = "Copiar link";
+"Copy report" = "Copiar relatório";
 "Could not convert this track for offline playback." = "Não foi possível converter esta música para ouvir offline.";
 "Could not parse album details" = "Não foi possível ler os dados do álbum";
 "Could not parse artist details" = "Não foi possível ler os dados do artista";
@@ -195,6 +202,7 @@
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "O Rich Presence do Discord usa o SDK Social do Discord. O token fica criptografado nas Chaves.";
 "Discover a bug? Let us know" = "Encontrou um bug? Avise a gente";
+"Discovery" = "Descoberta";
 "Dislike" = "Não gostei";
 "Dismiss" = "Dispensar";
 "Done" = "OK";
@@ -235,6 +243,7 @@
 "Explore" = "Explorar";
 "Explore failed" = "Falha ao carregar Explorar";
 "Failed to report comment" = "Não foi possível denunciar o comentário";
+"Familiar" = "Familiar";
 "Fans Also Like" = "Os fãs também curtem";
 "Favorite" = "Adicionar aos favoritos";
 "Favorited" = "Nos favoritos";
@@ -249,10 +258,13 @@
 "Finding similar tracks…" = "Buscando músicas parecidas…";
 "Flat" = "Neutro";
 "Focus" = "Foco";
+"Focused" = "Focada";
 "Follow artist" = "Seguir artista";
 "For You" = "Para você";
 "For You (AI)" = "Para você (IA)";
+"Forget radio memory" = "Apagar a memória da rádio";
 "Forgotten Favorites" = "Favoritas esquecidas";
+"From %@" = "Do álbum %@";
 "From the Community" = "Da comunidade";
 "Gapless Playback" = "Reprodução sem intervalos";
 "General" = "Geral";
@@ -311,6 +323,7 @@
 "Links" = "Links";
 "Liquid Glass" = "Liquid Glass";
 "Listen together" = "Ouvir juntos";
+"Listened together" = "Ouvidas juntas";
 "Listening" = "Ouvindo";
 "Live performances" = "Apresentações ao vivo";
 "Loading album..." = "Carregando álbum…";
@@ -348,6 +361,7 @@
 "Maximum delay before scrobbling (30–360s)." = "Tempo máximo para registrar uma reprodução (30 a 360 s).";
 "Maximum number of characters exceeded" = "Limite de caracteres excedido";
 "May" = "Maio";
+"Measuring energy…" = "Medindo a energia…";
 "Medium" = "Média";
 "Metadata" = "Metadados";
 "Metadata & stream information" = "Metadados e informações da transmissão";
@@ -356,11 +370,14 @@
 "Minimum Duration" = "Duração mínima";
 "Minimum Track Duration" = "Duração mínima da música";
 "Misinformation" = "Desinformação";
+"Mixed" = "Mistura";
 "Mixed for you" = "Mixes para você";
 "Model" = "Modelo";
 "Mood & Genres" = "Climas e gêneros";
 "Moods & genres" = "Climas e gêneros";
 "More" = "Mais";
+"More energy" = "Mais energia";
+"More from %@" = "Mais de %@";
 "More like “%@”" = "Mais como “%@”";
 "More options" = "Mais opções";
 "More…" = "Mais…";
@@ -392,6 +409,7 @@
 "No comments yet" = "Nenhum comentário ainda";
 "No content found" = "Nenhum conteúdo encontrado";
 "No description provided." = "Nenhuma descrição disponível.";
+"No energy data for this station yet" = "Ainda não há dados de energia para esta rádio";
 "No episodes found" = "Nenhum episódio encontrado";
 "No internet connection." = "Sem conexão com a internet.";
 "No matching album was found for this song." = "Não encontramos um álbum correspondente a esta música.";
@@ -489,6 +507,8 @@
 "Queue is empty" = "A fila está vazia";
 "Quick Picks" = "Escolhas rápidas";
 "Radio" = "Rádio";
+"Radio diagnostics" = "Diagnóstico da rádio";
+"Radios also remember your likes and skips on this device, fading over a month." = "As rádios também lembram suas curtidas e pulos neste dispositivo, que se apagam ao longo de um mês.";
 "Rating" = "Avaliação";
 "Re-sync" = "Sincronizar novamente";
 "Read more" = "Ler mais";
@@ -534,6 +554,7 @@
 "Romance" = "Romance";
 "Romanize Current Track" = "Transcrever a letra atual para o alfabeto latino";
 "Sad" = "Tristeza";
+"Same energy" = "Mesma energia";
 "Save" = "Salvar";
 "Save album" = "Salvar álbum";
 "Save comment" = "Salvar comentário";
@@ -572,6 +593,7 @@
 "Show more" = "Mostrar mais";
 "Show more replies" = "Mostrar mais respostas";
 "Shows a progress ring during long instrumental gaps" = "Mostra um círculo de progresso durante trechos instrumentais longos";
+"Shows the radio playing now, or the last one. Copy the report to attach it to a bug report." = "Mostra a rádio tocando agora ou a última. Copie o relatório para anexá-lo a um relato de erro.";
 "Shuffle" = "Aleatório";
 "Shuffle artist" = "Reproduzir artista em ordem aleatória";
 "Sign In" = "Entrar";
@@ -595,6 +617,7 @@
 "Something went wrong." = "Algo deu errado.";
 "Song not found on YouTube Music." = "Música não encontrada no YouTube Music.";
 "Song options" = "Opções da música";
+"Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "As rádios de música aprendem quais músicas as pessoas ouvem juntas no YouTube Music. Só os nomes das músicas são usados; nada toca pelo YouTube.";
 "Song title — e.g. Adele - Hello" = "Título da música — ex.: Adele - Hello";
 "Songs" = "Músicas";
 "Songs you like are saved here." = "Suas músicas curtidas são salvas aqui.";
@@ -686,6 +709,7 @@
 "URL" = "URL";
 "Unable to complete this action." = "Não foi possível concluir esta ação.";
 "Unavailable" = "Indisponível";
+"Undo" = "Desfazer";
 "Unfavorite" = "Remover dos favoritos";
 "Unfollow artist" = "Deixar de seguir artista";
 "Unlike" = "Descurtir";
@@ -700,6 +724,7 @@
 "User authentication token" = "Token de autenticação do usuário";
 "V-Shape" = "Curva em V";
 "VBR (lossless)" = "Taxa variável (sem perdas)";
+"Varied" = "Variada";
 "Variety" = "Variedade";
 "Version" = "Versão";
 "Version %@" = "Versão %@";
@@ -723,6 +748,7 @@
 "Works" = "Obras";
 "Yesterday" = "Ontem";
 "YouTube Music" = "YouTube Music";
+"YouTube Music co-listening" = "Coescuta do YouTube Music";
 "YouTube Music couldn't authorize this change. Sign in again and retry." = "O YouTube Music não autorizou esta alteração. Entre novamente e tente outra vez.";
 "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources." = "O YouTube Music é o catálogo principal. Complementos ativados podem oferecer mais resultados de busca e fontes de reprodução.";
 "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored." = "O YouTube Music recusou a alteração (HTTP %ld). Sua seleção anterior foi restaurada.";

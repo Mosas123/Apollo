@@ -252,6 +252,20 @@ struct MusicBrainzClient: @unchecked Sendable {
         return weights.values.map { MusicBrainzTagCandidate(name: $0.name, weight: $0.weight) }
     }
 
+    /// MusicBrainz artist id for `name`, cached on disk for 30 days so radio
+    /// discovery does not wait on the 1 req/s MusicBrainz gate every time.
+    func artistMBID(name: String) async -> String? {
+        let trimmed = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let key = "mbid.\(trimmed)"
+        if let cached = await RadioDiscoveryCache.shared.load(String.self, for: key) {
+            return cached
+        }
+        guard let id = await artistID(for: name) else { return nil }
+        await RadioDiscoveryCache.shared.store(id, for: key, ttl: 30 * 24 * 60 * 60)
+        return id
+    }
+
     private func artistID(for name: String) async -> String? {
         await MusicBrainzGate.shared.wait()
         var components = URLComponents(string: "https://musicbrainz.org/ws/2/artist")

@@ -7,107 +7,7 @@
 
 import SwiftUI
 
-/// Style + size + explicit filter for song radio, applied client-side over
-/// the single YTM `RDAMVM` mix.
-struct RadioOptionsSheet: View {
-    let song: SongItem
-    @Environment(\.dismiss) private var dismiss
-    @State private var options = RadioOptions.default
-    @State private var isStarting = false
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Style", selection: $options.style) {
-                        ForEach(RadioStyle.allCases) { style in
-                            Text(LocalizedStringKey(style.displayName)).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Text(LocalizedStringKey(options.style.description))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text("Sound")
-                }
-
-                Section {
-                    Stepper(value: $options.limit, in: 5...50, step: 5) {
-                        HStack {
-                            Text(LocalizedStringKey("Tracks"))
-                            Spacer()
-                            Text("\(options.limit)")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Toggle("Include explicit", isOn: $options.allowExplicit)
-                    Stepper {
-                        HStack {
-                            Text("Max per artist")
-                            Spacer()
-                            Text(options.maxPerArtist == 0 ? "Auto" : "\(options.maxPerArtist)")
-                                .foregroundStyle(.secondary)
-                        }
-                    } onIncrement: {
-                        options.maxPerArtist = min(5, options.maxPerArtist + 1)
-                    } onDecrement: {
-                        options.maxPerArtist = max(0, options.maxPerArtist - 1)
-                    }
-                    Stepper {
-                        HStack {
-                            Text("Max per album")
-                            Spacer()
-                            Text(options.maxPerAlbum == 0 ? "Auto" : "\(options.maxPerAlbum)")
-                                .foregroundStyle(.secondary)
-                        }
-                    } onIncrement: {
-                        options.maxPerAlbum = min(4, options.maxPerAlbum + 1)
-                    } onDecrement: {
-                        options.maxPerAlbum = max(0, options.maxPerAlbum - 1)
-                    }
-                } header: {
-                    Text("Queue")
-                }
-
-                Section {
-                    Button {
-                        start()
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isStarting {
-                                ProgressView()
-                            } else {
-                                Text(LocalizedStringKey("Start Radio"))
-                                    .fontWeight(.semibold)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .disabled(isStarting)
-                }
-            }
-            .navigationTitle("Customize Radio")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-        }
-        .appSheetChrome()
-        .onAppear { options = .saved }
-    }
-
-    private func start() {
-        isStarting = true
-        options.save()
-        PlaybackQueue.startRadio(for: song, options: options)
-        dismiss()
-    }
-}
-
-/// "Similar to X" list built from the radio mix minus the seed.
+/// "Similar to X" list built with the song radio engine.
 struct SimilarSongsView: View {
     let song: SongItem
     var onNavigate: ((DetailRoute) -> Void)?
@@ -161,10 +61,6 @@ struct SimilarSongsView: View {
 
     private func load() async {
         defer { isLoading = false }
-        let station = await StationService.shared.radio(
-            for: song,
-            options: RadioOptions(style: .similar, limit: 25, allowExplicit: true)
-        )
-        songs = station.filter { $0.videoId != song.videoId }
+        songs = await RadioSuggestions.similarSongs(to: song, limit: 25)
     }
 }

@@ -10,6 +10,7 @@
 "2010s" = "2010 年代";
 "30 minutes" = "30 分钟";
 "45 minutes" = "45 分钟";
+"A radio from the songs of this playlist" = "用这个歌单里的歌曲生成电台";
 "AI Provider" = "AI 服务";
 "API Key" = "API 密钥";
 "API Secret" = "API 私钥";
@@ -78,6 +79,9 @@
 "Autoplay Similar" = "自动播放相似歌曲";
 "Back" = "返回";
 "Back to player" = "返回播放器";
+"Back to the vibe of “%@”" = "回到「%@」的氛围";
+"Balanced" = "均衡";
+"Based on “%@”" = "基于「%@」";
 "Bass Boost" = "增强低音";
 "Bass Reducer" = "降低低音";
 "Best FLAC" = "最佳 FLAC 音质";
@@ -89,6 +93,7 @@
 "Buttons" = "按钮";
 "CD (16/44)" = "CD（16 位/44.1 kHz）";
 "Cached format" = "缓存格式";
+"Calmer" = "更舒缓";
 "Cancel" = "取消";
 "Canvas" = "画布";
 "Catalog" = "曲库";
@@ -132,8 +137,10 @@
 "Content & Lyrics" = "内容与歌词";
 "Content Filtering" = "内容过滤";
 "Controls the region used for YouTube Music requests." = "控制 YouTube Music 请求使用的地区。";
+"Copied" = "已复制";
 "Copy" = "复制";
 "Copy Link" = "复制链接";
+"Copy report" = "复制报告";
 "Could not convert this track for offline playback." = "无法转换此歌曲以供离线播放。";
 "Could not parse album details" = "无法解析专辑详情";
 "Could not parse artist details" = "无法解析艺人详情";
@@ -195,6 +202,7 @@
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "Discord Rich Presence 使用 Discord Social SDK。令牌会加密保存在钥匙串中。";
 "Discover a bug? Let us know" = "发现错误？让我们知道";
+"Discovery" = "发现";
 "Dislike" = "讨厌";
 "Dismiss" = "忽略";
 "Done" = "完成";
@@ -235,6 +243,7 @@
 "Explore" = "探索";
 "Explore failed" = "探索加载失败";
 "Failed to report comment" = "未能报告评论";
+"Familiar" = "熟悉";
 "Fans Also Like" = "喜欢这些的用户也喜欢";
 "Favorite" = "收藏";
 "Favorited" = "已收藏";
@@ -249,10 +258,13 @@
 "Finding similar tracks…" = "正在查找相似歌曲…";
 "Flat" = "平坦";
 "Focus" = "专注";
+"Focused" = "集中";
 "Follow artist" = "关注艺人";
 "For You" = "为你推荐";
 "For You (AI)" = "为你推荐（AI）";
+"Forget radio memory" = "清除电台记忆";
 "Forgotten Favorites" = "遗忘的收藏";
+"From %@" = "来自专辑《%@》";
 "From the Community" = "来自社区";
 "Gapless Playback" = "无缝播放";
 "General" = "通用";
@@ -311,6 +323,7 @@
 "Links" = "链接";
 "Liquid Glass" = "Liquid Glass";
 "Listen together" = "一起听";
+"Listened together" = "常被一起收听";
 "Listening" = "聆听";
 "Live performances" = "现场演出";
 "Loading album..." = "正在加载专辑...";
@@ -348,6 +361,7 @@
 "Maximum delay before scrobbling (30–360s)." = "音乐记录前的最大延迟（30–360 秒）。";
 "Maximum number of characters exceeded" = "超出最大字符数";
 "May" = "五月";
+"Measuring energy…" = "正在测量能量…";
 "Medium" = "中";
 "Metadata" = "曲目信息";
 "Metadata & stream information" = "元数据与串流信息";
@@ -356,11 +370,14 @@
 "Minimum Duration" = "最短时长";
 "Minimum Track Duration" = "最短歌曲时长";
 "Misinformation" = "虚假信息";
+"Mixed" = "混合";
 "Mixed for you" = "为你混配";
 "Model" = "模型";
 "Mood & Genres" = "心情与流派";
 "Moods & genres" = "心情与流派";
 "More" = "更多";
+"More energy" = "更有活力";
+"More from %@" = "更多来自 %@";
 "More like “%@”" = "更多类似“%@”";
 "More options" = "更多选项";
 "More…" = "更多…";
@@ -392,6 +409,7 @@
 "No comments yet" = "暂无评论";
 "No content found" = "未找到内容";
 "No description provided." = "暂无描述。";
+"No energy data for this station yet" = "暂无此电台的能量数据";
 "No episodes found" = "未找到剧集";
 "No internet connection." = "没有网络连接。";
 "No matching album was found for this song." = "未找到与此歌曲匹配的专辑。";
@@ -489,6 +507,8 @@
 "Queue is empty" = "队列为空";
 "Quick Picks" = "快速推荐";
 "Radio" = "电台";
+"Radio diagnostics" = "电台诊断";
+"Radios also remember your likes and skips on this device, fading over a month." = "电台还会在本设备上记住你的喜欢和跳过，并在一个月内逐渐淡化。";
 "Rating" = "评分";
 "Re-sync" = "跟随当前歌词";
 "Read more" = "阅读更多";
@@ -534,6 +554,7 @@
 "Romance" = "浪漫";
 "Romanize Current Track" = "将当前歌曲罗马化";
 "Sad" = "伤感";
+"Same energy" = "保持能量";
 "Save" = "保存";
 "Save album" = "收藏专辑";
 "Save comment" = "保存评论";
@@ -572,6 +593,7 @@
 "Show more" = "展开";
 "Show more replies" = "显示更多回复";
 "Shows a progress ring during long instrumental gaps" = "在较长的纯音乐间隔期间显示进度环";
+"Shows the radio playing now, or the last one. Copy the report to attach it to a bug report." = "显示正在播放或上一次的电台。复制报告以附加到问题反馈中。";
 "Shuffle" = "随机播放";
 "Shuffle artist" = "随机播放艺人歌曲";
 "Sign In" = "登录";
@@ -595,6 +617,7 @@
 "Something went wrong." = "出错了，请重试。";
 "Song not found on YouTube Music." = "未在 YouTube Music 中找到这首歌。";
 "Song options" = "歌曲选项";
+"Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "歌曲电台会学习人们在 YouTube Music 上一起收听哪些歌曲。只使用歌曲名称，不会从 YouTube 播放任何内容。";
 "Song title — e.g. Adele - Hello" = "歌曲名称 — 例如 Adele - Hello";
 "Songs" = "歌曲";
 "Songs you like are saved here." = "你喜欢的歌曲会保存在这里。";
@@ -686,6 +709,7 @@
 "URL" = "网址";
 "Unable to complete this action." = "无法完成此操作。";
 "Unavailable" = "不可用";
+"Undo" = "撤销";
 "Unfavorite" = "取消收藏";
 "Unfollow artist" = "取消关注艺人";
 "Unlike" = "取消喜欢";
@@ -700,6 +724,7 @@
 "User authentication token" = "用户访问令牌";
 "V-Shape" = "V 形";
 "VBR (lossless)" = "可变比特率（无损）";
+"Varied" = "多样";
 "Variety" = "多样";
 "Version" = "版本";
 "Version %@" = "版本 %@";
@@ -723,6 +748,7 @@
 "Works" = "连接正常";
 "Yesterday" = "昨天";
 "YouTube Music" = "YouTube Music";
+"YouTube Music co-listening" = "YouTube Music 共同收听";
 "YouTube Music couldn't authorize this change. Sign in again and retry." = "YouTube Music 无法授权此更改，请重新登录后重试。";
 "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources." = "YouTube Music 是主要曲库。启用的扩展可补充搜索结果和播放音源。";
 "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored." = "YouTube Music 拒绝了此更改（HTTP %ld），已恢复之前的选择。";

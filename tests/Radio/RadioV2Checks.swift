@@ -1,0 +1,791 @@
+import Foundation
+
+/// Deterministic generator so the checks never flake.
+struct SplitMix64: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
+    }
+}
+
+@main
+struct RadioV2Checks {
+    static func main() {
+        diagnosticsReport()
+        openingRotates()
+        artistRule()
+        artistCredits()
+        guestAppearancesCount()
+        relaxationNeverRepeatsBackToBack()
+        longSessionRespectsRulesAndMix()
+        discoveryShiftsTheMix()
+        popularityBias()
+        vibePolicy()
+        bufferPolicy()
+        likeBoostsAndBecomesSeed()
+        earlySkipsRemoveAnArtist()
+        lateSkipIsWeakAndBreaksTheStreak()
+        threeEarlySkipsRecenter()
+        weightsStayBounded()
+        focusLeadsTheNextPicks()
+        releaseLetsASongComeBack()
+        leadInStartsSafe()
+        tuningChangesTheNextPicks()
+        energyReadings()
+        energyTargetAndPenalty()
+        pickerKeepsEnergyFluent()
+        pickerFollowsTheEnergyTarget()
+        leadInPrefersConfirmedEnergy()
+        genrePolicy()
+        leadInPrefersTheSeedGenre()
+        coListenedConfirmsButNeverOverrides()
+        longSessionRules()
+        sixHourSession()
+        languagePolicy()
+        memoryPolicy()
+        seedSelection()
+        print("RadioV2Checks passed")
+    }
+
+    /// 15 artists per ring, 12 tracks each: 540 candidates.
+    static func widePool() -> [RadioCandidate] {
+        var pool: [RadioCandidate] = []
+        for ring in RadioRing.allCases {
+            for artist in 0..<15 {
+                for track in 0..<12 {
+                    pool.append(RadioCandidate(
+                        key: "r\(ring.rawValue)-a\(artist)-t\(track)",
+                        artistKey: "r\(ring.rawValue)-a\(artist)",
+                        ring: ring,
+                        vibe: RadioVibePolicy.score(ring: ring, rank: track, sourceCount: 1 + artist % 3),
+                        popularity: 1 - Double(track) / 12
+                    ))
+                }
+            }
+        }
+        return pool
+    }
+
+    static func diagnosticsReport() {
+        precondition(RadioDiagnostics.smallestArtistGap([["a"], ["b"], ["c"]]) == nil, "no repeats yet")
+        precondition(RadioDiagnostics.smallestArtistGap([["a"], ["b"], ["x", "a"], ["a"]]) == 0, "back-to-back is 0")
+        precondition(RadioDiagnostics.smallestArtistGap([["s"], ["b"], ["c"], ["d", "s"]]) == 2, "guests count")
+        precondition(RadioDiagnostics.percentages([1, 2, 1]) == "25% / 50% / 25%")
+        precondition(RadioDiagnostics.percentages([0, 0, 0]) == "– / – / –")
+
+        let start = Date(timeIntervalSince1970: 0)
+        var input = RadioDiagnosticsInput()
+        input.isActive = true
+        input.seedTitle = "NÁUFRAGOS"
+        input.seedArtist = "Mora"
+        input.startedAt = start
+        input.now = start.addingTimeInterval(34 * 60)
+        input.poolByRing = [20, 80, 40]
+        input.picksByRing = [5, 10, 5]
+        input.queueArtists = [["mora"], ["x", "mora"], ["y"]]
+        input.removedArtists = ["z", "w"]
+        input.energyStatus = .ready
+        input.energyOrigin = "neighbours"
+        input.referenceEnergy = 0.684
+        input.youTube = .done(matched: 7, added: 3)
+        input.heldBack = 6
+        input.events = [RadioDiagnosticEvent(second: 75, message: "RADIO_START seed=NÁUFRAGOS")]
+        let report = RadioDiagnostics(input).report
+        for expected in [
+            "Seed: NÁUFRAGOS — Mora",
+            "State: active · 34 min",
+            "Candidates: 140 (anchor 20 · near 80 · discovery 40)",
+            "Mix: 25% / 50% / 25%",
+            "Smallest gap between songs sharing an artist: 0",
+            "Songs with guest artists: 1",
+            "Removed artists: w, z",
+            "reference 0.68 from neighbours",
+            "7 songs listened together (3 new)",
+            "Held back (opened a recent radio from this seed): 6",
+            "+01:15 RADIO_START seed=NÁUFRAGOS"
+        ] {
+            precondition(report.contains(expected), "report misses: \(expected)")
+        }
+        precondition(RadioDiagnostics(RadioDiagnosticsInput()).report.contains("State: not started"))
+    }
+
+    static func artistRule() {
+        let rule = RadioVariety.balanced.rule
+        precondition(!rule.allows("a", after: ["a"]), "back-to-back must be refused")
+        precondition(!rule.allows("a", after: ["a", "b", "c", "d", "e"]), "gap of 4 < 5")
+        precondition(rule.allows("a", after: ["a", "b", "c", "d", "e", "f"]), "gap of 5 is allowed")
+        precondition(rule.allows("", after: ["", ""]), "unknown artists are never blocked")
+
+        // Cap: 3 per 20 for balanced. "a" sits at 0, 6 and 12 (gaps are fine),
+        // so a 4th inside the same 20-track window must be refused.
+        let capped = ["a", "1", "2", "3", "4", "5", "a", "6", "7", "8", "9", "10", "a",
+                      "11", "12", "13", "14", "15", "16"]
+        precondition(!rule.allows("a", after: capped), "window cap of 3 per 20 must hold")
+    }
+
+    static func artistCredits() {
+        precondition(RadioArtistCredits.acts(in: "KAROL G, Judeline, rusowsky") == ["KAROL G", "Judeline", "rusowsky"])
+        precondition(RadioArtistCredits.acts(in: "Mora feat. Bad Bunny") == ["Mora", "Bad Bunny"])
+        precondition(RadioArtistCredits.acts(in: "Marc Seguí x Rauw Alejandro") == ["Marc Seguí", "Rauw Alejandro"])
+        precondition(RadioArtistCredits.acts(in: "Malcolm X") == ["Malcolm X"], "a name ending in X stays whole")
+        precondition(RadioArtistCredits.featured(inTitle: "Tiroteo (feat. Pol Granch) - Remix") == ["Pol Granch"])
+        precondition(RadioArtistCredits.featured(inTitle: "Song - ft. A & B") == ["A", "B"])
+        precondition(RadioArtistCredits.featured(inTitle: "Left Behind").isEmpty, "no guest inside a word")
+        precondition(RadioArtistCredits.featured(inTitle: "Tuyo").isEmpty)
+    }
+
+    /// The seed artist often appears as a guest on other artists' songs:
+    /// those appearances must respect the same gap and cap.
+    static func guestAppearancesCount() {
+        let rule = RadioVariety.balanced.rule
+        precondition(!rule.allows(["x", "s"], after: [["s"]]), "a guest right after the artist is refused")
+        precondition(!rule.allows(["s"], after: [["y", "s"], ["z"]]), "a recent guest spot blocks the artist")
+        precondition(rule.allows(["x"], after: [["y", "s"]]), "other acts are unaffected")
+
+        // Plenty of songs without the guest, so the strict rule never has to
+        // relax (relaxing on purpose beats silence and is tested elsewhere).
+        var pool: [RadioCandidate] = []
+        for index in 0..<120 {
+            var candidate = RadioCandidate(
+                key: "k\(index)", artistKey: "a\(index)", ring: .near, vibe: 0.8, popularity: 0.5
+            )
+            if index.isMultiple(of: 4) { candidate.otherArtistKeys = ["s"] }
+            pool.append(candidate)
+        }
+        var picker = RadioPicker()
+        picker.artistHistory = [["s"]]
+        var history: [[String]] = [["s"]]
+        var generator = SplitMix64(state: 11)
+        for step in 0..<40 {
+            guard let pick = picker.next(from: pool, using: &generator) else {
+                preconditionFailure("pool ran dry at \(step)")
+            }
+            precondition(rule.allows(pick.artistKeys, after: history), "guest rule broken at \(step)")
+            history.append(pick.artistKeys)
+        }
+        let guestSpots = history.suffix(20).filter { $0.contains("s") }.count
+        precondition(guestSpots <= rule.maxPerWindow, "seed artist as guest capped per 20, got \(guestSpots)")
+    }
+
+    static func relaxationNeverRepeatsBackToBack() {
+        var pool: [RadioCandidate] = []
+        for track in 0..<5 {
+            pool.append(RadioCandidate(key: "a\(track)", artistKey: "a", ring: .anchor, vibe: 0.9, popularity: 0.5))
+            pool.append(RadioCandidate(key: "b\(track)", artistKey: "b", ring: .near, vibe: 0.7, popularity: 0.5))
+        }
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 7)
+        let picks = picker.pick(10, from: pool, using: &generator)
+        precondition(picks.count == 10, "two artists must still fill the queue, got \(picks.count)")
+        for index in 1..<picks.count {
+            precondition(picks[index].artistKey != picks[index - 1].artistKey, "back-to-back at \(index)")
+        }
+        precondition(Set(picks.map(\.key)).count == picks.count, "no repeated songs")
+
+        // One artist only: one pick, then nothing rather than a back-to-back.
+        var single = RadioPicker()
+        single.artistHistory = [["a"]]
+        let onlyA = pool.filter { $0.artistKey == "a" }
+        precondition(single.next(from: onlyA, using: &generator) == nil, "never the same artist twice in a row")
+    }
+
+    static func longSessionRespectsRulesAndMix() {
+        let pool = widePool()
+        for variety in RadioVariety.allCases {
+            var picker = RadioPicker(tuning: RadioTuning(discovery: .balanced, variety: variety))
+            var generator = SplitMix64(state: 42)
+            var history: [String] = []
+            var keys = Set<String>()
+            for step in 0..<300 {
+                guard let pick = picker.next(from: pool, using: &generator) else {
+                    preconditionFailure("pool of 540 ran dry at \(step)")
+                }
+                precondition(variety.rule.allows(pick.artistKey, after: history),
+                             "\(variety) rule broken at \(step)")
+                precondition(keys.insert(pick.key).inserted, "repeated song at \(step)")
+                history.append(pick.artistKey)
+            }
+            let shares = RadioDiscovery.balanced.ringShares
+            for ring in RadioRing.allCases {
+                let actual = Double(picker.ringCounts[ring.rawValue]) / 300
+                precondition(abs(actual - shares[ring.rawValue]) <= 0.1,
+                             "\(variety) ring \(ring) share \(actual)")
+            }
+        }
+    }
+
+    static func discoveryShiftsTheMix() {
+        let pool = widePool()
+        var familiar = RadioPicker(tuning: RadioTuning(discovery: .familiar))
+        var explore = RadioPicker(tuning: RadioTuning(discovery: .explore))
+        var generator = SplitMix64(state: 3)
+        _ = familiar.pick(100, from: pool, using: &generator)
+        _ = explore.pick(100, from: pool, using: &generator)
+        precondition(familiar.ringCounts[0] > explore.ringCounts[0], "familiar must favour the anchor ring")
+        precondition(explore.ringCounts[2] > familiar.ringCounts[2], "explore must favour discovery")
+    }
+
+    static func popularityBias() {
+        let hit = RadioCandidate(key: "hit", artistKey: "a", ring: .near, vibe: 0.7, popularity: 1)
+        let deep = RadioCandidate(key: "deep", artistKey: "b", ring: .near, vibe: 0.7, popularity: 0)
+        let familiar = RadioPicker(tuning: RadioTuning(discovery: .familiar))
+        let explore = RadioPicker(tuning: RadioTuning(discovery: .explore))
+        let balanced = RadioPicker(tuning: RadioTuning(discovery: .balanced))
+        precondition(familiar.score(hit) > familiar.score(deep))
+        precondition(explore.score(deep) > explore.score(hit))
+        precondition(balanced.score(hit) == balanced.score(deep))
+        var liked = hit
+        liked.weight = 1.3
+        precondition(balanced.score(liked) > balanced.score(hit), "weight must raise the score")
+    }
+
+    static func vibePolicy() {
+        let lone = RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 1)
+        let agreed = RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 3)
+        precondition(agreed > lone, "consensus must raise vibe")
+        precondition(RadioVibePolicy.score(ring: .anchor, rank: 0, sourceCount: 10) <= 1)
+        precondition(RadioVibePolicy.score(ring: .discovery, rank: 50, sourceCount: 0, hops: 20) >= 0)
+        precondition(RadioVibePolicy.score(ring: .anchor, rank: 0, sourceCount: 1)
+            > RadioVibePolicy.score(ring: .discovery, rank: 0, sourceCount: 1))
+        precondition(RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 1, hops: 1) < lone,
+                     "each hop away from the seed lowers vibe")
+    }
+
+    static func bufferPolicy() {
+        precondition(RadioBufferPolicy.picksNeeded(ahead: 0) == 8)
+        precondition(RadioBufferPolicy.picksNeeded(ahead: 4) == 4)
+        precondition(RadioBufferPolicy.picksNeeded(ahead: 5) == 0)
+        precondition(RadioBufferPolicy.shouldExpand(unused: 10, ahead: 8, secondsSinceLastExpansion: 60))
+        precondition(!RadioBufferPolicy.shouldExpand(unused: 10, ahead: 8, secondsSinceLastExpansion: 5))
+        precondition(!RadioBufferPolicy.shouldExpand(unused: 120, ahead: 8, secondsSinceLastExpansion: 600))
+        precondition(RadioBufferPolicy.shouldExpand(unused: 0, ahead: 0, secondsSinceLastExpansion: 5),
+                     "an empty queue must not wait for the long cooldown")
+        precondition(!RadioBufferPolicy.shouldExpand(unused: 0, ahead: 0, secondsSinceLastExpansion: 1),
+                     "but must not hammer the network either")
+    }
+
+    // MARK: - Phase 2: feedback
+
+    static func likeBoostsAndBecomesSeed() {
+        var policy = RadioFeedbackPolicy()
+        let decision = policy.liked(key: "song", artist: "a")
+        precondition(policy.weight(for: "a") == RadioFeedbackPolicy.likeBoost)
+        precondition(decision.expandAroundKey == "song", "a liked song becomes a secondary seed")
+        precondition(decision.rebuildUpcoming && !decision.recenter)
+        precondition(policy.lastGoodKey == "song")
+        precondition(policy.weight(for: "other") == 1, "other artists are untouched")
+    }
+
+    static func earlySkipsRemoveAnArtist() {
+        var policy = RadioFeedbackPolicy()
+        let first = policy.skipped(key: "s1", artist: "a", at: 5)
+        precondition(first.rebuildUpcoming)
+        precondition(abs(policy.weight(for: "a") - RadioFeedbackPolicy.earlySkipPenalty) < 0.0001)
+        precondition(!policy.isRemoved("a"), "one early skip is not enough")
+        _ = policy.completed(key: "s2")
+        _ = policy.skipped(key: "s3", artist: "a", at: 12)
+        precondition(policy.isRemoved("a"), "two early skips remove the artist")
+
+        // A later like brings the artist back.
+        _ = policy.liked(key: "s4", artist: "a")
+        precondition(!policy.isRemoved("a"))
+        precondition(!policy.isRemoved(""), "unknown artists are never removed")
+    }
+
+    static func lateSkipIsWeakAndBreaksTheStreak() {
+        var policy = RadioFeedbackPolicy()
+        _ = policy.skipped(key: "s1", artist: "a", at: 3)
+        _ = policy.skipped(key: "s2", artist: "b", at: 4)
+        let late = policy.skipped(key: "s3", artist: "c", at: 95)
+        precondition(late == RadioFeedbackDecision(), "a late skip changes nothing upcoming")
+        precondition(abs(policy.weight(for: "c") - RadioFeedbackPolicy.lateSkipPenalty) < 0.0001)
+        precondition(policy.consecutiveEarlySkips == 0, "a late skip breaks the early-skip streak")
+        precondition(!policy.isRemoved("c"))
+    }
+
+    static func threeEarlySkipsRecenter() {
+        var policy = RadioFeedbackPolicy()
+        policy.completed(key: "good")
+        _ = policy.skipped(key: "s1", artist: "a", at: 2)
+        _ = policy.skipped(key: "s2", artist: "b", at: 2)
+        let third = policy.skipped(key: "s3", artist: "c", at: 2)
+        precondition(third.recenter, "three early skips in a row re-center")
+        precondition(third.recenterKey == "good", "re-center on the last good song")
+        precondition(policy.consecutiveEarlySkips == 0, "the streak restarts after a re-center")
+
+        var fresh = RadioFeedbackPolicy()
+        _ = fresh.skipped(key: "s1", artist: "a", at: 1)
+        _ = fresh.skipped(key: "s2", artist: "b", at: 1)
+        let seedRecenter = fresh.skipped(key: "s3", artist: "c", at: 1)
+        precondition(seedRecenter.recenter && seedRecenter.recenterKey == nil, "nothing good yet: the seed")
+
+        var broken = RadioFeedbackPolicy()
+        _ = broken.skipped(key: "s1", artist: "a", at: 1)
+        _ = broken.skipped(key: "s2", artist: "b", at: 1)
+        broken.completed(key: "ok")
+        let afterBreak = broken.skipped(key: "s3", artist: "c", at: 1)
+        precondition(!afterBreak.recenter, "a finished song breaks the streak")
+    }
+
+    static func weightsStayBounded() {
+        var policy = RadioFeedbackPolicy()
+        for index in 0..<20 {
+            _ = policy.liked(key: "l\(index)", artist: "a")
+            _ = policy.skipped(key: "s\(index)", artist: "b", at: 200)
+        }
+        precondition(policy.weight(for: "a") <= RadioFeedbackPolicy.maximumWeight)
+        precondition(policy.weight(for: "b") >= RadioFeedbackPolicy.minimumWeight)
+    }
+
+    static func focusLeadsTheNextPicks() {
+        let pool = widePool()
+        var picker = RadioPicker()
+        picker.focus = ["r1-a3", "r1-a4", "r2-a7"]
+        picker.focusRemaining = 4
+        var generator = SplitMix64(state: 11)
+        let focused = picker.pick(4, from: pool, using: &generator)
+        precondition(
+            focused.allSatisfy { picker.focus.contains($0.artistKey) },
+            "re-centred picks come from the focus"
+        )
+        for index in 1..<focused.count {
+            precondition(focused[index].artistKey != focused[index - 1].artistKey, "focus keeps artist variety")
+        }
+        precondition(picker.focusRemaining == 0)
+        let after = picker.pick(10, from: pool, using: &generator)
+        precondition(after.contains { !picker.focus.contains($0.artistKey) }, "focus ends after its picks")
+    }
+
+    static func releaseLetsASongComeBack() {
+        let pool = [RadioCandidate(key: "only", artistKey: "a", ring: .near, vibe: 0.7, popularity: 0.5)]
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 5)
+        precondition(picker.next(from: pool, using: &generator)?.key == "only")
+        precondition(picker.ringCounts[1] == 1)
+        picker.release("only", ring: .near)
+        precondition(picker.ringCounts[1] == 0 && !picker.used.contains("only"))
+        picker.artistHistory = []
+        precondition(
+            picker.next(from: pool, using: &generator)?.key == "only",
+            "a released song can be picked again"
+        )
+    }
+
+    // MARK: - Phase 3: lead-in and controls
+
+    static func leadInStartsSafe() {
+        let pool = widePool()
+        for discovery in RadioDiscovery.allCases {
+            var picker = RadioPicker(tuning: RadioTuning(discovery: discovery))
+            var generator = SplitMix64(state: 21)
+            let first = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
+            precondition(first.count == RadioPicker.leadInCount)
+            precondition(first.allSatisfy { $0.ring != .discovery }, "\(discovery): no discovery in the lead-in")
+            let rest = picker.pick(40, from: pool, using: &generator)
+            precondition(rest.contains { $0.ring == .discovery }, "\(discovery): discovery opens after the lead-in")
+        }
+
+        // A seed with nothing safe still gets a station.
+        let onlyDiscovery = pool.filter { $0.ring == .discovery }
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 2)
+        precondition(picker.pick(3, from: onlyDiscovery, using: &generator).count == 3)
+    }
+
+    static func tuningChangesTheNextPicks() {
+        let pool = widePool()
+        var picker = RadioPicker(tuning: RadioTuning(discovery: .familiar))
+        var generator = SplitMix64(state: 8)
+        _ = picker.pick(30, from: pool, using: &generator)
+        let before = picker.ringCounts[2]
+        picker.tuning.discovery = .explore
+        _ = picker.pick(30, from: pool, using: &generator)
+        let added = picker.ringCounts[2] - before
+        precondition(added >= 12, "switching to Explore must lean the next picks to discovery, got \(added)")
+    }
+
+    // MARK: - Phase 4: energy
+
+    static func energyReadings() {
+        precondition(RadioEnergyPolicy.foldedBPM(60) == 120, "half tempo folds up")
+        precondition(RadioEnergyPolicy.foldedBPM(200) == 100, "double tempo folds down")
+        precondition(RadioEnergyPolicy.foldedBPM(0) == nil && RadioEnergyPolicy.foldedBPM(.nan) == nil)
+
+        let slow = RadioEnergyPolicy.fromTempo(bpm: 75, gain: nil) ?? -1
+        let mid = RadioEnergyPolicy.fromTempo(bpm: 120, gain: nil) ?? -1
+        let fast = RadioEnergyPolicy.fromTempo(bpm: 175, gain: nil) ?? -1
+        precondition(slow < mid && mid < fast, "faster tempo means more energy")
+        precondition((0...1).contains(slow) && (0...1).contains(fast))
+
+        let quiet = RadioEnergyPolicy.fromTempo(bpm: 120, gain: -4) ?? -1
+        let loud = RadioEnergyPolicy.fromTempo(bpm: 120, gain: -12) ?? -1
+        precondition(loud > quiet, "a louder master (more negative gain) means more energy")
+        precondition(RadioEnergyPolicy.fromTempo(bpm: 120, gain: 0) == mid, "gain 0 means unknown")
+
+        precondition(RadioEnergyPolicy.fromTags(["Reggaeton", "latin"]) == 0.75)
+        precondition(RadioEnergyPolicy.fromTags(["acoustic", "Singer-Songwriter"]) == 0.3)
+        precondition(RadioEnergyPolicy.fromTags(["latin", "pop"]) == nil, "neutral tags give no guess")
+
+        // An unmeasured seed borrows the median of its measured neighbours.
+        precondition(RadioEnergyPolicy.neighbourEstimate([0.6, 0.7]) == nil, "too few neighbours")
+        precondition(RadioEnergyPolicy.neighbourEstimate([0.6, 0.9, 0.7]) == 0.7, "odd count: the middle value")
+        let even = RadioEnergyPolicy.neighbourEstimate([0.2, 0.6, 0.7, 0.8]) ?? -1
+        precondition(abs(even - 0.65) < 0.000_001, "even count: mean of the two middle values")
+        let robust = RadioEnergyPolicy.neighbourEstimate([0.7, 0.72, 0.68, 0.05]) ?? 0
+        precondition(robust > 0.6, "one odd song can't drag the estimate")
+        precondition(RadioEnergyPolicy.neighbourEstimate([.nan, 0.5, 0.6]) == nil, "non-finite values don't count")
+    }
+
+    static func energyTargetAndPenalty() {
+        let seed = 0.5
+        let calmer = RadioEnergyPolicy.target(seed: seed, shift: .calmer)
+        let same = RadioEnergyPolicy.target(seed: seed, shift: .same)
+        let more = RadioEnergyPolicy.target(seed: seed, shift: .more)
+        precondition(calmer < same && same < more)
+        precondition(RadioEnergyPolicy.target(seed: 0.95, shift: .more) == 1, "targets stay in 0...1")
+
+        precondition(RadioEnergyPolicy.penalty(energy: 0.6, target: 0.5) == 0, "within tolerance: no penalty")
+        precondition(RadioEnergyPolicy.penalty(energy: 0.9, target: 0.5) > 0)
+        precondition(RadioEnergyPolicy.penalty(energy: nil, target: 0.5) == 0, "unknown energy is neutral")
+        precondition(RadioEnergyPolicy.penalty(energy: 0.9, target: nil) == 0)
+
+        precondition(RadioEnergyPolicy.allowsJump(from: 0.4, to: 0.65))
+        precondition(!RadioEnergyPolicy.allowsJump(from: 0.2, to: 0.8))
+        precondition(RadioEnergyPolicy.allowsJump(from: nil, to: 0.8))
+    }
+
+    /// 24 artists x 6 songs with energies spread over 0...1: enough for a
+    /// smooth path to exist at every step.
+    static func energyPool() -> [RadioCandidate] {
+        var pool: [RadioCandidate] = []
+        for artist in 0..<24 {
+            for track in 0..<6 {
+                pool.append(RadioCandidate(
+                    key: "e\(artist)-\(track)",
+                    artistKey: "e\(artist)",
+                    ring: .near,
+                    vibe: 0.7,
+                    popularity: 0.5,
+                    energy: Double((artist * 6 + track) % 11) / 10
+                ))
+            }
+        }
+        return pool
+    }
+
+    static func pickerKeepsEnergyFluent() {
+        var picker = RadioPicker()
+        picker.lastEnergy = 0.5
+        var generator = SplitMix64(state: 13)
+        var previous = 0.5
+        for step in 0..<30 {
+            guard let pick = picker.next(from: energyPool(), using: &generator), let energy = pick.energy else {
+                preconditionFailure("energy pool ran dry at \(step)")
+            }
+            precondition(abs(energy - previous) <= RadioEnergyPolicy.maxJump + 0.000_001,
+                         "jump from \(previous) to \(energy) at \(step)")
+            previous = energy
+        }
+    }
+
+    static func pickerFollowsTheEnergyTarget() {
+        var calm = RadioPicker()
+        calm.targetEnergy = 0.2
+        calm.lastEnergy = 0.2
+        var energetic = RadioPicker()
+        energetic.targetEnergy = 0.8
+        energetic.lastEnergy = 0.8
+        var generator = SplitMix64(state: 17)
+        let calmPicks = calm.pick(20, from: energyPool(), using: &generator)
+        let energeticPicks = energetic.pick(20, from: energyPool(), using: &generator)
+        let calmAverage = calmPicks.compactMap(\.energy).reduce(0, +) / Double(calmPicks.count)
+        let energeticAverage = energeticPicks.compactMap(\.energy).reduce(0, +) / Double(energeticPicks.count)
+        precondition(calmAverage < 0.4, "calm target average \(calmAverage)")
+        precondition(energeticAverage > 0.6, "energetic target average \(energeticAverage)")
+    }
+
+    /// A salsa seed next to reggaeton album mates: songs whose own energy
+    /// matches the seed open the station, even with a lower vibe.
+    static func leadInPrefersConfirmedEnergy() {
+        var pool: [RadioCandidate] = []
+        for index in 0..<8 {
+            // Album mates of another sound: high vibe, energy far from the seed.
+            pool.append(RadioCandidate(
+                key: "album\(index)", artistKey: "seed", ring: .near, vibe: 0.9, popularity: 0.5, energy: 0.9
+            ))
+            // Related artists that match the seed's energy.
+            pool.append(RadioCandidate(
+                key: "match\(index)", artistKey: "m\(index)", ring: .near, vibe: 0.7, popularity: 0.5, energy: 0.45
+            ))
+        }
+        var picker = RadioPicker()
+        picker.targetEnergy = 0.5
+        var generator = SplitMix64(state: 3)
+        let opening = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
+        precondition(opening.count == RadioPicker.leadInCount)
+        precondition(opening.allSatisfy { $0.key.hasPrefix("match") }, "the opening must match the seed's energy")
+    }
+
+    // MARK: - Per-song genre
+
+    static func genrePolicy() {
+        precondition(RadioGenrePolicy.normalize("  Música Tropical ") == "musica tropical")
+        precondition(RadioGenrePolicy.normalize("") == nil && RadioGenrePolicy.normalize(nil) == nil)
+        precondition(RadioGenrePolicy.matches("Salsa y Tropical", "salsa y tropical") == true)
+        precondition(RadioGenrePolicy.matches("Salsa y Tropical", "Urbano latino") == false)
+        precondition(RadioGenrePolicy.matches(nil, "Urbano latino") == nil)
+        precondition(RadioGenrePolicy.adjustment(genre: "Pop", target: "Pop") > 0)
+        precondition(RadioGenrePolicy.adjustment(genre: "Pop", target: "Rock") < 0)
+        precondition(RadioGenrePolicy.adjustment(genre: nil, target: "Rock") == 0, "unknown genre is neutral")
+
+        var picker = RadioPicker()
+        picker.targetGenre = "Salsa y Tropical"
+        picker.targetEnergy = 0.5
+        let sameGenre = RadioCandidate(
+            key: "a", artistKey: "a", ring: .near, vibe: 0.7, popularity: 0.5, genre: "Salsa y Tropical"
+        )
+        let otherGenreRightEnergy = RadioCandidate(
+            key: "b", artistKey: "b", ring: .near, vibe: 0.7, popularity: 0.5, energy: 0.5, genre: "Urbano latino"
+        )
+        let unknown = RadioCandidate(key: "c", artistKey: "c", ring: .near, vibe: 0.7, popularity: 0.5)
+        precondition(picker.isConfirmed(sameGenre))
+        precondition(!picker.isConfirmed(otherGenreRightEnergy), "a known different genre is never confirmed")
+        precondition(!picker.isConfirmed(unknown), "no data is not a confirmation")
+        precondition(picker.score(sameGenre) > picker.score(otherGenreRightEnergy))
+    }
+
+    /// Two songs of the same artist and album, different genres: the one
+    /// sharing the seed's genre opens the station.
+    static func leadInPrefersTheSeedGenre() {
+        var pool: [RadioCandidate] = []
+        for index in 0..<6 {
+            pool.append(RadioCandidate(
+                key: "urbano\(index)", artistKey: "u\(index)", ring: .near, vibe: 0.9, popularity: 0.5,
+                genre: "Urbano latino"
+            ))
+            pool.append(RadioCandidate(
+                key: "salsa\(index)", artistKey: "s\(index)", ring: .near, vibe: 0.75, popularity: 0.5,
+                genre: "Salsa y Tropical"
+            ))
+        }
+        var picker = RadioPicker()
+        picker.targetGenre = "Salsa y Tropical"
+        var generator = SplitMix64(state: 9)
+        let opening = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
+        precondition(opening.allSatisfy { $0.genre == "Salsa y Tropical" }, "the opening keeps the seed's genre")
+    }
+
+    // MARK: - Phase 6: YouTube co-listening (names only)
+
+    static func coListenedConfirmsButNeverOverrides() {
+        var picker = RadioPicker()
+        picker.targetEnergy = 0.5
+        picker.targetGenre = "Salsa y Tropical"
+        var together = RadioCandidate(key: "t", artistKey: "t", ring: .near, vibe: 0.7, popularity: 0.5)
+        together.coListened = true
+        let alone = RadioCandidate(key: "a", artistKey: "a", ring: .near, vibe: 0.7, popularity: 0.5)
+        precondition(picker.isConfirmed(together), "co-listening alone confirms a song")
+        precondition(picker.score(together) > picker.score(alone), "co-listening adds a small bonus")
+
+        var wrongEnergy = together
+        wrongEnergy.energy = 0.95
+        precondition(!picker.isConfirmed(wrongEnergy), "known energy far from the seed still wins")
+        var wrongGenre = together
+        wrongGenre.genre = "Urbano latino"
+        precondition(!picker.isConfirmed(wrongGenre), "a known different genre still wins")
+    }
+
+    // MARK: - Phase 5: long sessions
+
+    static func longSessionRules() {
+        precondition(!RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: 24))
+        precondition(RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: 25))
+        precondition(RadioLongSessionPolicy.nextAnchor(goodSongs: []) == nil, "nothing good yet: the seed")
+        precondition(
+            RadioLongSessionPolicy.nextAnchor(goodSongs: [(key: "near", depth: 1), (key: "far", depth: 5)]) == "near",
+            "an anchor too far from the seed is skipped"
+        )
+        precondition(
+            RadioLongSessionPolicy.nextAnchor(goodSongs: [(key: "old", depth: 1), (key: "new", depth: 2)]) == "new",
+            "the most recent good song wins"
+        )
+
+        precondition(RadioLongSessionPolicy.isWithinLeash(vibe: 0.5))
+        precondition(!RadioLongSessionPolicy.isWithinLeash(vibe: 0.3))
+        let deep = RadioVibePolicy.score(ring: .discovery, rank: 9, sourceCount: 1, hops: 4)
+        precondition(!RadioLongSessionPolicy.isWithinLeash(vibe: deep), "four hops of discovery fall off the leash")
+        let near = RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 1, hops: 1)
+        precondition(RadioLongSessionPolicy.isWithinLeash(vibe: near))
+
+        let start = Date(timeIntervalSince1970: 0)
+        let plays = [
+            RadioArtistPlay(artist: "a", at: start.addingTimeInterval(100 * 60)),
+            RadioArtistPlay(artist: "b", at: start.addingTimeInterval(130 * 60))
+        ]
+        let early = RadioLongSessionPolicy.restingArtists(
+            plays: plays, sessionStart: start, now: start.addingTimeInterval(110 * 60)
+        )
+        precondition(early.isEmpty, "nothing rests during the first two hours")
+        let resting = RadioLongSessionPolicy.restingArtists(
+            plays: plays, sessionStart: start, now: start.addingTimeInterval(135 * 60)
+        )
+        precondition(resting == ["b"], "only artists played in the last 30 minutes rest: \(resting)")
+
+        precondition(!RadioLongSessionPolicy.isPassive(lastInteraction: start, now: start.addingTimeInterval(19 * 60)))
+        precondition(RadioLongSessionPolicy.isPassive(lastInteraction: start, now: start.addingTimeInterval(20 * 60)))
+        precondition(RadioLongSessionPolicy.effectiveDiscovery(.explore, passive: true) == .balanced)
+        precondition(RadioLongSessionPolicy.effectiveDiscovery(.familiar, passive: true) == .familiar)
+        precondition(RadioLongSessionPolicy.effectiveDiscovery(.explore, passive: false) == .explore)
+    }
+
+    /// Six hours of background listening: no song twice, every artist rule
+    /// and the after-two-hours artist rest respected.
+    static func sixHourSession() {
+        let pool = widePool()
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 99)
+        let start = Date(timeIntervalSince1970: 0)
+        var now = start
+        var plays: [RadioArtistPlay] = []
+        var history: [String] = []
+        var keys = Set<String>()
+        while now.timeIntervalSince(start) < 6 * 60 * 60 {
+            let resting = RadioLongSessionPolicy.restingArtists(plays: plays, sessionStart: start, now: now)
+            let available = pool.filter { !resting.contains($0.artistKey) }
+            guard let pick = picker.next(from: available, using: &generator) else {
+                preconditionFailure("the pool ran dry after \(keys.count) songs")
+            }
+            precondition(keys.insert(pick.key).inserted, "a song repeated after \(keys.count) songs")
+            precondition(RadioVariety.balanced.rule.allows(pick.artistKey, after: history), "artist rule broken")
+            history.append(pick.artistKey)
+            plays.append(RadioArtistPlay(artist: pick.artistKey, at: now))
+            now = now.addingTimeInterval(3.5 * 60)
+        }
+        precondition(keys.count > 100, "six hours is about a hundred songs, got \(keys.count)")
+    }
+
+    // MARK: - Next: language, memory, playlist radio
+
+    static func languagePolicy() {
+        precondition(RadioLanguagePolicy.normalize("es-419") == "es")
+        precondition(RadioLanguagePolicy.normalize("EN_us") == "en")
+        precondition(RadioLanguagePolicy.normalize("und") == nil && RadioLanguagePolicy.normalize(nil) == nil)
+        precondition(RadioLanguagePolicy.matches("es", "es-MX") == true)
+        precondition(RadioLanguagePolicy.matches("en", "es") == false)
+        precondition(RadioLanguagePolicy.adjustment(language: "en", target: "es") < 0)
+        precondition(RadioLanguagePolicy.adjustment(language: nil, target: "es") == 0)
+
+        var picker = RadioPicker()
+        picker.targetLanguage = "es"
+        picker.targetGenre = "Salsa y Tropical"
+        let english = RadioCandidate(
+            key: "en", artistKey: "en", ring: .near, vibe: 0.7, popularity: 0.5,
+            genre: "Salsa y Tropical", language: "en"
+        )
+        precondition(!picker.isConfirmed(english), "a known different language objects")
+        let spanishOnly = RadioCandidate(
+            key: "es", artistKey: "es", ring: .near, vibe: 0.7, popularity: 0.5, language: "es"
+        )
+        precondition(!picker.isConfirmed(spanishOnly), "sharing the language alone confirms nothing")
+    }
+
+    static func memoryPolicy() {
+        let start = Date(timeIntervalSince1970: 0)
+        let month = start.addingTimeInterval(RadioMemoryPolicy.halfLife)
+        let liked = RadioArtistMemory(score: 2, updatedAt: start)
+        precondition(abs(RadioMemoryPolicy.decayed(liked, now: month) - 1) < 0.0001, "half-life is a month")
+
+        var memory: RadioArtistMemory?
+        for _ in 0..<20 {
+            memory = RadioMemoryPolicy.recording(RadioMemoryPolicy.likeDelta, into: memory, now: start)
+        }
+        precondition(memory?.score == RadioMemoryPolicy.scoreLimit, "scores are bounded")
+
+        precondition(RadioMemoryPolicy.artistWeight(nil, now: start) == 1, "no memory is neutral")
+        let loved = RadioMemoryPolicy.artistWeight(RadioArtistMemory(score: 5, updatedAt: start), now: start)
+        let skipped = RadioMemoryPolicy.artistWeight(RadioArtistMemory(score: -5, updatedAt: start), now: start)
+        precondition(loved > 1 && loved <= 1.6 && skipped < 1 && skipped >= 0.55, "a nudge, never a ban")
+
+        let day: TimeInterval = 24 * 60 * 60
+        let now = start.addingTimeInterval(10 * day)
+        let plays = [start, start.addingTimeInterval(8 * day), start.addingTimeInterval(9 * day)]
+        precondition(RadioMemoryPolicy.overplayFactor(plays: plays, now: now) == 0.8, "only this week's plays count")
+        precondition(RadioMemoryPolicy.overplayFactor(plays: nil, now: now) == 1)
+
+        var snapshot = RadioMemorySnapshot()
+        snapshot.plays["old"] = [start]
+        snapshot.plays["new"] = [start.addingTimeInterval(9 * day)]
+        snapshot.artists["faded"] = RadioArtistMemory(score: 0.01, updatedAt: start)
+        snapshot.artists["kept"] = RadioArtistMemory(score: 3, updatedAt: start)
+        snapshot = RadioMemoryPolicy.recordingOpening(["o1"], seed: "seed", into: snapshot, now: start)
+        snapshot = RadioMemoryPolicy.recordingOpening(["o2"], seed: "seed", into: snapshot, now: now)
+        let pruned = RadioMemoryPolicy.pruned(snapshot, now: now)
+        precondition(pruned.plays.keys.sorted() == ["new"])
+        precondition(pruned.artists.keys.sorted() == ["kept"])
+        precondition(pruned.openings["seed"]?.keys.sorted() == ["o2"], "openings older than a week are forgotten")
+
+        // Starting the same radio again: the last opening steps back.
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: nil, now: now) == 1)
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: now.addingTimeInterval(-day), now: now) == 0.7)
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: now.addingTimeInterval(-5 * day), now: now) == 0.85)
+        precondition(RadioMemoryPolicy.openingFactor(openedAt: now.addingTimeInterval(-8 * day), now: now) == 1)
+        let unchanged = RadioMemoryPolicy.recordingOpening(["x"], seed: "", into: pruned, now: now)
+        precondition(unchanged == pruned, "no seed, nothing recorded")
+
+        // Memory files from before openings existed still load.
+        let old = Data(#"{"artists":{},"plays":{"k":[0]}}"#.utf8)
+        let decoded = try? JSONDecoder().decode(RadioMemorySnapshot.self, from: old)
+        precondition(decoded?.plays["k"]?.count == 1 && decoded?.openings.isEmpty == true, "old memory loads")
+        let encoded = try? JSONEncoder().encode(pruned)
+        let roundTrip = encoded.flatMap { try? JSONDecoder().decode(RadioMemorySnapshot.self, from: $0) }
+        precondition(roundTrip == pruned, "memory round-trips with openings")
+    }
+
+    /// Picks with a rotated opening: the songs that opened the last radio
+    /// from this seed (weight ×0.7) give way to other safe songs.
+    static func openingRotates() {
+        // Enough safe songs that the rotated ones are never needed.
+        var pool: [RadioCandidate] = []
+        for index in 0..<20 {
+            pool.append(RadioCandidate(
+                key: "s\(index)", artistKey: "a\(index)", ring: .near,
+                vibe: 0.9 - Double(index) * 0.01, popularity: 0.5
+            ))
+        }
+        var first = RadioPicker()
+        var generator = SplitMix64(state: 21)
+        let opening = Set(first.pick(RadioPicker.leadInCount, from: pool, using: &generator).map(\.key))
+        let factor = RadioMemoryPolicy.openingFactor(openedAt: Date(), now: Date())
+        let rotated = pool.map { candidate -> RadioCandidate in
+            var weighted = candidate
+            if opening.contains(candidate.key) { weighted.weight = factor }
+            return weighted
+        }
+        var second = RadioPicker()
+        let next = Set(second.pick(RadioPicker.leadInCount, from: rotated, using: &generator).map(\.key))
+        precondition(next.isDisjoint(with: opening), "the next opening uses other safe songs")
+    }
+
+    static func seedSelection() {
+        let artists = ["a", "a", "a", "b", "b", "c", "c", "d", "e", "e"]
+        let picked = RadioSeedSelection.pick(artists: artists)
+        precondition(picked.count == 5 && picked == picked.sorted())
+        precondition(Set(picked.map { artists[$0] }).count == 5, "five seeds, five artists: \(picked)")
+        precondition(RadioSeedSelection.pick(artists: ["a", "b", "c"]).count == 3)
+        precondition(RadioSeedSelection.pick(artists: []).isEmpty)
+        let oneArtist = RadioSeedSelection.pick(artists: Array(repeating: "solo", count: 8))
+        precondition(oneArtist.count == 5 && Set(oneArtist).count == 5, "repeats only when there is no choice")
+
+        let identity: (String?) -> String? = { $0?.lowercased() }
+        precondition(RadioSeedSelection.consensus(["Salsa", "salsa", "Pop"], normalize: identity) == "Salsa")
+        precondition(
+            RadioSeedSelection.consensus(["Pop", "Rock"], normalize: identity) == "Pop",
+            "ties go to the first seed"
+        )
+        precondition(RadioSeedSelection.consensus([nil, nil], normalize: identity) == nil)
+    }
+}

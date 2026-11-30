@@ -326,6 +326,8 @@ final class NowPlaying {
         queueIndex = min(max(startIndex, 0), max(songs.count - 1, 0))
         originalQueue = nil
         isShuffleOn = false
+        // A regular queue replaces any running song radio.
+        RadioSession.shared.stop()
         PlaybackEventRecorder.shared.startSession()
         persistQueueState()
         queueDidChange()
@@ -431,15 +433,14 @@ final class NowPlaying {
         ) else { return }
         if !automatic {
             lastManualSkipTime = Date()
+            if queueSongs.indices.contains(queueIndex) {
+                // Before advancing: the radio keeps the next song as it is.
+                RadioSession.shared.noteSkip(queueSongs[queueIndex], at: currentTime)
+            }
             PlaybackEventRecorder.shared.skipCurrent(position: currentTime)
             let progress = duration > 0 ? currentTime / duration : 0
             if progress < 0.5 {
                 TasteProfileStore.shared.recordSkip(artist: artist)
-                if queueSongs.indices.contains(queueIndex) {
-                    let skipped = queueSongs[queueIndex]
-                    let key = skipped.catalogID ?? skipped.videoId
-                    Task { await RadioLearningStore.shared.record(key: key, label: 0) }
-                }
             }
         }
         queueIndex += 1
@@ -464,6 +465,7 @@ final class NowPlaying {
         afterResolve: (() -> Void)? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
+        RadioSession.shared.noteTrackStarted()
         playbackGeneration += 1
         let intent = playbackGeneration
         // A genuine Next/Previous/queue tap should recover a stale session.
@@ -802,9 +804,7 @@ final class NowPlaying {
         TasteProfileStore.shared.recordCompletion(artist: artist)
         PlaybackEventRecorder.shared.completeCurrent(duration: duration)
         if queueSongs.indices.contains(queueIndex) {
-            let finished = queueSongs[queueIndex]
-            let key = finished.catalogID ?? finished.videoId
-            Task { await RadioLearningStore.shared.record(key: key, label: 1) }
+            RadioSession.shared.noteCompleted(queueSongs[queueIndex])
         }
         if let finishedId = videoId,
            duration >= 600 || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" {
@@ -829,18 +829,26 @@ final class NowPlaying {
         }
         if hasNext {
             playNext(automatic: true)
+        } else if RadioSession.shared.isActive {
+            // A song radio never ends on its own: it refills or waits for
+            // its background pool before giving up.
+            RadioSession.shared.continueAfterQueueEnd()
         } else if isSurpriseSession {
             continueSurprise()
         } else if SettingsStore.shared.autoplaySimilar,
                   let endedVideoId = videoId {
             autoplaySimilar(from: endedVideoId)
         } else {
-            // End of queue, pause but keep the last song shown in the player.
-            isPlaying = false
-            stopTimer()
-            PlayerController.shared.updateNowPlayingProgress()
-            Task { await PlaybackStateService.shared.stopTracking() }
+            pauseAtEndOfQueue()
         }
+    }
+
+    /// End of queue: pause but keep the last song shown in the player.
+    func pauseAtEndOfQueue() {
+        isPlaying = false
+        stopTimer()
+        PlayerController.shared.updateNowPlayingProgress()
+        Task { await PlaybackStateService.shared.stopTracking() }
     }
 
     /// Refills an AI "Surprise me" session when its queue runs out, asking the
@@ -867,34 +875,27 @@ final class NowPlaying {
         }
     }
 
-    /// Continues playback with a radio queue built from the last song when the
-    /// queue runs out and "Autoplay Similar" is enabled.
+    /// When the queue runs out and "Autoplay Similar" is on, playback goes on
+    /// as a song radio from the last song.
     private func autoplaySimilar(from videoId: String) {
-        let generation = playbackGeneration
-        Task {
-            do {
-                guard let seed = queueSongs.first(where: { $0.videoId == videoId }) else {
-                    isPlaying = false
-                    return
-                }
-                let songs = await StationService.shared.radio(for: seed, options: .default)
-                guard generation == playbackGeneration else { return }
-                guard !songs.isEmpty else {
-                    isPlaying = false
-                    return
-                }
-                self.queueSongs = songs
-                self.queueIndex = 0
-                self.isShuffleOn = false
-                self.queueDidChange()
-                // Same Spotify-safe path as every other queue start.
-                self.playCurrentSong(logContext: "autoplaySimilar")
-            } catch {
-                guard generation == playbackGeneration else { return }
-                Log.nowPlaying.error("Autoplay similar failed: \(error)")
-                isPlaying = false
-            }
+        let ended = queueSongs.first { $0.videoId == videoId }
+            ?? (queueSongs.indices.contains(queueIndex) ? queueSongs[queueIndex] : nil)
+        guard let seed = ended else {
+            pauseAtEndOfQueue()
+            return
         }
+        RadioSession.shared.start(seed: seed, advanceWhenReady: true)
+    }
+
+    /// Replaces the queue with a radio queue whose first song is the one
+    /// playing now. Shuffle state from the previous queue does not carry over.
+    func adoptRadioQueue(_ songs: [SongItem]) {
+        queueSongs = songs
+        queueIndex = 0
+        originalQueue = nil
+        isShuffleOn = false
+        queueDidChange()
+        persistQueueState()
     }
 
     /// A stream that died mid-play (not EOF, not a manual skip): drop the

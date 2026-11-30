@@ -1,0 +1,236 @@
+import Foundation
+
+/// One of the radio's recent decisions, for the diagnostics screen.
+struct RadioDiagnosticEvent: Equatable, Sendable {
+    /// Seconds since the session started.
+    let second: Int
+    let message: String
+}
+
+/// What YouTube Music's co-listening signal did for this session.
+enum RadioYouTubeState: Equatable, Sendable {
+    case off
+    case waiting
+    /// The seed has no playable YouTube version (e.g. it plays from an add-on).
+    case noVideo
+    /// `matched` songs were marked "listened together"; `added` were new.
+    case done(matched: Int, added: Int)
+}
+
+/// Raw numbers of a radio session, collected by `RadioSession`.
+struct RadioDiagnosticsInput: Sendable {
+    var isActive = false
+    var seedTitle: String?
+    var seedArtist: String?
+    var extraSeeds = 0
+    var startedAt = Date()
+    var endedAt: Date?
+    var now = Date()
+    var passive = false
+    var tuning = RadioTuning()
+
+    /// Candidates per ring (anchor, near, discovery) and how many are unused.
+    var poolByRing = [0, 0, 0]
+    var unused = 0
+    var expansions = 0
+    var youTube = RadioYouTubeState.off
+
+    /// Picks per ring so far.
+    var picksByRing = [0, 0, 0]
+    /// Credited acts of every queue song from the radio's start, in order.
+    var queueArtists: [[String]] = []
+    var played = 0
+    /// Pool songs stepping back because they opened a recent radio from
+    /// the same seed.
+    var heldBack = 0
+
+    var likes = 0
+    var earlySkips = 0
+    var lateSkips = 0
+    var completed = 0
+    var recenters = 0
+    var reanchors = 0
+    var removedArtists: [String] = []
+
+    var energyStatus = RadioEnergyStatus.measuring
+    /// Where the reference energy came from: a source name, "neighbours"…
+    var energyOrigin: String?
+    var referenceEnergy: Double?
+    var targetEnergy: Double?
+    var measured = 0
+    var upcomingWithEnergy = 0
+    var upcoming = 0
+
+    var targetGenre: String?
+    var targetLanguage: String?
+    var genresKnown = 0
+    var languagesKnown = 0
+    var rememberedArtists = 0
+
+    var events: [RadioDiagnosticEvent] = []
+}
+
+/// A readable picture of a radio session: shown in Settings and copied as a
+/// plain-text report the listener can paste into a bug report. Pure.
+struct RadioDiagnostics: Equatable, Sendable {
+    struct Section: Equatable, Sendable {
+        let title: String
+        let lines: [String]
+    }
+
+    /// Most recent events kept by the session.
+    static let eventLimit = 40
+
+    let sections: [Section]
+
+    var report: String {
+        var text = "Apollo radio report"
+        for section in sections {
+            text += "\n\n[\(section.title)]\n" + section.lines.joined(separator: "\n")
+        }
+        return text
+    }
+
+    static let empty = RadioDiagnostics(sections: [])
+
+    init(sections: [Section]) {
+        self.sections = sections
+    }
+
+    // swiftlint:disable:next function_body_length
+    init(_ input: RadioDiagnosticsInput) {
+        let ringNames = ["anchor", "near", "discovery"]
+        var sections: [Section] = []
+
+        let end = input.endedAt ?? input.now
+        let minutes = max(Int(end.timeIntervalSince(input.startedAt) / 60), 0)
+        var seed = input.seedTitle ?? "?"
+        if let artist = input.seedArtist, !artist.isEmpty { seed += " — \(artist)" }
+        if input.extraSeeds > 0 { seed += " (+\(input.extraSeeds) seeds)" }
+        let state: String
+        if input.isActive {
+            state = "active · \(minutes) min · " + (input.passive ? "passive listening" : "listener active")
+        } else if let ended = input.endedAt {
+            let ago = max(Int(input.now.timeIntervalSince(ended) / 60), 0)
+            state = "ended \(ago) min ago · lasted \(minutes) min"
+        } else {
+            state = "not started"
+        }
+        let tuning = input.tuning
+        let controls = "Controls: discovery=\(tuning.discovery.rawValue) variety=\(tuning.variety.rawValue) "
+            + "energy=\(tuning.energy.rawValue)"
+        sections.append(Section(title: "Session", lines: ["Seed: \(seed)", "State: \(state)", controls]))
+
+        let poolTotal = input.poolByRing.reduce(0, +)
+        let poolRings = Self.perRing(input.poolByRing, names: ringNames)
+        let youTube = Self.describe(input.youTube)
+        sections.append(Section(title: "Pool", lines: [
+            "Candidates: \(poolTotal) (\(poolRings))",
+            "Unused: \(input.unused) · background refills: \(input.expansions)",
+            "YouTube co-listening: \(youTube)"
+        ]))
+
+        let picked = input.picksByRing.reduce(0, +)
+        let pickedRings = Self.perRing(input.picksByRing, names: ringNames)
+        let mix = Self.percentages(input.picksByRing)
+        let targetShares: [String] = tuning.discovery.ringShares.map { share in
+            "\(Int((share * 100).rounded()))%"
+        }
+        let target = targetShares.joined(separator: " / ")
+        let rule = tuning.variety.rule
+        let gap = Self.smallestArtistGap(input.queueArtists).map(String.init) ?? "no repeats yet"
+        let guests = input.queueArtists.filter { $0.count > 1 }.count
+        let ruleText = "rule: \(rule.minGap), max \(rule.maxPerWindow) per \(rule.windowSize)"
+        sections.append(Section(title: "Queue", lines: [
+            "Picked: \(picked) (\(pickedRings)) · played: \(input.played)",
+            "Mix: \(mix) · target: \(target)",
+            "Smallest gap between songs sharing an artist: \(gap) (\(ruleText))",
+            "Songs with guest artists: \(guests)",
+            "Held back (opened a recent radio from this seed): \(input.heldBack)"
+        ]))
+
+        var feedback = [
+            "Likes \(input.likes) · early skips \(input.earlySkips) · late skips \(input.lateSkips) · finished \(input.completed)",
+            "Re-centres \(input.recenters) · re-anchors \(input.reanchors)"
+        ]
+        if !input.removedArtists.isEmpty {
+            feedback.append("Removed artists: " + input.removedArtists.sorted().joined(separator: ", "))
+        }
+        sections.append(Section(title: "Feedback", lines: feedback))
+
+        let status: String
+        switch input.energyStatus {
+        case .measuring: status = "measuring"
+        case .ready: status = "ready"
+        case .unavailable: status = "no data yet"
+        }
+        var reference = "Status: \(status)"
+        if let value = input.referenceEnergy {
+            let origin = input.energyOrigin ?? "?"
+            reference += " · reference \(Self.format(value)) from \(origin)"
+        }
+        if let energyTarget = input.targetEnergy {
+            reference += " · target \(Self.format(energyTarget))"
+        }
+        sections.append(Section(title: "Energy", lines: [
+            reference,
+            "Measured songs: \(input.measured) · upcoming with energy: \(input.upcomingWithEnergy)/\(input.upcoming)"
+        ]))
+
+        sections.append(Section(title: "Genre & language", lines: [
+            "Target genre: \(input.targetGenre ?? "unknown") (known for \(input.genresKnown) songs)",
+            "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)",
+            "Artists remembered from earlier radios: \(input.rememberedArtists)"
+        ]))
+
+        let events: [String] = input.events.suffix(Self.eventLimit).map { event in
+            let time = String(format: "+%02ld:%02ld", event.second / 60, event.second % 60)
+            return "\(time) \(event.message)"
+        }
+        sections.append(Section(title: "Recent events", lines: events.isEmpty ? ["none"] : events))
+
+        self.sections = sections
+    }
+
+    /// Fewest songs between two queue songs that share a credited artist.
+    /// Nil when no artist has come back yet.
+    static func smallestArtistGap(_ queue: [[String]]) -> Int? {
+        var lastSeen: [String: Int] = [:]
+        var smallest: Int?
+        for (index, artists) in queue.enumerated() {
+            for artist in Set(artists) where !artist.isEmpty {
+                if let previous = lastSeen[artist] {
+                    let gap = index - previous - 1
+                    smallest = min(smallest ?? gap, gap)
+                }
+                lastSeen[artist] = index
+            }
+        }
+        return smallest
+    }
+
+    static func percentages(_ counts: [Int]) -> String {
+        let total = counts.reduce(0, +)
+        guard total > 0 else { return counts.map { _ in "–" }.joined(separator: " / ") }
+        return counts
+            .map { "\(Int((Double($0) * 100 / Double(total)).rounded()))%" }
+            .joined(separator: " / ")
+    }
+
+    private static func perRing(_ counts: [Int], names: [String]) -> String {
+        zip(names, counts).map { "\($0) \($1)" }.joined(separator: " · ")
+    }
+
+    private static func describe(_ state: RadioYouTubeState) -> String {
+        switch state {
+        case .off: return "off"
+        case .waiting: return "waiting for the seed's YouTube version"
+        case .noVideo: return "skipped (the seed has no YouTube version)"
+        case let .done(matched, added): return "\(matched) songs listened together (\(added) new)"
+        }
+    }
+
+    private static func format(_ value: Double) -> String {
+        String(format: "%.2f", value)
+    }
+}

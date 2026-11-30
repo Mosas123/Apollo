@@ -1,135 +1,57 @@
-import Foundation
 import SwiftUI
+import UIKit
 
+/// Settings → Player → Radio → Radio diagnostics: what the radio is doing,
+/// in plain numbers, with a report to copy into a bug report. The report
+/// stays in English so anyone can read it when it is shared.
 struct RadioDiagnosticsView: View {
-    @State private var metrics: [RadioStationMetric] = []
-    @State private var weights: [String: RadioWeights] = [:]
-    @State private var isLoading = true
-
-    private let styles = ["similar", "variety", "deepCuts"]
+    @State private var diagnostics = RadioDiagnostics.empty
+    @State private var copied = false
 
     var body: some View {
         List {
-            if isLoading {
-                Section {
-                    ProgressView()
-                }
-            } else if metrics.isEmpty {
-                Section {
-                    ContentUnavailableView(
-                        "No stations yet",
-                        systemImage: "waveform.path.ecg",
-                        description: Text("Start a radio from a song or artist to see its metrics here.")
-                    )
-                }
-            } else {
-                Section {
-                    ForEach(metrics) { metric in
-                        metricRow(metric)
-                    }
-                } header: {
-                    Text("Recent stations")
-                } footer: {
-                    Text("Local diagnostics only. Nothing leaves the device.")
-                }
-
-                Section {
-                    Button("Clear diagnostics", role: .destructive) {
-                        Task {
-                            await RadioMetricsStore.shared.clear()
-                            metrics = []
-                        }
+            Section {
+                Button {
+                    UIPasteboard.general.string = diagnostics.report
+                    copied = true
+                } label: {
+                    if copied {
+                        Label("Copied", systemImage: "checkmark")
+                    } else {
+                        Label("Copy report", systemImage: "doc.on.doc")
                     }
                 }
+            } footer: {
+                Text("Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.")
             }
 
-            Section {
-                ForEach(styles, id: \.self) { style in
-                    if let weight = weights[style] {
-                        weightRow(style: style, weight: weight)
+            ForEach(diagnostics.sections, id: \.title) { section in
+                Section {
+                    ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: line)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
                     }
+                } header: {
+                    Text(verbatim: section.title)
                 }
-                Button("Reset learned weights", role: .destructive) {
-                    Task {
-                        await RadioLearningStore.shared.clear()
-                        await loadWeights()
-                    }
-                }
-            } header: {
-                Text("Learning-to-rank")
-            } footer: {
-                Text("Weights move with real completions and skips. Embeddings are computed on-device.")
             }
         }
         .navigationTitle("Radio diagnostics")
+        .navigationBarTitleDisplayMode(.inline)
         .task {
-            metrics = await RadioMetricsStore.shared.recent()
-            await loadWeights()
-            isLoading = false
-        }
-    }
-
-    private func metricRow(_ metric: RadioStationMetric) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(metric.seedTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Spacer()
-                Text(metric.style)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            Text(metric.date.formatted(date: .abbreviated, time: .shortened))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-            HStack(spacing: 12) {
-                Label("\(metric.selectedCount)/\(metric.candidateCount)", systemImage: "music.note.list")
-                Label("\(metric.uniqueArtists) artists", systemImage: "person.2")
-                Label("\(metric.latencyMS) ms", systemImage: "timer")
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-
-            if !metric.sourceMix.isEmpty {
-                Text(metric.sourceMix
-                    .sorted { $0.value > $1.value }
-                    .map { "\($0.key) \($0.value)" }
-                    .joined(separator: " · "))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            if metric.maxArtistRepeat > 1 {
-                Text("Max repeat: \(metric.maxArtistRepeat) tracks from one artist")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
+            // Live while open: cheap, local numbers only.
+            while !Task.isCancelled {
+                diagnostics = RadioSession.shared.diagnostics()
+                try? await Task.sleep(for: .seconds(2))
             }
         }
-        .padding(.vertical, 2)
-    }
-
-    private func weightRow(style: String, weight: RadioWeights) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(style)
-                .font(.subheadline.weight(.semibold))
-            Text("affinity \(format(weight.affinity)) · profile \(format(weight.profile)) · embedding \(format(weight.embedding))")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text("artist \(format(weight.seedTop)) · album \(format(weight.album)) · related \(format(weight.related))")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+        .onChange(of: copied) { _, isCopied in
+            guard isCopied else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
         }
-    }
-
-    private func format(_ value: Double) -> String {
-        String(format: "%.2f", value)
-    }
-
-    private func loadWeights() async {
-        var loaded: [String: RadioWeights] = [:]
-        for style in styles {
-            loaded[style] = await RadioLearningStore.shared.weights(for: style)
-        }
-        weights = loaded
     }
 }

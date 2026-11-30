@@ -1,0 +1,232 @@
+import Foundation
+
+/// The station's only artist rule: a minimum distance between two tracks of
+/// the same artist and a cap inside a sliding window.
+struct RadioArtistRule: Equatable, Sendable {
+    /// Minimum number of other tracks between two by the same artist.
+    let minGap: Int
+    let windowSize: Int
+    let maxPerWindow: Int
+
+    /// `history` holds every credited act of each queued song, oldest first.
+    /// A song passes only if each of its acts does: a guest appearance
+    /// counts like a song of that artist.
+    func allows(_ artists: [String], after history: [[String]]) -> Bool {
+        artists.allSatisfy { allowsAct($0, after: history) }
+    }
+
+    /// One act against a history of single artists.
+    func allows(_ artist: String, after history: [String]) -> Bool {
+        allowsAct(artist, after: history.map { [$0] })
+    }
+
+    private func allowsAct(_ artist: String, after history: [[String]]) -> Bool {
+        guard !artist.isEmpty else { return true }
+        if let last = history.lastIndex(where: { $0.contains(artist) }), history.count - 1 - last < minGap {
+            return false
+        }
+        var count = 0
+        for previous in history.suffix(max(windowSize - 1, 0)) where previous.contains(artist) {
+            count += 1
+        }
+        return count < maxPerWindow
+    }
+
+    /// Progressively looser versions, used only when the strict rule leaves
+    /// nothing to play. The last one still never repeats an artist
+    /// back-to-back.
+    var relaxations: [RadioArtistRule] {
+        [
+            self,
+            RadioArtistRule(minGap: max(minGap / 2, 1), windowSize: windowSize, maxPerWindow: Int.max),
+            RadioArtistRule(minGap: 1, windowSize: windowSize, maxPerWindow: Int.max)
+        ]
+    }
+}
+
+/// Chooses the next songs from the pool. Pure and network-free: refills are
+/// instant and the rules can be tested deterministically.
+struct RadioPicker: Sendable {
+    /// The first songs decide whether the station "gets" the listener: they
+    /// come only from the anchor and near rings, best vibe first.
+    static let leadInCount = 5
+    /// Score bonus for songs listeners play together with the seed.
+    static let coListenedBonus = 0.08
+
+    var tuning: RadioTuning
+    /// Credited acts of each song in the session queue, oldest first
+    /// (played + upcoming).
+    var artistHistory: [[String]] = []
+    /// Every key queued in this session. Never picked again.
+    var used: Set<String> = []
+    /// Picks per ring so far; drives the ring mix.
+    var ringCounts: [Int] = [0, 0, 0]
+    /// Re-centring: artists preferred for the next `focusRemaining` picks.
+    var focus: Set<String> = []
+    var focusRemaining = 0
+    /// Energy the listener wants (the seed's, moved by the Energy control).
+    var targetEnergy: Double?
+    /// Energy of the last queued song, for the fluency rule.
+    var lastEnergy: Double?
+    /// The seed song's own genre.
+    var targetGenre: String?
+    /// The seed song's sung language.
+    var targetLanguage: String?
+
+    init(tuning: RadioTuning = RadioTuning()) {
+        self.tuning = tuning
+    }
+
+    mutating func next<R: RandomNumberGenerator>(
+        from pool: [RadioCandidate],
+        using generator: inout R
+    ) -> RadioCandidate? {
+        if focusRemaining > 0, !focus.isEmpty {
+            let focused = pool.filter { focus.contains($0.artistKey) }
+            // The focus never overrides the variety rule beyond its first
+            // relaxation: a re-centred queue must not become one artist.
+            let rules = Array(tuning.variety.rule.relaxations.prefix(2))
+            if let pick = pickOne(from: focused, rules: rules, leadIn: false, using: &generator) {
+                focusRemaining -= 1
+                return pick
+            }
+        }
+        let leadIn = ringCounts.reduce(0, +) < Self.leadInCount
+        return pickOne(from: pool, rules: tuning.variety.rule.relaxations, leadIn: leadIn, using: &generator)
+    }
+
+    /// The song's own data agrees with the seed: at least one known signal
+    /// (energy within tolerance, same genre) and none against it.
+    func isConfirmed(_ candidate: RadioCandidate) -> Bool {
+        var energyAgrees: Bool?
+        if let energy = candidate.energy, let targetEnergy {
+            energyAgrees = abs(energy - targetEnergy) <= RadioEnergyPolicy.tolerance
+        }
+        let genreAgrees = RadioGenrePolicy.matches(candidate.genre, targetGenre)
+        // Language never confirms (too many songs share it), it only objects.
+        let languageAgrees = RadioLanguagePolicy.matches(candidate.language, targetLanguage)
+        if energyAgrees == false || genreAgrees == false || languageAgrees == false { return false }
+        return energyAgrees == true || genreAgrees == true || candidate.coListened
+    }
+
+    /// A queued song was removed before it played: it may come back later.
+    mutating func release(_ key: String, ring: RadioRing) {
+        guard used.remove(key) != nil else { return }
+        ringCounts[ring.rawValue] = max(ringCounts[ring.rawValue] - 1, 0)
+    }
+
+    private mutating func pickOne<R: RandomNumberGenerator>(
+        from pool: [RadioCandidate],
+        rules: [RadioArtistRule],
+        leadIn: Bool,
+        using generator: inout R
+    ) -> RadioCandidate? {
+        for rule in rules {
+            let allowed = pool.filter {
+                !used.contains($0.key) && rule.allows($0.artistKeys, after: artistHistory)
+            }
+            // Fluency is soft: it only applies while something smooth is left.
+            let smooth = allowed.filter { RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy) }
+            let eligible = smooth.isEmpty ? allowed : smooth
+            if leadIn {
+                // Safest first: no discovery yet, and no ring quota. Songs whose
+                // own energy is known to match the target come first: an
+                // artist or an album can mix very different genres.
+                let safe = eligible.filter { $0.ring != .discovery }
+                let confirmed = safe.filter { isConfirmed($0) }
+                let ranked = (confirmed.isEmpty ? safe : confirmed).sorted { score($0) > score($1) }
+                if let pick = ranked.prefix(3).randomElement(using: &generator) {
+                    commit(pick)
+                    return pick
+                }
+            }
+            guard let ring = chooseRing(available: Set(eligible.map(\.ring))) else { continue }
+            let ranked = eligible
+                .filter { $0.ring == ring }
+                .sorted { score($0) > score($1) }
+            // Rotate among the best few so two sessions from the same seed
+            // do not replay the exact same queue.
+            guard let pick = ranked.prefix(3).randomElement(using: &generator) else { continue }
+            commit(pick)
+            return pick
+        }
+        return nil
+    }
+
+    mutating func pick<R: RandomNumberGenerator>(
+        _ count: Int,
+        from pool: [RadioCandidate],
+        using generator: inout R
+    ) -> [RadioCandidate] {
+        var result: [RadioCandidate] = []
+        while result.count < count, let candidate = next(from: pool, using: &generator) {
+            result.append(candidate)
+        }
+        return result
+    }
+
+    /// Candidates that have not been queued yet, whatever the artist rule.
+    func unusedCount(in pool: [RadioCandidate]) -> Int {
+        var count = 0
+        for candidate in pool where !used.contains(candidate.key) {
+            count += 1
+        }
+        return count
+    }
+
+    func score(_ candidate: RadioCandidate) -> Double {
+        let popularity = (candidate.popularity - 0.5) * 2 * tuning.discovery.popularityBias
+        let energy = RadioEnergyPolicy.penalty(energy: candidate.energy, target: targetEnergy)
+        let genre = RadioGenrePolicy.adjustment(genre: candidate.genre, target: targetGenre)
+        let together = candidate.coListened ? Self.coListenedBonus : 0
+        let language = RadioLanguagePolicy.adjustment(language: candidate.language, target: targetLanguage)
+        return candidate.vibe * candidate.weight + popularity - energy + genre + together + language
+    }
+
+    /// The ring furthest behind its target share among rings that still have
+    /// something eligible.
+    func chooseRing(available: Set<RadioRing>) -> RadioRing? {
+        let shares = tuning.discovery.ringShares
+        let total = Double(ringCounts.reduce(0, +) + 1)
+        return RadioRing.allCases
+            .filter { available.contains($0) }
+            .max { lhs, rhs in
+                let left = shares[lhs.rawValue] * total - Double(ringCounts[lhs.rawValue])
+                let right = shares[rhs.rawValue] * total - Double(ringCounts[rhs.rawValue])
+                if left == right { return lhs.rawValue > rhs.rawValue }
+                return left < right
+            }
+    }
+
+    private mutating func commit(_ candidate: RadioCandidate) {
+        used.insert(candidate.key)
+        artistHistory.append(candidate.artistKeys)
+        ringCounts[candidate.ring.rawValue] += 1
+        if let energy = candidate.energy {
+            lastEnergy = energy
+        }
+    }
+}
+
+/// Sizes of the invisible buffer that keeps a radio from ever running dry.
+enum RadioBufferPolicy {
+    static let minimumAhead = 5
+    static let targetAhead = 8
+    /// Below this many unused candidates the pool grows in the background.
+    static let expandBelowUnused = 40
+    /// Minimum seconds between two background expansions.
+    static let expansionCooldown: TimeInterval = 20
+    /// Shorter cooldown when the queue is about to run dry.
+    static let urgentCooldown: TimeInterval = 3
+
+    static func picksNeeded(ahead: Int) -> Int {
+        ahead < minimumAhead ? targetAhead - max(ahead, 0) : 0
+    }
+
+    static func shouldExpand(unused: Int, ahead: Int, secondsSinceLastExpansion: TimeInterval) -> Bool {
+        if ahead < minimumAhead, unused == 0 {
+            return secondsSinceLastExpansion >= urgentCooldown
+        }
+        return unused < expandBelowUnused && secondsSinceLastExpansion >= expansionCooldown
+    }
+}

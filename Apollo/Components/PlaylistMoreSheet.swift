@@ -55,6 +55,15 @@ struct PlaylistMoreSheet: View {
                     Divider()
                 }
                 MenuRow(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "Start Radio",
+                    subtitle: "A radio from the songs of this playlist"
+                ) {
+                    PlaybackQueue.startRadio(from: playlist.songs, title: playlist.title)
+                    dismiss()
+                }
+                Divider()
+                MenuRow(
                     icon: "list.bullet",
                     title: "Add to Queue",
                     subtitle: "Add to the end of the queue"

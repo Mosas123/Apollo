@@ -10,6 +10,7 @@
 "2010s" = "2010s";
 "30 minutes" = "30 minutes";
 "45 minutes" = "45 minutes";
+"A radio from the songs of this playlist" = "A radio from the songs of this playlist";
 "AI Provider" = "AI Provider";
 "API Key" = "API Key";
 "API Secret" = "API Secret";
@@ -78,6 +79,9 @@
 "Autoplay Similar" = "Keep playing similar music";
 "Back" = "Back";
 "Back to player" = "Back to player";
+"Back to the vibe of “%@”" = "Back to the vibe of “%@”";
+"Balanced" = "Balanced";
+"Based on “%@”" = "Based on “%@”";
 "Bass Boost" = "Bass Boost";
 "Bass Reducer" = "Bass Reducer";
 "Best FLAC" = "Best FLAC";
@@ -89,6 +93,7 @@
 "Buttons" = "Buttons";
 "CD (16/44)" = "CD (16/44)";
 "Cached format" = "Cached format";
+"Calmer" = "Calmer";
 "Cancel" = "Cancel";
 "Canvas" = "Canvas";
 "Catalog" = "Catalog";
@@ -132,8 +137,10 @@
 "Content & Lyrics" = "Content & Lyrics";
 "Content Filtering" = "Content Filtering";
 "Controls the region used for YouTube Music requests." = "Controls the region used for YouTube Music requests.";
+"Copied" = "Copied";
 "Copy" = "Copy";
 "Copy Link" = "Copy Link";
+"Copy report" = "Copy report";
 "Could not convert this track for offline playback." = "Could not convert this track for offline playback.";
 "Could not parse album details" = "Could not read the album information";
 "Could not parse artist details" = "Could not read the artist information";
@@ -195,6 +202,7 @@
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain.";
 "Discover a bug? Let us know" = "Discover a bug? Let us know";
+"Discovery" = "Discovery";
 "Dislike" = "Dislike";
 "Dismiss" = "Dismiss";
 "Done" = "Done";
@@ -235,6 +243,7 @@
 "Explore" = "Explore";
 "Explore failed" = "Explore failed";
 "Failed to report comment" = "Failed to report comment";
+"Familiar" = "Familiar";
 "Fans Also Like" = "Fans Also Like";
 "Favorite" = "Favorite";
 "Favorited" = "Favorited";
@@ -249,10 +258,13 @@
 "Finding similar tracks…" = "Finding similar tracks…";
 "Flat" = "Flat";
 "Focus" = "Focus";
+"Focused" = "Focused";
 "Follow artist" = "Follow artist";
 "For You" = "For You";
 "For You (AI)" = "For You (AI)";
+"Forget radio memory" = "Forget radio memory";
 "Forgotten Favorites" = "Forgotten Favorites";
+"From %@" = "From %@";
 "From the Community" = "From the Community";
 "Gapless Playback" = "Gapless Playback";
 "General" = "General";
@@ -311,6 +323,7 @@
 "Links" = "Links";
 "Liquid Glass" = "Liquid Glass";
 "Listen together" = "Listen together";
+"Listened together" = "Listened together";
 "Listening" = "Listening";
 "Live performances" = "Live performances";
 "Loading album..." = "Loading album...";
@@ -348,6 +361,7 @@
 "Maximum delay before scrobbling (30–360s)." = "Maximum delay before scrobbling (30–360s).";
 "Maximum number of characters exceeded" = "Maximum number of characters exceeded";
 "May" = "May";
+"Measuring energy…" = "Measuring energy…";
 "Medium" = "Medium";
 "Metadata" = "Metadata";
 "Metadata & stream information" = "Metadata & stream information";
@@ -356,11 +370,14 @@
 "Minimum Duration" = "Minimum Duration";
 "Minimum Track Duration" = "Minimum Track Duration";
 "Misinformation" = "Misinformation";
+"Mixed" = "Mixed";
 "Mixed for you" = "Mixed for you";
 "Model" = "Model";
 "Mood & Genres" = "Mood & Genres";
 "Moods & genres" = "Moods & genres";
 "More" = "More";
+"More energy" = "More energy";
+"More from %@" = "More from %@";
 "More like “%@”" = "More like “%@”";
 "More options" = "More options";
 "More…" = "More…";
@@ -392,6 +409,7 @@
 "No comments yet" = "No comments yet";
 "No content found" = "No content found";
 "No description provided." = "No description provided.";
+"No energy data for this station yet" = "No energy data for this station yet";
 "No episodes found" = "No episodes found";
 "No internet connection." = "No internet connection.";
 "No matching album was found for this song." = "No matching album was found for this song.";
@@ -489,6 +507,8 @@
 "Queue is empty" = "Queue is empty";
 "Quick Picks" = "Quick Picks";
 "Radio" = "Radio";
+"Radio diagnostics" = "Radio diagnostics";
+"Radios also remember your likes and skips on this device, fading over a month." = "Radios also remember your likes and skips on this device, fading over a month.";
 "Rating" = "Rating";
 "Re-sync" = "Re-sync";
 "Read more" = "Read more";
@@ -534,6 +554,7 @@
 "Romance" = "Romance";
 "Romanize Current Track" = "Romanize Current Track";
 "Sad" = "Sad";
+"Same energy" = "Same energy";
 "Save" = "Save";
 "Save album" = "Save album";
 "Save comment" = "Save comment";
@@ -572,6 +593,7 @@
 "Show more" = "Show more";
 "Show more replies" = "Show more replies";
 "Shows a progress ring during long instrumental gaps" = "Shows a progress ring during long instrumental gaps";
+"Shows the radio playing now, or the last one. Copy the report to attach it to a bug report." = "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.";
 "Shuffle" = "Shuffle";
 "Shuffle artist" = "Shuffle artist";
 "Sign In" = "Sign In";
@@ -595,6 +617,7 @@
 "Something went wrong." = "Something went wrong.";
 "Song not found on YouTube Music." = "Song not found on YouTube Music.";
 "Song options" = "Song options";
+"Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.";
 "Song title — e.g. Adele - Hello" = "Song title — e.g. Adele - Hello";
 "Songs" = "Songs";
 "Songs you like are saved here." = "Songs you like are saved here.";
@@ -686,6 +709,7 @@
 "URL" = "URL";
 "Unable to complete this action." = "Unable to complete this action.";
 "Unavailable" = "Unavailable";
+"Undo" = "Undo";
 "Unfavorite" = "Unfavorite";
 "Unfollow artist" = "Unfollow artist";
 "Unlike" = "Unlike";
@@ -700,6 +724,7 @@
 "User authentication token" = "User authentication token";
 "V-Shape" = "V-Shape";
 "VBR (lossless)" = "VBR (lossless)";
+"Varied" = "Varied";
 "Variety" = "Variety";
 "Version" = "Version";
 "Version %@" = "Version %@";
@@ -723,6 +748,7 @@
 "Works" = "Works";
 "Yesterday" = "Yesterday";
 "YouTube Music" = "YouTube Music";
+"YouTube Music co-listening" = "YouTube Music co-listening";
 "YouTube Music couldn't authorize this change. Sign in again and retry." = "YouTube Music couldn't authorize this change. Sign in again and retry.";
 "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources." = "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources.";
 "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored." = "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored.";
