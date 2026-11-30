@@ -12,6 +12,7 @@ swiftc \
   "$ROOT/Apollo/Radio/RadioFeedback.swift" \
   "$ROOT/Apollo/Radio/RadioEnergy.swift" \
   "$ROOT/Apollo/Radio/RadioGenre.swift" \
+  "$ROOT/Apollo/Radio/RadioGenreFamily.swift" \
   "$ROOT/Apollo/Radio/RadioLongSession.swift" \
   "$ROOT/Apollo/Radio/RadioLanguage.swift" \
   "$ROOT/Apollo/Radio/RadioMemory.swift" \

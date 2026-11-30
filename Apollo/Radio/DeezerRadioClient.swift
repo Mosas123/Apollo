@@ -22,6 +22,27 @@ struct DeezerTrackFeatures: Sendable, Decodable {
     let id: Int
     let bpm: Double?
     let gain: Double?
+    let album: DeezerAlbumReference?
+}
+
+struct DeezerAlbumReference: Sendable, Decodable {
+    let id: Int
+}
+
+/// An album's genres. `id` is required so Deezer's error replies (HTTP 200
+/// with an `error` object) never decode as an album without genres.
+private struct DeezerAlbumDetail: Decodable {
+    struct Genre: Decodable {
+        let id: Int
+        let name: String
+    }
+
+    struct Genres: Decodable {
+        let data: [Genre]
+    }
+
+    let id: Int
+    let genres: Genres?
 }
 
 private struct DeezerArtistSearchResponse: Decodable {
@@ -39,6 +60,10 @@ actor DeezerRadioClient {
 
     private let session: URLSession
     private let decoder = JSONDecoder()
+    /// Tracks already matched in this app run: the energy and genre lookups
+    /// of one song share a single search.
+    private var trackMemo: [String: DeezerTrackFeatures] = [:]
+    private var trackMisses = Set<String>()
 
     init() {
         let config = URLSessionConfiguration.ephemeral
@@ -69,6 +94,43 @@ actor DeezerRadioClient {
     /// artist search whose result must match the title and one of the song's
     /// credited artists exactly. A few small JSON requests at most.
     func trackFeatures(isrc: String?, title: String, artists: [String]) async -> DeezerTrackFeatures? {
+        let artistKeys = artists.map(TextMatch.normalizeArtist).joined(separator: ",")
+        let memoKey = [isrc ?? "", TextMatch.normalizeTitle(title), artistKeys].joined(separator: "|")
+        if let known = trackMemo[memoKey] { return known }
+        guard !trackMisses.contains(memoKey) else { return nil }
+        let found = await matchTrack(isrc: isrc, title: title, artists: artists)
+        if trackMemo.count + trackMisses.count > 600 {
+            trackMemo.removeAll()
+            trackMisses.removeAll()
+        }
+        if let found {
+            trackMemo[memoKey] = found
+        } else {
+            trackMisses.insert(memoKey)
+        }
+        return found
+    }
+
+    /// The genres of the album a song is on ("Reggae", "Latin Music"…), via
+    /// the same track match as `trackFeatures`. Cached per album on disk.
+    func albumGenres(isrc: String?, title: String, artists: [String]) async -> [String]? {
+        guard let albumID = await trackFeatures(isrc: isrc, title: title, artists: artists)?.album?.id,
+              albumID > 0 else { return nil }
+        let key = "deezer.album.genres.\(albumID)"
+        if let cached = await RadioDiscoveryCache.shared.load([String].self, for: key) {
+            return cached
+        }
+        guard let album: DeezerAlbumDetail = await get("https://api.deezer.com/album/\(albumID)", query: []) else {
+            return nil
+        }
+        let names = (album.genres?.data ?? []).filter { $0.id > 0 }.map(\.name)
+        // Albums without genres are rarely fixed: remember that for a week.
+        let ttl: TimeInterval = names.isEmpty ? 7 * 24 * 60 * 60 : 90 * 24 * 60 * 60
+        await RadioDiscoveryCache.shared.store(names, for: key, ttl: ttl)
+        return names
+    }
+
+    private func matchTrack(isrc: String?, title: String, artists: [String]) async -> DeezerTrackFeatures? {
         if let isrc = isrc?.trimmingCharacters(in: .whitespacesAndNewlines), !isrc.isEmpty,
            let features: DeezerTrackFeatures = await get("https://api.deezer.com/track/isrc:\(isrc)", query: []),
            features.id > 0 {

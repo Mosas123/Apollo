@@ -62,6 +62,10 @@ struct RadioDiagnosticsInput: Sendable {
     var upcoming = 0
 
     var targetGenre: String?
+    /// "seed (apple+deezer)", "seed artist's songs"…
+    var genreOrigin: String?
+    /// Songs each genre source helped to classify.
+    var genreSources: [String: Int] = [:]
     var targetLanguage: String?
     var genresKnown = 0
     var languagesKnown = 0
@@ -177,8 +181,14 @@ struct RadioDiagnostics: Equatable, Sendable {
             "Measured songs: \(input.measured) · upcoming with energy: \(input.upcomingWithEnergy)/\(input.upcoming)"
         ]))
 
+        var genre = "Target genre: \(input.targetGenre ?? "unknown")"
+        if input.targetGenre != nil, let origin = input.genreOrigin {
+            genre += " from \(origin)"
+        }
+        genre += " (known for \(input.genresKnown) songs)"
         sections.append(Section(title: "Genre & language", lines: [
-            "Target genre: \(input.targetGenre ?? "unknown") (known for \(input.genresKnown) songs)",
+            genre,
+            "Genre sources: \(Self.counts(input.genreSources))",
             "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)",
             "Artists remembered from earlier radios: \(input.rememberedArtists)"
         ]))
@@ -190,6 +200,16 @@ struct RadioDiagnostics: Equatable, Sendable {
         sections.append(Section(title: "Recent events", lines: events.isEmpty ? ["none"] : events))
 
         self.sections = sections
+    }
+
+    /// "deezer 12 · apple 3", most used first; "none" when empty.
+    static func counts(_ values: [String: Int]) -> String {
+        let used = values.filter { $0.value > 0 }
+        guard !used.isEmpty else { return "none" }
+        return used
+            .sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }
+            .map { "\($0.key) \($0.value)" }
+            .joined(separator: " · ")
     }
 
     /// Fewest songs between two queue songs that share a credited artist.

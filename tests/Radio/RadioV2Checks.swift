@@ -42,6 +42,9 @@ struct RadioV2Checks {
         pickerFollowsTheEnergyTarget()
         leadInPrefersConfirmedEnergy()
         genrePolicy()
+        genreFamilies()
+        genreVotes()
+        genreLookupRounds()
         leadInPrefersTheSeedGenre()
         coListenedConfirmsButNeverOverrides()
         longSessionRules()
@@ -107,6 +110,8 @@ struct RadioV2Checks {
         precondition(RadioDiagnostics.smallestArtistGap([["s"], ["b"], ["c"], ["d", "s"]]) == 2, "guests count")
         precondition(RadioDiagnostics.percentages([1, 2, 1]) == "25% / 50% / 25%")
         precondition(RadioDiagnostics.percentages([0, 0, 0]) == "– / – / –")
+        precondition(RadioDiagnostics.counts(["apple": 3, "deezer": 12, "musicbrainz": 0]) == "deezer 12 · apple 3")
+        precondition(RadioDiagnostics.counts([:]) == "none")
 
         let start = Date(timeIntervalSince1970: 0)
         var input = RadioDiagnosticsInput()
@@ -124,6 +129,9 @@ struct RadioV2Checks {
         input.referenceEnergy = 0.684
         input.youTube = .done(matched: 7, added: 3)
         input.heldBack = 6
+        input.targetGenre = "latin-urban"
+        input.genreOrigin = "seed (apple+deezer)"
+        input.genreSources = ["deezer": 4, "apple": 1]
         input.events = [RadioDiagnosticEvent(second: 75, message: "RADIO_START seed=NÁUFRAGOS")]
         let report = RadioDiagnostics(input).report
         for expected in [
@@ -137,6 +145,8 @@ struct RadioV2Checks {
             "reference 0.68 from neighbours",
             "7 songs listened together (3 new)",
             "Held back (opened a recent radio from this seed): 6",
+            "Target genre: latin-urban from seed (apple+deezer)",
+            "Genre sources: deezer 4 · apple 1",
             "+01:15 RADIO_START seed=NÁUFRAGOS"
         ] {
             precondition(report.contains(expected), "report misses: \(expected)")
@@ -587,6 +597,117 @@ struct RadioV2Checks {
         precondition(!picker.isConfirmed(otherGenreRightEnergy), "a known different genre is never confirmed")
         precondition(!picker.isConfirmed(unknown), "no data is not a confirmation")
         precondition(picker.score(sameGenre) > picker.score(otherGenreRightEnergy))
+    }
+
+    /// Every source's names land in one vocabulary.
+    static func genreFamilies() {
+        let cases: [(String, String)] = [
+            // Apple (US storefront)
+            ("Hip-Hop/Rap", "hip-hop"), ("R&B/Soul", "r&b"), ("Urbano latino", "latin-urban"),
+            ("Salsa y Tropical", "tropical"), ("Música Mexicana", "regional-mexican"), ("Pop Latino", "latin-pop"),
+            ("Latin", "latin"), ("Reggae", "reggae"), ("Singer/Songwriter", "folk"), ("Alternative", "alternative"),
+            ("Hard Rock", "rock"), ("Dance", "electronic"), ("Children's Music", "children"),
+            ("Christian & Gospel", "christian"), ("K-Pop", "kpop"), ("Latin Jazz", "jazz"),
+            ("Rock y Alternativo", "alternative"),
+            // Deezer
+            ("Rap/Hip Hop", "hip-hop"), ("Soul & Funk", "r&b"), ("Latin Music", "latin"),
+            ("Traditional Mexicano", "regional-mexican"), ("Films/Games", "soundtrack"), ("Electro", "electronic"),
+            ("African Music", "african"), ("Brazilian Music", "brazilian"), ("Asian Music", "asian"),
+            ("Kids", "children"),
+            // MusicBrainz tags
+            ("roots reggae", "reggae"), ("dancehall", "dancehall"), ("reggaeton", "latin-urban"),
+            ("dance-pop", "pop"), ("tropical house", "electronic"), ("pop punk", "punk"), ("indie rock", "alternative"),
+            ("trip hop", "electronic"), ("contemporary r&b", "r&b"), ("ska punk", "punk"), ("lovers rock", "reggae")
+        ]
+        for (name, id) in cases {
+            precondition(RadioGenreFamilies.classify(name)?.id == id, "\(name) should be \(id)")
+        }
+        // Whole words only.
+        precondition(RadioGenreFamilies.classify("Reggaeton")?.id != "reggae")
+        precondition(RadioGenreFamilies.classify("Dancehall")?.id != "electronic")
+        precondition(RadioGenreFamilies.classify("Rocksteady")?.id == "reggae")
+        // Names that say nothing about the music.
+        for name in ["Music", "Holiday", "Comedy", "Vocal", "Instrumental", "seen live", "jamaican", "", "  "] {
+            precondition(RadioGenreFamilies.classify(name) == nil, "\(name) is not a genre")
+        }
+        // Stored ids round-trip.
+        for (id, family) in RadioGenreFamilies.byID {
+            precondition(RadioGenreFamilies.classify(id) == family, "\(id) must classify as itself")
+        }
+
+        // Relations.
+        precondition(RadioGenrePolicy.matches("Salsa y Tropical", "Urbano latino") == false, "salsa is not reggaeton")
+        precondition(RadioGenrePolicy.matches("Latin Music", "Salsa y Tropical") == nil, "a coarse genre can't tell")
+        precondition(RadioGenrePolicy.matches("Metal", "Alternative") == nil, "rock siblings blend")
+        precondition(RadioGenrePolicy.matches("Reggae", "dancehall") == nil, "reggae siblings blend")
+        precondition(RadioGenrePolicy.matches("Hip-Hop/Rap", "R&B/Soul") == nil)
+        precondition(RadioGenrePolicy.matches("Reggae", "Pop") == false)
+        precondition(RadioGenrePolicy.matches("Reggae", "Hip-Hop/Rap") == false)
+        precondition(RadioGenrePolicy.matches("Roots Reggae", "Reggae") == true)
+        precondition(RadioGenrePolicy.matches("K-Pop", "J-Pop") == false)
+        precondition(RadioGenrePolicy.matches("Holiday", "Pop") == nil, "an unknown name is neutral")
+
+        // The seed artist's songs: groups first, then a family when they agree.
+        precondition(RadioGenrePolicy.consensus(["Reggae", "Dancehall", "Reggae"]) == "reggae")
+        precondition(RadioGenrePolicy.consensus(["Salsa y Tropical", "Urbano latino", "Latin Music"]) == "latin",
+                     "a mixed latin artist keeps the coarse family")
+        precondition(RadioGenrePolicy.consensus(["Salsa", "Salsa y Tropical", "Latin Music"]) == "tropical")
+        precondition(RadioGenrePolicy.adoptedTarget(current: nil, neighbours: "reggae") == "reggae")
+        precondition(RadioGenrePolicy.adoptedTarget(current: "latin", neighbours: "tropical") == "tropical")
+        precondition(RadioGenrePolicy.adoptedTarget(current: "tropical", neighbours: "latin-urban") == nil,
+                     "a precise target is never overruled")
+        precondition(RadioGenrePolicy.adoptedTarget(current: "latin", neighbours: "pop") == nil)
+        precondition(RadioGenrePolicy.adoptedTarget(current: "latin", neighbours: nil) == nil)
+    }
+
+    /// Sources vote: precise beats coarse, more weight beats less.
+    static func genreVotes() {
+        let apple = RadioGenreFamilies.votes(from: ["Pop"], source: .apple)
+        let deezer = RadioGenreFamilies.votes(from: ["Reggae"], source: .deezer)
+        let tags = RadioGenreFamilies.votes(from: ["reggae", "roots reggae", "jamaican", "ska"], source: .musicbrainz)
+        precondition(tags.count == 3, "unknown tags are skipped")
+        precondition(tags[0].weight > tags[1].weight, "the top tag counts the most")
+        precondition(RadioGenreFamilies.resolve(apple)?.id == "pop")
+        precondition(RadioGenreFamilies.resolve(apple + deezer + tags)?.id == "reggae", "two sources beat one")
+        precondition(RadioGenreFamilies.resolve([]) == nil)
+
+        // Deezer only knows "Latin Music"; Apple narrows it down.
+        let coarse = RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer)
+        let precise = RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple)
+        precondition(RadioGenreFamilies.resolve(coarse)?.id == "latin")
+        precondition(RadioGenreFamilies.resolve(coarse + precise)?.id == "latin-urban")
+
+        var reading = RadioGenreReading()
+        precondition(reading.needsMore && reading.family == nil)
+        reading.add(coarse, from: .deezer)
+        precondition(reading.needsMore, "a coarse answer asks for more")
+        precondition(reading.hasTried(.deezer) && !reading.hasTried(.apple))
+        reading.add(precise, from: .apple)
+        precondition(!reading.needsMore && reading.family?.id == "latin-urban")
+        precondition(reading.sources == ["deezer", "apple"])
+        reading.add([], from: .musicbrainz)
+        precondition(reading.hasTried(.musicbrainz), "a source without an answer still counts as asked")
+        reading.add(precise, from: .apple)
+        precondition(reading.votes.count == 2, "asking a source again replaces its votes")
+
+        let encoded = try? JSONEncoder().encode(reading)
+        let decoded = encoded.flatMap { try? JSONDecoder().decode(RadioGenreReading.self, from: $0) }
+        precondition(decoded == reading, "readings survive the disk cache")
+    }
+
+    /// Cheap sources first; seeds ask the two fast ones together.
+    static func genreLookupRounds() {
+        let empty = RadioGenreReading()
+        precondition(RadioGenreLookup.cacheOnly.rounds(for: empty).isEmpty)
+        precondition(RadioGenreLookup.light.rounds(for: empty) == [[.deezer]])
+        precondition(RadioGenreLookup.standard.rounds(for: empty) == [[.deezer], [.apple]])
+        precondition(RadioGenreLookup.seed.rounds(for: empty) == [[.apple, .deezer], [.musicbrainz]],
+                     "seeds ask Apple and Deezer together; MusicBrainz only when they are unsure")
+
+        var asked = RadioGenreReading()
+        asked.add(RadioGenreFamilies.votes(from: ["Reggae"], source: .deezer), from: .deezer)
+        precondition(RadioGenreLookup.standard.rounds(for: asked) == [[.apple]], "only untried sources")
+        precondition(RadioGenreLookup.light.rounds(for: asked).isEmpty)
     }
 
     /// Two songs of the same artist and album, different genres: the one

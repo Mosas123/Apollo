@@ -159,6 +159,14 @@ struct MusicBrainzClient: @unchecked Sendable {
         return best
     }
 
+    /// Tags `artistTags` already fetched for `name` in this app run. Never
+    /// asks the network, so it costs nothing to try.
+    func cachedArtistTags(name: String) async -> [String]? {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return nil }
+        return await MusicBrainzTagCache.shared.tags(for: key)
+    }
+
     /// Artist tags/genres for genre-continuity radio. No API key required.
     func artistTags(name: String, limit: Int = 8) async -> [String] {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
