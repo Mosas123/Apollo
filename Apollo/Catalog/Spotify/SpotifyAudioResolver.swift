@@ -239,7 +239,15 @@ final class SpotifyAudioResolver {
             var score = 0
             if title == wantedTitle {
                 score += 100
-            } else if !wantedTitle.isEmpty, title.contains(wantedTitle) || wantedTitle.contains(title) {
+            } else if !wantedTitle.isEmpty, !title.isEmpty,
+                      title.contains(wantedTitle) || wantedTitle.contains(title) {
+                // Only part of the title matches (a DJ mix, a medley, a long
+                // upload name): it needs a known duration that fits.
+                guard TextMatch.partialTitleDurationFits(
+                    wanted: song.duration,
+                    candidate: candidate.duration,
+                    isVideo: candidate.isVideo == true
+                ) else { return nil }
                 score += 45
             } else {
                 return nil
