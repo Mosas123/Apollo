@@ -323,6 +323,14 @@ enum ListenerModelPolicy {
         )
     }
 
+    /// One radio control change, read from a signal's detail.
+    private struct ControlChange {
+        let control: String
+        let value: String
+        let at: Date
+        let weight: Double
+    }
+
     /// The value each radio control is left on. A change undone within
     /// `controlSettleTime` doesn't count.
     static func controlHabits(
@@ -332,10 +340,15 @@ enum ListenerModelPolicy {
     ) -> (conclusions: [String: BrainConclusion<String>], changes: Double) {
         let changes = signals
             .filter { $0.kind == .control }
-            .compactMap { signal -> (control: String, value: String, at: Date, weight: Double)? in
+            .compactMap { signal -> ControlChange? in
                 let parts = (signal.detail ?? "").split(separator: "=", maxSplits: 1).map(String.init)
                 guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
-                return (parts[0], parts[1], signal.at, weight(of: signal, now: now))
+                return ControlChange(
+                    control: parts[0],
+                    value: parts[1],
+                    at: signal.at,
+                    weight: weight(of: signal, now: now)
+                )
             }
             .sorted { $0.at < $1.at }
 
