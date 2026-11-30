@@ -10,6 +10,7 @@ swiftc \
   "$ROOT/Apollo/Radio/RadioCandidate.swift" \
   "$ROOT/Apollo/Radio/RadioPicker.swift" \
   "$ROOT/Apollo/Radio/RadioFeedback.swift" \
+  "$ROOT/Apollo/Radio/RadioEnergy.swift" \
   "$ROOT/tests/Radio/RadioV2Checks.swift" \
   -o "$OUT"
 "$OUT"

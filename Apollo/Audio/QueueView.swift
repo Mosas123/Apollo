@@ -331,11 +331,23 @@ struct QueueView<ProgressSlider: View>: View {
             }
             .accessibilityLabel("Variety")
 
-            // Energy needs per-song data first (roadmap phase 4).
-            radioPillLabel(icon: "bolt", title: "Energy", showsChevron: false)
-                .opacity(0.4)
+            if radio.hasEnergy {
+                Menu {
+                    Picker("Energy", selection: energyBinding) {
+                        ForEach(RadioEnergyShift.allCases) { option in
+                            Text(Self.label(for: option)).tag(option)
+                        }
+                    }
+                } label: {
+                    radioPillLabel(icon: "bolt", title: Self.label(for: radio.tuning.energy))
+                }
                 .accessibilityLabel("Energy")
-                .accessibilityHint("Coming soon")
+            } else {
+                // The seed's energy is still being measured (or no source knows it).
+                radioPillLabel(icon: "bolt", title: "Energy", showsChevron: false)
+                    .opacity(0.4)
+                    .accessibilityLabel("Energy")
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
@@ -348,6 +360,10 @@ struct QueueView<ProgressSlider: View>: View {
 
     private var varietyBinding: Binding<RadioVariety> {
         Binding(get: { radio.tuning.variety }, set: { radio.setVariety($0) })
+    }
+
+    private var energyBinding: Binding<RadioEnergyShift> {
+        Binding(get: { radio.tuning.energy }, set: { radio.setEnergy($0) })
     }
 
     private func radioPillLabel(
@@ -379,6 +395,14 @@ struct QueueView<ProgressSlider: View>: View {
         case .familiar: return "Familiar"
         case .balanced: return "Mixed"
         case .explore: return "Explore"
+        }
+    }
+
+    private static func label(for energy: RadioEnergyShift) -> LocalizedStringKey {
+        switch energy {
+        case .calmer: return "Calmer"
+        case .same: return "Same energy"
+        case .more: return "More energy"
         }
     }
 

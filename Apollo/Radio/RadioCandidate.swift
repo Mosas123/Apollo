@@ -24,6 +24,8 @@ struct RadioCandidate: Equatable, Sendable {
     var popularity: Double
     /// Session multiplier from likes and skips. 1 = neutral.
     var weight: Double = 1
+    /// 0…1 when known (measured, or estimated from the artist's other songs).
+    var energy: Double?
 }
 
 /// Vibe score of a candidate: ring base, a small decay by rank inside its

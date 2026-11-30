@@ -26,10 +26,18 @@ final class RadioSession {
     private(set) var seedTitle: String?
     private(set) var tuning = RadioTuning()
     private(set) var notice: RadioNotice?
+    /// True once the seed's energy is known: the Energy control can work.
+    private(set) var hasEnergy = false
 
     private struct UndoSnapshot {
         let feedback: RadioFeedbackPolicy
         let upcoming: [SongItem]
+    }
+
+    private struct EnergyMeasurement: Sendable {
+        let key: String
+        let artist: String
+        let value: Double?
     }
 
     @ObservationIgnored private var seed: SongItem?
@@ -48,6 +56,12 @@ final class RadioSession {
     @ObservationIgnored private var endOfQueueTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var lastExpansionAt = Date.distantPast
+    @ObservationIgnored private var seedEnergy: Double?
+    @ObservationIgnored private var energyByKey: [String: Double] = [:]
+    @ObservationIgnored private var artistEnergy: [String: (sum: Double, count: Int)] = [:]
+    @ObservationIgnored private var measuredKeys = Set<String>()
+    @ObservationIgnored private var energyTask: Task<Void, Never>?
+    @ObservationIgnored private var lastEnergyRunAt = Date.distantPast
 
     private init() {}
 
@@ -69,6 +83,23 @@ final class RadioSession {
         let builder = RadioPoolBuilder(seed: seed, allowExplicit: !ExplicitContentPolicy.hidesExplicit)
         self.builder = builder
         Log.player.info("RADIO_START seed=\(seed.title) tuning=\(tuning.discovery.rawValue)/\(tuning.variety.rawValue)")
+
+        // The seed's energy is the target "Same energy" keeps; it is looked
+        // up while the pool is being built.
+        Task {
+            let reading = await RadioEnergyProvider.shared.seedReading(for: seed)
+            guard session == generation, isActive, let reading else { return }
+            seedEnergy = reading.value
+            record(EnergyMeasurement(
+                key: RadioKeys.key(seed),
+                artist: RadioKeys.artistKey(seed),
+                value: reading.value
+            ))
+            hasEnergy = true
+            applyEnergyTarget()
+            let value = String(format: "%.2f", reading.value)
+            Log.player.info("RADIO_ENERGY seed=\(value) source=\(reading.source.rawValue)")
+        }
 
         Task {
             let pool = await builder.build()
@@ -102,6 +133,7 @@ final class RadioSession {
         isPreparing = false
         seedTitle = nil
         notice = nil
+        hasEnergy = false
         seed = nil
         builder = nil
         candidates.removeAll()
@@ -117,6 +149,13 @@ final class RadioSession {
         noticeTask?.cancel()
         noticeTask = nil
         lastExpansionAt = .distantPast
+        seedEnergy = nil
+        energyByKey.removeAll()
+        artistEnergy.removeAll()
+        measuredKeys.removeAll()
+        energyTask?.cancel()
+        energyTask = nil
+        lastEnergyRunAt = .distantPast
     }
 
     // MARK: - Events from NowPlaying
@@ -196,6 +235,11 @@ final class RadioSession {
         updateTuning { $0.variety = variety }
     }
 
+    func setEnergy(_ energy: RadioEnergyShift) {
+        guard hasEnergy else { return }
+        updateTuning { $0.energy = energy }
+    }
+
     /// Re-picks only the upcoming radio songs with the new controls. Local and
     /// instant: the pool is already in memory.
     private func updateTuning(_ change: (inout RadioTuning) -> Void) {
@@ -205,7 +249,11 @@ final class RadioSession {
         guard next != tuning else { return }
         tuning = next
         picker.tuning = next
-        Log.player.info("RADIO_TUNING discovery=\(next.discovery.rawValue) variety=\(next.variety.rawValue)")
+        applyEnergyTarget()
+        Log.player.info(
+            "RADIO_TUNING discovery=\(next.discovery.rawValue) variety=\(next.variety.rawValue) "
+                + "energy=\(next.energy.rawValue)"
+        )
         guard !isPreparing else { return }
         rebuildUpcoming()
     }
@@ -283,6 +331,7 @@ final class RadioSession {
         let current = nowPlaying.queueSongs[nowPlaying.queueIndex]
         picker.artistHistory = [RadioKeys.artistKey(current)]
         picker.used = [RadioKeys.key(current)]
+        picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
         Log.player.info("RADIO_QUEUE installed picks=\(picks.count) pool=\(candidates.count)")
@@ -305,6 +354,7 @@ final class RadioSession {
             }
         }
         expandIfNeeded()
+        measureEnergyIfNeeded()
     }
 
     /// Re-picks the radio songs after the next one. Songs the listener added
@@ -352,6 +402,7 @@ final class RadioSession {
     private func syncPicker(with queue: [SongItem]) {
         picker.artistHistory = queue.map(RadioKeys.artistKey)
         picker.used.formUnion(queue.map(RadioKeys.key))
+        picker.lastEnergy = queue.last.flatMap { energy(key: RadioKeys.key($0), artist: RadioKeys.artistKey($0)) }
     }
 
     private func pickSongs(_ count: Int) -> [SongItem] {
@@ -366,8 +417,97 @@ final class RadioSession {
             guard !feedback.isRemoved(candidate.artistKey) else { return nil }
             var weighted = candidate
             weighted.weight = feedback.weight(for: candidate.artistKey)
+            weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             return weighted
         }
+    }
+
+    // MARK: - Energy
+
+    private func applyEnergyTarget() {
+        picker.targetEnergy = seedEnergy.map { RadioEnergyPolicy.target(seed: $0, shift: tuning.energy) }
+    }
+
+    /// A song's measured energy, or its artist's average as an estimate.
+    private func energy(key: String, artist: String) -> Double? {
+        if let measured = energyByKey[key] { return measured }
+        guard let total = artistEnergy[artist], total.count > 0 else { return nil }
+        return total.sum / Double(total.count)
+    }
+
+    private func record(_ measurement: EnergyMeasurement) {
+        measuredKeys.insert(measurement.key)
+        guard let value = measurement.value else { return }
+        energyByKey[measurement.key] = value
+        guard !measurement.artist.isEmpty else { return }
+        let total = artistEnergy[measurement.artist] ?? (sum: 0, count: 0)
+        artistEnergy[measurement.artist] = (sum: total.sum + value, count: total.count + 1)
+    }
+
+    /// Measures, in the background and a few at a time, the next songs of
+    /// the queue and one song per artist of the pool. The artist averages
+    /// cover the rest of the pool.
+    private func measureEnergyIfNeeded() {
+        guard isActive, !isPreparing, energyTask == nil,
+              Date().timeIntervalSince(lastEnergyRunAt) >= 15 else { return }
+        let backlog = energyBacklog(limit: 18)
+        guard !backlog.isEmpty else { return }
+        lastEnergyRunAt = Date()
+        let session = generation
+        energyTask = Task {
+            var start = 0
+            while start < backlog.count {
+                let chunk = Array(backlog[start..<min(start + 3, backlog.count)])
+                start += 3
+                let results = await withTaskGroup(of: EnergyMeasurement.self) { group in
+                    for song in chunk {
+                        group.addTask {
+                            let reading = await RadioEnergyProvider.shared.reading(for: song)
+                            return EnergyMeasurement(
+                                key: RadioKeys.key(song),
+                                artist: RadioKeys.artistKey(song),
+                                value: reading?.value
+                            )
+                        }
+                    }
+                    var collected: [EnergyMeasurement] = []
+                    for await result in group {
+                        collected.append(result)
+                    }
+                    return collected
+                }
+                guard session == generation, isActive, !Task.isCancelled else { return }
+                for result in results {
+                    record(result)
+                }
+            }
+            energyTask = nil
+            Log.player.info("RADIO_ENERGY measured=\(energyByKey.count) artists=\(artistEnergy.count)")
+        }
+    }
+
+    private func energyBacklog(limit: Int) -> [SongItem] {
+        var result: [SongItem] = []
+        var seen = measuredKeys
+        let nowPlaying = NowPlaying.shared
+        if nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) {
+            for song in nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(11) {
+                guard seen.insert(RadioKeys.key(song)).inserted else { continue }
+                result.append(song)
+            }
+        }
+        var artists = Set(artistEnergy.keys)
+        for candidate in candidates.sorted(by: { $0.vibe > $1.vibe }) {
+            guard result.count < limit else { break }
+            guard !candidate.artistKey.isEmpty,
+                  !artists.contains(candidate.artistKey),
+                  !seen.contains(candidate.key),
+                  let song = songs[candidate.key] else { continue }
+            artists.insert(candidate.artistKey)
+            seen.insert(candidate.key)
+            result.append(song)
+        }
+        return Array(result.prefix(limit))
     }
 
     // MARK: - Pool

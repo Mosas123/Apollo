@@ -50,6 +50,10 @@ struct RadioPicker: Sendable {
     /// Re-centring: artists preferred for the next `focusRemaining` picks.
     var focus: Set<String> = []
     var focusRemaining = 0
+    /// Energy the listener wants (the seed's, moved by the Energy control).
+    var targetEnergy: Double?
+    /// Energy of the last queued song, for the fluency rule.
+    var lastEnergy: Double?
 
     init(tuning: RadioTuning = RadioTuning()) {
         self.tuning = tuning
@@ -86,9 +90,12 @@ struct RadioPicker: Sendable {
         using generator: inout R
     ) -> RadioCandidate? {
         for rule in rules {
-            let eligible = pool.filter {
+            let allowed = pool.filter {
                 !used.contains($0.key) && rule.allows($0.artistKey, after: artistHistory)
             }
+            // Fluency is soft: it only applies while something smooth is left.
+            let smooth = allowed.filter { RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy) }
+            let eligible = smooth.isEmpty ? allowed : smooth
             if leadIn {
                 // Safest first: no discovery yet, and no ring quota.
                 let safe = eligible
@@ -135,7 +142,8 @@ struct RadioPicker: Sendable {
 
     func score(_ candidate: RadioCandidate) -> Double {
         let popularity = (candidate.popularity - 0.5) * 2 * tuning.discovery.popularityBias
-        return candidate.vibe * candidate.weight + popularity
+        let energy = RadioEnergyPolicy.penalty(energy: candidate.energy, target: targetEnergy)
+        return candidate.vibe * candidate.weight + popularity - energy
     }
 
     /// The ring furthest behind its target share among rings that still have
@@ -157,6 +165,9 @@ struct RadioPicker: Sendable {
         used.insert(candidate.key)
         artistHistory.append(candidate.artistKey)
         ringCounts[candidate.ring.rawValue] += 1
+        if let energy = candidate.energy {
+            lastEnergy = energy
+        }
     }
 }
 

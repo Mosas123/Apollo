@@ -92,6 +92,7 @@
 "Buttons" = "按钮";
 "CD (16/44)" = "CD（16 位/44.1 kHz）";
 "Cached format" = "缓存格式";
+"Calmer" = "更舒缓";
 "Cancel" = "取消";
 "Canvas" = "画布";
 "Catalog" = "曲库";
@@ -114,7 +115,6 @@
 "Close search" = "关闭搜索";
 "Closest matches to this song" = "与此歌曲最相似的内容";
 "Collapse player" = "收起播放器";
-"Coming soon" = "即将推出";
 "Comment options" = "评论选项";
 "Comments" = "评论";
 "Comments are disabled for this song" = "此歌曲已关闭评论";
@@ -369,6 +369,7 @@
 "Mood & Genres" = "心情与流派";
 "Moods & genres" = "心情与流派";
 "More" = "更多";
+"More energy" = "更有活力";
 "More from %@" = "更多来自 %@";
 "More like “%@”" = "更多类似“%@”";
 "More options" = "更多选项";
@@ -543,6 +544,7 @@
 "Romance" = "浪漫";
 "Romanize Current Track" = "将当前歌曲罗马化";
 "Sad" = "伤感";
+"Same energy" = "保持能量";
 "Save" = "保存";
 "Save album" = "收藏专辑";
 "Save comment" = "保存评论";

@@ -92,6 +92,7 @@
 "Buttons" = "Buttons";
 "CD (16/44)" = "CD (16/44)";
 "Cached format" = "Cached format";
+"Calmer" = "Calmer";
 "Cancel" = "Cancel";
 "Canvas" = "Canvas";
 "Catalog" = "Catalog";
@@ -114,7 +115,6 @@
 "Close search" = "Close search";
 "Closest matches to this song" = "Closest matches to this song";
 "Collapse player" = "Collapse player";
-"Coming soon" = "Coming soon";
 "Comment options" = "Comment options";
 "Comments" = "Comments";
 "Comments are disabled for this song" = "Comments are disabled for this song";
@@ -369,6 +369,7 @@
 "Mood & Genres" = "Mood & Genres";
 "Moods & genres" = "Moods & genres";
 "More" = "More";
+"More energy" = "More energy";
 "More from %@" = "More from %@";
 "More like “%@”" = "More like “%@”";
 "More options" = "More options";
@@ -543,6 +544,7 @@
 "Romance" = "Romance";
 "Romanize Current Track" = "Romanize Current Track";
 "Sad" = "Sad";
+"Same energy" = "Same energy";
 "Save" = "Save";
 "Save album" = "Save album";
 "Save comment" = "Save comment";

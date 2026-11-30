@@ -31,6 +31,10 @@ struct RadioV2Checks {
         releaseLetsASongComeBack()
         leadInStartsSafe()
         tuningChangesTheNextPicks()
+        energyReadings()
+        energyTargetAndPenalty()
+        pickerKeepsEnergyFluent()
+        pickerFollowsTheEnergyTarget()
         print("RadioV2Checks passed")
     }
 
@@ -302,5 +306,96 @@ struct RadioV2Checks {
         _ = picker.pick(30, from: pool, using: &generator)
         let added = picker.ringCounts[2] - before
         precondition(added >= 12, "switching to Explore must lean the next picks to discovery, got \(added)")
+    }
+
+    // MARK: - Phase 4: energy
+
+    static func energyReadings() {
+        precondition(RadioEnergyPolicy.foldedBPM(60) == 120, "half tempo folds up")
+        precondition(RadioEnergyPolicy.foldedBPM(200) == 100, "double tempo folds down")
+        precondition(RadioEnergyPolicy.foldedBPM(0) == nil && RadioEnergyPolicy.foldedBPM(.nan) == nil)
+
+        let slow = RadioEnergyPolicy.fromTempo(bpm: 75, gain: nil) ?? -1
+        let mid = RadioEnergyPolicy.fromTempo(bpm: 120, gain: nil) ?? -1
+        let fast = RadioEnergyPolicy.fromTempo(bpm: 175, gain: nil) ?? -1
+        precondition(slow < mid && mid < fast, "faster tempo means more energy")
+        precondition((0...1).contains(slow) && (0...1).contains(fast))
+
+        let quiet = RadioEnergyPolicy.fromTempo(bpm: 120, gain: -4) ?? -1
+        let loud = RadioEnergyPolicy.fromTempo(bpm: 120, gain: -12) ?? -1
+        precondition(loud > quiet, "a louder master (more negative gain) means more energy")
+        precondition(RadioEnergyPolicy.fromTempo(bpm: 120, gain: 0) == mid, "gain 0 means unknown")
+
+        precondition(RadioEnergyPolicy.fromTags(["Reggaeton", "latin"]) == 0.75)
+        precondition(RadioEnergyPolicy.fromTags(["acoustic", "Singer-Songwriter"]) == 0.3)
+        precondition(RadioEnergyPolicy.fromTags(["latin", "pop"]) == nil, "neutral tags give no guess")
+    }
+
+    static func energyTargetAndPenalty() {
+        let seed = 0.5
+        let calmer = RadioEnergyPolicy.target(seed: seed, shift: .calmer)
+        let same = RadioEnergyPolicy.target(seed: seed, shift: .same)
+        let more = RadioEnergyPolicy.target(seed: seed, shift: .more)
+        precondition(calmer < same && same < more)
+        precondition(RadioEnergyPolicy.target(seed: 0.95, shift: .more) == 1, "targets stay in 0...1")
+
+        precondition(RadioEnergyPolicy.penalty(energy: 0.6, target: 0.5) == 0, "within tolerance: no penalty")
+        precondition(RadioEnergyPolicy.penalty(energy: 0.9, target: 0.5) > 0)
+        precondition(RadioEnergyPolicy.penalty(energy: nil, target: 0.5) == 0, "unknown energy is neutral")
+        precondition(RadioEnergyPolicy.penalty(energy: 0.9, target: nil) == 0)
+
+        precondition(RadioEnergyPolicy.allowsJump(from: 0.4, to: 0.65))
+        precondition(!RadioEnergyPolicy.allowsJump(from: 0.2, to: 0.8))
+        precondition(RadioEnergyPolicy.allowsJump(from: nil, to: 0.8))
+    }
+
+    /// 24 artists x 6 songs with energies spread over 0...1: enough for a
+    /// smooth path to exist at every step.
+    static func energyPool() -> [RadioCandidate] {
+        var pool: [RadioCandidate] = []
+        for artist in 0..<24 {
+            for track in 0..<6 {
+                pool.append(RadioCandidate(
+                    key: "e\(artist)-\(track)",
+                    artistKey: "e\(artist)",
+                    ring: .near,
+                    vibe: 0.7,
+                    popularity: 0.5,
+                    energy: Double((artist * 6 + track) % 11) / 10
+                ))
+            }
+        }
+        return pool
+    }
+
+    static func pickerKeepsEnergyFluent() {
+        var picker = RadioPicker()
+        picker.lastEnergy = 0.5
+        var generator = SplitMix64(state: 13)
+        var previous = 0.5
+        for step in 0..<30 {
+            guard let pick = picker.next(from: energyPool(), using: &generator), let energy = pick.energy else {
+                preconditionFailure("energy pool ran dry at \(step)")
+            }
+            precondition(abs(energy - previous) <= RadioEnergyPolicy.maxJump + 0.000_001,
+                         "jump from \(previous) to \(energy) at \(step)")
+            previous = energy
+        }
+    }
+
+    static func pickerFollowsTheEnergyTarget() {
+        var calm = RadioPicker()
+        calm.targetEnergy = 0.2
+        calm.lastEnergy = 0.2
+        var energetic = RadioPicker()
+        energetic.targetEnergy = 0.8
+        energetic.lastEnergy = 0.8
+        var generator = SplitMix64(state: 17)
+        let calmPicks = calm.pick(20, from: energyPool(), using: &generator)
+        let energeticPicks = energetic.pick(20, from: energyPool(), using: &generator)
+        let calmAverage = calmPicks.compactMap(\.energy).reduce(0, +) / Double(calmPicks.count)
+        let energeticAverage = energeticPicks.compactMap(\.energy).reduce(0, +) / Double(energeticPicks.count)
+        precondition(calmAverage < 0.4, "calm target average \(calmAverage)")
+        precondition(energeticAverage > 0.6, "energetic target average \(energeticAverage)")
     }
 }

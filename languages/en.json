@@ -747,6 +747,8 @@
   "Focused": "Focused",
   "Balanced": "Balanced",
   "Varied": "Varied",
-  "Coming soon": "Coming soon",
-  "Based on “%@”": "Based on “%@”"
+  "Based on “%@”": "Based on “%@”",
+  "Calmer": "Calmer",
+  "Same energy": "Same energy",
+  "More energy": "More energy"
 }

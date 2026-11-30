@@ -92,6 +92,7 @@
 "Buttons" = "Botones";
 "CD (16/44)" = "CD (16 bits/44,1 kHz)";
 "Cached format" = "Formato guardado en caché";
+"Calmer" = "Más calmada";
 "Cancel" = "Cancelar";
 "Canvas" = "Canvas";
 "Catalog" = "Catálogo";
@@ -114,7 +115,6 @@
 "Close search" = "Cerrar búsqueda";
 "Closest matches to this song" = "Las más parecidas a esta canción";
 "Collapse player" = "Minimizar reproductor";
-"Coming soon" = "Muy pronto";
 "Comment options" = "Opciones del comentario";
 "Comments" = "Comentarios";
 "Comments are disabled for this song" = "Los comentarios están desactivados para esta canción";
@@ -369,6 +369,7 @@
 "Mood & Genres" = "Estados de ánimo y géneros";
 "Moods & genres" = "Estados de ánimo y géneros";
 "More" = "Más";
+"More energy" = "Más energía";
 "More from %@" = "Más de %@";
 "More like “%@”" = "Más como «%@»";
 "More options" = "Más opciones";
@@ -543,6 +544,7 @@
 "Romance" = "Romance";
 "Romanize Current Track" = "Mostrar la letra en caracteres latinos";
 "Sad" = "Melancolía";
+"Same energy" = "Igual";
 "Save" = "Guardar";
 "Save album" = "Guardar álbum";
 "Save comment" = "Guardar comentario";

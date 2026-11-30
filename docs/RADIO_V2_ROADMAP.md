@@ -137,6 +137,8 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 
 ## Fase 4: energía por capas, abierta a providers y add-ons
 
+**Estado:** implementada la cadena base (`RadioEnergyProvider`): caché → descargas + Music Understanding (iOS 27) → Deezer por ISRC o título/artista → tags del seed. Energía por artista como estimación, objetivo según el control de Energía, penalización fuera de tolerancia y regla de fluidez suave. Pendiente: add-ons con `metadata` (falta definir el protocolo con un add-on real para probar), el análisis opcional de previews y el volumen de `FormatEntity`. Falta QA en el iPhone.
+
 No hay datos de energía gratis y completos desde que Spotify cerró `audio-features` (nov. 2024). La energía **no depende de un solo servicio**: es una cadena de fuentes (`RadioEnergySource`) que se consulta en orden, y cada fuente nueva (un provider, un add-on) se enchufa sin tocar la radio.
 
 **Regla:** esta fase **no toca los motores de reproducción**. ApoloEngine está en desarrollo y será el motor único; mpv se va a retirar. Todo lo de abajo funciona sin depender de ninguno de los dos.
