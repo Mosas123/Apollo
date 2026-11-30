@@ -143,12 +143,14 @@ struct RadioV2Checks {
         precondition(!rule.allows(["s"], after: [["y", "s"], ["z"]]), "a recent guest spot blocks the artist")
         precondition(rule.allows(["x"], after: [["y", "s"]]), "other acts are unaffected")
 
+        // Plenty of songs without the guest, so the strict rule never has to
+        // relax (relaxing on purpose beats silence and is tested elsewhere).
         var pool: [RadioCandidate] = []
-        for index in 0..<60 {
+        for index in 0..<120 {
             var candidate = RadioCandidate(
                 key: "k\(index)", artistKey: "a\(index)", ring: .near, vibe: 0.8, popularity: 0.5
             )
-            if index.isMultiple(of: 2) { candidate.otherArtistKeys = ["s"] }
+            if index.isMultiple(of: 4) { candidate.otherArtistKeys = ["s"] }
             pool.append(candidate)
         }
         var picker = RadioPicker()
