@@ -268,13 +268,27 @@ actor RadioPoolBuilder {
         let neighbours = await RadioYouTubeSignal.shared.neighbours(ofVideoID: videoID, limit: 20)
         var pool = RadioPool()
         var missing: [(title: String, artist: String)] = []
+        var unlinked = 0
         for neighbour in neighbours {
-            addSource(Source.youTube, to: neighbour.artist)
-            let titleKey = "\(TextMatch.normalizeTitle(neighbour.title))|\(TextMatch.normalizeArtist(neighbour.artist))"
+            let artistKey = TextMatch.normalizeArtist(neighbour.artist)
+            // YouTube only confirms: its mixes of famous songs drift into
+            // party hits, so it never brings an artist that no other source
+            // links to the seed (Bob Marley → Rihanna, J.Lo…).
+            let linked = RadioCoListeningPolicy.isLinked(
+                artistKey,
+                seedArtist: seedArtistKey,
+                linkedArtists: Set(artistSources.keys)
+            )
+            let titleKey = "\(TextMatch.normalizeTitle(neighbour.title))|\(artistKey)"
             if let key = keyByTitle[titleKey] {
                 pool.coListenedKeys.insert(key)
-            } else {
+            } else if linked {
                 missing.append((neighbour.title, neighbour.artist))
+            } else {
+                unlinked += 1
+            }
+            if linked {
+                addSource(Source.youTube, to: neighbour.artist)
             }
         }
         let resolved = await resolveTracks(Array(missing.prefix(12)))
@@ -290,7 +304,9 @@ actor RadioPoolBuilder {
                 to: &pool
             )
         }
-        Log.player.info("RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count)")
+        Log.player.info(
+            "RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count) unlinked=\(unlinked)"
+        )
         return pool
     }
 

@@ -5,7 +5,9 @@ import Foundation
 /// reggaeton is exactly the case this handles.
 enum RadioGenrePolicy {
     static let matchBonus = 0.05
-    static let mismatchPenalty = 0.12
+    /// Strong enough that another known genre rarely beats the seed's while
+    /// songs of the seed's genre remain, but still not a ban.
+    static let mismatchPenalty = 0.3
 
     static func normalize(_ genre: String?) -> String? {
         guard let genre else { return nil }
@@ -22,8 +24,24 @@ enum RadioGenrePolicy {
         return genre == target
     }
 
-    /// Small score nudge: same genre as the seed helps, a different one
-    /// hurts, unknown is neutral.
+    /// When the seed's own genre is unknown, its artist's songs stand in:
+    /// the genre at least two of them share, if it is clearly the majority
+    /// (60 % of the known ones). Nil otherwise.
+    static func consensus(_ genres: [String?]) -> String? {
+        let known = genres.compactMap(normalize)
+        guard known.count >= 2 else { return nil }
+        var counts: [String: Int] = [:]
+        for genre in known {
+            counts[genre, default: 0] += 1
+        }
+        guard let top = counts.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }),
+              top.value >= 2,
+              Double(top.value) >= Double(known.count) * 0.6 else { return nil }
+        return top.key
+    }
+
+    /// Score nudge: same genre as the seed helps a little, a different one
+    /// hurts a lot, unknown is neutral.
     static func adjustment(genre: String?, target: String?) -> Double {
         switch matches(genre, target) {
         case true?: return matchBonus

@@ -176,6 +176,9 @@ final class SpotifyAudioResolver {
         resolved.year = song.year
         resolved.recordingPreference = .albumAudio
         resolved.contentKind = .music
+        // Keep the radio's reason ("Similar to…", "Listened together") on
+        // the playable copy, or the queue can't say where a song came from.
+        resolved.stationReason = song.stationReason
 
         return resolved
     }

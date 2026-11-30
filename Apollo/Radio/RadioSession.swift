@@ -781,11 +781,13 @@ final class RadioSession {
     /// The pool as feedback sees it: removed artists are gone, liked and
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
+        let inOpening = picker.ringCounts.reduce(0, +) < RadioPicker.leadInCount
         let all = candidates.compactMap { candidate -> RadioCandidate? in
             // An artist taken out of the session doesn't sneak back as a guest.
             guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }
             var weighted = candidate
-            weighted.weight = feedback.weight(for: candidate.artistKey) * longTermWeight(for: candidate)
+            weighted.weight = feedback.weight(for: candidate.artistKey)
+                * longTermWeight(for: candidate, opening: inOpening)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.genre = genreByKey[candidate.key]
             weighted.language = languageByKey[candidate.key]
@@ -806,12 +808,15 @@ final class RadioSession {
 
     /// Earlier sessions (faded), songs already played this week, and for a
     /// playlist radio how many seeds agree on the artist.
-    private func longTermWeight(for candidate: RadioCandidate) -> Double {
+    /// `opening`: the rotating-opening memory only reshuffles the first
+    /// songs; later in the session those songs are as welcome as any other,
+    /// or restarting a radio a few times would push its best songs away.
+    private func longTermWeight(for candidate: RadioCandidate, opening: Bool) -> Double {
         let now = Date()
         let artist = RadioMemoryPolicy.artistWeight(longTermMemory.artists[candidate.artistKey], now: now)
         let overplay = RadioMemoryPolicy.overplayFactor(plays: longTermMemory.plays[candidate.key], now: now)
         let opened = seed.flatMap { longTermMemory.openings[RadioKeys.key($0)]?[candidate.key] }
-        let rotation = RadioMemoryPolicy.openingFactor(openedAt: opened, now: now)
+        let rotation = opening ? RadioMemoryPolicy.openingFactor(openedAt: opened, now: now) : 1
         let consensus = 1 + 0.08 * Double(max((seedArtistHits[candidate.artistKey] ?? 1) - 1, 0))
         return artist * overplay * rotation * consensus
     }
@@ -901,8 +906,23 @@ final class RadioSession {
             if seedLookupDone, seedEnergy == nil {
                 energyStatus = .unavailable
             }
+            adoptNeighbourGenreIfNeeded()
             refineOpeningIfNeeded()
         }
+    }
+
+    /// When the seed's own genre is unknown, the genre its artist's songs
+    /// share becomes the target, so other genres don't slip in unchecked.
+    private func adoptNeighbourGenreIfNeeded() {
+        guard isActive, picker.targetGenre == nil, let seed else { return }
+        let seedArtist = RadioKeys.artistKey(seed)
+        let genres = candidates
+            .filter { $0.ring == .anchor || $0.artistKey == seedArtist }
+            .map { genreByKey[$0.key] }
+        guard let genre = RadioGenrePolicy.consensus(genres) else { return }
+        picker.targetGenre = genre
+        trace("RADIO_GENRE target=\(genre) source=seed artist's songs")
+        rebuildUpcoming()
     }
 
     /// When no source knows the seed's energy, the median of its measured
