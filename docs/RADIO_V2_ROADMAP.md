@@ -138,14 +138,18 @@ No hay datos de energía gratis y completos desde que Spotify cerró `audio-feat
 | Orden | Fuente | Qué da | Datos que gasta |
 |---|---|---|---|
 | 1 | Caché en disco (por canción, 30 días) | Lo que ya se midió antes | Nada |
-| 2 | **Add-ons del usuario** con la capacidad `metadata` | `bpm`, `energy` (0–1), `loudness`: campos opcionales en la respuesta de metadata | Lo que decida el add-on |
-| 3 | **Archivos descargados** + Music Understanding (iOS 27+, en el dispositivo) | BPM (Rhythm), energía y empuje (Pace), volumen (Loudness) | Nada, el audio ya está en el iPhone |
-| 4 | Deezer `/track/isrc:{isrc}` (coincidencia exacta por ISRC) | `bpm` + `gain` | Un JSON pequeño por canción |
-| 5 | Volumen de los formatos que ya se reprodujeron (`FormatEntity.loudnessDb`) | Volumen | Nada |
-| 6 | Tags de MusicBrainz | Energía aproximada | Ya en caché |
+| 2 | **El audio que ya suena** (ApoloEngine): las dos rutas (AVPlayer con `MTAudioProcessingTap` y libavcodec con PCM Float32) exponen los buffers a un observador. iOS 27: Music Understanding en modo stream. iOS 26: analizador propio (volumen con `LoudnessAnalyzer` + densidad de ataques) | Energía real de cada canción que suena, y por artista para estimar las que vienen | Nada |
+| 3 | **Prefetch de la siguiente** (ApoloEngine): cuando Apollo pre-resuelve la siguiente canción, el motor baja su primera ventana de 1 MB, la analiza y la reutiliza al reproducir | Energía de la siguiente antes de que suene | Nada extra (son los mismos bytes), y además arranca más rápido |
+| 4 | **Add-ons del usuario** con la capacidad `metadata` | `bpm`, `energy` (0–1), `loudness`: campos opcionales en la respuesta de metadata | Lo que decida el add-on |
+| 5 | **Archivos descargados** + Music Understanding (iOS 27+, en el dispositivo) | BPM (Rhythm), energía y empuje (Pace), volumen (Loudness) | Nada, el audio ya está en el iPhone |
+| 6 | Deezer `/track/isrc:{isrc}` (coincidencia exacta por ISRC) | `bpm` + `gain` | Un JSON pequeño por canción |
+| 7 | Volumen de los formatos que ya se reprodujeron (`FormatEntity.loudnessDb`) | Volumen | Nada |
+| 8 | Tags de MusicBrainz | Energía aproximada | Ya en caché |
 | Opcional | Preview de 30 s de Deezer + Music Understanding | Análisis completo | ~0,5 MB por canción; apagado por defecto, con un ajuste "Mejor precisión de energía (usa más datos)" |
 
 - Solo se mide el seed y las **próximas ~10** canciones.
+- Las fuentes 2 y 3 requieren un PR en **ApoloEngine** (API pública de observador de PCM y precarga de la primera ventana). Con mpv, la ruta por defecto, se puede leer el volumen con filtros lavfi (`astats`/`ebur128`) mediante `af-metadata` (por verificar); el ritmo, no.
+- La energía medida al sonar mejora la estimación de las siguientes canciones del mismo artista, y la regla de fluidez compara con la energía **real** de la canción actual.
 - El BPM puede venir a la mitad o al doble: se normaliza contra el seed.
 - Energía "Igual" = la del seed ±0.15; "Más calmada" la baja 0.25; "Más energía" la sube 0.25.
 - **Fluidez:** salto máximo de 0.25 en energía entre dos canciones seguidas.
