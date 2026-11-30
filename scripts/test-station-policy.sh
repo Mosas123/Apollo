@@ -17,3 +17,5 @@ swiftc \
 "$OUT.version"
 
 bash "$ROOT/scripts/test-radio-v2.sh"
+
+bash "$ROOT/scripts/test-brain.sh"

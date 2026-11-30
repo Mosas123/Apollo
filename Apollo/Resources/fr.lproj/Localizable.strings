@@ -196,6 +196,7 @@
 "Deselect All" = "Tout désélectionner";
 "Details" = "Détails";
 "Details Template" = "Modèle des détails";
+"Developer mode is on" = "Mode développeur activé";
 "Diagnostics" = "Diagnostic";
 "Disabled" = "Désactivé";
 "Disabled providers are skipped when fetching lyrics." = "Les fournisseurs désactivés ne sont pas utilisés pour rechercher des paroles.";

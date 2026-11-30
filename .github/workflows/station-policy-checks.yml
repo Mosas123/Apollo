@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "Apollo/Radio/**"
+      - "Apollo/Brain/**"
+      - "tests/Brain/**"
+      - "scripts/test-brain.sh"
       - "tests/Radio/RadioV2Checks.swift"
       - "scripts/test-radio-v2.sh"
       - "Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift"

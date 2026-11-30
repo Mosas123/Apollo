@@ -196,6 +196,7 @@
 "Deselect All" = "取消全选";
 "Details" = "详情";
 "Details Template" = "详情模板";
+"Developer mode is on" = "开发者模式已开启";
 "Diagnostics" = "诊断数据";
 "Disabled" = "已停用";
 "Disabled providers are skipped when fetching lyrics." = "获取歌词时会跳过已停用的提供方。";

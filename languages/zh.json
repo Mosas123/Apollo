@@ -763,5 +763,6 @@
   "Copied": "已复制",
   "Copy report": "复制报告",
   "Radio diagnostics": "电台诊断",
-  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "显示正在播放或上一次的电台。复制报告以附加到问题反馈中。"
+  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "显示正在播放或上一次的电台。复制报告以附加到问题反馈中。",
+  "Developer mode is on": "开发者模式已开启"
 }

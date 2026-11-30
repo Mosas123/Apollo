@@ -451,6 +451,12 @@ final class SettingsStore: @unchecked Sendable {
         didSet { Self.defaults.set(radioYouTubeSignal, forKey: Keys.radioYouTubeSignal) }
     }
 
+    /// Hidden technical screens (radio and brain diagnostics). Toggled by
+    /// tapping the version in About seven times.
+    var developerMode: Bool {
+        didSet { Self.defaults.set(developerMode, forKey: Keys.developerMode) }
+    }
+
     var persistQueue: Bool {
         didSet { Self.defaults.set(persistQueue, forKey: Keys.persistQueue) }
     }
@@ -591,6 +597,7 @@ final class SettingsStore: @unchecked Sendable {
         static let gaplessPlayback = "settings.gaplessPlayback"
         static let autoplaySimilar = "settings.autoplaySimilar"
         static let radioYouTubeSignal = "settings.radioYouTubeSignal"
+        static let developerMode = "settings.developerMode"
         static let persistQueue = "settings.persistQueue"
         static let playerVolume = "settings.playerVolume"
         static let artworkSwipeNavigation = "settings.artworkSwipeNavigation"
@@ -715,6 +722,7 @@ final class SettingsStore: @unchecked Sendable {
         gaplessPlayback = Self.load(Keys.gaplessPlayback, default: true)
         autoplaySimilar = Self.load(Keys.autoplaySimilar, default: true)
         radioYouTubeSignal = Self.load(Keys.radioYouTubeSignal, default: true)
+        developerMode = Self.load(Keys.developerMode, default: false)
         persistQueue = Self.load(Keys.persistQueue, default: false)
         playerVolume = Self.load(Keys.playerVolume, default: 1)
         artworkSwipeNavigation = Self.load(Keys.artworkSwipeNavigation, default: true)

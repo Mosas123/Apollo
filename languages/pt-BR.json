@@ -763,5 +763,6 @@
   "Copied": "Copiado",
   "Copy report": "Copiar relatório",
   "Radio diagnostics": "Diagnóstico da rádio",
-  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Mostra a rádio tocando agora ou a última. Copie o relatório para anexá-lo a um relato de erro."
+  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Mostra a rádio tocando agora ou a última. Copie o relatório para anexá-lo a um relato de erro.",
+  "Developer mode is on": "Modo desenvolvedor ativado"
 }
