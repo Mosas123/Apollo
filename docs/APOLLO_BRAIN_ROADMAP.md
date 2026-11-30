@@ -1,6 +1,6 @@
 # Apollo Brain: roadmap
 
-Rama: `feat/apollo-brain` · base: `feat/radio-v2` (se rebasa sobre `main` cuando Radio v2 entre).
+Rama: `feat/apollo-brain` · base: `main` (con Radio v2, #84) · PR en borrador.
 Idea e investigación: `research/apollo-brain-algorithm.md` y `research/psychology-of-music-streaming.md` (Project).
 
 ## Principio
