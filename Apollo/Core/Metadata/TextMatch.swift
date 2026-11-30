@@ -323,6 +323,41 @@ extension TextMatch {
         return releaseVerified
     }
 
+    /// A carrier (a YouTube upload, say) may only stand in for a catalogue
+    /// track when they share a performer. Every credited act counts on both
+    /// sides ("Quevedo, Linton" vs "Quevedo - Topic"); the same title by
+    /// someone else ("Ahora y Siempre" by Rolando Laserie) never does, and a
+    /// candidate without credits fails closed.
+    static func sharePerformer(_ wanted: [String], _ candidate: [String]) -> Bool {
+        let wantedActs = performerActs(wanted)
+        let candidateActs = performerActs(candidate)
+        guard !wantedActs.isEmpty, !candidateActs.isEmpty else { return false }
+        for lhs in wantedActs {
+            for rhs in candidateActs where lhs == rhs || artistsMatch(lhs, rhs) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Normalised acts of artist fields that may list several performers.
+    static func performerActs(_ names: [String]) -> [String] {
+        var acts: [String] = []
+        for name in names {
+            var parts = [name]
+            for separator in [" featuring ", " feat. ", " feat ", " ft. ", " ft ", " & ", " x ", ","] {
+                parts = parts.flatMap { $0.components(separatedBy: separator) }
+            }
+            for part in parts {
+                let act = normalizeArtist(part)
+                if !act.isEmpty, !acts.contains(act) {
+                    acts.append(act)
+                }
+            }
+        }
+        return acts
+    }
+
     /// Catalogue text searches can return no hits when a video's comma-separated
     /// list of performers is sent verbatim. Validate credits after retrieval.
     static func catalogueArtist(_ artist: String) -> String {
