@@ -343,10 +343,18 @@ struct QueueView<ProgressSlider: View>: View {
                 }
                 .accessibilityLabel("Energy")
             } else {
-                // The seed's energy is still being measured (or no source knows it).
-                radioPillLabel(icon: "bolt", title: "Energy", showsChevron: false)
-                    .opacity(0.4)
-                    .accessibilityLabel("Energy")
+                // No energy reference yet: still tappable, so it can say why.
+                Menu {
+                    if radio.energyStatus == .unavailable {
+                        Text("No energy data for this station yet")
+                    } else {
+                        Text("Measuring energy…")
+                    }
+                } label: {
+                    radioPillLabel(icon: "bolt", title: "Energy", showsChevron: false)
+                        .opacity(0.4)
+                }
+                .accessibilityLabel("Energy")
             }
         }
         .padding(.horizontal, 20)

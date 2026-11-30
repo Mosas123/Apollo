@@ -754,5 +754,7 @@
   "From %@": "来自专辑《%@》",
   "Listened together": "常被一起收听",
   "YouTube Music co-listening": "YouTube Music 共同收听",
-  "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.": "歌曲电台会学习人们在 YouTube Music 上一起收听哪些歌曲。只使用歌曲名称，不会从 YouTube 播放任何内容。"
+  "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.": "歌曲电台会学习人们在 YouTube Music 上一起收听哪些歌曲。只使用歌曲名称，不会从 YouTube 播放任何内容。",
+  "Measuring energy…": "正在测量能量…",
+  "No energy data for this station yet": "暂无此电台的能量数据"
 }

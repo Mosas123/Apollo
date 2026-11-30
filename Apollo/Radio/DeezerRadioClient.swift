@@ -65,29 +65,41 @@ actor DeezerRadioClient {
         return response.data
     }
 
-    /// Tempo and gain for a song: exact match by ISRC first, then an exact
-    /// title + artist search. Two small JSON requests at most.
-    func trackFeatures(isrc: String?, title: String, artist: String) async -> DeezerTrackFeatures? {
+    /// Tempo and gain for a song: exact match by ISRC first, then a title +
+    /// artist search whose result must match the title and one of the song's
+    /// credited artists exactly. A few small JSON requests at most.
+    func trackFeatures(isrc: String?, title: String, artists: [String]) async -> DeezerTrackFeatures? {
         if let isrc = isrc?.trimmingCharacters(in: .whitespacesAndNewlines), !isrc.isEmpty,
            let features: DeezerTrackFeatures = await get("https://api.deezer.com/track/isrc:\(isrc)", query: []),
            features.id > 0 {
             return features
         }
-        guard !title.isEmpty, !artist.isEmpty,
-              let search: DeezerRadioResponse = await get(
-                  "https://api.deezer.com/search/track",
-                  query: [
-                      URLQueryItem(name: "q", value: "artist:\"\(artist)\" track:\"\(title)\""),
-                      URLQueryItem(name: "limit", value: "5")
-                  ]
-              ) else { return nil }
+        let names = artists
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !title.isEmpty, let lead = names.first else { return nil }
         let wantedTitle = TextMatch.normalizeTitle(title)
-        let wantedArtist = TextMatch.normalizeArtist(artist)
-        guard let match = search.data.first(where: { track in
-            TextMatch.normalizeTitle(track.title) == wantedTitle
-                && TextMatch.normalizeArtist(track.artist?.name ?? "") == wantedArtist
-        }) else { return nil }
-        return await get("https://api.deezer.com/track/\(match.id)", query: [])
+        // Deezer may credit a different artist of the song as the main one.
+        let wantedArtists = Set(names.map(TextMatch.normalizeArtist))
+        // Strict search first; a plain one only when it finds nothing.
+        let queries = ["artist:\"\(lead)\" track:\"\(title)\"", "\(lead) \(title)"]
+        for query in queries {
+            guard let search: DeezerRadioResponse = await get(
+                "https://api.deezer.com/search/track",
+                query: [
+                    URLQueryItem(name: "q", value: query),
+                    URLQueryItem(name: "limit", value: "10")
+                ]
+            ) else { continue }
+            let match = search.data.first { track in
+                TextMatch.normalizeTitle(track.title) == wantedTitle
+                    && wantedArtists.contains(TextMatch.normalizeArtist(track.artist?.name ?? ""))
+            }
+            if let match {
+                return await get("https://api.deezer.com/track/\(match.id)", query: [])
+            }
+        }
+        return nil
     }
 
     private func artistID(for name: String) async -> Int? {

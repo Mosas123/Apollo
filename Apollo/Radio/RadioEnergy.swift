@@ -17,6 +17,16 @@ struct RadioEnergyReading: Codable, Equatable, Sendable {
     let source: RadioEnergySource
 }
 
+/// Whether the station knows the energy it should keep.
+enum RadioEnergyStatus: Sendable {
+    /// Sources are still being asked.
+    case measuring
+    /// The seed, or its closest measured neighbours, has a known energy.
+    case ready
+    /// Nothing knew it so far; later measurements can still find it.
+    case unavailable
+}
+
 /// Pure energy rules: how a reading is computed, the target the listener
 /// asked for, and how far two consecutive songs may jump.
 enum RadioEnergyPolicy {
@@ -69,6 +79,20 @@ enum RadioEnergyPolicy {
         if energetic > calm { return 0.75 }
         if calm > energetic { return 0.3 }
         return nil
+    }
+
+    /// The fewest measured neighbours that may stand in for an unmeasured seed.
+    static let minimumNeighbours = 3
+
+    /// When no source knows the seed, its closest measured neighbours (anchor
+    /// and near songs) stand in: their median, so one odd song can't drag it.
+    /// Nil with too few measurements.
+    static func neighbourEstimate(_ values: [Double]) -> Double? {
+        let known = values.filter(\.isFinite).sorted()
+        guard known.count >= minimumNeighbours else { return nil }
+        let middle = known.count / 2
+        if known.count % 2 == 1 { return clamp(known[middle]) }
+        return clamp((known[middle - 1] + known[middle]) / 2)
     }
 
     static func offset(for shift: RadioEnergyShift) -> Double {

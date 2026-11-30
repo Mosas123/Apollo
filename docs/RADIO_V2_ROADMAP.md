@@ -160,6 +160,7 @@ No hay datos de energía gratis y completos desde que Spotify cerró `audio-feat
 - La energía medida de una canción mejora la estimación de las siguientes del mismo artista.
 - Energía "Igual" = la del seed ±0.15; "Más calmada" la baja 0.25; "Más energía" la sube 0.25.
 - **Fluidez:** salto máximo de 0.25 en energía entre dos canciones seguidas.
+- **Semilla sin datos:** si ninguna fuente conoce la energía de la semilla, la reemplaza la mediana de sus vecinos ya medidos (anillos ancla y cercano, mínimo 3). Mientras tanto el control de Energía se puede tocar y explica su estado («Midiendo la energía…» o «Aún no hay datos de energía para esta radio»). Deezer acepta cualquiera de los artistas acreditados y prueba una búsqueda más simple si la estricta no encuentra nada.
 - La capacidad `metadata` de los add-ons ya está reservada en el manifiesto pero no tiene endpoint: esta fase define su respuesta (campos opcionales) y documenta cómo un add-on puede aportar características de audio.
 - Descartadas por ahora: ReccoBeats (poco confiable según los foros), GetSongBPM (solo da BPM y exige un enlace de vuelta), y las de pago (FreqBlog, Soundcharts, Cyanite). Un add-on del usuario puede envolver cualquiera de ellas si quiere.
 

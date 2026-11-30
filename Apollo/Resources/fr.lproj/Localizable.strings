@@ -357,6 +357,7 @@
 "Maximum delay before scrobbling (30–360s)." = "Délai maximal avant l’enregistrement d’une écoute (30 à 360 s).";
 "Maximum number of characters exceeded" = "Nombre maximal de caractères dépassé";
 "May" = "Mai";
+"Measuring energy…" = "Mesure de l’énergie…";
 "Medium" = "Moyenne";
 "Metadata" = "Métadonnées";
 "Metadata & stream information" = "Métadonnées et informations du flux";
@@ -404,6 +405,7 @@
 "No comments yet" = "Aucun commentaire pour le moment";
 "No content found" = "Aucun contenu trouvé";
 "No description provided." = "Aucune description fournie.";
+"No energy data for this station yet" = "Pas encore de données d’énergie pour cette radio";
 "No episodes found" = "Aucun épisode trouvé";
 "No internet connection." = "Aucune connexion Internet.";
 "No matching album was found for this song." = "Aucun album correspondant à ce morceau n’a été trouvé.";

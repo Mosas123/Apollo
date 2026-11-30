@@ -357,6 +357,7 @@
 "Maximum delay before scrobbling (30–360s)." = "Maximum delay before scrobbling (30–360s).";
 "Maximum number of characters exceeded" = "Maximum number of characters exceeded";
 "May" = "May";
+"Measuring energy…" = "Measuring energy…";
 "Medium" = "Medium";
 "Metadata" = "Metadata";
 "Metadata & stream information" = "Metadata & stream information";
@@ -404,6 +405,7 @@
 "No comments yet" = "No comments yet";
 "No content found" = "No content found";
 "No description provided." = "No description provided.";
+"No energy data for this station yet" = "No energy data for this station yet";
 "No episodes found" = "No episodes found";
 "No internet connection." = "No internet connection.";
 "No matching album was found for this song." = "No matching album was found for this song.";

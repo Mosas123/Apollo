@@ -754,5 +754,7 @@
   "From %@": "Del álbum %@",
   "Listened together": "Se escuchan juntas",
   "YouTube Music co-listening": "Co-escucha de YouTube Music",
-  "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.": "Las radios de canción aprenden qué canciones escucha la gente junta en YouTube Music. Solo se usan los nombres de las canciones; nada se reproduce desde YouTube."
+  "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.": "Las radios de canción aprenden qué canciones escucha la gente junta en YouTube Music. Solo se usan los nombres de las canciones; nada se reproduce desde YouTube.",
+  "Measuring energy…": "Midiendo la energía…",
+  "No energy data for this station yet": "Aún no hay datos de energía para esta radio"
 }

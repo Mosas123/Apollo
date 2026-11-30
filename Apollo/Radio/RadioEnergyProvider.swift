@@ -65,7 +65,7 @@ actor RadioEnergyProvider {
         guard let features = await DeezerRadioClient.shared.trackFeatures(
             isrc: song.isrc,
             title: song.title,
-            artist: song.artists.first?.name ?? ""
+            artists: song.artists.map(\.name)
         ), let bpm = features.bpm, bpm > 0,
               let value = RadioEnergyPolicy.fromTempo(bpm: bpm, gain: features.gain) else { return nil }
         return RadioEnergyReading(value: value, bpm: RadioEnergyPolicy.foldedBPM(bpm), source: .deezer)

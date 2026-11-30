@@ -335,6 +335,15 @@ struct RadioV2Checks {
         precondition(RadioEnergyPolicy.fromTags(["Reggaeton", "latin"]) == 0.75)
         precondition(RadioEnergyPolicy.fromTags(["acoustic", "Singer-Songwriter"]) == 0.3)
         precondition(RadioEnergyPolicy.fromTags(["latin", "pop"]) == nil, "neutral tags give no guess")
+
+        // An unmeasured seed borrows the median of its measured neighbours.
+        precondition(RadioEnergyPolicy.neighbourEstimate([0.6, 0.7]) == nil, "too few neighbours")
+        precondition(RadioEnergyPolicy.neighbourEstimate([0.6, 0.9, 0.7]) == 0.7, "odd count: the middle value")
+        let even = RadioEnergyPolicy.neighbourEstimate([0.2, 0.6, 0.7, 0.8]) ?? -1
+        precondition(abs(even - 0.65) < 0.000_001, "even count: mean of the two middle values")
+        let robust = RadioEnergyPolicy.neighbourEstimate([0.7, 0.72, 0.68, 0.05]) ?? 0
+        precondition(robust > 0.6, "one odd song can't drag the estimate")
+        precondition(RadioEnergyPolicy.neighbourEstimate([.nan, 0.5, 0.6]) == nil, "non-finite values don't count")
     }
 
     static func energyTargetAndPenalty() {

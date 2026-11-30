@@ -357,6 +357,7 @@
 "Maximum delay before scrobbling (30–360s)." = "音乐记录前的最大延迟（30–360 秒）。";
 "Maximum number of characters exceeded" = "超出最大字符数";
 "May" = "五月";
+"Measuring energy…" = "正在测量能量…";
 "Medium" = "中";
 "Metadata" = "曲目信息";
 "Metadata & stream information" = "元数据与串流信息";
@@ -404,6 +405,7 @@
 "No comments yet" = "暂无评论";
 "No content found" = "未找到内容";
 "No description provided." = "暂无描述。";
+"No energy data for this station yet" = "暂无此电台的能量数据";
 "No episodes found" = "未找到剧集";
 "No internet connection." = "没有网络连接。";
 "No matching album was found for this song." = "未找到与此歌曲匹配的专辑。";

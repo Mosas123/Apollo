@@ -26,8 +26,10 @@ final class RadioSession {
     private(set) var seedTitle: String?
     private(set) var tuning = RadioTuning()
     private(set) var notice: RadioNotice?
-    /// True once the seed's energy is known: the Energy control can work.
-    private(set) var hasEnergy = false
+    /// Whether the Energy control has a reference to work from: the seed's
+    /// own energy, or its measured neighbours when no source knows the seed.
+    private(set) var energyStatus: RadioEnergyStatus = .measuring
+    var hasEnergy: Bool { energyStatus == .ready }
 
     private struct UndoSnapshot {
         let feedback: RadioFeedbackPolicy
@@ -82,6 +84,8 @@ final class RadioSession {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var lastExpansionAt = Date.distantPast
     @ObservationIgnored private var seedEnergy: Double?
+    /// The seed's own energy lookup finished (with or without an answer).
+    @ObservationIgnored private var seedLookupDone = false
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
     @ObservationIgnored private var artistEnergy: [String: ArtistEnergy] = [:]
@@ -139,14 +143,25 @@ final class RadioSession {
 
         Task {
             let reading = await RadioEnergyProvider.shared.seedReading(for: seed)
-            guard session == generation, isActive, let reading else { return }
+            guard session == generation, isActive else { return }
+            seedLookupDone = true
+            guard let reading else {
+                // No source knows the seed: its measured neighbours stand in.
+                Log.player.info("RADIO_ENERGY seed=unknown, using neighbours")
+                adoptNeighbourEnergyIfNeeded()
+                // A measurement round already ran and could not help yet.
+                if seedEnergy == nil, energyTask == nil, lastEnergyRunAt != .distantPast {
+                    energyStatus = .unavailable
+                }
+                return
+            }
             seedEnergy = reading.value
             record(EnergyMeasurement(
                 key: RadioKeys.key(seed),
                 artist: RadioKeys.artistKey(seed),
                 value: reading.value
             ))
-            hasEnergy = true
+            energyStatus = .ready
             applyEnergyTarget()
             let value = String(format: "%.2f", reading.value)
             Log.player.info("RADIO_ENERGY seed=\(value) source=\(reading.source.rawValue)")
@@ -187,7 +202,8 @@ final class RadioSession {
         isPreparing = false
         seedTitle = nil
         notice = nil
-        hasEnergy = false
+        energyStatus = .measuring
+        seedLookupDone = false
         seed = nil
         builder = nil
         candidates.removeAll()
@@ -618,8 +634,28 @@ final class RadioSession {
             }
             energyTask = nil
             Log.player.info("RADIO_ENERGY measured=\(energyByKey.count) artists=\(artistEnergy.count)")
+            adoptNeighbourEnergyIfNeeded()
+            if seedLookupDone, seedEnergy == nil {
+                energyStatus = .unavailable
+            }
             refineOpeningIfNeeded()
         }
+    }
+
+    /// When no source knows the seed's energy, the median of its measured
+    /// anchor and near songs stands in, so the Energy control still works.
+    private func adoptNeighbourEnergyIfNeeded() {
+        guard isActive, seedEnergy == nil else { return }
+        let neighbours = energyByKey.compactMap { key, value -> Double? in
+            guard let ring = ringByKey[key], ring != .discovery else { return nil }
+            return value
+        }
+        guard let estimate = RadioEnergyPolicy.neighbourEstimate(neighbours) else { return }
+        seedEnergy = estimate
+        energyStatus = .ready
+        applyEnergyTarget()
+        let value = String(format: "%.2f", estimate)
+        Log.player.info("RADIO_ENERGY seed=\(value) source=neighbours count=\(neighbours.count)")
     }
 
     /// The opening songs were picked before any energy was known. Once the
