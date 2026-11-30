@@ -43,6 +43,9 @@ struct RadioV2Checks {
         coListenedConfirmsButNeverOverrides()
         longSessionRules()
         sixHourSession()
+        languagePolicy()
+        memoryPolicy()
+        seedSelection()
         print("RadioV2Checks passed")
     }
 
@@ -616,5 +619,82 @@ struct RadioV2Checks {
             now = now.addingTimeInterval(3.5 * 60)
         }
         precondition(keys.count > 100, "six hours is about a hundred songs, got \(keys.count)")
+    }
+
+    // MARK: - Next: language, memory, playlist radio
+
+    static func languagePolicy() {
+        precondition(RadioLanguagePolicy.normalize("es-419") == "es")
+        precondition(RadioLanguagePolicy.normalize("EN_us") == "en")
+        precondition(RadioLanguagePolicy.normalize("und") == nil && RadioLanguagePolicy.normalize(nil) == nil)
+        precondition(RadioLanguagePolicy.matches("es", "es-MX") == true)
+        precondition(RadioLanguagePolicy.matches("en", "es") == false)
+        precondition(RadioLanguagePolicy.adjustment(language: "en", target: "es") < 0)
+        precondition(RadioLanguagePolicy.adjustment(language: nil, target: "es") == 0)
+
+        var picker = RadioPicker()
+        picker.targetLanguage = "es"
+        picker.targetGenre = "Salsa y Tropical"
+        let english = RadioCandidate(
+            key: "en", artistKey: "en", ring: .near, vibe: 0.7, popularity: 0.5,
+            genre: "Salsa y Tropical", language: "en"
+        )
+        precondition(!picker.isConfirmed(english), "a known different language objects")
+        let spanishOnly = RadioCandidate(
+            key: "es", artistKey: "es", ring: .near, vibe: 0.7, popularity: 0.5, language: "es"
+        )
+        precondition(!picker.isConfirmed(spanishOnly), "sharing the language alone confirms nothing")
+    }
+
+    static func memoryPolicy() {
+        let start = Date(timeIntervalSince1970: 0)
+        let month = start.addingTimeInterval(RadioMemoryPolicy.halfLife)
+        let liked = RadioArtistMemory(score: 2, updatedAt: start)
+        precondition(abs(RadioMemoryPolicy.decayed(liked, now: month) - 1) < 0.0001, "half-life is a month")
+
+        var memory: RadioArtistMemory?
+        for _ in 0..<20 {
+            memory = RadioMemoryPolicy.recording(RadioMemoryPolicy.likeDelta, into: memory, now: start)
+        }
+        precondition(memory?.score == RadioMemoryPolicy.scoreLimit, "scores are bounded")
+
+        precondition(RadioMemoryPolicy.artistWeight(nil, now: start) == 1, "no memory is neutral")
+        let loved = RadioMemoryPolicy.artistWeight(RadioArtistMemory(score: 5, updatedAt: start), now: start)
+        let skipped = RadioMemoryPolicy.artistWeight(RadioArtistMemory(score: -5, updatedAt: start), now: start)
+        precondition(loved > 1 && loved <= 1.6 && skipped < 1 && skipped >= 0.55, "a nudge, never a ban")
+
+        let day: TimeInterval = 24 * 60 * 60
+        let now = start.addingTimeInterval(10 * day)
+        let plays = [start, start.addingTimeInterval(8 * day), start.addingTimeInterval(9 * day)]
+        precondition(RadioMemoryPolicy.overplayFactor(plays: plays, now: now) == 0.85, "only this week's plays count")
+        precondition(RadioMemoryPolicy.overplayFactor(plays: nil, now: now) == 1)
+
+        var snapshot = RadioMemorySnapshot()
+        snapshot.plays["old"] = [start]
+        snapshot.plays["new"] = [start.addingTimeInterval(9 * day)]
+        snapshot.artists["faded"] = RadioArtistMemory(score: 0.01, updatedAt: start)
+        snapshot.artists["kept"] = RadioArtistMemory(score: 3, updatedAt: start)
+        let pruned = RadioMemoryPolicy.pruned(snapshot, now: now)
+        precondition(pruned.plays.keys.sorted() == ["new"])
+        precondition(pruned.artists.keys.sorted() == ["kept"])
+    }
+
+    static func seedSelection() {
+        let artists = ["a", "a", "a", "b", "b", "c", "c", "d", "e", "e"]
+        let picked = RadioSeedSelection.pick(artists: artists)
+        precondition(picked.count == 5 && picked == picked.sorted())
+        precondition(Set(picked.map { artists[$0] }).count == 5, "five seeds, five artists: \(picked)")
+        precondition(RadioSeedSelection.pick(artists: ["a", "b", "c"]).count == 3)
+        precondition(RadioSeedSelection.pick(artists: []).isEmpty)
+        let oneArtist = RadioSeedSelection.pick(artists: Array(repeating: "solo", count: 8))
+        precondition(oneArtist.count == 5 && Set(oneArtist).count == 5, "repeats only when there is no choice")
+
+        let identity: (String?) -> String? = { $0?.lowercased() }
+        precondition(RadioSeedSelection.consensus(["Salsa", "salsa", "Pop"], normalize: identity) == "Salsa")
+        precondition(
+            RadioSeedSelection.consensus(["Pop", "Rock"], normalize: identity) == "Pop",
+            "ties go to the first seed"
+        )
+        precondition(RadioSeedSelection.consensus([nil, nil], normalize: identity) == nil)
     }
 }

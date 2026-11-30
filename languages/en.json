@@ -756,5 +756,8 @@
   "YouTube Music co-listening": "YouTube Music co-listening",
   "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.": "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.",
   "Measuring energy…": "Measuring energy…",
-  "No energy data for this station yet": "No energy data for this station yet"
+  "No energy data for this station yet": "No energy data for this station yet",
+  "A radio from the songs of this playlist": "A radio from the songs of this playlist",
+  "Forget radio memory": "Forget radio memory",
+  "Radios also remember your likes and skips on this device, fading over a month.": "Radios also remember your likes and skips on this device, fading over a month."
 }

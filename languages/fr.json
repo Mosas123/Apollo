@@ -756,5 +756,8 @@
   "YouTube Music co-listening": "Co-écoute YouTube Music",
   "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.": "Les radios de titre apprennent quels morceaux les gens écoutent ensemble sur YouTube Music. Seuls les noms des titres sont utilisés ; rien n’est lu depuis YouTube.",
   "Measuring energy…": "Mesure de l’énergie…",
-  "No energy data for this station yet": "Pas encore de données d’énergie pour cette radio"
+  "No energy data for this station yet": "Pas encore de données d’énergie pour cette radio",
+  "A radio from the songs of this playlist": "Une radio avec les titres de cette playlist",
+  "Forget radio memory": "Effacer la mémoire de la radio",
+  "Radios also remember your likes and skips on this device, fading over a month.": "Les radios retiennent aussi vos j’aime et vos passages sur cet appareil, avec un effacement progressif sur un mois."
 }

@@ -10,6 +10,7 @@
 "2010s" = "2010 年代";
 "30 minutes" = "30 分钟";
 "45 minutes" = "45 分钟";
+"A radio from the songs of this playlist" = "用这个歌单里的歌曲生成电台";
 "AI Provider" = "AI 服务";
 "API Key" = "API 密钥";
 "API Secret" = "API 私钥";
@@ -259,6 +260,7 @@
 "Follow artist" = "关注艺人";
 "For You" = "为你推荐";
 "For You (AI)" = "为你推荐（AI）";
+"Forget radio memory" = "清除电台记忆";
 "Forgotten Favorites" = "遗忘的收藏";
 "From %@" = "来自专辑《%@》";
 "From the Community" = "来自社区";
@@ -503,6 +505,7 @@
 "Queue is empty" = "队列为空";
 "Quick Picks" = "快速推荐";
 "Radio" = "电台";
+"Radios also remember your likes and skips on this device, fading over a month." = "电台还会在本设备上记住你的喜欢和跳过，并在一个月内逐渐淡化。";
 "Rating" = "评分";
 "Re-sync" = "跟随当前歌词";
 "Read more" = "阅读更多";

@@ -213,6 +213,31 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 - Con un seed de Spotify, se espera hasta 12 s a que su versión reproducible de YouTube esté resuelta. Si no la hay (por ejemplo, suena por un add-on), la radio sigue sin esta señal.
 - Si YouTube cambia o falla, la radio sigue con el resto de fuentes.
 
+## Fase 8: coherencia de idioma
+
+**Estado:** implementada en local (`feat/radio-v2-next`), sin push.
+
+- El idioma de cada canción sale de su letra en LRCLIB (el proveedor que ya usa la pantalla de letras), reconocido en el iPhone con NaturalLanguage. El título solo se usa si es largo y claro. Caché de 90 días.
+- El objetivo es el idioma de la semilla (o el que comparten las semillas). Mismo idioma suma un poco; distinto resta.
+- El idioma **solo objeta**: una canción en otro idioma no puede abrir la radio, pero compartir idioma no confirma nada por sí solo.
+
+## Fase 9: memoria entre sesiones
+
+**Estado:** implementada en local, sin push.
+
+- Likes, skips y canciones completas se recuerdan **por artista** entre sesiones y se desvanecen (vida media de un mes). En una radio nueva son un empujón suave (×0.55 a ×1.6), nunca un bloqueo.
+- Las canciones que una radio ya puso varias veces esta semana bajan un poco, para que no se sienta repetitiva.
+- Todo vive en el dispositivo (Application Support). Botón "Borrar la memoria de la radio" en Ajustes → Reproductor → Radio.
+
+## Fase 10: radio desde varias canciones
+
+**Estado:** implementada en local, sin push.
+
+- "Iniciar radio" en el menú de una playlist: hasta 5 semillas repartidas por la lista y por artistas distintos. Empieza a sonar la primera.
+- Los pools de todas las semillas se juntan; los artistas en los que coinciden varias semillas suben. Las demás semillas nunca se eligen como canciones y sirven de anclas.
+- Los objetivos son lo que comparten las semillas: energía promedio, y el género y el idioma más comunes.
+- El encabezado dice "Basada en «nombre de la playlist»".
+
 ## Fase 7: diagnóstico, QA y merge
 
 - Diagnóstico en Ajustes → Radio: tamaño del pool por anillo, mezcla real, distancia mínima observada, likes y skips, cobertura de energía, rellenos.

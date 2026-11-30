@@ -41,6 +41,7 @@ final class RadioSession {
         let artist: String
         let value: Double?
         var genre: String?
+        var language: String?
     }
 
     /// Measured energies of one artist. The average only stands in for the
@@ -88,6 +89,12 @@ final class RadioSession {
     @ObservationIgnored private var seedLookupDone = false
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
+    @ObservationIgnored private var languageByKey: [String: String] = [:]
+    @ObservationIgnored private var longTermMemory = RadioMemorySnapshot()
+    /// Playlist radio: the other seeds (never picked) and how many seeds'
+    /// pools share each artist.
+    @ObservationIgnored private var extraSeedKeys = Set<String>()
+    @ObservationIgnored private var seedArtistHits: [String: Int] = [:]
     @ObservationIgnored private var artistEnergy: [String: ArtistEnergy] = [:]
     /// The first measurements re-check the opening songs once.
     @ObservationIgnored private var refinedOpening = false
@@ -112,63 +119,56 @@ final class RadioSession {
     // MARK: - Lifecycle
 
     /// Starts a station for `seed`, which must already be the current song.
-    /// `advanceWhenReady` plays the first radio song as soon as the queue is
-    /// installed (autoplay after the last song of a regular queue).
-    func start(seed: SongItem, advanceWhenReady: Bool = false) {
+    /// `extraSeeds` turn it into a radio from several songs (a playlist):
+    /// their pools are merged and the targets (energy, genre, language) are
+    /// what the seeds share. `advanceWhenReady` plays the first radio song as
+    /// soon as the queue is installed (autoplay after a regular queue).
+    func start(
+        seed: SongItem,
+        extraSeeds: [SongItem] = [],
+        title: String? = nil,
+        advanceWhenReady: Bool = false
+    ) {
         stop()
         generation &+= 1
         let session = generation
         isActive = true
         isPreparing = true
-        seedTitle = seed.title
+        seedTitle = title ?? seed.title
         self.seed = seed
+        extraSeedKeys = Set(extraSeeds.map(RadioKeys.key))
         tuning = RadioTuning()
         picker = RadioPicker(tuning: tuning)
         sessionStartedAt = Date()
         lastInteractionAt = Date()
-        let builder = RadioPoolBuilder(seed: seed, allowExplicit: !ExplicitContentPolicy.hidesExplicit)
+        let allowExplicit = !ExplicitContentPolicy.hidesExplicit
+        let builder = RadioPoolBuilder(seed: seed, allowExplicit: allowExplicit)
         self.builder = builder
         let useYouTube = SettingsStore.shared.radioYouTubeSignal
-        Log.player.info("RADIO_START seed=\(seed.title) tuning=\(tuning.discovery.rawValue)/\(tuning.variety.rawValue)")
+        Log.player.info(
+            "RADIO_START seed=\(seed.title) extraSeeds=\(extraSeeds.count) "
+                + "tuning=\(tuning.discovery.rawValue)/\(tuning.variety.rawValue)"
+        )
 
-        // The seed's energy is the target "Same energy" keeps; it is looked
-        // up while the pool is being built.
+        // Long-term memory from earlier sessions (local only).
         Task {
-            let genre = await RadioGenreProvider.shared.genre(for: seed, allowNetwork: true)
-            guard session == generation, isActive, let genre else { return }
-            genreByKey[RadioKeys.key(seed)] = genre
-            picker.targetGenre = genre
-            Log.player.info("RADIO_GENRE seed=\(genre)")
-        }
-
-        Task {
-            let reading = await RadioEnergyProvider.shared.seedReading(for: seed)
+            let remembered = await RadioMemoryStore.shared.load()
             guard session == generation, isActive else { return }
-            seedLookupDone = true
-            guard let reading else {
-                // No source knows the seed: its measured neighbours stand in.
-                Log.player.info("RADIO_ENERGY seed=unknown, using neighbours")
-                adoptNeighbourEnergyIfNeeded()
-                // A measurement round already ran and could not help yet.
-                if seedEnergy == nil, energyTask == nil, lastEnergyRunAt != .distantPast {
-                    energyStatus = .unavailable
-                }
-                return
-            }
-            seedEnergy = reading.value
-            record(EnergyMeasurement(
-                key: RadioKeys.key(seed),
-                artist: RadioKeys.artistKey(seed),
-                value: reading.value
-            ))
-            energyStatus = .ready
-            applyEnergyTarget()
-            let value = String(format: "%.2f", reading.value)
-            Log.player.info("RADIO_ENERGY seed=\(value) source=\(reading.source.rawValue)")
+            longTermMemory = remembered
+        }
+
+        // What the seeds sound like (energy, genre, language) sets the
+        // targets; it is looked up while the pool is being built.
+        Task {
+            let profiles = await Self.seedProfiles([seed] + extraSeeds)
+            guard session == generation, isActive else { return }
+            applySeedProfiles(profiles)
         }
 
         Task {
-            let pool = await builder.build()
+            async let primaryPool = builder.build()
+            let extraPools = await Self.quickPools(for: extraSeeds, allowExplicit: allowExplicit)
+            let pool = await primaryPool
             guard session == generation, isActive else { return }
             isPreparing = false
             // The listener moved on while the station was being built.
@@ -178,6 +178,16 @@ final class RadioSession {
                 return
             }
             absorb(pool)
+            for extra in extraPools {
+                absorb(extra)
+            }
+            if !extraSeeds.isEmpty {
+                countSeedConsensus([pool] + extraPools)
+                for extra in extraSeeds {
+                    songs[RadioKeys.key(extra)] = extra
+                    noteGoodSong(RadioKeys.key(extra))
+                }
+            }
             installQueue()
             if useYouTube {
                 startYouTubeSignal(seed: seed, builder: builder)
@@ -191,6 +201,102 @@ final class RadioSession {
                 }
             }
         }
+    }
+
+    // MARK: - Seeds
+
+    private struct SeedProfile: Sendable {
+        let key: String
+        let artist: String
+        let energy: RadioEnergyReading?
+        let genre: String?
+        let language: String?
+    }
+
+    private static func seedProfiles(_ seeds: [SongItem]) async -> [SeedProfile] {
+        await withTaskGroup(of: (Int, SeedProfile).self) { group in
+            for (index, seed) in seeds.enumerated() {
+                group.addTask {
+                    async let energy = RadioEnergyProvider.shared.seedReading(for: seed)
+                    async let genre = RadioGenreProvider.shared.genre(for: seed, allowNetwork: true)
+                    async let language = RadioLanguageProvider.shared.language(for: seed, allowNetwork: true)
+                    let profile = SeedProfile(
+                        key: RadioKeys.key(seed),
+                        artist: RadioKeys.artistKey(seed),
+                        energy: await energy,
+                        genre: await genre,
+                        language: await language
+                    )
+                    return (index, profile)
+                }
+            }
+            var profiles: [(Int, SeedProfile)] = []
+            for await profile in group {
+                profiles.append(profile)
+            }
+            return profiles.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    private static func quickPools(for seeds: [SongItem], allowExplicit: Bool) async -> [RadioPool] {
+        await withTaskGroup(of: RadioPool.self) { group in
+            for seed in seeds {
+                group.addTask {
+                    await RadioPoolBuilder(seed: seed, allowExplicit: allowExplicit).build(quick: true)
+                }
+            }
+            var pools: [RadioPool] = []
+            for await pool in group {
+                pools.append(pool)
+            }
+            return pools
+        }
+    }
+
+    private func applySeedProfiles(_ profiles: [SeedProfile]) {
+        for profile in profiles {
+            if let genre = profile.genre { genreByKey[profile.key] = genre }
+            if let language = profile.language { languageByKey[profile.key] = language }
+            if let reading = profile.energy {
+                record(EnergyMeasurement(key: profile.key, artist: profile.artist, value: reading.value))
+            }
+        }
+        seedLookupDone = true
+        let energies = profiles.compactMap { $0.energy?.value }
+        if energies.isEmpty {
+            // No source knows the seeds: their measured neighbours stand in.
+            adoptNeighbourEnergyIfNeeded()
+            // A measurement round already ran and could not help yet.
+            if seedEnergy == nil, energyTask == nil, lastEnergyRunAt != .distantPast {
+                energyStatus = .unavailable
+            }
+        } else {
+            seedEnergy = energies.reduce(0, +) / Double(energies.count)
+            energyStatus = .ready
+            applyEnergyTarget()
+        }
+        picker.targetGenre = RadioSeedSelection.consensus(profiles.map(\.genre), normalize: RadioGenrePolicy.normalize)
+        picker.targetLanguage = RadioSeedSelection.consensus(
+            profiles.map(\.language),
+            normalize: RadioLanguagePolicy.normalize
+        )
+        let energy = seedEnergy.map { String(format: "%.2f", $0) } ?? "?"
+        Log.player.info(
+            "RADIO_SEEDS energy=\(energy) genre=\(picker.targetGenre ?? "?") "
+                + "language=\(picker.targetLanguage ?? "?") seeds=\(profiles.count)"
+        )
+    }
+
+    /// Artists that several seeds' pools agree on are the heart of a
+    /// playlist radio.
+    private func countSeedConsensus(_ pools: [RadioPool]) {
+        var hits: [String: Int] = [:]
+        for pool in pools {
+            for artist in Set(pool.candidates.map(\.artistKey)) where !artist.isEmpty {
+                hits[artist, default: 0] += 1
+            }
+        }
+        seedArtistHits = hits.filter { $0.value > 1 }
     }
 
     /// Ends the session. Called whenever a regular queue replaces the radio.
@@ -222,6 +328,10 @@ final class RadioSession {
         seedEnergy = nil
         energyByKey.removeAll()
         genreByKey.removeAll()
+        languageByKey.removeAll()
+        longTermMemory = RadioMemorySnapshot()
+        extraSeedKeys.removeAll()
+        seedArtistHits.removeAll()
         artistEnergy.removeAll()
         measuredKeys.removeAll()
         energyTask?.cancel()
@@ -260,6 +370,7 @@ final class RadioSession {
             artistPlays.append(RadioArtistPlay(artist: artist, at: now))
         }
         artistPlays.removeAll { now.timeIntervalSince($0.at) > RadioLongSessionPolicy.artistCooldown }
+        Task { await RadioMemoryStore.shared.recordPlay(key: key) }
         tracksSinceAnchor += 1
         if RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: tracksSinceAnchor) {
             reanchor()
@@ -291,6 +402,11 @@ final class RadioSession {
     func noteSkip(_ song: SongItem, at seconds: TimeInterval) {
         guard isActive, !isPreparing else { return }
         lastInteractionAt = Date()
+        let early = seconds.isFinite && seconds < RadioFeedbackPolicy.earlySkipSeconds
+        remember(
+            artist: RadioKeys.artistKey(song),
+            delta: early ? RadioMemoryPolicy.earlySkipDelta : RadioMemoryPolicy.lateSkipDelta
+        )
         let before = feedback
         let decision = feedback.skipped(
             key: RadioKeys.key(song),
@@ -311,6 +427,7 @@ final class RadioSession {
         songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
         lastInteractionAt = Date()
         noteGoodSong(RadioKeys.key(song))
+        remember(artist: RadioKeys.artistKey(song), delta: RadioMemoryPolicy.likeDelta)
         Log.player.info("RADIO_FEEDBACK like artist=\(RadioKeys.artistKey(song))")
         apply(decision, before: before)
     }
@@ -320,6 +437,7 @@ final class RadioSession {
         feedback.completed(key: RadioKeys.key(song))
         songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
         noteGoodSong(RadioKeys.key(song))
+        remember(artist: RadioKeys.artistKey(song), delta: RadioMemoryPolicy.completedDelta)
     }
 
     /// The queue ran out at EOF. Never let the radio go silent: refill, or
@@ -458,7 +576,7 @@ final class RadioSession {
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
         let current = nowPlaying.queueSongs[nowPlaying.queueIndex]
         picker.artistHistory = [RadioKeys.artistKeys(current)]
-        picker.used = [RadioKeys.key(current)]
+        picker.used = extraSeedKeys.union([RadioKeys.key(current)])
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
@@ -551,9 +669,10 @@ final class RadioSession {
             // An artist taken out of the session doesn't sneak back as a guest.
             guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }
             var weighted = candidate
-            weighted.weight = feedback.weight(for: candidate.artistKey)
+            weighted.weight = feedback.weight(for: candidate.artistKey) * longTermWeight(for: candidate)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.genre = genreByKey[candidate.key]
+            weighted.language = languageByKey[candidate.key]
             return weighted
         }
         // Long-session rules are soft: they never starve the queue.
@@ -567,6 +686,20 @@ final class RadioSession {
         guard !resting.isEmpty else { return base }
         let rested = base.filter { candidate in !candidate.artistKeys.contains(where: resting.contains) }
         return picker.unusedCount(in: rested) >= RadioBufferPolicy.targetAhead ? rested : base
+    }
+
+    /// Earlier sessions (faded), songs already played this week, and for a
+    /// playlist radio how many seeds agree on the artist.
+    private func longTermWeight(for candidate: RadioCandidate) -> Double {
+        let now = Date()
+        let artist = RadioMemoryPolicy.artistWeight(longTermMemory.artists[candidate.artistKey], now: now)
+        let overplay = RadioMemoryPolicy.overplayFactor(plays: longTermMemory.plays[candidate.key], now: now)
+        let consensus = 1 + 0.08 * Double(max((seedArtistHits[candidate.artistKey] ?? 1) - 1, 0))
+        return artist * overplay * consensus
+    }
+
+    private func remember(artist: String, delta: Double) {
+        Task { await RadioMemoryStore.shared.record(artist: artist, delta: delta) }
     }
 
     // MARK: - Energy
@@ -585,6 +718,9 @@ final class RadioSession {
         measuredKeys.insert(measurement.key)
         if let genre = measurement.genre {
             genreByKey[measurement.key] = genre
+        }
+        if let language = measurement.language {
+            languageByKey[measurement.key] = language
         }
         guard let value = measurement.value else { return }
         energyByKey[measurement.key] = value
@@ -617,11 +753,16 @@ final class RadioSession {
                         group.addTask {
                             let reading = await RadioEnergyProvider.shared.reading(for: song)
                             let genre = await RadioGenreProvider.shared.genre(for: song, allowNetwork: genreLookups)
+                            let language = await RadioLanguageProvider.shared.language(
+                                for: song,
+                                allowNetwork: genreLookups
+                            )
                             return EnergyMeasurement(
                                 key: RadioKeys.key(song),
                                 artist: RadioKeys.artistKey(song),
                                 value: reading?.value,
-                                genre: genre
+                                genre: genre,
+                                language: language
                             )
                         }
                     }
@@ -667,14 +808,16 @@ final class RadioSession {
     /// one of them turned out far from the seed (a reggaeton album mate after
     /// a salsa seed, for example).
     private func refineOpeningIfNeeded() {
-        guard !refinedOpening, picker.targetEnergy != nil || picker.targetGenre != nil else { return }
+        guard !refinedOpening,
+              picker.targetEnergy != nil || picker.targetGenre != nil || picker.targetLanguage != nil else { return }
         refinedOpening = true
         let off = upcomingAfterNext().contains { song in
             let key = RadioKeys.key(song)
             let value = energy(key: key, artist: RadioKeys.artistKey(song))
             let energyOff = RadioEnergyPolicy.penalty(energy: value, target: picker.targetEnergy) > 0
             let genreOff = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == false
-            return energyOff || genreOff
+            let languageOff = RadioLanguagePolicy.matches(languageByKey[key], picker.targetLanguage) == false
+            return energyOff || genreOff || languageOff
         }
         guard off else { return }
         Log.player.info("RADIO_ENERGY refining the opening songs")

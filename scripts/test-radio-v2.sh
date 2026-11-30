@@ -13,6 +13,9 @@ swiftc \
   "$ROOT/Apollo/Radio/RadioEnergy.swift" \
   "$ROOT/Apollo/Radio/RadioGenre.swift" \
   "$ROOT/Apollo/Radio/RadioLongSession.swift" \
+  "$ROOT/Apollo/Radio/RadioLanguage.swift" \
+  "$ROOT/Apollo/Radio/RadioMemory.swift" \
+  "$ROOT/Apollo/Radio/RadioSeeds.swift" \
   "$ROOT/tests/Radio/RadioV2Checks.swift" \
   -o "$OUT"
 "$OUT"

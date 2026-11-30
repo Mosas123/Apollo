@@ -52,6 +52,18 @@ enum PlaybackQueue {
         RadioSession.shared.start(seed: song)
     }
 
+    /// A radio from several songs (a playlist): up to five seeds spread across
+    /// the list and across artists. The first one plays right away.
+    static func startRadio(from songs: [SongItem], title: String? = nil) {
+        let candidates = songs.filter { !$0.videoId.isEmpty }
+        let seeds = RadioSeedSelection.pick(artists: candidates.map(RadioKeys.artistKey)).map { candidates[$0] }
+        guard let first = seeds.first else { return }
+        if !isRadioSeedCurrent(first) {
+            play([first], log: Log.player, context: "Start playlist radio seed")
+        }
+        RadioSession.shared.start(seed: first, extraSeeds: Array(seeds.dropFirst()), title: title)
+    }
+
     /// The seed may have been replaced by its audio carrier in the queue; the
     /// original catalogue id lets us still recognise it.
     private static func isRadioSeedCurrent(_ song: SongItem) -> Bool {

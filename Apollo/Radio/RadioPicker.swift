@@ -70,6 +70,8 @@ struct RadioPicker: Sendable {
     var lastEnergy: Double?
     /// The seed song's own genre.
     var targetGenre: String?
+    /// The seed song's sung language.
+    var targetLanguage: String?
 
     init(tuning: RadioTuning = RadioTuning()) {
         self.tuning = tuning
@@ -101,7 +103,9 @@ struct RadioPicker: Sendable {
             energyAgrees = abs(energy - targetEnergy) <= RadioEnergyPolicy.tolerance
         }
         let genreAgrees = RadioGenrePolicy.matches(candidate.genre, targetGenre)
-        if energyAgrees == false || genreAgrees == false { return false }
+        // Language never confirms (too many songs share it), it only objects.
+        let languageAgrees = RadioLanguagePolicy.matches(candidate.language, targetLanguage)
+        if energyAgrees == false || genreAgrees == false || languageAgrees == false { return false }
         return energyAgrees == true || genreAgrees == true || candidate.coListened
     }
 
@@ -175,7 +179,8 @@ struct RadioPicker: Sendable {
         let energy = RadioEnergyPolicy.penalty(energy: candidate.energy, target: targetEnergy)
         let genre = RadioGenrePolicy.adjustment(genre: candidate.genre, target: targetGenre)
         let together = candidate.coListened ? Self.coListenedBonus : 0
-        return candidate.vibe * candidate.weight + popularity - energy + genre + together
+        let language = RadioLanguagePolicy.adjustment(language: candidate.language, target: targetLanguage)
+        return candidate.vibe * candidate.weight + popularity - energy + genre + together + language
     }
 
     /// The ring furthest behind its target share among rings that still have

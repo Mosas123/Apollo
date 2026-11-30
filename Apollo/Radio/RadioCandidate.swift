@@ -31,6 +31,8 @@ struct RadioCandidate: Equatable, Sendable {
     /// Listeners of the seed song also play this one (YouTube Music's song
     /// radio, names only).
     var coListened = false
+    /// The song's sung language ("es", "en"…) when known.
+    var language: String?
     /// Normalised keys of the song's other credited acts ("feat." guests…).
     var otherArtistKeys: [String] = []
 

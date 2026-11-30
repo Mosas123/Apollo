@@ -10,6 +10,7 @@
 "2010s" = "Années 2010";
 "30 minutes" = "30 minutes";
 "45 minutes" = "45 minutes";
+"A radio from the songs of this playlist" = "Une radio avec les titres de cette playlist";
 "AI Provider" = "Fournisseur d’IA";
 "API Key" = "Clé API";
 "API Secret" = "Secret API";
@@ -259,6 +260,7 @@
 "Follow artist" = "Suivre l’artiste";
 "For You" = "Pour vous";
 "For You (AI)" = "Pour vous (IA)";
+"Forget radio memory" = "Effacer la mémoire de la radio";
 "Forgotten Favorites" = "Favoris oubliés";
 "From %@" = "De l’album %@";
 "From the Community" = "La communauté vous propose";
@@ -503,6 +505,7 @@
 "Queue is empty" = "La file d’attente est vide";
 "Quick Picks" = "Sélection rapide";
 "Radio" = "Radio";
+"Radios also remember your likes and skips on this device, fading over a month." = "Les radios retiennent aussi vos j’aime et vos passages sur cet appareil, avec un effacement progressif sur un mois.";
 "Rating" = "Note";
 "Re-sync" = "Resynchroniser";
 "Read more" = "Lire la suite";

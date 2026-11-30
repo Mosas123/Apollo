@@ -10,6 +10,7 @@
 "2010s" = "2010s";
 "30 minutes" = "30 minutes";
 "45 minutes" = "45 minutes";
+"A radio from the songs of this playlist" = "A radio from the songs of this playlist";
 "AI Provider" = "AI Provider";
 "API Key" = "API Key";
 "API Secret" = "API Secret";
@@ -259,6 +260,7 @@
 "Follow artist" = "Follow artist";
 "For You" = "For You";
 "For You (AI)" = "For You (AI)";
+"Forget radio memory" = "Forget radio memory";
 "Forgotten Favorites" = "Forgotten Favorites";
 "From %@" = "From %@";
 "From the Community" = "From the Community";
@@ -503,6 +505,7 @@
 "Queue is empty" = "Queue is empty";
 "Quick Picks" = "Quick Picks";
 "Radio" = "Radio";
+"Radios also remember your likes and skips on this device, fading over a month." = "Radios also remember your likes and skips on this device, fading over a month.";
 "Rating" = "Rating";
 "Re-sync" = "Re-sync";
 "Read more" = "Read more";
