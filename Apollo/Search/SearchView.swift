@@ -83,12 +83,43 @@ struct SearchView: View {
             .onChange(of: router.selectedTabIndex) { _, selectedTab in
                 if selectedTab != 3 { fieldFocused = false }
             }
-            .task(id: viewModel.results.count) {
+            .onChange(of: router.searchReselectToken) { _, _ in
+                if !router.searchPath.isEmpty {
+                    router.searchPath = NavigationPath()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        guard router.selectedTabIndex == 3 else { return }
+                        fieldFocused = true
+                    }
+                } else {
+                    fieldFocused = true
+                }
+            }
+            .task(id: "\(viewModel.submittedQuery)|\(viewModel.results.count)|\(viewModel.heroSongs.count)") {
                 let urls = viewModel.results
                     .flatMap(\.items)
                     .compactMap(\.thumbnailUrl)
                     .compactMap(URL.init)
-                await ImagePreloader.shared.preload(urls)
+
+                var topSongs: [SongItem] = []
+                var seen = Set<String>()
+                for item in viewModel.heroSongs {
+                    if seen.insert(item.videoId).inserted {
+                        topSongs.append(item)
+                    }
+                    if topSongs.count >= 8 { break }
+                }
+                for section in viewModel.results where topSongs.count < 8 {
+                    for item in section.items {
+                        if case .song(let song) = item, seen.insert(song.videoId).inserted {
+                            topSongs.append(song)
+                        }
+                        if topSongs.count >= 8 { break }
+                    }
+                }
+                async let preloadArt: () = ImagePreloader.shared.preload(urls)
+                async let warmSongs: () = PlaybackManager.shared.warmSearchCandidates(topSongs)
+                _ = await (preloadArt, warmSongs)
             }
         }
     }

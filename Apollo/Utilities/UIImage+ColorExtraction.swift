@@ -145,6 +145,14 @@ extension UIImage {
         let size = CGSize(width: cgImage.width, height: cgImage.height)
         guard size.width > 0, size.height > 0 else { return self }
 
+        // Already-square artwork (such as album covers with dark borders or
+        // corner badges) must stay uncropped so the player matches grid/row covers.
+        let minSide = min(size.width, size.height)
+        let maxSide = max(size.width, size.height)
+        if maxSide - minSide <= max(2, minSide * 0.02) {
+            return self
+        }
+
         let contentRect = trimmedContentRect(of: cgImage, size: size)
         let side = min(contentRect.width, contentRect.height)
         let square = CGRect(
@@ -158,8 +166,8 @@ extension UIImage {
         return UIImage(cgImage: cropped, scale: self.scale, orientation: self.imageOrientation)
     }
 
-    /// Scans the image at reduced resolution to find the bounding box of non-black content,
-    /// removing uniform (black) borders
+    /// Scans a non-square thumbnail at reduced resolution to strip true uniform
+    /// black letterbox/pillarbox bars without cropping into dark artwork edges.
     private func trimmedContentRect(of cgImage: CGImage, size: CGSize) -> CGRect {
         let maxDim = 160
         let scale = min(1, CGFloat(maxDim) / max(size.width, size.height))
@@ -182,13 +190,11 @@ extension UIImage {
 
         let isBlack: (Int, Int) -> Bool = { x, y in
             let o = y * bytesPerRow + x * bytesPerPixel
-            let r = Double(raw[o]) / 255
-            let g = Double(raw[o + 1]) / 255
-            let b = Double(raw[o + 2]) / 255
-            return (r + g + b) / 3 < 0.08
+            let peak = max(raw[o], raw[o + 1], raw[o + 2])
+            return Double(peak) / 255 < 0.05
         }
 
-        let blackRatioThreshold = 0.9
+        let blackRatioThreshold = 0.98
 
         func columnIsBorder(_ x: Int) -> Bool {
             var black = 0
@@ -210,12 +216,26 @@ extension UIImage {
         var maxY = h - 1
         while maxY > minY && rowIsBorder(maxY) { maxY -= 1 }
 
+        // Only strip an axis when black bars frame BOTH opposite edges.
+        if minX == 0 || maxX == w - 1 {
+            minX = 0
+            maxX = w - 1
+        }
+        if minY == 0 || maxY == h - 1 {
+            minY = 0
+            maxY = h - 1
+        }
+
         guard maxX > minX, maxY > minY else { return CGRect(origin: .zero, size: size) }
 
         let rx = CGFloat(minX) / scale
         let ry = CGFloat(minY) / scale
         let rw = CGFloat(maxX - minX + 1) / scale
         let rh = CGFloat(maxY - minY + 1) / scale
+        let minimumRetained = min(size.width, size.height) * 0.5
+        guard rw >= minimumRetained, rh >= minimumRetained else {
+            return CGRect(origin: .zero, size: size)
+        }
         return CGRect(x: rx, y: ry, width: rw, height: rh)
     }
 }

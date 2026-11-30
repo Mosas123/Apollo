@@ -501,6 +501,7 @@ actor MusicAddonClient {
         let encrypted = (root["encrypted"] as? Bool) ?? false
         let bitDepth = root["bitDepth"] as? Int
         let sampleRate = root["sampleRate"] as? Int
+        let rawBitrate = (root["bitrate"] as? Int) ?? (root["kbps"] as? Int)
         let hiRes = quality.contains("hires") || quality.contains("hi-res")
             || (bitDepth ?? 0) >= 24 || (sampleRate ?? 0) > 48_000
         let size = root["size"] as? Int
@@ -532,11 +533,26 @@ actor MusicAddonClient {
                 sizeBytes: size
             )
         }
-        if haystack.contains("320") {
+        let ext = streamURL.pathExtension.lowercased()
+        let parsedBitrate = Self.parsedBitrate(
+            from: haystack,
+            urlText: streamURL.absoluteString.lowercased(),
+            explicit: rawBitrate
+        )
+        let isLow = haystack.contains("low") || (parsedBitrate > 0 && parsedBitrate < 160_000)
+        if !isLow && (
+            parsedBitrate >= 160_000
+                || haystack.contains("high")
+                || haystack.contains("aac")
+                || ext == "m4a"
+                || ext == "aac"
+        ) {
+            let resolvedBitrate = parsedBitrate > 0 ? parsedBitrate : 256_000
+            let mime = ext == "mp3" ? "audio/mpeg" : (ext == "aac" ? "audio/aac" : "audio/mp4")
             return AddonStream(
                 kind: .url(streamURL),
-                mimeType: "audio/mp4",
-                bitrate: 320_000,
+                mimeType: mime,
+                bitrate: resolvedBitrate,
                 qualityTier: "High",
                 isEncrypted: encrypted,
                 sampleRateHz: sampleRate,
@@ -546,8 +562,8 @@ actor MusicAddonClient {
         }
         return AddonStream(
             kind: .url(streamURL),
-            mimeType: "audio/mpeg",
-            bitrate: 0,
+            mimeType: ext == "m4a" ? "audio/mp4" : "audio/mpeg",
+            bitrate: parsedBitrate,
             qualityTier: "Standard",
             isEncrypted: encrypted,
             sampleRateHz: sampleRate,
@@ -677,6 +693,21 @@ actor MusicAddonClient {
             stream["title"] as? String
         ].compactMap { $0 }
         return parts.joined(separator: " ").lowercased()
+    }
+
+    private static func parsedBitrate(from text: String, urlText: String, explicit: Int?) -> Int {
+        if let explicit, explicit > 0 {
+            return explicit < 2_000 ? explicit * 1_000 : explicit
+        }
+        if let match = text.range(of: #"\b(320|256|192|160|128|96)\b"#, options: .regularExpression),
+           let kbps = Int(text[match]), kbps > 0 {
+            return kbps * 1_000
+        }
+        if let match = urlText.range(of: #"(320|256|192|160|128|96)\s*kbps"#, options: .regularExpression) {
+            let digits = urlText[match].prefix { $0.isNumber }
+            if let kbps = Int(digits), kbps > 0 { return kbps * 1_000 }
+        }
+        return 0
     }
 
     private static func quality(from text: String, url: URL) -> (tier: String, mime: String, bitrate: Int) {

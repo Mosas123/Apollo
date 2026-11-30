@@ -99,6 +99,7 @@ struct HomeScreenView: View {
             .task {
                 viewModel.loadHomeData()
                 await reloadSpeedDial()
+                await warmHomeSongs()
             }
         }
     }
@@ -179,6 +180,7 @@ struct HomeScreenView: View {
             .refreshable {
                 await viewModel.refresh()
                 await reloadSpeedDial()
+                await warmHomeSongs()
             }
             .onChange(of: selectedCategory) { _, _ in
                 withAnimation(.smooth(duration: 0.4)) {
@@ -193,6 +195,7 @@ struct HomeScreenView: View {
             }
             .task(id: catalogCacheSignature) {
                 rebuildCatalogCache()
+                await warmHomeSongs()
             }
             .onChange(of: settings.hideExplicit) { _, _ in
                 viewModel.syncSettings()
@@ -212,26 +215,122 @@ struct HomeScreenView: View {
 
     private var loadingContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ShimmerFill(radius: 4).frame(width: 66, height: 11)
-                    ShimmerFill(radius: 9).frame(width: 236, height: 36)
-                    ShimmerFill(radius: 4).frame(width: 152, height: 13)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HomeGreetingHeader(
+                    greeting: greeting,
+                    dateLine: dateLine,
+                    accent: accent,
+                    accountIsLoggedIn: accountState.isLoggedIn,
+                    accountImageUrl: accountState.accountImageUrl,
+                    accountInitial: accountState.accountName.first.map(String.init),
+                    onAccount: { router.homePath.append(DetailRoute.settings) }
+                )
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+
+                // Hero card skeleton matching HomeHeroCard
+                ZStack(alignment: .bottomLeading) {
+                    ShimmerFill(radius: 30)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        ShimmerFill(radius: 12)
+                            .frame(width: 92, height: 24)
+
+                        Spacer(minLength: 0)
+
+                        ShimmerFill(radius: 8)
+                            .frame(width: 210, height: 24)
+                        ShimmerFill(radius: 6)
+                            .frame(width: 140, height: 14)
+
+                        HStack(spacing: 12) {
+                            ShimmerFill(radius: 23)
+                                .frame(width: 46, height: 46)
+                            ShimmerFill(radius: 6)
+                                .frame(width: 56, height: 12)
+                        }
+                        .padding(.top, 4)
+                    }
+                    .padding(18)
                 }
+                .frame(height: 320)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .stroke(.white.opacity(0.08), lineWidth: 0.5)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
 
-                ShimmerFill(radius: 30).frame(height: 300)
+                HomeOrbitSelector(selection: $selectedCategory, accent: accent)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
 
-                ShimmerFill(radius: 22).frame(height: 64)
+                // Continue card shelf skeleton
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ShimmerFill(radius: 4).frame(width: 78, height: 10)
+                        ShimmerFill(radius: 6).frame(width: 156, height: 20)
+                    }
+                    .padding(.horizontal, 20)
 
-                HStack(spacing: 12) {
-                    ShimmerFill(radius: 22).frame(width: 300, height: 92)
-                    ShimmerFill(radius: 22).frame(width: 300, height: 92)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                HStack(spacing: 13) {
+                                    ShimmerFill(radius: 16)
+                                        .frame(width: 68, height: 68)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        ShimmerFill(radius: 4).frame(width: 48, height: 9)
+                                        ShimmerFill(radius: 5).frame(width: 136, height: 14)
+                                        ShimmerFill(radius: 4).frame(width: 96, height: 11)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(12)
+                                .frame(width: 302, alignment: .leading)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                        .stroke(.white.opacity(0.08), lineWidth: 0.5)
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .scrollDisabled(true)
                 }
+                .padding(.top, 24)
 
-                ShimmerFill(radius: 22).frame(height: 178)
-                ShimmerFill(radius: 22).frame(height: 178)
+                // Horizontal square shelf skeleton
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ShimmerFill(radius: 4).frame(width: 64, height: 10)
+                        ShimmerFill(radius: 6).frame(width: 140, height: 20)
+                    }
+                    .padding(.horizontal, 20)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ShimmerFill(radius: 18)
+                                        .frame(width: 156, height: 156)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                                .stroke(.white.opacity(0.08), lineWidth: 0.5)
+                                        )
+                                    ShimmerFill(radius: 5).frame(width: 124, height: 14)
+                                    ShimmerFill(radius: 4).frame(width: 84, height: 11)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .scrollDisabled(true)
+                }
+                .padding(.top, 24)
+                .padding(.bottom, 40)
             }
-            .padding(20)
         }
         .scrollDisabled(true)
         .scrollIndicators(.hidden)
@@ -822,14 +921,38 @@ struct HomeScreenView: View {
     // MARK: - Actions
 
     private func openPlayer() {
-        PlayerSheetState.shared.hasExpandedArtwork = !NowPlaying.shared.isVideoMode
-        withAnimation(.smooth(duration: 0.3)) {
-            PlayerSheetState.shared.isExpanded = true
-        }
+        AppRouter.shared.expandPlayer()
     }
 
     private func reloadSpeedDial() async {
         speedDialEntries = (try? await DatabaseService.shared.fetchSpeedDial()) ?? []
+    }
+
+    private func visibleHomeWarmSongs() -> [SongItem] {
+        var songs: [SongItem] = []
+        var seen = Set<String>()
+        func appendSongs(from items: [YTItem]) {
+            for item in items where songs.count < 8 {
+                if case .song(let song) = item, seen.insert(song.videoId).inserted {
+                    songs.append(song)
+                }
+            }
+        }
+        if let heroItem = hero?.item {
+            appendSongs(from: [heroItem])
+        }
+        appendSongs(from: continueItems)
+        appendSongs(from: musicQuickModels.map(\.item))
+        for section in restSections where songs.count < 8 {
+            appendSongs(from: Array(section.items.prefix(12)))
+        }
+        return songs
+    }
+
+    private func warmHomeSongs() async {
+        let songs = visibleHomeWarmSongs()
+        guard !songs.isEmpty else { return }
+        await PlaybackManager.shared.warmHomeCandidates(songs)
     }
 
     private func preloadArtwork() async {

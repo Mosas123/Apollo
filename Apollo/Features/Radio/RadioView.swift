@@ -4,12 +4,16 @@ import SwiftUI
 /// matching the Apple Music layout: Home · Radio · Library · Search.
 struct RadioView: View {
     @Environment(\.settingsStore) private var settings
+    @ObservedObject private var router = AppRouter.shared
+    private let accountState = AccountSheetState.shared
 
     @State private var stations: [RadioStation] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var query = ""
     @State private var selectedTag = "Top"
+    @State private var headerOffset: CGFloat = 0
+    @State private var headerHeight: CGFloat = 60
 
     private let tags = [
         "Top", "Pop", "Rock", "Jazz", "Classical", "Electronic",
@@ -17,44 +21,67 @@ struct RadioView: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    tagChips
-                }
+        NavigationStack(path: $router.radioPath) {
+            ZStack(alignment: .top) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        Color.clear.frame(height: headerHeight)
 
-                if let errorMessage {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(errorMessage)
-                                .font(.footnote)
+                        searchField
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 10)
+
+                        tagChips
+                            .padding(.bottom, 8)
+
+                        if let errorMessage {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                Button("Try again") { Task { await load() } }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                        } else if isLoading && stations.isEmpty {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 32)
+                        } else if stations.isEmpty {
+                            Text("No stations found.")
                                 .foregroundStyle(.secondary)
-                            Button("Try again") { Task { await load() } }
-                                .buttonStyle(.borderedProminent)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                } else if isLoading && stations.isEmpty {
-                    Section {
-                        ProgressView().frame(maxWidth: .infinity)
-                    }
-                } else if stations.isEmpty {
-                    Section {
-                        Text("No stations found.")
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section {
-                        ForEach(stations) { station in
-                            stationRow(station)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 16)
+                        } else {
+                            ForEach(stations) { station in
+                                stationRow(station)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                Divider()
+                                    .padding(.leading, 76)
+                            }
                         }
                     }
+                    .padding(.bottom, 28)
                 }
+                .scrollIndicators(.automatic)
+                .miniPlayerTracksScroll(headerOffset: quantizedHeaderOffset)
+                .scrollEdgeEffectHidden(true, for: .bottom)
+
+                TabHeaderView(
+                    title: "Radio",
+                    accountIsLoggedIn: accountState.isLoggedIn,
+                    accountImageUrl: accountState.accountImageUrl,
+                    onAccount: { router.radioPath.append(DetailRoute.settings) },
+                    accountInitial: accountState.accountName.first.map(String.init)
+                )
+                .floatingTabHeader(scrollOffset: headerOffset, height: $headerHeight)
             }
-            .listStyle(.plain)
-            .navigationTitle("Radio")
-            .searchable(text: $query, prompt: "Search stations")
-            .miniPlayerTracksScroll()
+            .frame(maxHeight: .infinity, alignment: .top)
+            .toolbar(.hidden, for: .navigationBar)
+            .detailRouteDestinations()
         }
         .task(id: loadKey) {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -63,6 +90,38 @@ struct RadioView: View {
             }
             await load()
         }
+    }
+
+    private var quantizedHeaderOffset: Binding<CGFloat> {
+        Binding(
+            get: { headerOffset },
+            set: { newValue in
+                if abs(newValue - headerOffset) >= 8 { headerOffset = newValue }
+            }
+        )
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search stations", text: $query)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
 
     private var loadKey: String {
@@ -92,10 +151,9 @@ struct RadioView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal, 16)
             .padding(.vertical, 2)
         }
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-        .listRowSeparator(.hidden)
     }
 
     private func stationRow(_ station: RadioStation) -> some View {

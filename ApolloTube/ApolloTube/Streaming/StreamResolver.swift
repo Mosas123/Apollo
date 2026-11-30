@@ -119,10 +119,17 @@ public enum StreamResolver: Sendable {
         providers: StreamResolveProviders = .none
     ) async throws -> PlaybackResult {
         ApolloTubeLog.debug("Resolving videoId=\(videoId) client=\(client.clientName) v\(client.clientVersion)")
+        let stepStart = ProcessInfo.processInfo.systemUptime
+        func msSince(_ start: TimeInterval) -> Int {
+            max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
+        }
 
         let signatureTimestamp: Int?
+        var sigTsMs = 0
         if client.useSignatureTimestamp {
+            let sigStart = ProcessInfo.processInfo.systemUptime
             signatureTimestamp = await providers.signatureTimestamp?()
+            sigTsMs = msSince(sigStart)
             if let timestamp = signatureTimestamp {
                 ApolloTubeLog.debug("Using signatureTimestamp=\(timestamp)")
             }
@@ -130,6 +137,7 @@ public enum StreamResolver: Sendable {
             signatureTimestamp = nil
         }
 
+        let httpStart = ProcessInfo.processInfo.systemUptime
         let response: PlayerResponse = try await innerTube.playerResponse(
             videoId: videoId,
             client: client,
@@ -138,6 +146,7 @@ public enum StreamResolver: Sendable {
                 poToken: options.poToken
             )
         )
+        let httpMs = msSince(httpStart)
 
         guard let playabilityStatus = response.playabilityStatus else {
             throw StreamError.unplayable(reason: "No playability status in response")
@@ -198,16 +207,19 @@ public enum StreamResolver: Sendable {
         }
 
         let streamUrl: String
+        var cipherMs = 0
         if let url = selectedFormat.url, !url.isEmpty {
             streamUrl = url
             ApolloTubeLog.debug("Direct URL: \(streamUrl.prefix(120))...")
         } else if let cipherText = selectedFormat.signatureCipher ?? selectedFormat.cipher {
             ApolloTubeLog.debug("Format requires cipher deobfuscation")
+            let cipherStart = ProcessInfo.processInfo.systemUptime
             guard let cipherURL = providers.cipherURL, let playerJs = providers.playerJs else {
                 throw StreamError.noStreamUrl
             }
             let playerJsContent = try await playerJs()
             streamUrl = try await cipherURL(cipherText, playerJsContent)
+            cipherMs = msSince(cipherStart)
             ApolloTubeLog.debug("Resolved cipher URL: \(streamUrl.prefix(120))...")
         } else {
             throw StreamError.noStreamUrl
@@ -260,6 +272,7 @@ public enum StreamResolver: Sendable {
             DurationCache.set(resolvedVideoId, duration)
         }
 
+        let handlerStart = ProcessInfo.processInfo.systemUptime
         await providers.resolvedFormatHandler?(ResolvedFormatInfo(
             videoId: result.videoId,
             itag: result.itag,
@@ -270,6 +283,11 @@ public enum StreamResolver: Sendable {
             loudnessDb: result.loudnessDb,
             playbackUrl: response.playbackTracking?.videostatsPlaybackUrl?.baseUrl
         ))
+        let handlerMs = msSince(handlerStart)
+
+        ApolloTubeLog.notice(
+            "PERF_TUBE_CLIENT videoId=\(videoId) client=\(client.clientName) sigTsMs=\(sigTsMs) httpMs=\(httpMs) cipherMs=\(cipherMs) handlerMs=\(handlerMs) totalMs=\(msSince(stepStart)) itag=\(result.itag)"
+        )
 
         ApolloTubeLog.debug(
             "Result: title=\"\(result.title ?? "?")\" author=\"\(result.author ?? "?")\" " +

@@ -29,7 +29,7 @@ struct PlaylistImportService: Sendable {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
-        guard let data = try? Data(contentsOf: url) else {
+        guard let data = Self.readData(at: url) else {
             throw PlaylistImportError.unreadableFile
         }
         let file = try PlaylistCSVImporter().parse(
@@ -115,6 +115,18 @@ struct PlaylistImportService: Sendable {
             imported: importedSongs.count,
             skipped: skipped
         )
+    }
+
+    private static func readData(at url: URL) -> Data? {
+        if let data = try? Data(contentsOf: url) {
+            return data
+        }
+        var coordinatedData: Data?
+        var coordinatorError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
+            coordinatedData = try? Data(contentsOf: coordinatedURL)
+        }
+        return coordinatedData
     }
 
     private static func song(from row: PlaylistCSVRow, spotifyID: String) -> SongItem {

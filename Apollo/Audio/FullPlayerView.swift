@@ -19,11 +19,6 @@ struct FullPlayerView: View {
     @State private var isEditingSlider = false
     @State private var sheet = PlayerSheetState.shared
 
-    @ObservedObject private var likeStore = LikeStore.shared
-    private var isLiked: Bool {
-        guard let song = np.queueSongs.indices.contains(np.queueIndex) ? np.queueSongs[np.queueIndex] : nil else { return false }
-        return likeStore.isLiked(videoId: song.videoId)
-    }
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var pendingRoute: DetailRoute?
@@ -32,6 +27,13 @@ struct FullPlayerView: View {
     @State private var artworkEntryOffset: CGFloat = 0
     @State private var currentLyrics: [LyricLine] = []
     @State private var showGoToMenu = false
+    @State private var collapseAxis: CollapseDragAxis?
+    @State private var collapseStartY: CGFloat = 0
+
+    private enum CollapseDragAxis {
+        case vertical
+        case rejected
+    }
 
     private var playerBackgroundColors: [Color] {
         let seed = (np.dominantColors).first ?? .gray
@@ -68,10 +70,8 @@ struct FullPlayerView: View {
             ZStack {
                 if np.isVideoMode && np.hasVideo {
                     Color.black
-                        .ignoresSafeArea(.container)
                 } else if settings.playerBackgroundStyle == .solid {
                     Color.black
-                        .ignoresSafeArea(.container)
                 } else {
                     LinearGradient(
                         colors: [
@@ -81,7 +81,6 @@ struct FullPlayerView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .ignoresSafeArea(.container)
                     .animation(.easeInOut(duration: 0.8), value: playerBackgroundColors)
                 }
 
@@ -199,7 +198,7 @@ struct FullPlayerView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .opacity(isDocking ? 0 : 1)
-                .allowsHitTesting(sheet.dragOffset < 40 && !sheet.isCollapsing)
+                .allowsHitTesting(collapseAxis != .vertical && !sheet.isCollapsing)
             }
             .overlay {
                 if showGoToMenu {
@@ -216,26 +215,30 @@ struct FullPlayerView: View {
             )
             .clipShape(
                 UnevenRoundedRectangle(
-                    topLeadingRadius: isDocking ? miniFrame.height / 2 : 38 * cardProgress,
+                    topLeadingRadius: isDocking
+                        ? miniFrame.height / 2
+                        : (topInset > 24 ? 54 - 16 * cardProgress : 38 * cardProgress),
                     bottomLeadingRadius: isDocking ? miniFrame.height / 2 : 0,
                     bottomTrailingRadius: isDocking ? miniFrame.height / 2 : 0,
-                    topTrailingRadius: isDocking ? miniFrame.height / 2 : 38 * cardProgress,
+                    topTrailingRadius: isDocking
+                        ? miniFrame.height / 2
+                        : (topInset > 24 ? 54 - 16 * cardProgress : 38 * cardProgress),
                     style: .continuous
                 )
             )
             .opacity(isDocking ? 0 : 1)
-            .ignoresSafeArea(.container, edges: .all)
             .offset(
                 x: isDocking ? miniFrame.minX - globalFrame.minX : 0,
                 y: isDocking ? miniFrame.minY - globalFrame.minY : sheet.dragOffset
             )
             .animation(.easeInOut(duration: 0.35), value: showQueue)
             .animation(.easeInOut(duration: 0.3), value: showLyrics)
-            .simultaneousGesture(collapseDrag)
             .onChange(of: showsMainArtwork, initial: true) { _, visible in
                 sheet.hasExpandedArtwork = visible
             }
             .onChange(of: np.videoId) { _, _ in
+                editingProgress = 0
+                isEditingSlider = false
                 np.isVideoMode = false
                 showLyrics = false
                 showQueue = false
@@ -263,6 +266,8 @@ struct FullPlayerView: View {
                     .detailRouteSheet(item: $pendingRoute)
             )
         }
+        .ignoresSafeArea(.container, edges: .all)
+        .simultaneousGesture(collapseDrag)
         .preferredColorScheme(.dark)
     }
 
@@ -316,7 +321,6 @@ struct FullPlayerView: View {
     private var goToMenuOverlay: some View {
         ZStack {
             Color.black.opacity(0.25)
-                .ignoresSafeArea(.container)
                 .onTapGesture { showGoToMenu = false }
 
             VStack(spacing: 0) {
@@ -418,23 +422,40 @@ struct FullPlayerView: View {
         }
     }
 
-    /// Swipe down anywhere to collapse. Vertical-dominant drags only.
+    /// Swipe down anywhere to collapse. Locks once a downward vertical drag
+    /// engages and tracks in global coordinates so dragging back up near the
+    /// Dynamic Island glides smoothly to 0 without fighting its own offset.
     private var collapseDrag: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
-                guard !sheet.isCollapsing, value.translation.height > 0,
-                      value.translation.height > abs(value.translation.width) else { return }
-                // Track the finger 1:1 while the content behind stays in place.
-                sheet.dragOffset = value.translation.height
+                guard !sheet.isCollapsing else { return }
+                if collapseAxis == nil {
+                    if value.translation.height > 0,
+                       value.translation.height > abs(value.translation.width) * 1.15 {
+                        collapseAxis = .vertical
+                        collapseStartY = value.translation.height
+                    } else {
+                        collapseAxis = .rejected
+                    }
+                }
+                guard collapseAxis == .vertical else { return }
+                let delta = value.translation.height - collapseStartY
+                sheet.dragOffset = max(0, delta)
             }
             .onEnded { value in
-                guard !sheet.isCollapsing else { return }
-                let isVertical = value.translation.height > abs(value.translation.width)
-                if isVertical, value.translation.height > 140 {
+                let wasVertical = collapseAxis == .vertical
+                let startY = collapseStartY
+                collapseAxis = nil
+                collapseStartY = 0
+
+                guard !sheet.isCollapsing, wasVertical else { return }
+                let distance = max(0, value.translation.height - startY)
+                let predicted = max(0, value.predictedEndTranslation.height - startY)
+                if distance > 140 || predicted > 280 {
                     // Finish the current drag using the same dismissal transition.
                     onCollapse()
                 } else {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
                         sheet.dragOffset = 0
                     }
                 }
@@ -557,23 +578,9 @@ struct FullPlayerView: View {
             .contentShape(Rectangle())
             .onTapGesture { showGoToMenu = true }
 
-            HStack(spacing: 8) {
-                Button {
-                    guard let song = np.queueSongs.indices.contains(np.queueIndex) ? np.queueSongs[np.queueIndex] : nil else { return }
-                    Task { await likeStore.toggle(song: song) }
-                } label: {
-                    Image(systemName: isLiked ? "star.fill" : "star")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(LocalizedStringKey(isLiked ? "Favorited" : "Favorite"))
-
-                if np.queueSongs.indices.contains(np.queueIndex) {
-                    PlayerOptionsButton {
-                        showSongMenu = true
-                    }
+            if np.queueSongs.indices.contains(np.queueIndex) {
+                PlayerOptionsButton(usesGlass: false) {
+                    showSongMenu = true
                 }
             }
         }
@@ -728,14 +735,17 @@ struct FullPlayerView: View {
                 isPlaying: np.isPlaying,
                 onEditingChanged: { editing in
                     if editing {
-                        editingProgress = np.progress
+                        if !isEditingSlider {
+                            editingProgress = np.progress
+                            isEditingSlider = true
+                        }
                     } else {
                         let target = TimeInterval(editingProgress) * np.duration
                         player.seek(to: target)
                         np.currentTime = target
+                        isEditingSlider = false
                         player.updateNowPlayingProgress()
                     }
-                    isEditingSlider = editing
                 }
             )
 
