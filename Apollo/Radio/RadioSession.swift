@@ -46,20 +46,20 @@ final class RadioSession {
     /// genres, and a salsa track must not inherit a reggaeton average.
     private struct ArtistEnergy {
         var sum: Double = 0
-        var count = 0
+        var samples = 0
         var lowest: Double = 1
         var highest: Double = 0
 
         static let maximumSpread = 0.2
 
         var estimate: Double? {
-            guard count > 0, highest - lowest <= Self.maximumSpread else { return nil }
-            return sum / Double(count)
+            guard samples > 0, highest - lowest <= Self.maximumSpread else { return nil }
+            return sum / Double(samples)
         }
 
         mutating func add(_ value: Double) {
             sum += value
-            count += 1
+            samples += 1
             lowest = min(lowest, value)
             highest = max(highest, value)
         }
