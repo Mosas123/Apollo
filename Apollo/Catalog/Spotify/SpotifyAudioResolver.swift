@@ -229,6 +229,10 @@ final class SpotifyAudioResolver {
                 requestedExplicit: song.isExplicit
             ) else { return nil }
 
+            // normalizeTitle drops "(Remix)", "(Live)"…: check the version on
+            // the full titles first, or a remix stands in for the original.
+            guard TextMatch.sameRecordingVersion(song.title, candidate.title) else { return nil }
+
             let title = TextMatch.normalizeTitle(candidate.title)
             let artist = candidate.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
 

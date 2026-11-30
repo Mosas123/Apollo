@@ -179,6 +179,22 @@ enum TextMatch {
         versionMarkers(lhs) == versionMarkers(rhs)
     }
 
+    /// Markers that mean another recording, not just another label. Explicit
+    /// and clean are decided by `MusicVersionPolicy`; remasters, edits and
+    /// album/single labels are the same performance.
+    static let recordingMarkers: Set<String> = [
+        "instrumental", "karaoke", "remix", "live", "acoustic", "demo", "cover",
+        "slowed", "nightcore", "sped-up", "reverb", "acappella", "mashup",
+        "medley", "rework", "bootleg", "extended", "tribute"
+    ]
+
+    /// A playable carrier must be the same recording: "7 Lágrimas" must not
+    /// play "7 Lágrimas (Remix)", and a studio track must not play a live one.
+    static func sameRecordingVersion(_ wanted: String, _ candidate: String) -> Bool {
+        versionMarkers(wanted).intersection(recordingMarkers)
+            == versionMarkers(candidate).intersection(recordingMarkers)
+    }
+
     static func titlesMatch(_ lhs: String, _ rhs: String) -> Bool {
         guard versionsCompatible(lhs, rhs) else { return false }
         let a = normalizeTitle(lhs)

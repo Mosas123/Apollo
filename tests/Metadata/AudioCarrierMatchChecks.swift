@@ -18,6 +18,17 @@ struct AudioCarrierMatchChecks {
         precondition(!TextMatch.sharePerformer(["Quevedo"], [""]), "empty credits fail closed")
         precondition(!TextMatch.sharePerformer([], ["Quevedo"]), "nothing wanted, nothing shared")
         precondition(TextMatch.performerActs(["KAROL G, Judeline, rusowsky"]) == ["karol g", "judeline", "rusowsky"])
+
+        // Same title, another recording (bug: the original played the remix).
+        precondition(!TextMatch.sameRecordingVersion("7 Lágrimas", "7 Lágrimas (Remix)"), "remix is not the original")
+        precondition(TextMatch.sameRecordingVersion("7 Lágrimas (Remix)", "7 LAGRIMAS REMIX"), "remix matches remix")
+        precondition(TextMatch.sameRecordingVersion("7 Lágrimas", "7 Lágrimas (Video Oficial)"), "upload labels are fine")
+        precondition(!TextMatch.sameRecordingVersion("Song", "Song (Live at Wembley)"), "live is not studio")
+        precondition(TextMatch.sameRecordingVersion("Song - Live", "Song (En Vivo)"), "live matches en vivo")
+        precondition(!TextMatch.sameRecordingVersion("Song", "Song (Sped Up)"), "sped up is not the original")
+        precondition(TextMatch.sameRecordingVersion("Song - Remastered 2011", "Song"), "a remaster is the same performance")
+        precondition(TextMatch.sameRecordingVersion("Song", "Song (Explicit)"), "explicit is decided elsewhere")
+        precondition(TextMatch.sameRecordingVersion("Live Your Life", "Live Your Life"), "a word of the title itself")
         print("Audio carrier match checks passed")
     }
 }
