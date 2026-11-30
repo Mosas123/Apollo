@@ -131,23 +131,30 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 
 **Aceptación:** cambiar un control actualiza la cola en menos de 100 ms y no hace peticiones de red.
 
-## Fase 4: energía por capas
+## Fase 4: energía por capas, abierta a providers y add-ons
 
-No hay datos de energía gratis y completos desde que Spotify cerró `audio-features` (nov. 2024). Por eso se usan capas:
+No hay datos de energía gratis y completos desde que Spotify cerró `audio-features` (nov. 2024). La energía **no depende de un solo servicio**: es una cadena de fuentes (`RadioEnergySource`) que se consulta en orden, y cada fuente nueva (un provider, un add-on) se enchufa sin tocar la radio.
 
-| Capa | Cuándo | Fuente | Qué da |
+| Orden | Fuente | Qué da | Datos que gasta |
 |---|---|---|---|
-| A | iOS 27+ | **Music Understanding** (Apple, en el dispositivo) sobre el preview de 30 s de Deezer | BPM (Rhythm), energía y empuje (Pace), volumen (Loudness) |
-| B | iOS 26 | Deezer `/track/{id}` | `bpm` + `gain` |
-| C | Sin datos | Tags de MusicBrainz | Energía aproximada |
+| 1 | Caché en disco (por canción, 30 días) | Lo que ya se midió antes | Nada |
+| 2 | **Add-ons del usuario** con la capacidad `metadata` | `bpm`, `energy` (0–1), `loudness`: campos opcionales en la respuesta de metadata | Lo que decida el add-on |
+| 3 | **Archivos descargados** + Music Understanding (iOS 27+, en el dispositivo) | BPM (Rhythm), energía y empuje (Pace), volumen (Loudness) | Nada, el audio ya está en el iPhone |
+| 4 | Deezer `/track/isrc:{isrc}` (coincidencia exacta por ISRC) | `bpm` + `gain` | Un JSON pequeño por canción |
+| 5 | Volumen de los formatos que ya se reprodujeron (`FormatEntity.loudnessDb`) | Volumen | Nada |
+| 6 | Tags de MusicBrainz | Energía aproximada | Ya en caché |
+| Opcional | Preview de 30 s de Deezer + Music Understanding | Análisis completo | ~0,5 MB por canción; apagado por defecto, con un ajuste "Mejor precisión de energía (usa más datos)" |
 
-- Solo se analizan el seed y las **próximas ~10** canciones. Resultado en caché de disco por canción, durante 30 días.
-- El BPM de Deezer puede venir a la mitad o al doble: se normaliza contra el seed.
+- Solo se mide el seed y las **próximas ~10** canciones.
+- El BPM puede venir a la mitad o al doble: se normaliza contra el seed.
 - Energía "Igual" = la del seed ±0.15; "Más calmada" la baja 0.25; "Más energía" la sube 0.25.
 - **Fluidez:** salto máximo de 0.25 en energía entre dos canciones seguidas.
-- Descartadas por ahora: ReccoBeats (poco confiable según los foros), GetSongBPM (solo da BPM y exige un enlace de vuelta), y las de pago (FreqBlog, Soundcharts, Cyanite).
+- La capacidad `metadata` de los add-ons ya está reservada en el manifiesto pero no tiene endpoint: esta fase define su respuesta (campos opcionales) y documenta cómo un add-on puede aportar características de audio.
+- Descartadas por ahora: ReccoBeats (poco confiable según los foros), GetSongBPM (solo da BPM y exige un enlace de vuelta), y las de pago (FreqBlog, Soundcharts, Cyanite). Un add-on del usuario puede envolver cualquiera de ellas si quiere.
 
-**Aceptación:** QA en iPhone con iOS 27 y con iOS 26; cobertura de energía visible en el diagnóstico.
+**Aceptación:** QA en iPhone con iOS 27 y con iOS 26; cobertura de energía y fuente usada visibles en el diagnóstico.
+
+**Por investigar:** la API privada de Qobuz tendría recomendaciones a partir de canciones semilla. Podría ser una fuente de descubrimiento para quien tenga Qobuz configurado (Fase 5/6).
 
 ## Fase 5: sesiones largas (horas)
 
