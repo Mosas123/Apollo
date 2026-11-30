@@ -82,7 +82,7 @@ How it is built (`ListenerModelPolicy`, pure):
 - [x] **Discovery appetite:** new songs (discovery ring) vs familiar ones (anchor and near), at least 40 radio songs with 10 of each. Familiar when new songs go 30 points worse; Explore when they go within 10 points and at least 65 % well; otherwise neutral (no change).
 - [x] **Opening:** early-skip rate of opening songs, at least 15 (3 radios): 25 % or more is "safer", 40 % or more "very safe".
 - [x] **Energy smoothness:** early skips after a big jump (≥ 0.15) vs a small one (< 0.1), at least 10 of each: 12 points worse gives a tolerance of 0.2, 25 points 0.15; otherwise today's 0.25.
-- [x] **Control habits:** the value each control is left on, at least 3 changes and a 60 % share. A change undone within 2 minutes was a try and doesn't count.
+- [x] **Control habits:** the value each control is left on, about 3 recent changes (a faded weight of 2.5) and a 60 % share. A change undone within 2 minutes was a try and doesn't count.
 - [x] **Moments:** the same conclusions for each time slot (any day, weekdays, weekends) that has enough data of its own. Asking for a moment falls back to the slot on any day, then to overall, one conclusion at a time.
 - [x] Settings → Player → Radio → **Brain diagnostics** (developer mode): every conclusion with its reason, or how far it is from having one, plus the moments, with **Copy report**. "Forget radio memory" also forgets the model.
 

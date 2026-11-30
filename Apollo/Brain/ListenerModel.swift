@@ -184,7 +184,9 @@ enum ListenerModelPolicy {
     static let defaultEnergyTolerance = 0.25
 
     // Control habits.
-    static let minimumControlChanges = 3.0
+    /// About three recent settled changes (each fades with age, so three
+    /// changes made over a few days weigh a little less than 3).
+    static let minimumControlChanges = 2.5
     static let controlShare = 0.6
     /// A change undone sooner than this was a try, not a setting.
     static let controlSettleTime: TimeInterval = 120
