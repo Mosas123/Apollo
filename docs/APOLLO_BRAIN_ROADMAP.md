@@ -61,7 +61,7 @@ LikeStore / blocks ────┘                         │
 
 ## Phase B2: listener model v1
 
-**Status:** done locally (`ListenerModel`, `BrainDiagnostics`, `BrainModelStore`, `BrainDiagnosticsView`), not pushed yet. Nothing uses the model yet: that is B3.
+**Status:** done (`ListenerModel`, `BrainDiagnostics`, `BrainModelStore`, `BrainDiagnosticsView`). In PR #85, CI green; waiting for QA on the iPhone.
 
 Conclusions learned slowly, with caps and fading (half-life of one month):
 
@@ -90,7 +90,7 @@ How it is built (`ListenerModelPolicy`, pure):
 
 ## Phase B3: the radio learns
 
-**Status:** done locally (`RadioBrainPlan`, `RadioOpening`, picker `maxJump`), not pushed yet.
+**Status:** done (`RadioBrainPlan`, `RadioOpening`, picker `maxJump`). In PR #85, CI green; waiting for QA on the iPhone.
 
 The radio is the first to use the model:
 - It starts with the Discovery and Variety that suit that listener at that time of day.
@@ -112,7 +112,7 @@ Split in three steps, one push each:
 
 ### B4a: memory against repetition
 
-**Status:** done locally (`BrainFatigueMemory`, `BrainFatigueStore`), not pushed yet.
+**Status:** done (`BrainFatigueMemory`, `BrainFatigueStore`). In PR #85, CI green; waiting for QA on the iPhone.
 
 - [x] Every shelf that recommends songs records what it offered today: Daily Discover, For you, Surprise me, radio and autoplay. Every song that plays, from anywhere, is recorded too.
 - [x] A shelf doesn't offer what **another** shelf offered today, or what played today. Its own offers stay fresh for it, so rebuilding a shelf keeps it stable. Tired songs only come back to reach a minimum (10 for Daily Discover and Surprise me, 8 for For you), so a shelf never ends up empty.
@@ -123,7 +123,7 @@ Split in three steps, one push each:
 
 ### B4b: blocks that really block
 
-**Status:** done locally (`BrainBlocks`, `BrainBlockStore`), not pushed yet.
+**Status:** done (`BrainBlocks`, `BrainBlockStore`). In PR #85, CI green; waiting for QA on the iPhone.
 
 - [x] The player's ⋯ menu has **"Don't recommend this song"** and **"Don't recommend <artist>"** (music only). Tapping again undoes it ("Recommend … again").
 - [x] A blocked artist is never recommended, **not even as a guest**: radio and autoplay pools, "Similar to this song", Daily Discover, For you (songs and artists), Surprise me and every Home shelf except the listener's own playlists.
