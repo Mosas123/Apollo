@@ -8,13 +8,16 @@
 import SwiftUI
 
 /// Standard chrome for menu sheets: NavigationStack + padded card column on
-/// the grouped background with medium/large detents and a drag indicator.
+/// the grouped background (or native Liquid Glass when `usesGlassBackground`
+/// is enabled) with medium/large detents and a drag indicator.
 /// Content needing `navigationDestination` should wrap itself in a `Group`
 /// carrying that modifier (it must live inside the NavigationStack).
 struct SheetChrome<Content: View>: View {
+    var usesGlassBackground: Bool = false
     let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(usesGlassBackground: Bool = false, @ViewBuilder content: () -> Content) {
+        self.usesGlassBackground = usesGlassBackground
         self.content = content()
     }
 
@@ -26,7 +29,7 @@ struct SheetChrome<Content: View>: View {
                 }
                 .padding(16)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(usesGlassBackground ? Color.clear : Color(.systemGroupedBackground))
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium, .large])

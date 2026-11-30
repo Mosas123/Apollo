@@ -12,6 +12,10 @@ enum MusicRecordingSelectionPolicy {
         type == "MUSIC_VIDEO_TYPE_ATV"
     }
 
+    private static func isOfficialMusicAudio(_ type: String?) -> Bool {
+        isStudioAudio(type) || type == "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"
+    }
+
     static func isMusicVideo(isVideo: Bool?, type: String?) -> Bool {
         isVideo == true || isVideoRecording(type)
     }
@@ -32,6 +36,14 @@ enum MusicRecordingSelectionPolicy {
         guard !selectedVideo, !isStudioAudio(sourceType) else { return false }
         if rowIsVideo || isVideoRecording(rowType)
             || isVideoRecording(sourceType) { return true }
+
+        // If the selected queue row already carries verified ATV or official
+        // music-audio typing and the duration agrees, an untyped client response
+        // (e.g. VISIONOS) does not need a redundant ATV search.
+        if isOfficialMusicAudio(rowType), sourceType == nil,
+           expectedDuration <= 0 || resolvedDuration <= 0 || abs(expectedDuration - resolvedDuration) <= 5 {
+            return false
+        }
 
         // Old saved library rows and some InnerTube responses omit
         // musicVideoType. With a known album, an untyped source merits a
@@ -77,6 +89,37 @@ enum MusicRecordingSelectionPolicy {
         guard mode == "high" else { return true }
         let label = quality.lowercased()
         return label.contains("jiosaavn") || label.contains("addon-aac")
+    }
+
+    /// Extensionless HTTP AAC/M4A URLs (such as TorBox CDN links serving
+    /// fragmented CMAF with `Content-Type: audio/m4a`) lack both a path
+    /// extension and a `mime=` query hint, causing remote `AVURLAsset`
+    /// probes to fail with `Cannot Open`. Pre-buffering them to a local
+    /// `.m4a` file lets `AVPlayerHost` open them cleanly with duration intact.
+    static func requiresLocalM4APrebuffer(
+        url: URL,
+        mimeType: String,
+        clientName: String
+    ) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.pathExtension.isEmpty else {
+            return false
+        }
+        let hasMimeQuery = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .contains { $0.name.lowercased() == "mime" } ?? false
+        guard !hasMimeQuery else { return false }
+
+        let mime = mimeType.lowercased()
+        if mime.contains("mpegurl")
+            || ["flac", "webm", "opus", "ogg", "vorbis", "matroska"].contains(where: { mime.contains($0) }) {
+            return false
+        }
+        return clientName.lowercased() == "addon"
+            || mime.contains("m4a")
+            || mime.contains("mp4")
+            || mime.contains("aac")
     }
 
     /// Do not use fuzzy substring title matches for audio substitution.

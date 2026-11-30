@@ -78,16 +78,27 @@ struct PlayerLikeButton: View {
 /// White ⋮ button for player surfaces. The options sheet stays owned by the caller.
 struct PlayerOptionsButton: View {
     var color: Color = .white
+    var usesGlass: Bool = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text("⋮")
-                .font(.system(size: 20, weight: .black))
-                .foregroundStyle(color)
-                .frame(width: 36, height: 36)
-                .playerGlass()
+            if usesGlass {
+                icon
+                    .playerGlass()
+            } else {
+                icon
+                    .contentShape(Circle())
+            }
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Song options")
+    }
+
+    private var icon: some View {
+        Text("⋮")
+            .font(.system(size: 20, weight: .black))
+            .foregroundStyle(color)
+            .frame(width: 36, height: 36)
     }
 }

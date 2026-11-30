@@ -31,11 +31,16 @@ struct PlayerMenuSheet: View {
     @State private var showComments = false
     @State private var isResolvingArtist = false
     @ObservedObject private var downloadManager = DownloadManager.shared
+    @ObservedObject private var likeStore = LikeStore.shared
+
+    private var isLiked: Bool {
+        likeStore.isLiked(videoId: song.videoId)
+    }
 
     var body: some View {
-        SheetChrome {
+        SheetChrome(usesGlassBackground: true) {
             Group {
-                eqVolumeCard
+                topActionsCard
                 if MusicPlaybackIdentity.isYouTube(song.videoId) {
                     actionGrid
                     MenuCard {
@@ -127,51 +132,27 @@ struct PlayerMenuSheet: View {
         .task { await pin.load(videoId: song.videoId) }
     }
 
-    // MARK: - EQ + App Volume
+    // MARK: - Favorite + Equalizer
 
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .fill(Color(.secondarySystemGroupedBackground))
-    }
-
-    private var eqVolumeCard: some View {
-        HStack(spacing: 12) {
-            NavigationLink(value: Destination.equalizer) {
-                Label("EQ", systemImage: "slider.horizontal.3")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Capsule().fill(settings.accentColor.opacity(0.15)))
-                    .foregroundStyle(settings.accentColor)
+    private var topActionsCard: some View {
+        MenuCard {
+            MenuRow(
+                icon: isLiked ? "star.fill" : "star",
+                title: isLiked ? "Favorited" : "Favorite"
+            ) {
+                Task { await likeStore.toggle(song: song) }
             }
-
-            Image(systemName: volumeIconName)
-                .font(.callout)
-                .foregroundStyle(settings.accentColor)
-                .frame(width: 24)
-
-            VolumeSlider(
-                value: Binding(
-                    get: { settings.playerVolume },
-                    set: { newValue in
-                        settings.playerVolume = newValue.clamped01
-                        PlayerController.shared.applyPlayerVolume()
-                    }
-                ),
-                accentColor: settings.accentColor
-            )
-            .accessibilityLabel("App volume")
-        }
-        .padding(16)
-        .background(cardBackground)
-    }
-
-    private var volumeIconName: String {
-        switch settings.playerVolume {
-        case ..<0.01: return "speaker.slash.fill"
-        case ..<0.34: return "speaker.wave.1.fill"
-        case ..<0.67: return "speaker.wave.2.fill"
-        default: return "speaker.wave.3.fill"
+            Divider()
+            NavigationLink(value: Destination.equalizer) {
+                HStack(spacing: 0) {
+                    MenuRowLabel(icon: "slider.horizontal.3", title: "Equalizer")
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .padding(.trailing, DesignTokens.screenHPadding)
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -647,39 +628,5 @@ struct SongDetailsView: View {
         } else {
             viewCountText = String(localized: "Unavailable")
         }
-    }
-}
-
-// MARK: - Volume Slider 
-
-/// Thick capsule slider with a round thumb
-private struct VolumeSlider: View {
-    @Binding var value: Double
-    let accentColor: Color
-
-    var body: some View {
-        GeometryReader { geo in
-            let width = max(0, geo.size.width)
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color(.tertiarySystemFill))
-                Capsule()
-                    .fill(accentColor)
-                    .frame(width: max(16, width * value))
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 15, height: 15)
-                    .shadow(color: .black.opacity(0.25), radius: 2.5, x: 0, y: 1)
-                    .offset(x: min(width - 15, max(0, width * value - 7.5)))
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        value = (gesture.location.x / width).clamped01
-                    }
-            )
-        }
-        .frame(height: 28)
     }
 }

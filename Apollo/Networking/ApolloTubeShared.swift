@@ -33,18 +33,20 @@ extension StreamResolveProviders {
             )
         }
         providers.resolvedFormatHandler = { info in
-            _ = try? await DatabaseService.shared.insertOrReplace(FormatEntity(
-                id: info.videoId,
-                itag: info.itag,
-                mimeType: info.mimeType,
-                codecs: info.codecs,
-                bitrate: info.bitrate,
-                sampleRate: 0,
-                contentLength: info.contentLength,
-                loudnessDb: info.loudnessDb,
-                perceptualLoudnessDb: nil,
-                playbackUrl: info.playbackUrl
-            ))
+            Task.detached(priority: .utility) {
+                _ = try? await DatabaseService.shared.insertOrReplace(FormatEntity(
+                    id: info.videoId,
+                    itag: info.itag,
+                    mimeType: info.mimeType,
+                    codecs: info.codecs,
+                    bitrate: info.bitrate,
+                    sampleRate: 0,
+                    contentLength: info.contentLength,
+                    loudnessDb: info.loudnessDb,
+                    perceptualLoudnessDb: nil,
+                    playbackUrl: info.playbackUrl
+                ))
+            }
         }
         return providers
     }

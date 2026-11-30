@@ -11,29 +11,40 @@ import SwiftUI
 
 struct ShimmerFill: View {
     var radius: CGFloat = 8
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var baseColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.06)
+    }
+
+    private var highlightColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.11) : Color.white.opacity(0.50)
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
-            let sweep = (shimmerPhase(at: timeline.date) * 2 - 1)
-            Color(.systemGray5)
+            let phase = shimmerPhase(at: timeline.date)
+            baseColor
                 .overlay(
                     GeometryReader { geo in
                         let w = max(geo.size.width, 1)
                         let h = max(geo.size.height, 1)
+                        let bandWidth = max(w * 0.75, 110)
+                        let x = -bandWidth + phase * (w + bandWidth * 2)
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0),
-                                .init(color: .white.opacity(0.5), location: 0.5),
+                                .init(color: highlightColor, location: 0.5),
                                 .init(color: .clear, location: 1)
                             ],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                            startPoint: UnitPoint(x: 0, y: 0.35),
+                            endPoint: UnitPoint(x: 1, y: 0.65)
                         )
-                        .frame(width: w * 1.5, height: h)
-                        .offset(x: sweep * w)
+                        .frame(width: bandWidth, height: h)
+                        .offset(x: x)
                     }
                 )
-                .clipShape(RoundedRectangle(cornerRadius: radius))
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -41,7 +52,7 @@ struct ShimmerFill: View {
 }
 
 private func shimmerPhase(at date: Date) -> CGFloat {
-    let period: TimeInterval = 1.6
+    let period: TimeInterval = 1.8
     return CGFloat(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period)
 }
 

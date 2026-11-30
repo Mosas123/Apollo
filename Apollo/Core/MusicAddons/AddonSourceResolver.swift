@@ -74,29 +74,10 @@ enum AddonSourceResolver {
         let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
         guard !installations.isEmpty else { return nil }
 
-        let title = TextMatch.queryTitle(song.title)
-        let artist = TextMatch.queryArtist(song.artists.first?.name ?? "")
-        // Two searches race per addon: the specific one (artist + album +
-        // title) and the fallback (artist + title) for addons whose search
-        // chokes on the extra album words.
-        let album = TextMatch.queryTitle(song.album ?? "")
-        var queries: [String] = []
-        let withAlbum = [artist, album, title].filter { !$0.isEmpty }.joined(separator: " ")
-        let withoutAlbum = [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
-        if !withAlbum.isEmpty { queries.append(withAlbum) }
-        if !withoutAlbum.isEmpty, !queries.contains(withoutAlbum) { queries.append(withoutAlbum) }
-        let criteria = Criteria(
-            title: song.title,
-            artist: artist,
-            album: song.album,
-            duration: song.duration > 0 ? song.duration : nil,
-            isExplicit: song.isExplicit,
-            queries: queries
-        )
-
+        let criteria = makeCriteria(for: song)
         let cacheKey = Self.cacheKey(
             title: song.title,
-            artist: artist,
+            artist: criteria.artist,
             album: song.album,
             duration: criteria.duration,
             requireCD: requireCD,
@@ -113,16 +94,7 @@ enum AddonSourceResolver {
             return cached
         }
 
-        var available: [MusicAddonInstallation] = []
-        for installation in installations {
-            if await AddonHealth.shared.isCoolingDown(installation.key) { continue }
-            available.append(installation)
-        }
-        // Everything parked: still try once rather than giving up on lossless.
-        if available.isEmpty { available = installations }
-
-        let order = await AddonHealth.shared.ordered(available.map(\.key))
-        let sorted = order.compactMap { key in available.first { $0.key == key } }
+        let sorted = await orderedAvailableInstallations(from: installations)
 
         for start in stride(from: 0, to: sorted.count, by: 2) {
             let batch = Array(sorted[start..<min(start + 2, sorted.count)])
@@ -138,6 +110,42 @@ enum AddonSourceResolver {
             }
         }
         return nil
+    }
+
+    private static func makeCriteria(for song: SongItem) -> Criteria {
+        let title = TextMatch.queryTitle(song.title)
+        let artist = TextMatch.queryArtist(song.artists.first?.name ?? "")
+        // Two searches race per addon: the specific one (artist + album +
+        // title) and the fallback (artist + title) for addons whose search
+        // chokes on the extra album words.
+        let album = TextMatch.queryTitle(song.album ?? "")
+        var queries: [String] = []
+        let withAlbum = [artist, album, title].filter { !$0.isEmpty }.joined(separator: " ")
+        let withoutAlbum = [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
+        if !withAlbum.isEmpty { queries.append(withAlbum) }
+        if !withoutAlbum.isEmpty, !queries.contains(withoutAlbum) { queries.append(withoutAlbum) }
+        return Criteria(
+            title: song.title,
+            artist: artist,
+            album: song.album,
+            duration: song.duration > 0 ? song.duration : nil,
+            isExplicit: song.isExplicit,
+            queries: queries
+        )
+    }
+
+    private static func orderedAvailableInstallations(
+        from installations: [MusicAddonInstallation]
+    ) async -> [MusicAddonInstallation] {
+        var available: [MusicAddonInstallation] = []
+        for installation in installations {
+            if await AddonHealth.shared.isCoolingDown(installation.key) { continue }
+            available.append(installation)
+        }
+        // Everything parked: still try once rather than giving up completely.
+        if available.isEmpty { available = installations }
+        let order = await AddonHealth.shared.ordered(available.map(\.key))
+        return order.compactMap { key in available.first { $0.key == key } }
     }
 
     private static func race(
@@ -187,65 +195,81 @@ enum AddonSourceResolver {
     @MainActor
     static func bestLossyMatch(for song: SongItem) async -> Match? {
         let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
+            .filter(\.audioCapabilities.aac320)
         guard !installations.isEmpty else { return nil }
 
-        let title = TextMatch.queryTitle(song.title)
-        let artist = TextMatch.queryArtist(song.artists.first?.name ?? "")
-        let album = TextMatch.queryTitle(song.album ?? "")
-        var queries: [String] = []
-        let withAlbum = [artist, album, title].filter { !$0.isEmpty }.joined(separator: " ")
-        let withoutAlbum = [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
-        if !withAlbum.isEmpty { queries.append(withAlbum) }
-        if !withoutAlbum.isEmpty, !queries.contains(withoutAlbum) { queries.append(withoutAlbum) }
-        let criteria = Criteria(
+        let criteria = makeCriteria(for: song)
+        let cacheKey = Self.cacheKey(
             title: song.title,
-            artist: artist,
+            artist: criteria.artist,
             album: song.album,
-            duration: song.duration > 0 ? song.duration : nil,
-            isExplicit: song.isExplicit,
-            queries: queries
-        )
-
-        let order = await AddonHealth.shared.ordered(installations.map(\.key))
-        for key in order {
-            guard let installation = installations.first(where: { $0.key == key }),
-                  let client = try? MusicAddonClient(installation: installation) else { continue }
-            var collected: [AddonTrack] = []
-            await withTaskGroup(of: [AddonTrack].self) { group in
-                for query in queries {
-                    group.addTask {
-                        await candidates(
-                            in: client,
-                            query: query,
-                            criteria: criteria,
-                            preferAtmos: false,
-                            preferHiRes: false
-                        )
-                    }
-                }
-                for await list in group { collected.append(contentsOf: list) }
-            }
-            let unique = dedupe(collected, preferAtmos: false, preferHiRes: false)
-            guard !unique.isEmpty else { continue }
-            let ranked = unique
-                .sorted {
-                    score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
-                        > score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
-                }
-                .prefix(2)
-            for track in ranked {
-                guard let stream = try? await client.resolveStream(
-                          type: track.type,
-                          id: track.id,
-                          preferAtmos: false,
-                          quality: .high
-                      ),
-                      !stream.isEncrypted,
-                      stream.qualityTier == "High" else { continue }
-                return Match(track: track, stream: stream)
-            }
+            duration: criteria.duration,
+            requireCD: false,
+            preferAtmos: false,
+            preferHiRes: false
+        ) + "|aac320"
+        if let cached = await AddonMatchCache.shared.get(cacheKey),
+           Self.verified(cached.track, for: criteria),
+           cached.stream.qualityTier == "High" {
+            return cached
         }
-        return nil
+
+        let sorted = await orderedAvailableInstallations(from: installations)
+        return await withTaskGroup(of: (String, Match?, Double).self) { group in
+            for installation in sorted {
+                group.addTask {
+                    let started = CFAbsoluteTimeGetCurrent()
+                    let match = await bestLossyMatch(in: installation, criteria: criteria)
+                    return (installation.key, match, CFAbsoluteTimeGetCurrent() - started)
+                }
+            }
+            for await (key, candidate, latency) in group {
+                if let candidate {
+                    await AddonHealth.shared.recordSuccess(key, latency: latency)
+                    await AddonMatchCache.shared.store(candidate, for: cacheKey)
+                    group.cancelAll()
+                    return candidate
+                }
+                await AddonHealth.shared.recordMiss(key, latency: latency)
+            }
+            return nil
+        }
+    }
+
+    private static func bestLossyMatch(
+        in installation: MusicAddonInstallation,
+        criteria: Criteria
+    ) async -> Match? {
+        guard let client = try? MusicAddonClient(installation: installation) else { return nil }
+        var collected: [AddonTrack] = []
+        await withTaskGroup(of: [AddonTrack].self) { group in
+            for query in criteria.queries {
+                group.addTask {
+                    await candidates(
+                        in: client,
+                        query: query,
+                        criteria: criteria,
+                        preferAtmos: false,
+                        preferHiRes: false
+                    )
+                }
+            }
+            for await list in group { collected.append(contentsOf: list) }
+        }
+        let unique = dedupe(collected, preferAtmos: false, preferHiRes: false)
+        guard let top = unique.max(by: {
+            score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
+                < score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
+        }) else { return nil }
+        guard let stream = try? await client.resolveStream(
+                  type: top.type,
+                  id: top.id,
+                  preferAtmos: false,
+                  quality: .high
+              ),
+              !stream.isEncrypted,
+              stream.qualityTier == "High" else { return nil }
+        return Match(track: top, stream: stream)
     }
 
     /// Collects candidates for one addon (both queries + the album route) in

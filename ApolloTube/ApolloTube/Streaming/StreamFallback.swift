@@ -103,6 +103,26 @@ public enum VideoStream: Sendable {
     case hls(String)
 }
 
+/// Tracks permanently deprecated InnerTube clients (e.g., returned "no longer supported")
+/// across the current app session so later tracks skip minting tokens / waiting on them.
+private final class FallbackSessionHealth: @unchecked Sendable {
+    static let shared = FallbackSessionHealth()
+    private let lock = NSLock()
+    private var unsupportedClients: Set<String> = []
+
+    func isUnsupported(_ clientName: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return unsupportedClients.contains(clientName)
+    }
+
+    func markUnsupported(_ clientName: String) {
+        lock.lock()
+        unsupportedClients.insert(clientName)
+        lock.unlock()
+    }
+}
+
 /// Shared fallback loops (player wiring stays in apps).
 public enum StreamFallback: Sendable {
     /// First valid stream across the chain. PoTokens minted lazily.
@@ -112,19 +132,26 @@ public enum StreamFallback: Sendable {
         cache: StreamCache = .shared,
         providers: StreamResolveProviders = .none
     ) async throws -> PlaybackResult {
+        let totalStart = ProcessInfo.processInfo.systemUptime
+        func msSince(_ start: TimeInterval) -> Int {
+            max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
+        }
+
         if request.policy.useCache, let cached = await cache.get(videoId: request.videoId) {
+            ApolloTubeLog.notice(
+                "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
+            )
             return cached
         }
 
         var poTokenTask: Task<PoTokenResult?, Never>?
-        if providers.poTokenProvider != nil,
-           request.chain.contains(where: { $0.client.useWebPoTokens }) {
-            let videoId = request.videoId
-            poTokenTask = Task { await providers.poTokenProvider?(videoId) }
-        }
         defer { poTokenTask?.cancel() }
 
         func poTokenOptions() async -> (poToken: String?, streamingDataPoToken: String?) {
+            if poTokenTask == nil, let provider = providers.poTokenProvider {
+                let videoId = request.videoId
+                poTokenTask = Task { await provider(videoId) }
+            }
             guard let poTokenTask else { return (nil, nil) }
             let resolved = await poTokenTask.value
             return (resolved?.playerRequestPoToken, resolved?.streamingDataPoToken)
@@ -132,17 +159,35 @@ public enum StreamFallback: Sendable {
 
         var lastError: Error?
         var nonAACFallback: PlaybackResult?
+        var attempts: [String] = []
+        var botCheckedClientNames: Set<String> = []
+        let allowSessionSkips = request.chain.count > 1
 
         for entry in request.chain {
+            let clientName = entry.client.clientName
+            if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(clientName) {
+                attempts.append("\(clientName):skipped(unsupported)")
+                continue
+            }
+            if botCheckedClientNames.contains(clientName) {
+                attempts.append("\(clientName):skipped(bot)")
+                continue
+            }
+
+            let clientStart = ProcessInfo.processInfo.systemUptime
+            var poTokenMs = 0
             var options = request.options
-            if entry.client.useWebPoTokens, poTokenTask != nil {
+            if entry.client.useWebPoTokens, providers.poTokenProvider != nil {
+                let potStart = ProcessInfo.processInfo.systemUptime
                 let minted = await poTokenOptions()
+                poTokenMs = msSince(potStart)
                 options.poToken = minted.poToken ?? options.poToken
                 options.streamingDataPoToken = minted.streamingDataPoToken
                     ?? options.streamingDataPoToken
             }
 
             do {
+                let resolveStart = ProcessInfo.processInfo.systemUptime
                 let result = try await StreamResolver.resolve(
                     videoId: request.videoId,
                     client: entry.client,
@@ -150,14 +195,20 @@ public enum StreamFallback: Sendable {
                     options: options,
                     providers: providers
                 )
+                let resolveMs = msSince(resolveStart)
 
+                var validateMs = 0
                 if request.policy.validateStreams, !entry.skipValidation {
+                    let valStart = ProcessInfo.processInfo.systemUptime
                     let valid = await StreamResolver.validateStream(
                         url: result.streamUrl,
                         onStreamRejection: providers.onStreamRejection
                     )
+                    validateMs = msSince(valStart)
                     guard valid else {
                         lastError = StreamError.validationFailed(result.clientName)
+                        let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
+                        attempts.append("\(clientName):\(potPart)res=\(resolveMs)ms+val=\(validateMs)ms->validationFail")
                         ApolloTubeLog.debug("\(result.clientName) Range validation failed, trying next")
                         continue
                     }
@@ -166,6 +217,8 @@ public enum StreamFallback: Sendable {
                 if request.policy.preferAAC {
                     let mime = result.mimeType.lowercased()
                     if !(mime.contains("mp4a") || mime.contains("aac")) {
+                        let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
+                        attempts.append("\(clientName):\(potPart)res=\(resolveMs)ms+val=\(validateMs)ms->nonAAC(\(result.mimeType))")
                         ApolloTubeLog.debug("\(result.clientName) returned non-AAC (\(result.mimeType))")
                         if nonAACFallback == nil {
                             nonAACFallback = result
@@ -175,23 +228,46 @@ public enum StreamFallback: Sendable {
                 } else if request.policy.storeInCache {
                     await cache.set(videoId: request.videoId, result: result)
                 }
+                let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
+                let valPart = validateMs > 0 ? "+val=\(validateMs)ms" : ""
+                attempts.append("\(clientName):\(potPart)res=\(resolveMs)ms\(valPart)->ok")
+                ApolloTubeLog.notice(
+                    "PERF_TUBE videoId=\(request.videoId) winner=\(result.clientName) itag=\(result.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
+                )
                 return result
             } catch {
                 lastError = error
-                ApolloTubeLog.error("\(entry.client.clientName) failed: \(error.localizedDescription)")
+                let message = error.localizedDescription
+                let lower = message.lowercased()
+                if lower.contains("not a bot") {
+                    botCheckedClientNames.insert(clientName)
+                }
+                if allowSessionSkips && lower.contains("no longer supported") {
+                    FallbackSessionHealth.shared.markUnsupported(clientName)
+                }
+                let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
+                attempts.append("\(clientName):\(potPart)\(msSince(clientStart))ms->err(\(message))")
+                ApolloTubeLog.error("\(clientName) failed: \(message)")
             }
         }
 
         if request.policy.preferAAC, let fallback = nonAACFallback {
-            ApolloTubeLog.debug("No AAC stream found - falling back to \(fallback.mimeType)")
+            ApolloTubeLog.notice(
+                "PERF_TUBE videoId=\(request.videoId) winner=\(fallback.clientName)(nonAAC) itag=\(fallback.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
+            )
             return fallback
         }
 
         if request.policy.expiredCacheFallback,
            let expired = await cache.getExpired(videoId: request.videoId) {
-            ApolloTubeLog.notice("All clients failed for \(request.videoId), falling back to expired cache")
+            ApolloTubeLog.notice(
+                "PERF_TUBE videoId=\(request.videoId) winner=expiredCache totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
+            )
             return expired
         }
+        ApolloTubeLog.notice(
+            "PERF_TUBE videoId=\(request.videoId) outcome=failed totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
+        )
         throw lastError ?? StreamError.allClientsFailed
     }
 

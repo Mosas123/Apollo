@@ -616,6 +616,16 @@ final class SettingsStore: @unchecked Sendable {
 
     private static let defaults: UserDefaults = .standard
 
+    private static func resetSettingsKeepingAddons(in defaults: UserDefaults = .standard) {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("settings.") {
+            defaults.removeObject(forKey: key)
+        }
+        KeychainSecret.set("", for: Keys.aiKey)
+        KeychainSecret.set("", for: Keys.podcastIndexSecret)
+        defaults.synchronize()
+        Log.player.info("SETTINGS_RESET_KEEPING_ADDONS addonsPresent=\(defaults.data(forKey: "apollo.musicAddons.declarative.v1") != nil)")
+    }
+
     private static func load<T>(_ key: String, default defaultValue: T) -> T {
         defaults.object(forKey: key) as? T ?? defaultValue
     }
@@ -642,6 +652,11 @@ final class SettingsStore: @unchecked Sendable {
 
     private init() {
         let d = Self.defaults
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--reset-settings") {
+            Self.resetSettingsKeepingAddons(in: d)
+        }
+        #endif
         themeMode = Self.loadEnum(Keys.themeMode, default: .system)
         accentColor = AccentPreset.all
             .first { $0.name == (d.string(forKey: Keys.accentName) ?? AccentPreset.all[0].name) }?
@@ -661,7 +676,7 @@ final class SettingsStore: @unchecked Sendable {
         showExploreTab = Self.load(Keys.showExploreTab, default: false)
         glassStyle = Self.loadEnum(Keys.glassStyle, default: .regular)
         podcastIndexKey = Self.loadString(Keys.podcastIndexKey, default: "")
-        musicQualityMode = Self.loadEnum(Keys.musicQualityMode, default: .auto)
+        musicQualityMode = Self.loadEnum(Keys.musicQualityMode, default: .high)
         apoloBetaEnabled = Self.load(Keys.apoloBetaEnabled, default: false)
         apoloPodcastsBetaEnabled = Self.load(
             Keys.apoloPodcastsBetaEnabled,
@@ -689,10 +704,11 @@ final class SettingsStore: @unchecked Sendable {
             // Read the raw value: referencing self.musicQualityMode here is not
             // allowed until every stored property has been initialized.
             let storedMode = d.string(forKey: Keys.musicQualityMode)
-            losslessEnabled = storedMode != MusicQualityMode.high.rawValue
-                && storedMode != MusicQualityMode.off.rawValue
+            losslessEnabled = storedMode == MusicQualityMode.auto.rawValue
+                || storedMode == MusicQualityMode.cd.rawValue
+                || storedMode == MusicQualityMode.lossless.rawValue
         }
-        upgradeDuringPlayback = Self.load(Keys.upgradeDuringPlayback, default: false)
+        upgradeDuringPlayback = Self.load(Keys.upgradeDuringPlayback, default: true)
         aiProvider = Self.loadString(Keys.aiProvider, default: AIProvider.off.rawValue)
         aiKey = Self.loadSecret(Keys.aiKey)
         aiModel = Self.loadString(Keys.aiModel, default: "")

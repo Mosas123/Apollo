@@ -6,6 +6,7 @@
 //
 
 import OSLog
+import Synchronization
 @preconcurrency import ApolloTube
 
 /// Appends log lines to Documents/log.txt (exposed as Apollo/log.txt in the
@@ -213,6 +214,7 @@ enum Log {
         }
     }
 
+    static let perf = AppLogger(logger: Logger(subsystem: subsystem, category: "Perf"), category: "perf", redact: false)
     static let player = AppLogger(logger: Logger(subsystem: subsystem, category: "Player"), category: "player", redact: false)
     static let sponsorBlock = AppLogger(logger: Logger(subsystem: subsystem, category: "SponsorBlock"), category: "sponsorBlock", redact: false)
     static let mpv = AppLogger(logger: Logger(subsystem: subsystem, category: "mpv"), category: "mpv", writesToDisk: false, redact: false)
@@ -252,5 +254,122 @@ enum LogRedaction {
         let path = components.path
         let suffix = path.count > 60 ? String(path.prefix(60)) + "…" : path
         return "\(components.scheme ?? "")://\(host)\(suffix)"
+    }
+}
+
+/// High-resolution, lock-guarded timing tracer for skip/playback latency.
+/// Emits unredacted `PERF_*` lines both to OSLog (`category=Perf`) and `Documents/log.txt`.
+enum PlaybackPerf {
+    private struct Trace: Sendable {
+        let startedAt: TimeInterval
+        var lastStepAt: TimeInterval
+        var videoId: String
+        var firstAudioLogged = false
+    }
+
+    private struct State: Sendable {
+        var traces: [Int: Trace] = [:]
+        var latestGeneration: Int = 0
+    }
+
+    private static let state = Mutex(State())
+
+    static func now() -> TimeInterval {
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    static func elapsedMs(since start: TimeInterval) -> Int {
+        max(0, Int(((now() - start) * 1000).rounded()))
+    }
+
+    static func begin(
+        generation: Int,
+        trigger: String,
+        videoId: String,
+        startedAt: TimeInterval? = nil
+    ) {
+        let current = now()
+        let root = startedAt ?? current
+        state.withLock { s in
+            if s.traces.count >= 24 {
+                let cutoff = generation - 16
+                s.traces = s.traces.filter { $0.key >= cutoff }
+            }
+            s.traces[generation] = Trace(startedAt: root, lastStepAt: current, videoId: videoId)
+            s.latestGeneration = max(s.latestGeneration, generation)
+        }
+        let carried = startedAt.map { " carriedMs=\(max(0, Int(((current - $0) * 1000).rounded())))" } ?? ""
+        Log.perf.info("PERF_START gen=\(generation) trigger=\(trigger) videoId=\(videoId)\(carried)")
+    }
+
+    static func ensureStarted(generation: Int, trigger: String, videoId: String) {
+        let created = state.withLock { s -> Bool in
+            if s.traces[generation] != nil { return false }
+            let t = now()
+            s.traces[generation] = Trace(startedAt: t, lastStepAt: t, videoId: videoId)
+            s.latestGeneration = max(s.latestGeneration, generation)
+            return true
+        }
+        if created {
+            Log.perf.info("PERF_START gen=\(generation) trigger=\(trigger) videoId=\(videoId)")
+        }
+    }
+
+    static func step(
+        generation: Int? = nil,
+        _ name: String,
+        videoId: String? = nil,
+        stepMs explicitStepMs: Int? = nil,
+        detail: String? = nil
+    ) {
+        let t = now()
+        let info = state.withLock { s -> (gen: Int, totalMs: Int, deltaMs: Int, vid: String)? in
+            let gen = generation ?? s.latestGeneration
+            guard var trace = s.traces[gen] else { return nil }
+            if let videoId, trace.videoId != videoId {
+                trace.videoId = videoId
+            }
+            let totalMs = max(0, Int(((t - trace.startedAt) * 1000).rounded()))
+            let deltaMs = explicitStepMs ?? max(0, Int(((t - trace.lastStepAt) * 1000).rounded()))
+            trace.lastStepAt = t
+            s.traces[gen] = trace
+            return (gen, totalMs, deltaMs, trace.videoId)
+        }
+        let extra = detail.map { " \($0)" } ?? ""
+        guard let info else {
+            let stepPart = explicitStepMs.map { " stepMs=\($0)" } ?? ""
+            Log.perf.info("PERF_STEP gen=\(generation ?? -1) step=\(name) videoId=\(videoId ?? "?")\(stepPart)\(extra)")
+            return
+        }
+        Log.perf.info(
+            "PERF_STEP gen=\(info.gen) step=\(name) totalMs=\(info.totalMs) stepMs=\(info.deltaMs) videoId=\(info.vid)\(extra)"
+        )
+    }
+
+    static func firstAudio(
+        generation: Int? = nil,
+        backend: String,
+        videoId: String?,
+        detail: String? = nil
+    ) {
+        let t = now()
+        let info = state.withLock { s -> (gen: Int, totalMs: Int, deltaMs: Int, vid: String)? in
+            let gen = generation ?? s.latestGeneration
+            guard var trace = s.traces[gen], !trace.firstAudioLogged else { return nil }
+            if let videoId, !trace.videoId.isEmpty, trace.videoId != videoId {
+                return nil
+            }
+            trace.firstAudioLogged = true
+            let totalMs = max(0, Int(((t - trace.startedAt) * 1000).rounded()))
+            let deltaMs = max(0, Int(((t - trace.lastStepAt) * 1000).rounded()))
+            trace.lastStepAt = t
+            s.traces[gen] = trace
+            return (gen, totalMs, deltaMs, trace.videoId)
+        }
+        guard let info else { return }
+        let extra = detail.map { " \($0)" } ?? ""
+        Log.perf.notice(
+            "PERF_FIRST_AUDIO gen=\(info.gen) backend=\(backend) totalMs=\(info.totalMs) afterPrevMs=\(info.deltaMs) videoId=\(info.vid)\(extra)"
+        )
     }
 }

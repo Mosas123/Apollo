@@ -84,8 +84,8 @@ struct MiniPlayerBarView: View {
         .overlay(alignment: .bottom) { progressLine }
         .clipShape(Capsule())
         .opacity(miniPlayerVisibility)
-        .allowsHitTesting(!sheet.isExpanded)
-        .accessibilityHidden(sheet.isExpanded)
+        .allowsHitTesting(!sheet.isExpanded || sheet.isCollapsing)
+        .accessibilityHidden(sheet.isExpanded && !sheet.isCollapsing)
         .onChange(of: np.videoId) { _, _ in
             dragOffset = 0
             preloadLyrics()

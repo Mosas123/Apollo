@@ -4,7 +4,6 @@
 //
 
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct DownloadsView: View {
     @Environment(SettingsStore.self) private var settings
@@ -45,27 +44,20 @@ struct DownloadsView: View {
                 .accessibilityLabel("Import audio from Files")
             }
         }
-        .fileImporter(
+        .documentImporter(
             isPresented: $showingAudioImporter,
-            allowedContentTypes: [.audio, .data],
             allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
-                Task { @MainActor in
-                    for url in urls {
-                        do {
-                            try await downloadManager.importLocalAudio(from: url)
-                        } catch {
-                            importErrorMessage = error.localizedDescription
-                            showingImportError = true
-                            break
-                        }
+        ) { urls in
+            Task { @MainActor in
+                for url in urls {
+                    do {
+                        try await downloadManager.importLocalAudio(from: url)
+                    } catch {
+                        importErrorMessage = error.localizedDescription
+                        showingImportError = true
+                        break
                     }
                 }
-            case .failure(let error):
-                importErrorMessage = error.localizedDescription
-                showingImportError = true
             }
         }
         .alert("Could not import audio", isPresented: $showingImportError) {
