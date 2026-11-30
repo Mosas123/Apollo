@@ -44,6 +44,19 @@ struct RadioArtistRule: Equatable, Sendable {
     }
 }
 
+/// How careful the first songs of a radio are. The brain asks for a safer
+/// opening when the listener often skips the first songs.
+struct RadioOpening: Equatable, Sendable {
+    /// Songs that come only from the anchor and near rings.
+    let songs: Int
+    /// How many of the best-ranked songs each opening pick rotates among.
+    let choices: Int
+
+    static let normal = RadioOpening(songs: RadioPicker.leadInCount, choices: 3)
+    static let safer = RadioOpening(songs: 7, choices: 3)
+    static let verySafe = RadioOpening(songs: 8, choices: 2)
+}
+
 /// Chooses the next songs from the pool. Pure and network-free: refills are
 /// instant and the rules can be tested deterministically.
 struct RadioPicker: Sendable {
@@ -54,6 +67,11 @@ struct RadioPicker: Sendable {
     static let coListenedBonus = 0.08
 
     var tuning: RadioTuning
+    /// The opening: normal unless the brain asks for a safer one.
+    var opening = RadioOpening.normal
+    /// Fluency: the largest energy jump between two songs in a row. Lower
+    /// for listeners who skip after big jumps.
+    var maxJump = RadioEnergyPolicy.maxJump
     /// Credited acts of each song in the session queue, oldest first
     /// (played + upcoming).
     var artistHistory: [[String]] = []
@@ -91,9 +109,12 @@ struct RadioPicker: Sendable {
                 return pick
             }
         }
-        let leadIn = ringCounts.reduce(0, +) < Self.leadInCount
+        let leadIn = isOpening
         return pickOne(from: pool, rules: tuning.variety.rule.relaxations, leadIn: leadIn, using: &generator)
     }
+
+    /// Still picking the opening songs.
+    var isOpening: Bool { ringCounts.reduce(0, +) < opening.songs }
 
     /// The song's own data agrees with the seed: at least one known signal
     /// (energy within tolerance, same genre) and none against it.
@@ -126,7 +147,9 @@ struct RadioPicker: Sendable {
                 !used.contains($0.key) && rule.allows($0.artistKeys, after: artistHistory)
             }
             // Fluency is soft: it only applies while something smooth is left.
-            let smooth = allowed.filter { RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy) }
+            let smooth = allowed.filter {
+                RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy, limit: maxJump)
+            }
             let eligible = smooth.isEmpty ? allowed : smooth
             if leadIn {
                 // Safest first: no discovery yet, and no ring quota. Songs whose
@@ -135,7 +158,7 @@ struct RadioPicker: Sendable {
                 let safe = eligible.filter { $0.ring != .discovery }
                 let confirmed = safe.filter { isConfirmed($0) }
                 let ranked = (confirmed.isEmpty ? safe : confirmed).sorted { score($0) > score($1) }
-                if let pick = ranked.prefix(3).randomElement(using: &generator) {
+                if let pick = ranked.prefix(opening.choices).randomElement(using: &generator) {
                     commit(pick)
                     return pick
                 }

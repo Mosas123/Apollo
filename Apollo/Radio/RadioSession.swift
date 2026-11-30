@@ -139,6 +139,10 @@ final class RadioSession {
     }
 
     @ObservationIgnored private var stats = Stats()
+    /// What the brain suggested for this radio (B3).
+    @ObservationIgnored private var brainPlan = RadioBrainPlan.neutral
+    /// The listener changed a control: their choice wins over the brain's.
+    @ObservationIgnored private var tunedByListener = false
     @ObservationIgnored private var lastSession: RadioDiagnosticsInput?
     /// The songs this radio opened with (the lead-in), for the brain.
     @ObservationIgnored private var openingKeys = Set<String>()
@@ -202,6 +206,7 @@ final class RadioSession {
         input.now = now
         input.passive = RadioLongSessionPolicy.isPassive(lastInteraction: lastInteractionAt, now: now)
         input.tuning = tuning
+        input.brainPlan = brainPlan.summary
 
         var byRing = [0, 0, 0]
         for candidate in candidates {
@@ -278,6 +283,8 @@ final class RadioSession {
         extraSeedKeys = Set(extraSeeds.map(RadioKeys.key))
         tuning = RadioTuning()
         picker = RadioPicker(tuning: tuning)
+        brainPlan = .neutral
+        tunedByListener = false
         sessionStartedAt = Date()
         lastInteractionAt = Date()
         let allowExplicit = !ExplicitContentPolicy.hidesExplicit
@@ -306,8 +313,12 @@ final class RadioSession {
 
         Task {
             async let primaryPool = builder.build()
+            // What the brain learned about this listener at this moment; it
+            // is ready long before the pool.
+            async let plan = Self.brainPlan()
             let extraPools = await Self.quickPools(for: extraSeeds, allowExplicit: allowExplicit)
             let pool = await primaryPool
+            let brain = await plan
             guard session == generation, isActive else { return }
             isPreparing = false
             // The listener moved on while the station was being built.
@@ -316,6 +327,7 @@ final class RadioSession {
                 stop()
                 return
             }
+            applyBrainPlan(brain)
             absorb(pool)
             for extra in extraPools {
                 absorb(extra)
@@ -340,6 +352,29 @@ final class RadioSession {
                 }
             }
         }
+    }
+
+    // MARK: - Brain
+
+    /// The brain's plan for a radio starting now.
+    private static func brainPlan(at date: Date = Date()) async -> RadioBrainPlan {
+        let model = await BrainModelStore.shared.model(now: date)
+        let moment = BrainSignalPolicy.moment(of: date, calendar: .current)
+        return RadioBrainPlan(profile: model.profile(slot: moment.slot, weekend: moment.weekend))
+    }
+
+    /// Applies the brain's plan before the first songs are picked. Never
+    /// recorded as a control change: the brain must not teach itself.
+    private func applyBrainPlan(_ plan: RadioBrainPlan) {
+        brainPlan = plan
+        if !tunedByListener {
+            tuning = plan.tuning
+            picker.tuning = plan.tuning
+            applyEnergyTarget()
+        }
+        picker.opening = plan.opening
+        picker.maxJump = plan.maxJump
+        trace("RADIO_BRAIN \(plan.summary)")
     }
 
     // MARK: - Seeds
@@ -657,6 +692,7 @@ final class RadioSession {
         change(&next)
         guard next != tuning else { return }
         lastInteractionAt = Date()
+        tunedByListener = true
         if next.discovery != tuning.discovery {
             BrainSignals.shared.recordControl("discovery=\(next.discovery.rawValue)")
         }
@@ -756,7 +792,7 @@ final class RadioSession {
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
-        openingKeys = Set(picks.prefix(RadioPicker.leadInCount).map(RadioKeys.key))
+        openingKeys = Set(picks.prefix(picker.opening.songs).map(RadioKeys.key))
         // The next radio from this seed opens with other safe picks.
         if let seed, BrainSignals.shared.learns {
             let opening = picks.map(RadioKeys.key)
@@ -848,7 +884,7 @@ final class RadioSession {
     /// The pool as feedback sees it: removed artists are gone, liked and
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
-        let inOpening = picker.ringCounts.reduce(0, +) < RadioPicker.leadInCount
+        let inOpening = picker.isOpening
         let all = candidates.compactMap { candidate -> RadioCandidate? in
             // An artist taken out of the session doesn't sneak back as a guest.
             guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }

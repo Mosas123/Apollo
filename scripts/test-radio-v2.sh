@@ -18,6 +18,9 @@ swiftc \
   "$ROOT/Apollo/Radio/RadioMemory.swift" \
   "$ROOT/Apollo/Radio/RadioSeeds.swift" \
   "$ROOT/Apollo/Radio/RadioDiagnostics.swift" \
+  "$ROOT/Apollo/Radio/RadioBrainPlan.swift" \
+  "$ROOT/Apollo/Brain/BrainSignal.swift" \
+  "$ROOT/Apollo/Brain/ListenerModel.swift" \
   "$ROOT/tests/Radio/RadioV2Checks.swift" \
   -o "$OUT"
 "$OUT"

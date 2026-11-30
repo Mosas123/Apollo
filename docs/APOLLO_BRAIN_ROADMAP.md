@@ -90,13 +90,21 @@ How it is built (`ListenerModelPolicy`, pure):
 
 ## Phase B3: the radio learns
 
+**Status:** done locally (`RadioBrainPlan`, `RadioOpening`, picker `maxJump`), not pushed yet.
+
 The radio is the first to use the model:
 - It starts with the Discovery and Variety that suit that listener at that time of day.
 - The opening gets safer for listeners who skip a lot at the start.
 - Energy fluency adapts to their tolerance.
 - Manual controls always win during the session, and they also teach.
 
-**Acceptance:** with a neutral model the radio behaves exactly like Radio v2; the changes show in the diagnostics.
+How it works:
+- [x] When a radio starts, the model's profile for the current moment (time slot and weekday or weekend, falling back to the slot and then overall) becomes a `RadioBrainPlan`. It is fetched while the pool is built, so it adds no wait.
+- [x] **Discovery:** the value the listener keeps choosing wins; otherwise the lean (Familiar or Explore; neutral changes nothing). **Variety:** only from the listener's habit. The Energy habit is not applied yet.
+- [x] **Opening:** normal is 5 safe songs rotating among the best 3; "safer" makes it 7; "very safe" 8, rotating among the best 2.
+- [x] **Fluency:** the largest jump between two songs drops from 0.25 to the listener's tolerance (0.2 or 0.15).
+- [x] If the listener touches a control while the radio is being built, their choice wins. The brain's choices are never recorded as control changes, so it never teaches itself.
+- [x] Radio diagnostics show a "Brain:" line with what changed and why, or "no changes" when there isn't enough data.
 
 ## Phase B4: one engine and memory against repetition
 
