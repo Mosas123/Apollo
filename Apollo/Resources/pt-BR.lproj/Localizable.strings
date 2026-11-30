@@ -195,6 +195,7 @@
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "O Rich Presence do Discord usa o SDK Social do Discord. O token fica criptografado nas Chaves.";
 "Discover a bug? Let us know" = "Encontrou um bug? Avise a gente";
+"Discovery" = "Descoberta";
 "Dislike" = "Não gostei";
 "Dismiss" = "Dispensar";
 "Done" = "OK";
@@ -361,6 +362,7 @@
 "Mood & Genres" = "Climas e gêneros";
 "Moods & genres" = "Climas e gêneros";
 "More" = "Mais";
+"More from %@" = "Mais de %@";
 "More like “%@”" = "Mais como “%@”";
 "More options" = "Mais opções";
 "More…" = "Mais…";

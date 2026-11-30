@@ -42,60 +42,30 @@ enum PlaybackQueue {
         }
     }
 
-    /// Starts a radio queue for `song`: plays it first unless already current,
-    /// then replaces the queue with the fetched radio. Used by the song and
-    /// player "Start Radio" menu actions.
+    /// Starts a song radio for `song`: plays it first unless already current,
+    /// then hands the queue to `RadioSession`, which keeps it going. Used by
+    /// the song and player "Start Radio" menu actions.
     static func startRadio(for song: SongItem, options: RadioOptions = .default) {
-        let wasCurrent = isRadioSeedCurrent(song)
-        if !wasCurrent {
+        if !isRadioSeedCurrent(song) {
             play([song], log: Log.player, context: "Start radio seed")
         }
-
-        // If the user picks another song while the station is being built,
-        // its generation changes and the late station must not replace it.
-        let generation = NowPlaying.shared.playbackGeneration
-        Task {
-            let station = await StationService.shared.radio(for: song, options: options)
-            guard generation == NowPlaying.shared.playbackGeneration,
-                  !station.isEmpty, isRadioSeedCurrent(song) else { return }
-
-            let seed = NowPlaying.shared.queueSongs.first ?? song
-            let seedKey = seed.catalogID ?? seed.videoId
-            var queue = [seed]
-            queue.append(contentsOf: station.filter {
-                ($0.catalogID ?? $0.videoId) != seedKey && $0.videoId != seed.videoId
-            })
-
-            NowPlaying.shared.queueSongs = preservingArtists(queue, over: NowPlaying.shared.queueSongs)
-            NowPlaying.shared.queueIndex = 0
-            NowPlaying.shared.queueDidChange()
-        }
+        RadioSession.shared.start(seed: song, options: options)
     }
 
     /// The seed may have been replaced by its audio carrier in the queue; the
     /// original catalogue id lets us still recognise it.
     private static func isRadioSeedCurrent(_ song: SongItem) -> Bool {
-        if NowPlaying.shared.videoId == song.videoId { return true }
-        let seedKey = song.catalogID ?? song.videoId
-        guard let first = NowPlaying.shared.queueSongs.first else { return false }
-        if first.videoId == song.videoId { return true }
-        return (first.catalogID ?? first.videoId) == seedKey
+        let nowPlaying = NowPlaying.shared
+        if nowPlaying.videoId == song.videoId { return true }
+        guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return false }
+        let current = nowPlaying.queueSongs[nowPlaying.queueIndex]
+        if current.videoId == song.videoId { return true }
+        return (current.catalogID ?? current.videoId) == (song.catalogID ?? song.videoId)
     }
 
     /// Plays a single song and continues with Apollo's own station. YouTube
     /// Music's recommendation endpoint is no longer used here.
     static func playSingleWithRadio(_ song: SongItem, log: AppLogger) {
         startRadio(for: song, options: .default)
-    }
-
-    private static func preservingArtists(_ songs: [SongItem], over current: [SongItem]) -> [SongItem] {
-        guard !current.isEmpty else { return songs }
-        let existingById = Dictionary(current.map { ($0.videoId, $0) }, uniquingKeysWith: { first, _ in first })
-        return songs.map { song in
-            guard let old = existingById[song.videoId], old.artists.count > song.artists.count else { return song }
-            var merged = song
-            merged.artists = old.artists
-            return merged
-        }
     }
 }

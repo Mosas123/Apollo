@@ -55,6 +55,9 @@ jobs:
       - name: Compile and run station policy checks
         run: bash scripts/test-station-policy.sh
 
+      - name: Compile and run radio v2 checks
+        run: bash scripts/test-radio-v2.sh
+
       - name: Compile and run playback event policy checks
         run: bash scripts/test-playback-events.sh
 

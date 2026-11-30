@@ -195,6 +195,7 @@
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "La présence enrichie Discord utilise le SDK Social de Discord. Le jeton reste chiffré dans le trousseau.";
 "Discover a bug? Let us know" = "Un bug ? Faites-le-nous savoir";
+"Discovery" = "Découverte";
 "Dislike" = "Je n’aime pas";
 "Dismiss" = "Fermer";
 "Done" = "Terminé";
@@ -361,6 +362,7 @@
 "Mood & Genres" = "Ambiances et genres";
 "Moods & genres" = "Ambiances et genres";
 "More" = "Plus";
+"More from %@" = "Plus de %@";
 "More like “%@”" = "Dans l’esprit de « %@ »";
 "More options" = "Plus d’options";
 "More…" = "Plus…";

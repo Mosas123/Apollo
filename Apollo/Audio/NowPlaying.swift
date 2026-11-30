@@ -326,6 +326,8 @@ final class NowPlaying {
         queueIndex = min(max(startIndex, 0), max(songs.count - 1, 0))
         originalQueue = nil
         isShuffleOn = false
+        // A regular queue replaces any running song radio.
+        RadioSession.shared.stop()
         PlaybackEventRecorder.shared.startSession()
         persistQueueState()
         queueDidChange()
@@ -464,6 +466,7 @@ final class NowPlaying {
         afterResolve: (() -> Void)? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
+        RadioSession.shared.noteTrackStarted()
         playbackGeneration += 1
         let intent = playbackGeneration
         // A genuine Next/Previous/queue tap should recover a stale session.
@@ -829,18 +832,26 @@ final class NowPlaying {
         }
         if hasNext {
             playNext(automatic: true)
+        } else if RadioSession.shared.isActive {
+            // A song radio never ends on its own: it refills or waits for
+            // its background pool before giving up.
+            RadioSession.shared.continueAfterQueueEnd()
         } else if isSurpriseSession {
             continueSurprise()
         } else if SettingsStore.shared.autoplaySimilar,
                   let endedVideoId = videoId {
             autoplaySimilar(from: endedVideoId)
         } else {
-            // End of queue, pause but keep the last song shown in the player.
-            isPlaying = false
-            stopTimer()
-            PlayerController.shared.updateNowPlayingProgress()
-            Task { await PlaybackStateService.shared.stopTracking() }
+            pauseAtEndOfQueue()
         }
+    }
+
+    /// End of queue: pause but keep the last song shown in the player.
+    func pauseAtEndOfQueue() {
+        isPlaying = false
+        stopTimer()
+        PlayerController.shared.updateNowPlayingProgress()
+        Task { await PlaybackStateService.shared.stopTracking() }
     }
 
     /// Refills an AI "Surprise me" session when its queue runs out, asking the

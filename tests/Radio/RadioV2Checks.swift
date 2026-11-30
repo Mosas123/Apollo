@@ -1,0 +1,157 @@
+import Foundation
+
+/// Deterministic generator so the checks never flake.
+struct SplitMix64: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
+    }
+}
+
+@main
+struct RadioV2Checks {
+    static func main() {
+        artistRule()
+        relaxationNeverRepeatsBackToBack()
+        longSessionRespectsRulesAndMix()
+        discoveryShiftsTheMix()
+        popularityBias()
+        vibePolicy()
+        bufferPolicy()
+        print("RadioV2Checks passed")
+    }
+
+    /// 15 artists per ring, 12 tracks each: 540 candidates.
+    static func widePool() -> [RadioCandidate] {
+        var pool: [RadioCandidate] = []
+        for ring in RadioRing.allCases {
+            for artist in 0..<15 {
+                for track in 0..<12 {
+                    pool.append(RadioCandidate(
+                        key: "r\(ring.rawValue)-a\(artist)-t\(track)",
+                        artistKey: "r\(ring.rawValue)-a\(artist)",
+                        ring: ring,
+                        vibe: RadioVibePolicy.score(ring: ring, rank: track, sourceCount: 1 + artist % 3),
+                        popularity: 1 - Double(track) / 12
+                    ))
+                }
+            }
+        }
+        return pool
+    }
+
+    static func artistRule() {
+        let rule = RadioVariety.balanced.rule
+        precondition(!rule.allows("a", after: ["a"]), "back-to-back must be refused")
+        precondition(!rule.allows("a", after: ["a", "b", "c", "d", "e"]), "gap of 4 < 5")
+        precondition(rule.allows("a", after: ["a", "b", "c", "d", "e", "f"]), "gap of 5 is allowed")
+        precondition(rule.allows("", after: ["", ""]), "unknown artists are never blocked")
+
+        // Cap: 3 per 20 for balanced. "a" sits at 0, 6 and 12 (gaps are fine),
+        // so a 4th inside the same 20-track window must be refused.
+        let capped = ["a", "1", "2", "3", "4", "5", "a", "6", "7", "8", "9", "10", "a",
+                      "11", "12", "13", "14", "15", "16"]
+        precondition(!rule.allows("a", after: capped), "window cap of 3 per 20 must hold")
+    }
+
+    static func relaxationNeverRepeatsBackToBack() {
+        var pool: [RadioCandidate] = []
+        for track in 0..<5 {
+            pool.append(RadioCandidate(key: "a\(track)", artistKey: "a", ring: .anchor, vibe: 0.9, popularity: 0.5))
+            pool.append(RadioCandidate(key: "b\(track)", artistKey: "b", ring: .near, vibe: 0.7, popularity: 0.5))
+        }
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 7)
+        let picks = picker.pick(10, from: pool, using: &generator)
+        precondition(picks.count == 10, "two artists must still fill the queue, got \(picks.count)")
+        for index in 1..<picks.count {
+            precondition(picks[index].artistKey != picks[index - 1].artistKey, "back-to-back at \(index)")
+        }
+        precondition(Set(picks.map(\.key)).count == picks.count, "no repeated songs")
+
+        // One artist only: one pick, then nothing rather than a back-to-back.
+        var single = RadioPicker()
+        single.artistHistory = ["a"]
+        let onlyA = pool.filter { $0.artistKey == "a" }
+        precondition(single.next(from: onlyA, using: &generator) == nil, "never the same artist twice in a row")
+    }
+
+    static func longSessionRespectsRulesAndMix() {
+        let pool = widePool()
+        for variety in RadioVariety.allCases {
+            var picker = RadioPicker(tuning: RadioTuning(discovery: .balanced, variety: variety))
+            var generator = SplitMix64(state: 42)
+            var history: [String] = []
+            var keys = Set<String>()
+            for step in 0..<300 {
+                guard let pick = picker.next(from: pool, using: &generator) else {
+                    preconditionFailure("pool of 540 ran dry at \(step)")
+                }
+                precondition(variety.rule.allows(pick.artistKey, after: history),
+                             "\(variety) rule broken at \(step)")
+                precondition(keys.insert(pick.key).inserted, "repeated song at \(step)")
+                history.append(pick.artistKey)
+            }
+            let shares = RadioDiscovery.balanced.ringShares
+            for ring in RadioRing.allCases {
+                let actual = Double(picker.ringCounts[ring.rawValue]) / 300
+                precondition(abs(actual - shares[ring.rawValue]) <= 0.1,
+                             "\(variety) ring \(ring) share \(actual)")
+            }
+        }
+    }
+
+    static func discoveryShiftsTheMix() {
+        let pool = widePool()
+        var familiar = RadioPicker(tuning: RadioTuning(discovery: .familiar))
+        var explore = RadioPicker(tuning: RadioTuning(discovery: .explore))
+        var generator = SplitMix64(state: 3)
+        _ = familiar.pick(100, from: pool, using: &generator)
+        _ = explore.pick(100, from: pool, using: &generator)
+        precondition(familiar.ringCounts[0] > explore.ringCounts[0], "familiar must favour the anchor ring")
+        precondition(explore.ringCounts[2] > familiar.ringCounts[2], "explore must favour discovery")
+    }
+
+    static func popularityBias() {
+        let hit = RadioCandidate(key: "hit", artistKey: "a", ring: .near, vibe: 0.7, popularity: 1)
+        let deep = RadioCandidate(key: "deep", artistKey: "b", ring: .near, vibe: 0.7, popularity: 0)
+        let familiar = RadioPicker(tuning: RadioTuning(discovery: .familiar))
+        let explore = RadioPicker(tuning: RadioTuning(discovery: .explore))
+        let balanced = RadioPicker(tuning: RadioTuning(discovery: .balanced))
+        precondition(familiar.score(hit) > familiar.score(deep))
+        precondition(explore.score(deep) > explore.score(hit))
+        precondition(balanced.score(hit) == balanced.score(deep))
+        var liked = hit
+        liked.weight = 1.3
+        precondition(balanced.score(liked) > balanced.score(hit), "weight must raise the score")
+    }
+
+    static func vibePolicy() {
+        let lone = RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 1)
+        let agreed = RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 3)
+        precondition(agreed > lone, "consensus must raise vibe")
+        precondition(RadioVibePolicy.score(ring: .anchor, rank: 0, sourceCount: 10) <= 1)
+        precondition(RadioVibePolicy.score(ring: .discovery, rank: 50, sourceCount: 0, hops: 20) >= 0)
+        precondition(RadioVibePolicy.score(ring: .anchor, rank: 0, sourceCount: 1)
+            > RadioVibePolicy.score(ring: .discovery, rank: 0, sourceCount: 1))
+        precondition(RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 1, hops: 1) < lone,
+                     "each hop away from the seed lowers vibe")
+    }
+
+    static func bufferPolicy() {
+        precondition(RadioBufferPolicy.picksNeeded(ahead: 0) == 8)
+        precondition(RadioBufferPolicy.picksNeeded(ahead: 4) == 4)
+        precondition(RadioBufferPolicy.picksNeeded(ahead: 5) == 0)
+        precondition(RadioBufferPolicy.shouldExpand(unused: 10, ahead: 8, secondsSinceLastExpansion: 60))
+        precondition(!RadioBufferPolicy.shouldExpand(unused: 10, ahead: 8, secondsSinceLastExpansion: 5))
+        precondition(!RadioBufferPolicy.shouldExpand(unused: 120, ahead: 8, secondsSinceLastExpansion: 600))
+        precondition(RadioBufferPolicy.shouldExpand(unused: 0, ahead: 0, secondsSinceLastExpansion: 5),
+                     "an empty queue must not wait for the long cooldown")
+        precondition(!RadioBufferPolicy.shouldExpand(unused: 0, ahead: 0, secondsSinceLastExpansion: 1),
+                     "but must not hammer the network either")
+    }
+}

@@ -1,0 +1,141 @@
+import Foundation
+
+/// The station's only artist rule: a minimum distance between two tracks of
+/// the same artist and a cap inside a sliding window.
+struct RadioArtistRule: Equatable, Sendable {
+    /// Minimum number of other tracks between two by the same artist.
+    let minGap: Int
+    let windowSize: Int
+    let maxPerWindow: Int
+
+    /// `history` is the session's artist keys, oldest first.
+    func allows(_ artist: String, after history: [String]) -> Bool {
+        guard !artist.isEmpty else { return true }
+        if let last = history.lastIndex(of: artist), history.count - 1 - last < minGap {
+            return false
+        }
+        var count = 0
+        for previous in history.suffix(max(windowSize - 1, 0)) where previous == artist {
+            count += 1
+        }
+        return count < maxPerWindow
+    }
+
+    /// Progressively looser versions, used only when the strict rule leaves
+    /// nothing to play. The last one still never repeats an artist
+    /// back-to-back.
+    var relaxations: [RadioArtistRule] {
+        [
+            self,
+            RadioArtistRule(minGap: max(minGap / 2, 1), windowSize: windowSize, maxPerWindow: Int.max),
+            RadioArtistRule(minGap: 1, windowSize: windowSize, maxPerWindow: Int.max)
+        ]
+    }
+}
+
+/// Chooses the next songs from the pool. Pure and network-free: refills are
+/// instant and the rules can be tested deterministically.
+struct RadioPicker: Sendable {
+    var tuning: RadioTuning
+    /// Artist keys of the session queue, oldest first (played + upcoming).
+    var artistHistory: [String] = []
+    /// Every key queued in this session. Never picked again.
+    var used: Set<String> = []
+    /// Picks per ring so far; drives the ring mix.
+    var ringCounts: [Int] = [0, 0, 0]
+
+    init(tuning: RadioTuning = RadioTuning()) {
+        self.tuning = tuning
+    }
+
+    mutating func next<R: RandomNumberGenerator>(
+        from pool: [RadioCandidate],
+        using generator: inout R
+    ) -> RadioCandidate? {
+        for rule in tuning.variety.rule.relaxations {
+            let eligible = pool.filter {
+                !used.contains($0.key) && rule.allows($0.artistKey, after: artistHistory)
+            }
+            guard let ring = chooseRing(available: Set(eligible.map(\.ring))) else { continue }
+            let ranked = eligible
+                .filter { $0.ring == ring }
+                .sorted { score($0) > score($1) }
+            // Rotate among the best few so two sessions from the same seed
+            // do not replay the exact same queue.
+            guard let pick = ranked.prefix(3).randomElement(using: &generator) else { continue }
+            commit(pick)
+            return pick
+        }
+        return nil
+    }
+
+    mutating func pick<R: RandomNumberGenerator>(
+        _ count: Int,
+        from pool: [RadioCandidate],
+        using generator: inout R
+    ) -> [RadioCandidate] {
+        var result: [RadioCandidate] = []
+        while result.count < count, let candidate = next(from: pool, using: &generator) {
+            result.append(candidate)
+        }
+        return result
+    }
+
+    /// Candidates that have not been queued yet, whatever the artist rule.
+    func unusedCount(in pool: [RadioCandidate]) -> Int {
+        var count = 0
+        for candidate in pool where !used.contains(candidate.key) {
+            count += 1
+        }
+        return count
+    }
+
+    func score(_ candidate: RadioCandidate) -> Double {
+        let popularity = (candidate.popularity - 0.5) * 2 * tuning.discovery.popularityBias
+        return candidate.vibe * candidate.weight + popularity
+    }
+
+    /// The ring furthest behind its target share among rings that still have
+    /// something eligible.
+    func chooseRing(available: Set<RadioRing>) -> RadioRing? {
+        let shares = tuning.discovery.ringShares
+        let total = Double(ringCounts.reduce(0, +) + 1)
+        return RadioRing.allCases
+            .filter { available.contains($0) }
+            .max { lhs, rhs in
+                let left = shares[lhs.rawValue] * total - Double(ringCounts[lhs.rawValue])
+                let right = shares[rhs.rawValue] * total - Double(ringCounts[rhs.rawValue])
+                if left == right { return lhs.rawValue > rhs.rawValue }
+                return left < right
+            }
+    }
+
+    private mutating func commit(_ candidate: RadioCandidate) {
+        used.insert(candidate.key)
+        artistHistory.append(candidate.artistKey)
+        ringCounts[candidate.ring.rawValue] += 1
+    }
+}
+
+/// Sizes of the invisible buffer that keeps a radio from ever running dry.
+enum RadioBufferPolicy {
+    static let minimumAhead = 5
+    static let targetAhead = 8
+    /// Below this many unused candidates the pool grows in the background.
+    static let expandBelowUnused = 40
+    /// Minimum seconds between two background expansions.
+    static let expansionCooldown: TimeInterval = 20
+    /// Shorter cooldown when the queue is about to run dry.
+    static let urgentCooldown: TimeInterval = 3
+
+    static func picksNeeded(ahead: Int) -> Int {
+        ahead < minimumAhead ? targetAhead - max(ahead, 0) : 0
+    }
+
+    static func shouldExpand(unused: Int, ahead: Int, secondsSinceLastExpansion: TimeInterval) -> Bool {
+        if ahead < minimumAhead, unused == 0 {
+            return secondsSinceLastExpansion >= urgentCooldown
+        }
+        return unused < expandBelowUnused && secondsSinceLastExpansion >= expansionCooldown
+    }
+}

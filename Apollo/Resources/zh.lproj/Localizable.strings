@@ -195,6 +195,7 @@
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "Discord Rich Presence 使用 Discord Social SDK。令牌会加密保存在钥匙串中。";
 "Discover a bug? Let us know" = "发现错误？让我们知道";
+"Discovery" = "发现";
 "Dislike" = "讨厌";
 "Dismiss" = "忽略";
 "Done" = "完成";
@@ -361,6 +362,7 @@
 "Mood & Genres" = "心情与流派";
 "Moods & genres" = "心情与流派";
 "More" = "更多";
+"More from %@" = "更多来自 %@";
 "More like “%@”" = "更多类似“%@”";
 "More options" = "更多选项";
 "More…" = "更多…";

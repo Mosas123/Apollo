@@ -737,5 +737,7 @@
   "Lime": "青柠色",
   "Brown": "棕色",
   "The demo addon is already installed.": "示例扩展已安装。",
-  "Enter a valid HTTPS manifest URL.": "请输入有效的 HTTPS 清单地址。"
+  "Enter a valid HTTPS manifest URL.": "请输入有效的 HTTPS 清单地址。",
+  "More from %@": "更多来自 %@",
+  "Discovery": "发现"
 }

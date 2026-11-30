@@ -737,5 +737,7 @@
   "Lime": "Lime",
   "Brown": "Brown",
   "The demo addon is already installed.": "The demo addon is already installed.",
-  "Enter a valid HTTPS manifest URL.": "Enter a valid HTTPS manifest URL."
+  "Enter a valid HTTPS manifest URL.": "Enter a valid HTTPS manifest URL.",
+  "More from %@": "More from %@",
+  "Discovery": "Discovery"
 }

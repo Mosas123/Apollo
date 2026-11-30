@@ -737,5 +737,7 @@
   "Lime": "Vert citron",
   "Brown": "Marron",
   "The demo addon is already installed.": "L’extension de démonstration est déjà installée.",
-  "Enter a valid HTTPS manifest URL.": "Saisissez une URL HTTPS valide pour le manifeste."
+  "Enter a valid HTTPS manifest URL.": "Saisissez une URL HTTPS valide pour le manifeste.",
+  "More from %@": "Plus de %@",
+  "Discovery": "Découverte"
 }
