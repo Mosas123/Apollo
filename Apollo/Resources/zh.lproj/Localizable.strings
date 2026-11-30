@@ -208,6 +208,8 @@
 "Dislike" = "讨厌";
 "Dismiss" = "忽略";
 "Don't learn from this session" = "不从本次播放中学习";
+"Don't recommend %@" = "不再推荐 %@";
+"Don't recommend this song" = "不再推荐这首歌曲";
 "Done" = "完成";
 "Download" = "下载";
 "Download Quality" = "下载质量";
@@ -307,6 +309,7 @@
 "Installed" = "已安装";
 "Installed Addons" = "已安装的扩展";
 "Integrations" = "集成";
+"It can come back in radios and recommendations" = "可以重新出现在电台和推荐中";
 "Its saved manifest and enabled status will be removed from this device." = "此设备上保存的扩展清单及启用状态将被移除。";
 "January" = "一月";
 "Jazz" = "爵士";
@@ -430,6 +433,8 @@
 "No songs found" = "未找到歌曲";
 "No stations found." = "未找到电台。";
 "Not configured" = "未配置";
+"Not even as a guest" = "即使作为合作嘉宾也不推荐";
+"Not in radios or recommendations" = "不会出现在电台和推荐中";
 "Not logged in" = "未登录";
 "Not resolved yet" = "尚未获取";
 "Not sure what to play? Discover a podcast." = "不知道听什么？发现一期播客。";
@@ -521,6 +526,8 @@
 "Recently Added" = "最近添加";
 "Recently Played" = "最近播放";
 "Recently searched" = "最近搜索";
+"Recommend %@ again" = "重新推荐 %@";
+"Recommend this song again" = "重新推荐这首歌曲";
 "Red" = "红色";
 "Refetch" = "重新获取";
 "Region" = "地区";

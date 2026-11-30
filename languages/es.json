@@ -770,5 +770,12 @@
   "For sleep, kids or a party": "Para dormir, niños o una fiesta",
   "Tap to learn from it again": "Toca para volver a aprender",
   "Brain diagnostics": "Diagnóstico del cerebro",
-  "What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes.": "Lo que Apollo ha aprendido en este iPhone. Las conclusiones necesitan varias sesiones y se desvanecen si cambia tu forma de escuchar."
+  "What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes.": "Lo que Apollo ha aprendido en este iPhone. Las conclusiones necesitan varias sesiones y se desvanecen si cambia tu forma de escuchar.",
+  "Don't recommend this song": "No recomendar esta canción",
+  "Recommend this song again": "Volver a recomendar esta canción",
+  "Not in radios or recommendations": "Fuera de radios y recomendaciones",
+  "It can come back in radios and recommendations": "Puede volver a salir en radios y recomendaciones",
+  "Don't recommend %@": "No recomendar a %@",
+  "Recommend %@ again": "Volver a recomendar a %@",
+  "Not even as a guest": "Ni siquiera como invitado"
 }

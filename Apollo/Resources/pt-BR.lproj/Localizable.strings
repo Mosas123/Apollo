@@ -208,6 +208,8 @@
 "Dislike" = "Não gostei";
 "Dismiss" = "Dispensar";
 "Don't learn from this session" = "Não aprender com esta sessão";
+"Don't recommend %@" = "Não recomendar %@";
+"Don't recommend this song" = "Não recomendar esta música";
 "Done" = "OK";
 "Download" = "Baixar";
 "Download Quality" = "Qualidade dos downloads";
@@ -307,6 +309,7 @@
 "Installed" = "Instalado";
 "Installed Addons" = "Complementos instalados";
 "Integrations" = "Integrações";
+"It can come back in radios and recommendations" = "Pode voltar a aparecer em rádios e recomendações";
 "Its saved manifest and enabled status will be removed from this device." = "O manifesto salvo e o estado de ativação serão removidos deste dispositivo.";
 "January" = "Janeiro";
 "Jazz" = "Jazz";
@@ -430,6 +433,8 @@
 "No songs found" = "Nenhuma música encontrada";
 "No stations found." = "Nenhuma estação encontrada.";
 "Not configured" = "Não configurado";
+"Not even as a guest" = "Nem mesmo como participação";
+"Not in radios or recommendations" = "Fora de rádios e recomendações";
 "Not logged in" = "Não conectado";
 "Not resolved yet" = "Fonte ainda não identificada";
 "Not sure what to play? Discover a podcast." = "Não sabe o que ouvir? Descubra um podcast.";
@@ -521,6 +526,8 @@
 "Recently Added" = "Adicionadas recentemente";
 "Recently Played" = "Reproduzidas recentemente";
 "Recently searched" = "Buscas recentes";
+"Recommend %@ again" = "Voltar a recomendar %@";
+"Recommend this song again" = "Voltar a recomendar esta música";
 "Red" = "Vermelho";
 "Refetch" = "Buscar novamente";
 "Region" = "Região";

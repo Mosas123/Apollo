@@ -27,7 +27,9 @@ enum DiscoveryService {
             return cached.items
         }
         let ai = await ForYouService.artists()
-        let items = ai.isEmpty ? await LocalDiscoveryService.artists() : ai
+        let found = ai.isEmpty ? await LocalDiscoveryService.artists() : ai
+        // Blocked artists are never recommended.
+        let items = found.filter { !BrainBlockStore.shared.blocksArtist(named: $0.name) }
         if !items.isEmpty { cachedArtists = (Date(), items) }
         return items
     }

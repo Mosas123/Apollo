@@ -208,6 +208,8 @@
 "Dislike" = "Dislike";
 "Dismiss" = "Dismiss";
 "Don't learn from this session" = "Don't learn from this session";
+"Don't recommend %@" = "Don't recommend %@";
+"Don't recommend this song" = "Don't recommend this song";
 "Done" = "Done";
 "Download" = "Download";
 "Download Quality" = "Download Quality";
@@ -307,6 +309,7 @@
 "Installed" = "Installed";
 "Installed Addons" = "Installed Addons";
 "Integrations" = "Integrations";
+"It can come back in radios and recommendations" = "It can come back in radios and recommendations";
 "Its saved manifest and enabled status will be removed from this device." = "Its saved manifest and enabled status will be removed from this device.";
 "January" = "January";
 "Jazz" = "Jazz";
@@ -430,6 +433,8 @@
 "No songs found" = "No songs found";
 "No stations found." = "No stations found.";
 "Not configured" = "Not configured";
+"Not even as a guest" = "Not even as a guest";
+"Not in radios or recommendations" = "Not in radios or recommendations";
 "Not logged in" = "Not logged in";
 "Not resolved yet" = "Not resolved yet";
 "Not sure what to play? Discover a podcast." = "Not sure what to play? Discover a podcast.";
@@ -521,6 +526,8 @@
 "Recently Added" = "Recently Added";
 "Recently Played" = "Recently Played";
 "Recently searched" = "Recently searched";
+"Recommend %@ again" = "Recommend %@ again";
+"Recommend this song again" = "Recommend this song again";
 "Red" = "Red";
 "Refetch" = "Refetch";
 "Region" = "Region";

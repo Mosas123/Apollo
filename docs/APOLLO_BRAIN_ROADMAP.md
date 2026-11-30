@@ -123,7 +123,15 @@ Split in three steps, one push each:
 
 ### B4b: blocks that really block
 
-The app has no blocking yet. A "Don't recommend this artist / song" action comes first, then: a blocked artist appears nowhere, not even as a guest. The list with Undo stays in B6.
+**Status:** done locally (`BrainBlocks`, `BrainBlockStore`), not pushed yet.
+
+- [x] The player's ⋯ menu has **"Don't recommend this song"** and **"Don't recommend <artist>"** (music only). Tapping again undoes it ("Recommend … again").
+- [x] A blocked artist is never recommended, **not even as a guest**: radio and autoplay pools, "Similar to this song", Daily Discover, For you (songs and artists), Surprise me and every Home shelf except the listener's own playlists.
+- [x] A blocked song is blocked under all its keys (id, and folded title + first artist), so the same song from Spotify or YouTube is blocked too; undoing from either copy unblocks it.
+- [x] Blocking while a radio plays re-picks the upcoming songs. The song playing now and the next one (it may be preloaded) stay.
+- [x] Search, the library and the listener's playlists still show blocked music: the listener asked for those.
+- [x] Blocks are the listener's decisions: "Forget radio memory" leaves them. Kept in Application Support/Brain/blocks.json. Brain diagnostics list them ("Never recommended").
+- The list of everything blocked, with Undo, stays in B6.
 
 ### B4c: one engine
 

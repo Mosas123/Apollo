@@ -78,6 +78,15 @@ struct PlayerMenuSheet: View {
                 MenuCard {
                     learningRow
                 }
+                if isMusic {
+                    MenuCard {
+                        blockSongRow
+                        if let artist = song.artists.first?.name, !artist.isEmpty {
+                            Divider()
+                            blockArtistRow(artist)
+                        }
+                    }
+                }
             }
             .navigationDestination(for: Destination.self) { dest in
                 switch dest {
@@ -289,6 +298,36 @@ struct PlayerMenuSheet: View {
             subtitle: paused ? "Tap to learn from it again" : "For sleep, kids or a party"
         ) {
             BrainSignals.shared.sessionExcluded.toggle()
+        }
+    }
+
+    /// Podcasts and audiobooks are never recommended by the brain.
+    private var isMusic: Bool {
+        song.contentKind != .episode && !song.videoId.hasPrefix("podcast:")
+    }
+
+    private var blockSongRow: some View {
+        let blocked = BrainBlockStore.shared.isSongBlocked(song)
+        return MenuRow(
+            icon: blocked ? "hand.thumbsup" : "hand.thumbsdown",
+            title: blocked ? "Recommend this song again" : "Don't recommend this song",
+            subtitle: blocked ? "It can come back in radios and recommendations" : "Not in radios or recommendations"
+        ) {
+            BrainBlockStore.shared.toggleSong(song)
+        }
+    }
+
+    private func blockArtistRow(_ name: String) -> some View {
+        let blocked = BrainBlockStore.shared.blocksArtist(named: name)
+        let format = blocked
+            ? NSLocalizedString("Recommend %@ again", comment: "Unblock an artist")
+            : NSLocalizedString("Don't recommend %@", comment: "Block an artist everywhere, also as a guest")
+        return MenuRow(
+            icon: blocked ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.xmark",
+            title: String(format: format, name),
+            subtitle: blocked ? "It can come back in radios and recommendations" : "Not even as a guest"
+        ) {
+            BrainBlockStore.shared.toggleArtist(named: name)
         }
     }
 

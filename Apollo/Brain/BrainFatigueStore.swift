@@ -27,12 +27,17 @@ actor BrainFatigueStore {
         )
     }
 
-    /// The songs `shelf` should offer now: fresh ones first, tired ones only
-    /// to reach `minimum`. What it returns is recorded as offered by `shelf`.
-    func fresh(_ songs: [SongItem], shelf: BrainShelf, minimum: Int, now: Date = Date()) -> [SongItem] {
+    /// The songs `shelf` should offer now: never a blocked one, fresh ones
+    /// first, tired ones only to reach `minimum`. What it returns is recorded
+    /// as offered by `shelf`.
+    func fresh(_ songs: [SongItem], shelf: BrainShelf, minimum: Int, now: Date = Date()) async -> [SongItem] {
         guard !songs.isEmpty else { return songs }
+        let blocks = await MainActor.run { BrainBlockStore.shared.blocks }
+        let allowed = blocks.isEmpty ? songs : songs.filter { song in
+            !blocks.blocks(artistKeys: RadioKeys.artistKeys(song), songKeys: Self.keys(for: song))
+        }
         let tired = loaded().tiredKeys(for: shelf, now: now, calendar: calendar)
-        let kept = BrainFatigueMemory.arrange(songs, keys: Self.keys(for:), tired: tired, minimum: minimum)
+        let kept = BrainFatigueMemory.arrange(allowed, keys: Self.keys(for:), tired: tired, minimum: minimum)
         record(kept, shelf: shelf, now: now)
         return kept
     }

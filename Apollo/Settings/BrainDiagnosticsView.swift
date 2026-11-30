@@ -53,6 +53,6 @@ struct BrainDiagnosticsView: View {
 
     private func load() async {
         let model = await BrainModelStore.shared.model(refresh: true)
-        diagnostics = BrainDiagnostics(model)
+        diagnostics = BrainDiagnostics(model, blocks: BrainBlockStore.shared.blocks)
     }
 }

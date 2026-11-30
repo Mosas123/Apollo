@@ -17,6 +17,7 @@ struct BrainChecks {
         diagnosticsReport()
         fatigueAcrossShelves()
         fatigueKeysAndArrangement()
+        blocksAreLaw()
         print("Brain checks passed")
     }
 
@@ -387,5 +388,46 @@ struct BrainChecks {
         precondition(topped == ["a", "c", "e", "b"], "tired songs fill up to the minimum, in order")
         let allTired = BrainFatigueMemory.arrange(["b", "d"], keys: { [$0] }, tired: tired, minimum: 10)
         precondition(allTired == ["b", "d"], "a shelf never ends up empty")
+    }
+
+    // MARK: - Blocks (B4b)
+
+    static func blocksAreLaw() {
+        var blocks = BrainBlocks()
+        precondition(blocks.isEmpty && blocks.summary == "none")
+        precondition(!blocks.blocks(artistKeys: ["a"], songKeys: ["s"]))
+
+        // An artist is blocked also as a guest.
+        precondition(blocks.toggleArtist(key: "anuel aa", name: "Anuel AA"))
+        precondition(blocks.blocks(artistKeys: ["roa", "anuel aa"], songKeys: []), "a guest counts")
+        precondition(!blocks.blocks(artistKeys: ["roa"], songKeys: []))
+        precondition(!blocks.toggleArtist(key: "", name: "nobody"), "no key, no block")
+
+        // A song is blocked under every key, so another source's copy is too.
+        let spotify = BrainFatigueMemory.keys(id: "sp:1", title: "IA", artist: "Clarent")
+        let youtube = BrainFatigueMemory.keys(id: "yt:9", title: "IA (Official Video)", artist: "Clarent")
+        precondition(blocks.toggleSong(keys: spotify, name: "IA — Clarent"))
+        precondition(blocks.isSongBlocked(youtube), "the same song from YouTube is blocked too")
+        precondition(blocks.blocks(artistKeys: ["clarent"], songKeys: youtube))
+        precondition(!blocks.blocks(artistKeys: ["clarent"], songKeys: ["yt:other"]), "the artist's other songs stay")
+        precondition(blocks.summary == "1 artist (Anuel AA) · 1 song (IA — Clarent)")
+
+        let data = try? JSONEncoder().encode(blocks)
+        let back = data.flatMap { try? JSONDecoder().decode(BrainBlocks.self, from: $0) }
+        precondition(back == blocks, "blocks survive the disk")
+
+        // Undo: toggling again unblocks, from any of the song's keys.
+        precondition(!blocks.toggleSong(keys: youtube, name: "IA — Clarent"))
+        precondition(!blocks.isSongBlocked(spotify))
+        precondition(!blocks.toggleArtist(key: "anuel aa", name: "Anuel AA"))
+        precondition(blocks.isEmpty && blocks.blockedSongs.isEmpty && blocks.artistNames.isEmpty)
+
+        // The brain diagnostics list them.
+        var listed = BrainBlocks()
+        listed.toggleArtist(key: "b", name: "Bee")
+        listed.toggleArtist(key: "a", name: "Ay")
+        let report = BrainDiagnostics(.empty, blocks: listed).report
+        precondition(report.contains("Never recommended: 2 artists (Ay, Bee)"))
+        precondition(BrainDiagnostics(.empty).report.contains("Never recommended: none"))
     }
 }

@@ -12,11 +12,12 @@ struct BrainDiagnostics: Equatable, Sendable {
 
     static let empty = BrainDiagnostics(.empty)
 
-    init(_ model: ListenerModel) {
+    init(_ model: ListenerModel, blocks: BrainBlocks = BrainBlocks()) {
         var sections: [Section] = []
         sections.append(Section(title: "Signals", lines: [
             "Kept on this iPhone: \(model.signals)",
-            "Teaching: \(model.teaching) · from sessions marked \"don't learn\": \(model.signals - model.teaching)"
+            "Teaching: \(model.teaching) · from sessions marked \"don't learn\": \(model.signals - model.teaching)",
+            "Never recommended: \(blocks.summary)"
         ]))
         sections.append(Section(title: "Overall", lines: Self.lines(for: model.overall)))
 

@@ -11,6 +11,7 @@ swiftc \
   "$ROOT/Apollo/Brain/ListenerModel.swift" \
   "$ROOT/Apollo/Brain/BrainDiagnostics.swift" \
   "$ROOT/Apollo/Brain/BrainFatigue.swift" \
+  "$ROOT/Apollo/Brain/BrainBlocks.swift" \
   "$ROOT/tests/Brain/BrainChecks.swift" \
   -o "$OUT"
 "$OUT"

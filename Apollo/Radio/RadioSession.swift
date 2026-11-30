@@ -895,6 +895,24 @@ final class RadioSession {
         return picked
     }
 
+    /// The listener asked never to be recommended this artist or song.
+    private func isBlocked(_ candidate: RadioCandidate) -> Bool {
+        let blocks = BrainBlockStore.shared.blocks
+        guard !blocks.isEmpty else { return false }
+        if candidate.artistKeys.contains(where: { blocks.isArtistBlocked($0) }) { return true }
+        guard !blocks.songs.isEmpty else { return false }
+        let keys = songs[candidate.key].map(BrainFatigueStore.keys(for:)) ?? [candidate.key]
+        return blocks.isSongBlocked(keys)
+    }
+
+    /// The listener blocked or unblocked something: re-pick the upcoming
+    /// radio songs so nothing blocked waits in the queue.
+    func blocksChanged() {
+        guard isActive, !isPreparing else { return }
+        trace("RADIO_BLOCKS \(BrainBlockStore.shared.blocks.summary)")
+        rebuildUpcoming()
+    }
+
     /// Songs another shelf offered today, or that played today, step back.
     private func fatigueWeight(for candidate: RadioCandidate) -> Double {
         guard !tiredKeys.isEmpty else { return 1 }
@@ -916,6 +934,8 @@ final class RadioSession {
         let all = candidates.compactMap { candidate -> RadioCandidate? in
             // An artist taken out of the session doesn't sneak back as a guest.
             guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }
+            // Blocks are law: never, not even as a guest.
+            guard !isBlocked(candidate) else { return nil }
             var weighted = candidate
             weighted.weight = feedback.weight(for: candidate.artistKey)
                 * longTermWeight(for: candidate, opening: inOpening)
