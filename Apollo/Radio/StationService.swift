@@ -12,6 +12,11 @@ actor StationService {
         let trackID: String?
     }
 
+    // swiftlint:disable:next large_tuple
+    private typealias ScoredCandidate = (
+        SongItem, Double, String, String, String, RadioFeatureVector, String, StationIntent
+    )
+
     private struct Candidate {
         let song: SongItem
         let base: Double
@@ -327,7 +332,7 @@ actor StationService {
         }
 
         var seen = Set<String>()
-        var scored: [(SongItem, Double, String, String, String, RadioFeatureVector, String, StationIntent)] = []
+        var scored: [ScoredCandidate] = []
 
         for candidate in candidates {
             if !options.allowExplicit, candidate.song.isExplicit == true { continue }
