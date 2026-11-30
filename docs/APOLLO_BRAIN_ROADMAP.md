@@ -137,6 +137,15 @@ Split in three steps, one push each:
 
 `Brain.recommend(objective:)`: the Radio v2 pool, generalized. `ForYouService`, `LocalDiscoveryService`, `DiscoveryService` and the Spotify Home become **sources** of the engine, not separate recommenders.
 
+**Step 1 — status:** done locally (`Brain`, `BrainObjective`, `BrainRecommendPolicy`), not pushed yet.
+- [x] A screen describes what it wants (`BrainObjective`: shelf, count, minimum, tuning, opening, excluded songs, recent artists). The engine builds a quick radio pool per seed in parallel and merges them: a song several seeds agree on keeps its closest ring and gains 0.05 per extra seed.
+- [x] Same rules for every screen: blocks are law, the memory against repetition (fresh songs first, tired ones only to reach the minimum) and the radio's variety rules.
+- [x] **"Similar to this song"** and **Daily Discover** use it. Daily Discover now picks from the three liked songs' pools together, so songs close to several of them rise and no artist repeats.
+
+**Next steps:**
+- [ ] Surprise me and For you: the AI picks and the listener's taste (today's last-resort search) become sources of the engine.
+- [ ] The Spotify Home and YouTube Music shelves become sources too.
+
 ## Phase B5: Home by objectives
 
 | Section | Objective |

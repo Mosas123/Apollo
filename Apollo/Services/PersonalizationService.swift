@@ -132,23 +132,11 @@ actor PersonalizationService {
             return .dailyDiscover(items: [])
         }
 
-        let seeds = likedSongs.shuffled().prefix(3)
-        var seenIds = Set<String>()
-        // Twice what the shelf shows: songs other shelves already offered
-        // today (or that played today) give way to fresh ones.
-        var discovered: [SongItem] = []
-
-        for entity in seeds {
-            guard discovered.count < 20 else { break }
-            let similar = await RadioSuggestions.similarSongs(to: SongItem(entity: entity), limit: 12, quick: true)
-            for song in similar where seenIds.insert(song.videoId).inserted {
-                discovered.append(song)
-                if discovered.count >= 20 { break }
-            }
-        }
-
-        let fresh = await BrainFatigueStore.shared.fresh(discovered, shelf: .dailyDiscover, minimum: 10)
-        return .dailyDiscover(items: fresh.prefix(10).map { YTItem.song($0) })
+        // Songs close to several liked songs at once rise; blocks, the
+        // memory against repetition and variety rules come from the engine.
+        let seeds = likedSongs.shuffled().prefix(3).map { SongItem(entity: $0) }
+        let discovered = await Brain.recommend(.dailyDiscover, seeds: seeds)
+        return .dailyDiscover(items: discovered.map { YTItem.song($0) })
     }
 
     func buildSimilarRecommendations() async -> [HomeSection] {

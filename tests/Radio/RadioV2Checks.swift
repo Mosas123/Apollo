@@ -54,6 +54,7 @@ struct RadioV2Checks {
         seedSelection()
         brainPlan()
         saferOpeningAndSmootherJumps()
+        recommendEngine()
         print("RadioV2Checks passed")
     }
 
@@ -819,6 +820,60 @@ struct RadioV2Checks {
             var seeded = SplitMix64(state: UInt64(state))
             precondition(smooth.next(from: [far, close], using: &seeded)?.key == "close", "only the small jump fits")
         }
+    }
+
+    // MARK: - Brain B4c: one engine
+
+    static func recommendEngine() {
+        // Merging: a song several sources agree on keeps its closest ring and rises.
+        let far = RadioCandidate(key: "s1", artistKey: "x", ring: .discovery, vibe: 0.6, popularity: 0.5)
+        var close = RadioCandidate(key: "s1", artistKey: "x", ring: .near, vibe: 0.5, popularity: 0.5)
+        close.coListened = true
+        let strong = RadioCandidate(key: "s2", artistKey: "y", ring: .near, vibe: 0.98, popularity: 0.5)
+        let merged = BrainRecommendPolicy.merge([[far, strong], [close, strong], [far]])
+        precondition(merged.map(\.key) == ["s1", "s2"], "one entry per song, in order of first appearance")
+        precondition(merged[0].ring == .near && merged[0].coListened, "the closest ring wins; co-listening is kept")
+        precondition(abs(merged[0].vibe - 0.7) < 0.000_1, "best vibe plus 0.05 for each extra source")
+        precondition(merged[1].vibe == 1, "never above 1")
+        precondition(BrainRecommendPolicy.merge([[far, far]]).first?.vibe == 0.6, "a source counts once")
+        precondition(BrainRecommendPolicy.merge([]).isEmpty)
+
+        // Choosing: never excluded or blocked; fresh first; tired only to reach the minimum.
+        func candidate(_ key: String, vibe: Double) -> RadioCandidate {
+            RadioCandidate(key: key, artistKey: "artist-\(key)", ring: .near, vibe: vibe, popularity: 0.5)
+        }
+        let pool = [
+            candidate("seed", vibe: 0.99), candidate("blocked", vibe: 0.98),
+            candidate("t1", vibe: 0.97), candidate("t2", vibe: 0.96),
+            candidate("f1", vibe: 0.6), candidate("f2", vibe: 0.6), candidate("f3", vibe: 0.6)
+        ]
+        var objective = BrainObjective.dailyDiscover
+        objective.excluding = ["seed"]
+        objective.count = 3
+        objective.minimum = 3
+        var generator = SplitMix64(state: 5)
+        let tired: Set<String> = ["t1", "t2"]
+        let enough = BrainRecommendPolicy.choose(
+            from: pool, objective: objective,
+            isBlocked: { $0.key == "blocked" }, isTired: { tired.contains($0.key) }, using: &generator
+        ).map(\.key)
+        precondition(Set(enough) == ["f1", "f2", "f3"], "enough fresh songs: nothing tired, blocked or excluded")
+
+        objective.count = 5
+        objective.minimum = 5
+        let topped = BrainRecommendPolicy.choose(
+            from: pool, objective: objective,
+            isBlocked: { $0.key == "blocked" }, isTired: { tired.contains($0.key) }, using: &generator
+        ).map(\.key)
+        precondition(topped.count == 5 && Set(topped) == ["f1", "f2", "f3", "t1", "t2"], "tired songs fill up")
+        precondition(Set(topped.prefix(3)) == ["f1", "f2", "f3"], "fresh songs come first")
+        precondition(!topped.contains("blocked") && !topped.contains("seed"), "blocks are law, seeds never return")
+
+        // The objectives screens ask for.
+        let similar = BrainObjective.similar(limit: 8)
+        precondition(similar.shelf == nil && similar.count == 8 && similar.minimum == 8)
+        precondition(similar.tuning.variety == .varied && similar.opening == .normal)
+        precondition(BrainObjective.dailyDiscover.shelf == .dailyDiscover && BrainObjective.dailyDiscover.count == 10)
     }
 
     /// Two songs of the same artist and album, different genres: the one
