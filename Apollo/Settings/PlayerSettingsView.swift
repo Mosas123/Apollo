@@ -102,7 +102,10 @@ struct PlayerSettingsView: View {
                     }
                 }
                 Button("Forget radio memory", role: .destructive) {
-                    Task { await RadioMemoryStore.shared.reset() }
+                    Task {
+                        await RadioMemoryStore.shared.reset()
+                        await BrainSignalLog.shared.reset()
+                    }
                 }
             } header: {
                 Text("Radio")

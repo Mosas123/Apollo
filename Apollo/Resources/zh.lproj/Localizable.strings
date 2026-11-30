@@ -206,6 +206,7 @@
 "Discovery" = "发现";
 "Dislike" = "讨厌";
 "Dismiss" = "忽略";
+"Don't learn from this session" = "不从本次播放中学习";
 "Done" = "完成";
 "Download" = "下载";
 "Download Quality" = "下载质量";
@@ -263,6 +264,7 @@
 "Follow artist" = "关注艺人";
 "For You" = "为你推荐";
 "For You (AI)" = "为你推荐（AI）";
+"For sleep, kids or a party" = "适用于睡眠、孩子或派对";
 "Forget radio memory" = "清除电台记忆";
 "Forgotten Favorites" = "遗忘的收藏";
 "From %@" = "来自专辑《%@》";
@@ -312,6 +314,7 @@
 "Keep Listening" = "继续聆听";
 "Label" = "标签";
 "Last week" = "上周";
+"Learning paused for this session" = "本次播放已暂停学习";
 "Left" = "左对齐";
 "Lesser-known related tracks" = "较少人知的相关歌曲";
 "Library" = "资料库";
@@ -662,6 +665,7 @@
 "Syncs with your YouTube Music account. This cannot be changed later." = "与 YouTube Music 账户同步。此设置之后无法更改。";
 "System" = "系统默认";
 "Tab Bar" = "标签栏";
+"Tap to learn from it again" = "轻点以重新开始学习";
 "Teal" = "蓝绿色";
 "Template" = "模板";
 "Test key" = "测试密钥";

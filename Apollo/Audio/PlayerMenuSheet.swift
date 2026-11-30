@@ -75,6 +75,9 @@ struct PlayerMenuSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
+                MenuCard {
+                    learningRow
+                }
             }
             .navigationDestination(for: Destination.self) { dest in
                 switch dest {
@@ -274,6 +277,19 @@ struct PlayerMenuSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(song.artists.isEmpty || isResolvingArtist)
+    }
+
+    /// "Don't learn from this session": music for sleep, kids or a party
+    /// plays normally but doesn't shape recommendations.
+    private var learningRow: some View {
+        let paused = BrainSignals.shared.sessionExcluded
+        return MenuRow(
+            icon: paused ? "brain" : "brain.head.profile",
+            title: paused ? "Learning paused for this session" : "Don't learn from this session",
+            subtitle: paused ? "Tap to learn from it again" : "For sleep, kids or a party"
+        ) {
+            BrainSignals.shared.sessionExcluded.toggle()
+        }
     }
 
     private var pinRow: some View {

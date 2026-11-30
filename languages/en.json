@@ -764,5 +764,9 @@
   "Copy report": "Copy report",
   "Radio diagnostics": "Radio diagnostics",
   "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.",
-  "Developer mode is on": "Developer mode is on"
+  "Developer mode is on": "Developer mode is on",
+  "Don't learn from this session": "Don't learn from this session",
+  "Learning paused for this session": "Learning paused for this session",
+  "For sleep, kids or a party": "For sleep, kids or a party",
+  "Tap to learn from it again": "Tap to learn from it again"
 }

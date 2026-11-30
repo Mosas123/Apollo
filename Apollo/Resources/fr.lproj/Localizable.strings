@@ -206,6 +206,7 @@
 "Discovery" = "Découverte";
 "Dislike" = "Je n’aime pas";
 "Dismiss" = "Fermer";
+"Don't learn from this session" = "Ne pas apprendre de cette session";
 "Done" = "Terminé";
 "Download" = "Télécharger";
 "Download Quality" = "Qualité des téléchargements";
@@ -263,6 +264,7 @@
 "Follow artist" = "Suivre l’artiste";
 "For You" = "Pour vous";
 "For You (AI)" = "Pour vous (IA)";
+"For sleep, kids or a party" = "Pour dormir, les enfants ou une fête";
 "Forget radio memory" = "Effacer la mémoire de la radio";
 "Forgotten Favorites" = "Favoris oubliés";
 "From %@" = "De l’album %@";
@@ -312,6 +314,7 @@
 "Keep Listening" = "Continuer l’écoute";
 "Label" = "Label";
 "Last week" = "La semaine dernière";
+"Learning paused for this session" = "Apprentissage en pause pour cette session";
 "Left" = "À gauche";
 "Lesser-known related tracks" = "Des titres similaires moins connus";
 "Library" = "Bibliothèque";
@@ -662,6 +665,7 @@
 "Syncs with your YouTube Music account. This cannot be changed later." = "Se synchronise avec votre compte YouTube Music. Ce choix ne pourra plus être modifié.";
 "System" = "Système";
 "Tab Bar" = "Barre d’onglets";
+"Tap to learn from it again" = "Touchez pour apprendre à nouveau";
 "Teal" = "Bleu-vert";
 "Template" = "Modèle";
 "Test key" = "Tester la clé";

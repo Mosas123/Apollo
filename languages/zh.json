@@ -764,5 +764,9 @@
   "Copy report": "复制报告",
   "Radio diagnostics": "电台诊断",
   "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "显示正在播放或上一次的电台。复制报告以附加到问题反馈中。",
-  "Developer mode is on": "开发者模式已开启"
+  "Developer mode is on": "开发者模式已开启",
+  "Don't learn from this session": "不从本次播放中学习",
+  "Learning paused for this session": "本次播放已暂停学习",
+  "For sleep, kids or a party": "适用于睡眠、孩子或派对",
+  "Tap to learn from it again": "轻点以重新开始学习"
 }

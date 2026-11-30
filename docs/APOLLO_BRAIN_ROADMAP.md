@@ -45,6 +45,14 @@ LikeStore / blocks ────┘                         │
 
 ## Phase B1: signals in one place
 
+**Status:** done locally (`BrainSignal`, `BrainSignals`, `BrainSignalLog`), not pushed yet.
+
+- [x] `BrainSignals` (main actor) is the single way in: plays, completions, early and late skips, likes and unlikes from `NowPlaying` and `LikeStore`, and radio control changes from `RadioSession`. Podcasts are left out.
+- [x] Each signal carries its **surface**, classified from the queue's context label and the current tab (`BrainSurface.classify`), with radio and autoplay taking over while a radio runs; plus the time slot, weekday or weekend, and for radio songs the ring, whether it opened the radio, and the energy jump from the previous song.
+- [x] `BrainSignalLog` keeps them on the device as JSON lines (Application Support/Brain), 90 days and at most 20 000 signals. "Forget radio memory" also clears it.
+- [x] **"Don't learn from this session"** in the player's ⋯ menu: the session plays normally, its signals are marked as not counting, and the taste profile and radio memory don't learn from it. A new queue learns again.
+- [ ] Marking a whole playlist as "doesn't count" moves to B6, with the rest of the controls.
+
 - `BrainSignals` receives everything: plays, completions, skips (early or late), likes, blocks, radio controls and their context (the song's ring, whether it was part of the opening, energy jump, time of day).
 - Every event carries its **surface** (radio, Home, search, library, autoplay), to tell what the user chose apart from what we recommended.
 - **"This doesn't count"** at the data level: sessions or playlists marked as such (sleep, kids, party) play normally but teach nothing.

@@ -17,7 +17,7 @@ enum PlaybackQueue {
         guard !songs.isEmpty else { return }
         NowPlaying.shared.isSurpriseSession = false
         let index = min(max(startIndex, 0), songs.count - 1)
-        NowPlaying.shared.setQueue(songs, startIndex: index)
+        NowPlaying.shared.setQueue(songs, startIndex: index, context: context)
         log.info(
             "QUEUE_START context=\(context) index=\(index) count=\(songs.count) videoId=\(songs[index].videoId)"
         )

@@ -29,6 +29,8 @@ final class RadioSession {
     /// Whether the Energy control has a reference to work from: the seed's
     /// own energy, or its measured neighbours when no source knows the seed.
     private(set) var energyStatus: RadioEnergyStatus = .measuring
+    /// Started by "Autoplay similar" at the end of a regular queue.
+    private(set) var isAutoplay = false
     var hasEnergy: Bool { energyStatus == .ready }
 
     private struct UndoSnapshot {
@@ -132,6 +134,8 @@ final class RadioSession {
 
     @ObservationIgnored private var stats = Stats()
     @ObservationIgnored private var lastSession: RadioDiagnosticsInput?
+    /// The songs this radio opened with (the lead-in), for the brain.
+    @ObservationIgnored private var openingKeys = Set<String>()
 
     private init() {}
 
@@ -143,6 +147,31 @@ final class RadioSession {
         if stats.events.count > RadioDiagnostics.eventLimit {
             stats.events.removeFirst(stats.events.count - RadioDiagnostics.eventLimit)
         }
+    }
+
+    // MARK: - Brain
+
+    /// What the radio knows about `song` when the brain records a signal:
+    /// its ring, whether it opened the radio, and the energy jump from the
+    /// song before it in the queue (when both are known).
+    struct SignalContext {
+        var ring: Int?
+        var inOpening = false
+        var energyJump: Double?
+    }
+
+    func signalContext(for song: SongItem) -> SignalContext {
+        let key = RadioKeys.key(song)
+        var context = SignalContext(ring: ringByKey[key]?.rawValue, inOpening: openingKeys.contains(key))
+        let queue = NowPlaying.shared.queueSongs
+        if let index = queue.firstIndex(where: { RadioKeys.key($0) == key }), index > 0 {
+            let previous = queue[index - 1]
+            if let before = energy(key: RadioKeys.key(previous), artist: RadioKeys.artistKey(previous)),
+               let now = energy(key: key, artist: RadioKeys.artistKey(song)) {
+                context.energyJump = abs(now - before)
+            }
+        }
+        return context
     }
 
     // MARK: - Diagnostics
@@ -237,6 +266,7 @@ final class RadioSession {
         isPreparing = true
         seedTitle = title ?? seed.title
         self.seed = seed
+        isAutoplay = advanceWhenReady
         extraSeedKeys = Set(extraSeeds.map(RadioKeys.key))
         tuning = RadioTuning()
         picker = RadioPicker(tuning: tuning)
@@ -410,6 +440,8 @@ final class RadioSession {
         adjustmentID &+= 1
         isActive = false
         isPreparing = false
+        isAutoplay = false
+        openingKeys.removeAll()
         seedTitle = nil
         notice = nil
         energyStatus = .measuring
@@ -475,7 +507,9 @@ final class RadioSession {
             artistPlays.append(RadioArtistPlay(artist: artist, at: now))
         }
         artistPlays.removeAll { now.timeIntervalSince($0.at) > RadioLongSessionPolicy.artistCooldown }
-        Task { await RadioMemoryStore.shared.recordPlay(key: key) }
+        if BrainSignals.shared.learns {
+            Task { await RadioMemoryStore.shared.recordPlay(key: key) }
+        }
         tracksSinceAnchor += 1
         if RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: tracksSinceAnchor) {
             reanchor()
@@ -600,6 +634,15 @@ final class RadioSession {
         change(&next)
         guard next != tuning else { return }
         lastInteractionAt = Date()
+        if next.discovery != tuning.discovery {
+            BrainSignals.shared.recordControl("discovery=\(next.discovery.rawValue)")
+        }
+        if next.variety != tuning.variety {
+            BrainSignals.shared.recordControl("variety=\(next.variety.rawValue)")
+        }
+        if next.energy != tuning.energy {
+            BrainSignals.shared.recordControl("energy=\(next.energy.rawValue)")
+        }
         tuning = next
         picker.tuning = next
         applyEnergyTarget()
@@ -690,8 +733,9 @@ final class RadioSession {
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
+        openingKeys = Set(picks.prefix(RadioPicker.leadInCount).map(RadioKeys.key))
         // The next radio from this seed opens with other safe picks.
-        if let seed {
+        if let seed, BrainSignals.shared.learns {
             let opening = picks.map(RadioKeys.key)
             let seedKey = RadioKeys.key(seed)
             Task { await RadioMemoryStore.shared.recordOpening(opening, seed: seedKey) }
@@ -817,6 +861,7 @@ final class RadioSession {
     }
 
     private func remember(artist: String, delta: Double) {
+        guard BrainSignals.shared.learns else { return }
         Task { await RadioMemoryStore.shared.record(artist: artist, delta: delta) }
     }
 

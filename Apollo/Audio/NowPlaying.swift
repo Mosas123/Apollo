@@ -315,7 +315,9 @@ final class NowPlaying {
         UserDefaults.standard.set(isRepeatOn, forKey: Self.repeatKey)
     }
 
-    func setQueue(_ songs: [SongItem], startIndex: Int) {
+    /// `context` is the caller's label (see `PlaybackQueue`); the brain uses
+    /// it, with the current tab, to know where the queue was started from.
+    func setQueue(_ songs: [SongItem], startIndex: Int, context: String? = nil) {
         playbackGeneration += 1
         // Previous queues must not consume the new queue's failure budget.
         consecutiveFailures = 0
@@ -328,6 +330,7 @@ final class NowPlaying {
         isShuffleOn = false
         // A regular queue replaces any running song radio.
         RadioSession.shared.stop()
+        BrainSignals.shared.queueStarted(context: context)
         PlaybackEventRecorder.shared.startSession()
         persistQueueState()
         queueDidChange()
@@ -438,8 +441,11 @@ final class NowPlaying {
                 RadioSession.shared.noteSkip(queueSongs[queueIndex], at: currentTime)
             }
             PlaybackEventRecorder.shared.skipCurrent(position: currentTime)
+            if queueSongs.indices.contains(queueIndex) {
+                BrainSignals.shared.record(BrainSignalPolicy.skipKind(at: currentTime), song: queueSongs[queueIndex])
+            }
             let progress = duration > 0 ? currentTime / duration : 0
-            if progress < 0.5 {
+            if progress < 0.5, BrainSignals.shared.learns {
                 TasteProfileStore.shared.recordSkip(artist: artist)
             }
         }
@@ -683,8 +689,11 @@ final class NowPlaying {
             artists: song.artists,
             thumbnailUrl: song.thumbnailUrl
         )
-        TasteProfileStore.shared.recordPlay(artist: song.artists.first?.name ?? song.artistNamesDisplay)
+        if BrainSignals.shared.learns {
+            TasteProfileStore.shared.recordPlay(artist: song.artists.first?.name ?? song.artistNamesDisplay)
+        }
         PlaybackEventRecorder.shared.begin(song)
+        BrainSignals.shared.record(.play, song: song)
     }
 
     /// Records video availability: the watchable-video verdict comes from
@@ -801,9 +810,12 @@ final class NowPlaying {
             return
         }
         currentTime = duration
-        TasteProfileStore.shared.recordCompletion(artist: artist)
+        if BrainSignals.shared.learns {
+            TasteProfileStore.shared.recordCompletion(artist: artist)
+        }
         PlaybackEventRecorder.shared.completeCurrent(duration: duration)
         if queueSongs.indices.contains(queueIndex) {
+            BrainSignals.shared.record(.complete, song: queueSongs[queueIndex])
             RadioSession.shared.noteCompleted(queueSongs[queueIndex])
         }
         if let finishedId = videoId,

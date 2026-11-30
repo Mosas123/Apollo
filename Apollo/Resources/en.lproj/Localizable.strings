@@ -206,6 +206,7 @@
 "Discovery" = "Discovery";
 "Dislike" = "Dislike";
 "Dismiss" = "Dismiss";
+"Don't learn from this session" = "Don't learn from this session";
 "Done" = "Done";
 "Download" = "Download";
 "Download Quality" = "Download Quality";
@@ -263,6 +264,7 @@
 "Follow artist" = "Follow artist";
 "For You" = "For You";
 "For You (AI)" = "For You (AI)";
+"For sleep, kids or a party" = "For sleep, kids or a party";
 "Forget radio memory" = "Forget radio memory";
 "Forgotten Favorites" = "Forgotten Favorites";
 "From %@" = "From %@";
@@ -312,6 +314,7 @@
 "Keep Listening" = "Keep Listening";
 "Label" = "Label";
 "Last week" = "Last week";
+"Learning paused for this session" = "Learning paused for this session";
 "Left" = "Left";
 "Lesser-known related tracks" = "Lesser-known related tracks";
 "Library" = "Library";
@@ -662,6 +665,7 @@
 "Syncs with your YouTube Music account. This cannot be changed later." = "Syncs with your YouTube Music account. This cannot be changed later.";
 "System" = "System";
 "Tab Bar" = "Tab Bar";
+"Tap to learn from it again" = "Tap to learn from it again";
 "Teal" = "Teal";
 "Template" = "Template";
 "Test key" = "Test key";

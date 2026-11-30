@@ -764,5 +764,9 @@
   "Copy report": "Copier le rapport",
   "Radio diagnostics": "Diagnostic de la radio",
   "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Affiche la radio en cours ou la dernière. Copiez le rapport pour le joindre à un signalement de bug.",
-  "Developer mode is on": "Mode développeur activé"
+  "Developer mode is on": "Mode développeur activé",
+  "Don't learn from this session": "Ne pas apprendre de cette session",
+  "Learning paused for this session": "Apprentissage en pause pour cette session",
+  "For sleep, kids or a party": "Pour dormir, les enfants ou une fête",
+  "Tap to learn from it again": "Touchez pour apprendre à nouveau"
 }
