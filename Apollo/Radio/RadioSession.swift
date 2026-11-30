@@ -33,7 +33,9 @@ final class RadioSession {
     // MARK: - Lifecycle
 
     /// Starts a station for `seed`, which must already be the current song.
-    func start(seed: SongItem, options: RadioOptions) {
+    /// `advanceWhenReady` plays the first radio song as soon as the queue is
+    /// installed (autoplay after the last song of a regular queue).
+    func start(seed: SongItem, advanceWhenReady: Bool = false) {
         stop()
         generation &+= 1
         let session = generation
@@ -41,9 +43,9 @@ final class RadioSession {
         isPreparing = true
         seedTitle = seed.title
         self.seed = seed
-        tuning = RadioTuning(style: options.style)
+        tuning = RadioTuning()
         picker = RadioPicker(tuning: tuning)
-        let builder = RadioPoolBuilder(seed: seed, allowExplicit: options.allowExplicit)
+        let builder = RadioPoolBuilder(seed: seed, allowExplicit: !ExplicitContentPolicy.hidesExplicit)
         self.builder = builder
         Log.player.info("RADIO_START seed=\(seed.title) tuning=\(tuning.discovery.rawValue)/\(tuning.variety.rawValue)")
 
@@ -59,6 +61,14 @@ final class RadioSession {
             }
             absorb(pool)
             installQueue()
+            if advanceWhenReady {
+                let nowPlaying = NowPlaying.shared
+                if nowPlaying.hasNext {
+                    nowPlaying.playNext(automatic: true)
+                } else {
+                    nowPlaying.pauseAtEndOfQueue()
+                }
+            }
         }
     }
 
@@ -125,10 +135,7 @@ final class RadioSession {
         picker.artistHistory = [RadioKeys.artistKey(current)]
         picker.used = [RadioKeys.key(current)]
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
-        nowPlaying.queueSongs = [current] + picks
-        nowPlaying.queueIndex = 0
-        nowPlaying.queueDidChange()
-        nowPlaying.persistQueueState()
+        nowPlaying.adoptRadioQueue([current] + picks)
         Log.player.info("RADIO_QUEUE installed picks=\(picks.count) pool=\(candidates.count)")
         expandIfNeeded()
     }
@@ -207,16 +214,5 @@ final class RadioSession {
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return false }
         let current = nowPlaying.queueSongs[nowPlaying.queueIndex]
         return current.videoId == seed.videoId || RadioKeys.key(current) == RadioKeys.key(seed)
-    }
-}
-
-extension RadioTuning {
-    /// Maps the "Customize Radio" style to the v2 controls.
-    init(style: RadioStyle) {
-        switch style {
-        case .similar: self.init(discovery: .balanced, variety: .balanced)
-        case .variety: self.init(discovery: .explore, variety: .varied)
-        case .deepCuts: self.init(discovery: .explore, variety: .balanced)
-        }
     }
 }

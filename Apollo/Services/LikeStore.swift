@@ -62,11 +62,7 @@ class LikeStore: ObservableObject {
             } else {
                 TasteProfileStore.shared.recordUnlike(artist: primaryArtist)
             }
-            let key = song.catalogID ?? song.videoId
             PlaybackEventRecorder.shared.recordSave(song, saved: target)
-            Task {
-                await RadioLearningStore.shared.record(key: key, label: target ? 1 : 0)
-            }
             NotificationCenter.default.post(name: Notification.Name("apollo.likeChanged"), object: nil)
         } catch {
             var reverted = liked

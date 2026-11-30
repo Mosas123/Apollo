@@ -27,7 +27,6 @@ struct PlayerMenuSheet: View {
     @State private var pin = PinState()
     @State private var showPlaylistPicker = false
     @State private var showArtistPicker = false
-    @State private var showRadioOptions = false
     @State private var showShareDialog = false
     @State private var showComments = false
     @State private var isResolvingArtist = false
@@ -74,12 +73,6 @@ struct PlayerMenuSheet: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        Divider()
-                        MenuRow(
-                            icon: "slider.horizontal.3",
-                            title: "Customize Radio",
-                            subtitle: "Style, size & explicit filter"
-                        ) { showRadioOptions = true }
                     }
                 }
             }
@@ -111,9 +104,6 @@ struct PlayerMenuSheet: View {
         }
         .sheet(isPresented: $showPlaylistPicker) {
             AddSongToPlaylistSheet(song: song)
-        }
-        .sheet(isPresented: $showRadioOptions) {
-            RadioOptionsSheet(song: song)
         }
         .sheet(isPresented: $showComments) {
             CommentsSheet(

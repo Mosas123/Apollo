@@ -55,10 +55,17 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 ## Fase 0: base y CI
 
 - [x] Rama `feat/radio-v2` desde `main`.
-- [ ] PR en borrador: el workflow *Nightly Build* compila y sube la IPA en cada push.
-- [ ] `scripts/test-radio-v2.sh` con las políticas puras, conectado a *Nightly Build* y a *Station Policy Checks*.
+- [x] PR en borrador (#84): el workflow *Nightly Build* compila y sube la IPA en cada push.
+- [x] `scripts/test-radio-v2.sh` con las políticas puras, conectado a *Nightly Build* y a *Station Policy Checks*.
 
 **Aceptación:** el PR genera la IPA en verde.
+
+## Limpieza del motor anterior
+
+- [x] Eliminado el motor viejo: `StationService`, `StationIntentMix`, `StationDiversityPolicy`, `RadioLearningStore`, `RadioBanditStore`, `RadioTasteStore`, `CatalogEmbeddingStore`, `RadioMetrics`, el diagnóstico viejo, la hoja "Customize Radio" (`RadioOptions`/`RadioStyle`) y la radio de YouTube (`fetchRadio`, RDAMVM).
+- [x] "Similar a esta canción", Sorpréndeme y Daily Discover usan `RadioSuggestions` (motor v2).
+- [x] "Autoplay similar" al final de una cola normal inicia una radio v2 desde la última canción.
+- [x] La radio en vivo (emisoras) no se toca: es otra función.
 
 ## Fase 1: núcleo (sesión, pool y cola infinita)
 

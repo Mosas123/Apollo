@@ -47,7 +47,7 @@ Download the latest iOS `.ipa` from [Releases](https://github.com/Mosas123/Apoll
 
 - **Spotify-powered catalogue** for Home, Search, Explore, songs, albums, artists, playlists, likes, saves and follows; no account required.
 - **Podcasts** with publisher RSS audio, YouTube fallback race, resumable progress, downloads and official show artwork.
-- **Radio** with intent-mixed queues (familiar, popular, discover, deep cuts, romance, party and genre continuity), artist/album diversity, local affinity from the playback event store and bandit learning.
+- **Song radio** that stays in the vibe of the song you start it from: a pool in three rings (same artist, similar artists, discoveries) from Spotify, Deezer and ListenBrainz, one artist-variety rule and an endless queue.
 - **Artwork & metadata pipeline** resolving Apple/Deezer 1000–1200 px covers, MusicBrainz genres, album artist inheritance and Unicode-safe matching, keeping rows, queue and player in sync.
 - **Import playlists** from Exportify/Soundiiz CSV into an editable local playlist.
 - **Hide explicit content** across Home, search, albums, playlists, artists and the local library.

@@ -65,7 +65,9 @@ actor RadioPoolBuilder {
 
     // MARK: - Initial pool
 
-    func build() async -> RadioPool {
+    /// `quick` skips Deezer, ListenBrainz and second-degree artists: used for
+    /// one-off "similar songs" lists where a few requests are enough.
+    func build(quick: Bool = false) async -> RadioPool {
         guard let artistID = await resolveArtistID(for: seed),
               let snapshot = try? await source.snapshot(artistID: artistID) else {
             Log.player.info("RADIO_POOL seed artist unresolved, using fallback")
@@ -86,9 +88,9 @@ actor RadioPoolBuilder {
 
         async let albumSongs = albumTracks()
         async let relatedSnapshots = snapshots(related.map(\.id))
-        async let deezerTracks = DeezerRadioClient.shared.radioTracks(artistName: artistName, limit: 25)
-        async let deezerRelated = DeezerRadioClient.shared.relatedArtistNames(artistName: artistName, limit: 10)
-        async let listenBrainz = listenBrainzNames(artistName: artistName)
+        async let deezerTracks = deezerRadio(artistName: artistName, enabled: !quick)
+        async let deezerRelated = deezerRelatedNames(artistName: artistName, enabled: !quick)
+        async let listenBrainz = listenBrainzNames(artistName: artistName, enabled: !quick)
 
         let album = await albumSongs
         let nearSnapshots = await relatedSnapshots
@@ -120,6 +122,12 @@ actor RadioPoolBuilder {
             for (rank, song) in relatedSnapshot.topTracks.prefix(8).enumerated() {
                 add(song, ring: .near, rank: rank + index, popularity: popularity(rank, of: 8), to: &pool)
             }
+        }
+        if quick {
+            if pool.isEmpty {
+                return await fallback(around: seed)
+            }
+            return pool
         }
 
         // Deezer's seed radio and ListenBrainz co-listening add artists that
@@ -225,14 +233,19 @@ actor RadioPoolBuilder {
         return pool
     }
 
-    /// Last resort: Apollo's previous station engine around `song`.
+    /// Last resort when no artist data is reachable: a plain catalogue
+    /// search around `song`. The artist rule still spreads the results.
     func fallback(around song: SongItem) async -> RadioPool {
-        var options = RadioOptions.default
-        options.allowExplicit = allowExplicit
-        let songs = await StationService.shared.radio(for: song, options: options)
+        let artistName = song.artists.first?.name ?? ""
+        let titleQuery = [song.title, artistName].filter { !$0.isEmpty }.joined(separator: " ")
         var pool = RadioPool()
-        for (rank, item) in songs.enumerated() {
-            add(item, ring: .near, rank: rank, popularity: 0.5, hops: 1, to: &pool)
+        for query in [artistName, titleQuery] where !query.isEmpty {
+            guard let results = try? await SpotifyCatalogProvider().search(query, limit: 20) else { continue }
+            for (rank, track) in results.tracks.enumerated() {
+                let item = SpotifyCatalogMapper.song(from: track)
+                let artistRing = ring(forArtist: RadioKeys.artistKey(item))
+                add(item, ring: artistRing, rank: rank, popularity: popularity(rank, of: 20), hops: 1, to: &pool)
+            }
         }
         Log.player.info("RADIO_POOL fallback around=\(song.title) \(summary(pool))")
         return pool
@@ -392,9 +405,19 @@ actor RadioPoolBuilder {
         }
     }
 
+    private func deezerRadio(artistName: String, enabled: Bool) async -> [DeezerRadioTrack] {
+        guard enabled else { return [] }
+        return await DeezerRadioClient.shared.radioTracks(artistName: artistName, limit: 25)
+    }
+
+    private func deezerRelatedNames(artistName: String, enabled: Bool) async -> [String] {
+        guard enabled else { return [] }
+        return await DeezerRadioClient.shared.relatedArtistNames(artistName: artistName, limit: 10)
+    }
+
     /// ListenBrainz is slow: read the disk cache now and warm it for later.
-    private func listenBrainzNames(artistName: String) async -> [String] {
-        guard let mbid = await musicBrainz.artistMBID(name: artistName) else { return [] }
+    private func listenBrainzNames(artistName: String, enabled: Bool = true) async -> [String] {
+        guard enabled, let mbid = await musicBrainz.artistMBID(name: artistName) else { return [] }
         let names = await ListenBrainzClient.shared.cachedSimilarArtistNames(mbid: mbid, limit: 8)
         if names.isEmpty {
             Task.detached(priority: .utility) {

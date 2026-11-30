@@ -76,19 +76,8 @@ depender de YouTube Music para metadatos y con YouTube únicamente como audio.
 - [ ] Home con huecos rellenados por Apple.
 - [ ] Podcasts/audiolibros con providers propios además de Spotify.
 
-### Fase 4.5 — Radio propia (ver RADIO_ENGINE.md)
-- [ ] Event store granular de play/skip/complete/save.
-- [ ] Afinidades locales con decaimiento.
-- [x] `StationService` v1: seed track/artist, top tracks + álbum + related.
-- [x] Ranker ponderado (gusto local, popularidad, novedad) + límites por artista/álbum.
-- [x] Tags/géneros de MusicBrainz para continuidad de radio.
-- [ ] Filtro de disponibilidad/calidad y explicaciones en UI.
-- [x] Diagnóstico local de estaciones (diversidad, repetición, latencia, fuentes).
-- [ ] Golden tests automáticos y cobertura de audio.
-- [x] IA v1: embeddings de metadata on-device + learning-to-rank local por estilo.
-- [ ] Bandits y modelo de secuencia.
-
-Detalle completo en [RADIO_ENGINE.md](RADIO_ENGINE.md).
+### Fase 4.5 — Radio propia
+Reemplazada por la radio v2: ver [RADIO_V2_ROADMAP.md](RADIO_V2_ROADMAP.md).
 
 ### Fase 5 — Audio
 - [x] Fallback integrado: YouTube → JioSaavn/Audius (lossy) → Qobuz/add-ons (lossless) respetando el quality mode.

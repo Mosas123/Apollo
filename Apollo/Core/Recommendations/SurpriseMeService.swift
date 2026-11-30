@@ -30,7 +30,7 @@ enum SurpriseMeService {
         // 2) Apollo stations until ~30 songs.
         if items.count < 30 {
             for seed in await stationSeeds(preferred: seedVideoId, excluding: excluding) {
-                let station = await StationService.shared.radio(for: seed, options: .default)
+                let station = await RadioSuggestions.similarSongs(to: seed, limit: 25, quick: true)
                 for song in station {
                     guard song.videoId != excluding,
                           song.videoId != seed.videoId,

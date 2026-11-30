@@ -45,11 +45,11 @@ enum PlaybackQueue {
     /// Starts a song radio for `song`: plays it first unless already current,
     /// then hands the queue to `RadioSession`, which keeps it going. Used by
     /// the song and player "Start Radio" menu actions.
-    static func startRadio(for song: SongItem, options: RadioOptions = .default) {
+    static func startRadio(for song: SongItem) {
         if !isRadioSeedCurrent(song) {
             play([song], log: Log.player, context: "Start radio seed")
         }
-        RadioSession.shared.start(seed: song, options: options)
+        RadioSession.shared.start(seed: song)
     }
 
     /// The seed may have been replaced by its audio carrier in the queue; the
@@ -63,9 +63,8 @@ enum PlaybackQueue {
         return (current.catalogID ?? current.videoId) == (song.catalogID ?? song.videoId)
     }
 
-    /// Plays a single song and continues with Apollo's own station. YouTube
-    /// Music's recommendation endpoint is no longer used here.
+    /// Plays a single song and continues with a song radio from it.
     static func playSingleWithRadio(_ song: SongItem, log: AppLogger) {
-        startRadio(for: song, options: .default)
+        startRadio(for: song)
     }
 }

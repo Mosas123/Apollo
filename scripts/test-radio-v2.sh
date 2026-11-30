@@ -6,9 +6,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${TMPDIR:-/tmp}/radio-v2-checks"
 
 swiftc \
-  "$ROOT/Apollo/Radio/V2/RadioTuning.swift" \
-  "$ROOT/Apollo/Radio/V2/RadioCandidate.swift" \
-  "$ROOT/Apollo/Radio/V2/RadioPicker.swift" \
+  "$ROOT/Apollo/Radio/RadioTuning.swift" \
+  "$ROOT/Apollo/Radio/RadioCandidate.swift" \
+  "$ROOT/Apollo/Radio/RadioPicker.swift" \
   "$ROOT/tests/Radio/RadioV2Checks.swift" \
   -o "$OUT"
 "$OUT"

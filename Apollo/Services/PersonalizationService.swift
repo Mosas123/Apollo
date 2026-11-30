@@ -136,11 +136,11 @@ actor PersonalizationService {
         var seenIds = Set<String>()
         var discovered: [YTItem] = []
 
-        for song in seeds {
+        for entity in seeds {
             guard discovered.count < 10 else { break }
-            guard let radio = try? await fetchRadio(videoId: song.id),
-                  !radio.songs.isEmpty else { continue }
-            let related = radio.songs.map { YTItem.song($0) }
+            let similar = await RadioSuggestions.similarSongs(to: SongItem(entity: entity), limit: 6, quick: true)
+            guard !similar.isEmpty else { continue }
+            let related = similar.map { YTItem.song($0) }
             for item in related {
                 if let videoId = item.videoId, !seenIds.contains(videoId) {
                     seenIds.insert(videoId)
@@ -249,109 +249,6 @@ actor PersonalizationService {
     private func isLoggedIn() async -> Bool {
         let store = CookieStore()
         return await store.isLoggedIn()
-    }
-
-    func fetchRadio(videoId: String) async throws -> (songs: [SongItem], currentIndex: Int) {
-        try await fetchRadio(videoId: videoId, options: .default)
-    }
-
-    func fetchRadio(videoId: String, options: RadioOptions) async throws -> (songs: [SongItem], currentIndex: Int) {
-        let playlistId = "RDAMVM\(videoId)"
-        let json = try await innerTube.next(videoId: videoId, playlistId: playlistId).value
-        let panel = try extractPlaylistPanel(from: json)
-        var songs: [(SongItem, Bool)] = []
-        for entry in panel.contents {
-            guard songs.count < 50 else { break }
-            if let renderer = entry["playlistPanelVideoRenderer"] as? [String: Any],
-               let song = parsePlaylistPanelVideoRenderer(renderer) {
-                songs.append((song, renderer["selected"] as? Bool ?? false))
-            }
-        }
-        guard !songs.isEmpty else { throw NSError(domain: "fetchRadio", code: 1, userInfo: [:]) }
-        let currentIndex = songs.firstIndex(where: { $0.1 }) ?? 0
-        var resultSongs = songs.map(\.0)
-        if let automixItems = await tryResolveAutomix(from: panel) {
-            let deduped = automixItems.filter { a in !resultSongs.contains(where: { $0.videoId == a.videoId }) }
-            resultSongs += deduped
-        }
-        switch options.style {
-        case .similar:
-            break
-        case .variety:
-            if resultSongs.count > 2 {
-                let head = Array(resultSongs.prefix(2))
-                let tail = Array(resultSongs.dropFirst(2)).shuffled()
-                resultSongs = head + tail
-            }
-        case .deepCuts:
-            if resultSongs.count > 5 {
-                resultSongs = Array(resultSongs.dropFirst(3))
-            }
-        }
-        if !options.allowExplicit {
-            resultSongs = resultSongs.filter { !$0.isExplicit }
-        }
-        resultSongs = Array(resultSongs.prefix(max(1, options.limit)))
-        guard !resultSongs.isEmpty else { throw NSError(domain: "fetchRadio", code: 1, userInfo: [:]) }
-        let clampedIndex = min(currentIndex, resultSongs.count - 1)
-        return (resultSongs, clampedIndex)
-    }
-
-    private struct PlaylistPanel { let contents: [[String: Any]] }
-
-    private func extractPlaylistPanel(from json: [String: Any]) throws -> PlaylistPanel {
-        guard let contents = json["contents"] as? [String: Any],
-              let singleColumn = contents["singleColumnMusicWatchNextResultsRenderer"] as? [String: Any],
-              let tabbed = singleColumn["tabbedRenderer"] as? [String: Any],
-              let watchNext = tabbed["watchNextTabbedResultsRenderer"] as? [String: Any],
-              let tabs = watchNext["tabs"] as? [[String: Any]],
-              let firstTab = tabs.first,
-              let tabRenderer = firstTab["tabRenderer"] as? [String: Any],
-              let content = tabRenderer["content"] as? [String: Any],
-              let queueRenderer = content["musicQueueRenderer"] as? [String: Any],
-              let queueContent = queueRenderer["content"] as? [String: Any],
-              let playlistPanel = queueContent["playlistPanelRenderer"] as? [String: Any],
-              let panelContents = playlistPanel["contents"] as? [[String: Any]] else {
-            throw NSError(domain: "fetchRadio", code: 2, userInfo: [:])
-        }
-        return PlaylistPanel(contents: panelContents)
-    }
-
-    private func tryResolveAutomix(from panel: PlaylistPanel) async -> [SongItem]? {
-        guard let lastEntry = panel.contents.last,
-              let automix = lastEntry["automixPreviewVideoRenderer"] as? [String: Any],
-              let content = automix["content"] as? [String: Any],
-              let autoRenderer = content["automixPlaylistVideoRenderer"] as? [String: Any],
-              let navEndpoint = autoRenderer["navigationEndpoint"] as? [String: Any],
-              let watchPlaylist = navEndpoint["watchPlaylistEndpoint"] as? [String: Any],
-              let playlistId = watchPlaylist["playlistId"] as? String else { return nil }
-        let autoVideoId = watchPlaylist["videoId"] as? String
-        guard let autoJson = try? await innerTube.next(videoId: autoVideoId, playlistId: playlistId).value,
-              let autoPanel = try? extractPlaylistPanel(from: autoJson) else { return nil }
-        var songs: [SongItem] = []
-        for entry in autoPanel.contents {
-            guard songs.count < 50 else { break }
-            if let renderer = entry["playlistPanelVideoRenderer"] as? [String: Any],
-               let song = parsePlaylistPanelVideoRenderer(renderer) { songs.append(song) }
-        }
-        return songs.isEmpty ? nil : songs
-    }
-
-    private func parsePlaylistPanelVideoRenderer(_ renderer: [String: Any]) -> SongItem? {
-        guard let vid = renderer["videoId"] as? String else { return nil }
-        let title = InnerTubeJSON.runsText(renderer["title"] as? [String: Any]) ?? "Unknown"
-        let bylineRuns = InnerTubeJSON.rawRuns(renderer["longBylineText"] as? [String: Any] ?? renderer["shortBylineText"] as? [String: Any])
-        let artists = parseArtists(from: bylineRuns)
-        let thumbnail = InnerTubeJSON.nestedThumbnailURL(renderer)
-        let duration = DurationFormat.parseRendererDuration(renderer)
-        return SongItem(
-            videoId: vid, title: title, artists: artists, duration: duration,
-            thumbnailUrl: thumbnail, isExplicit: false, musicVideoType: VideoAvailability.rowMusicVideoType(renderer)
-        )
-    }
-
-    private func parseArtists(from bylineRuns: [[String: Any]]) -> [YTArtist] {
-        ArtistCredits.parse(runs: bylineRuns).map { YTArtist(name: $0.name, id: $0.browseId) }
     }
 
     private func parseRelatedItems(from json: [String: Any]) -> [YTItem]? {
