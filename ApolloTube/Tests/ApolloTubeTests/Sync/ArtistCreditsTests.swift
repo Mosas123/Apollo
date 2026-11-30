@@ -135,6 +135,19 @@ struct ArtistCreditsTests {
         ])
     }
 
+    @Test("keeps a linked artist whose name is a number (311)")
+    func numericArtistName() {
+        let runs: [[String: Any]] = [
+            run("311", browseId: "UC311", pageType: "MUSIC_PAGE_TYPE_ARTIST"),
+            run(" • "),
+            run("Greatest Hits '93-'03", browseId: "MPREb_311", pageType: "MUSIC_PAGE_TYPE_ALBUM"),
+            run(" • "), run("3:25")
+        ]
+        #expect(ArtistCredits.parse(runs: runs) == [ArtistCredit(name: "311", browseId: "UC311")])
+        // Without a link a bare number is still a count, not a credit.
+        #expect(ArtistCredits.parse(runs: [run("311")]).isEmpty)
+    }
+
     @Test("isArtistName rejects separators and junk")
     func isArtistName() {
         #expect(!ArtistCredits.isArtistName(" & "))

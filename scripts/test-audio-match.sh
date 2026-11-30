@@ -7,6 +7,7 @@ OUT="${TMPDIR:-/tmp}/audio-carrier-match-checks"
 
 swiftc \
   "$ROOT/Apollo/Core/Metadata/TextMatch.swift" \
+  "$ROOT/ApolloTube/ApolloTube/Sync/ArtistCredits.swift" \
   "$ROOT/tests/Metadata/AudioCarrierMatchChecks.swift" \
   -o "$OUT"
 "$OUT"

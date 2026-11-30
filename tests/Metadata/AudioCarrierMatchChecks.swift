@@ -44,6 +44,20 @@ struct AudioCarrierMatchChecks {
         precondition(!TextMatch.partialTitleDurationFits(wanted: 197, candidate: 0, isVideo: false), "unknown length")
         precondition(!TextMatch.partialTitleDurationFits(wanted: 197, candidate: 1800, isVideo: false), "a 30 min mix")
         precondition(TextMatch.partialTitleDurationFits(wanted: 197, candidate: 199, isVideo: false), "a longer upload name")
+
+        // A linked artist whose name is a number is a credit (bug: "Amber" by 311 showed no artist).
+        let band: [String: Any] = [
+            "text": "311",
+            "navigationEndpoint": ["browseEndpoint": ["browseId": "UC311"]]
+        ]
+        precondition(ArtistCredits.isArtistLink(band), "a channel link names a performer")
+        precondition(ArtistCredits.parse(runs: [band]).map(\.name) == ["311"], "311 is kept")
+        precondition(ArtistCredits.parse(runs: [["text": "311"]]).isEmpty, "an unlinked number is a count")
+        let album: [String: Any] = [
+            "text": "1999",
+            "navigationEndpoint": ["browseEndpoint": ["browseId": "MPREb_1999"]]
+        ]
+        precondition(!ArtistCredits.isArtistLink(album), "an album link is not an artist")
         print("Audio carrier match checks passed")
     }
 }
