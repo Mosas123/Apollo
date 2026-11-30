@@ -118,7 +118,7 @@ Split in three steps, one push each:
 - [x] A shelf doesn't offer what **another** shelf offered today, or what played today. Its own offers stay fresh for it, so rebuilding a shelf keeps it stable. Tired songs only come back to reach a minimum (10 for Daily Discover and Surprise me, 8 for For you), so a shelf never ends up empty.
 - [x] The radio and autoplay don't drop them: they weigh ×0.7, so they play later rather than sooner.
 - [x] Songs meet by id, and by folded title + first artist ("Tití Me Preguntó (Remix)" = "titi me pregunto"), so the same song from Spotify and YouTube counts once.
-- [x] Daily Discover now gathers 20 candidates to show 10. A new day starts fresh. Kept on the device for two days (Application Support/Brain/fatigue.json); "Forget radio memory" clears it.
+- [x] A new day starts fresh. Kept on the device for two days (Application Support/Brain/fatigue.json); "Forget radio memory" clears it.
 - "Similar to this song" is left alone: the listener asked for it.
 
 ### B4b: blocks that really block
