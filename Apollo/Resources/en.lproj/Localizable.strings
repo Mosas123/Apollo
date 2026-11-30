@@ -137,8 +137,10 @@
 "Content & Lyrics" = "Content & Lyrics";
 "Content Filtering" = "Content Filtering";
 "Controls the region used for YouTube Music requests." = "Controls the region used for YouTube Music requests.";
+"Copied" = "Copied";
 "Copy" = "Copy";
 "Copy Link" = "Copy Link";
+"Copy report" = "Copy report";
 "Could not convert this track for offline playback." = "Could not convert this track for offline playback.";
 "Could not parse album details" = "Could not read the album information";
 "Could not parse artist details" = "Could not read the artist information";
@@ -505,6 +507,7 @@
 "Queue is empty" = "Queue is empty";
 "Quick Picks" = "Quick Picks";
 "Radio" = "Radio";
+"Radio diagnostics" = "Radio diagnostics";
 "Radios also remember your likes and skips on this device, fading over a month." = "Radios also remember your likes and skips on this device, fading over a month.";
 "Rating" = "Rating";
 "Re-sync" = "Re-sync";
@@ -590,6 +593,7 @@
 "Show more" = "Show more";
 "Show more replies" = "Show more replies";
 "Shows a progress ring during long instrumental gaps" = "Shows a progress ring during long instrumental gaps";
+"Shows the radio playing now, or the last one. Copy the report to attach it to a bug report." = "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.";
 "Shuffle" = "Shuffle";
 "Shuffle artist" = "Shuffle artist";
 "Sign In" = "Sign In";

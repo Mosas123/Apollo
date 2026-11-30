@@ -137,8 +137,10 @@
 "Content & Lyrics" = "Contenu et paroles";
 "Content Filtering" = "Filtrage du contenu";
 "Controls the region used for YouTube Music requests." = "Définit la région utilisée pour les requêtes YouTube Music.";
+"Copied" = "Copié";
 "Copy" = "Copier";
 "Copy Link" = "Copier le lien";
+"Copy report" = "Copier le rapport";
 "Could not convert this track for offline playback." = "Impossible de convertir ce morceau pour l’écoute hors ligne.";
 "Could not parse album details" = "Impossible de lire les informations de l’album";
 "Could not parse artist details" = "Impossible de lire les informations de l’artiste";
@@ -505,6 +507,7 @@
 "Queue is empty" = "La file d’attente est vide";
 "Quick Picks" = "Sélection rapide";
 "Radio" = "Radio";
+"Radio diagnostics" = "Diagnostic de la radio";
 "Radios also remember your likes and skips on this device, fading over a month." = "Les radios retiennent aussi vos j’aime et vos passages sur cet appareil, avec un effacement progressif sur un mois.";
 "Rating" = "Note";
 "Re-sync" = "Resynchroniser";
@@ -590,6 +593,7 @@
 "Show more" = "Afficher plus";
 "Show more replies" = "Afficher plus de réponses";
 "Shows a progress ring during long instrumental gaps" = "Affiche un anneau de progression pendant les longs passages instrumentaux";
+"Shows the radio playing now, or the last one. Copy the report to attach it to a bug report." = "Affiche la radio en cours ou la dernière. Copiez le rapport pour le joindre à un signalement de bug.";
 "Shuffle" = "Lecture aléatoire";
 "Shuffle artist" = "Écouter l’artiste en mode aléatoire";
 "Sign In" = "Se connecter";

@@ -759,5 +759,9 @@
   "No energy data for this station yet": "Pas encore de données d’énergie pour cette radio",
   "A radio from the songs of this playlist": "Une radio avec les titres de cette playlist",
   "Forget radio memory": "Effacer la mémoire de la radio",
-  "Radios also remember your likes and skips on this device, fading over a month.": "Les radios retiennent aussi vos j’aime et vos passages sur cet appareil, avec un effacement progressif sur un mois."
+  "Radios also remember your likes and skips on this device, fading over a month.": "Les radios retiennent aussi vos j’aime et vos passages sur cet appareil, avec un effacement progressif sur un mois.",
+  "Copied": "Copié",
+  "Copy report": "Copier le rapport",
+  "Radio diagnostics": "Diagnostic de la radio",
+  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Affiche la radio en cours ou la dernière. Copiez le rapport pour le joindre à un signalement de bug."
 }

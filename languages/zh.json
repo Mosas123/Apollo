@@ -759,5 +759,9 @@
   "No energy data for this station yet": "暂无此电台的能量数据",
   "A radio from the songs of this playlist": "用这个歌单里的歌曲生成电台",
   "Forget radio memory": "清除电台记忆",
-  "Radios also remember your likes and skips on this device, fading over a month.": "电台还会在本设备上记住你的喜欢和跳过，并在一个月内逐渐淡化。"
+  "Radios also remember your likes and skips on this device, fading over a month.": "电台还会在本设备上记住你的喜欢和跳过，并在一个月内逐渐淡化。",
+  "Copied": "已复制",
+  "Copy report": "复制报告",
+  "Radio diagnostics": "电台诊断",
+  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "显示正在播放或上一次的电台。复制报告以附加到问题反馈中。"
 }

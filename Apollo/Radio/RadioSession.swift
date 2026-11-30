@@ -114,7 +114,103 @@ final class RadioSession {
     @ObservationIgnored private var energyTask: Task<Void, Never>?
     @ObservationIgnored private var lastEnergyRunAt = Date.distantPast
 
+    // Diagnostics (roadmap phase 7): counters, recent events, and the
+    // picture of the last session once it ends.
+    private struct Stats {
+        var likes = 0
+        var earlySkips = 0
+        var lateSkips = 0
+        var completed = 0
+        var recenters = 0
+        var reanchors = 0
+        var expansions = 0
+        var played = 0
+        var youTube = RadioYouTubeState.off
+        var energyOrigin: String?
+        var events: [RadioDiagnosticEvent] = []
+    }
+
+    @ObservationIgnored private var stats = Stats()
+    @ObservationIgnored private var lastSession: RadioDiagnosticsInput?
+
     private init() {}
+
+    /// Logs a radio decision and keeps it for the diagnostics screen.
+    private func trace(_ message: String) {
+        Log.player.info(message)
+        let second = max(Int(Date().timeIntervalSince(sessionStartedAt)), 0)
+        stats.events.append(RadioDiagnosticEvent(second: second, message: message))
+        if stats.events.count > RadioDiagnostics.eventLimit {
+            stats.events.removeFirst(stats.events.count - RadioDiagnostics.eventLimit)
+        }
+    }
+
+    // MARK: - Diagnostics
+
+    /// What the radio is doing now, or how the last one went once it ended.
+    func diagnostics() -> RadioDiagnostics {
+        if isActive { return RadioDiagnostics(diagnosticsInput(endedAt: nil)) }
+        guard var last = lastSession else { return RadioDiagnostics(RadioDiagnosticsInput()) }
+        last.now = Date()
+        return RadioDiagnostics(last)
+    }
+
+    private func diagnosticsInput(endedAt: Date?) -> RadioDiagnosticsInput {
+        let now = Date()
+        var input = RadioDiagnosticsInput()
+        input.isActive = isActive && endedAt == nil
+        input.seedTitle = seedTitle
+        input.seedArtist = extraSeedKeys.isEmpty ? seed?.artists.first?.name : nil
+        input.extraSeeds = extraSeedKeys.count
+        input.startedAt = sessionStartedAt
+        input.endedAt = endedAt
+        input.now = now
+        input.passive = RadioLongSessionPolicy.isPassive(lastInteraction: lastInteractionAt, now: now)
+        input.tuning = tuning
+
+        var byRing = [0, 0, 0]
+        for candidate in candidates {
+            byRing[candidate.ring.rawValue] += 1
+        }
+        input.poolByRing = byRing
+        input.unused = picker.unusedCount(in: candidates)
+        input.expansions = stats.expansions
+        input.youTube = stats.youTube
+        input.picksByRing = picker.ringCounts
+        // The picker mirrors the radio queue (synced on every refill).
+        input.queueArtists = picker.artistHistory
+        input.played = stats.played
+
+        input.likes = stats.likes
+        input.earlySkips = stats.earlySkips
+        input.lateSkips = stats.lateSkips
+        input.completed = stats.completed
+        input.recenters = stats.recenters
+        input.reanchors = stats.reanchors
+        input.removedArtists = Array(feedback.removedArtists)
+
+        input.energyStatus = energyStatus
+        input.energyOrigin = stats.energyOrigin
+        input.referenceEnergy = seedEnergy
+        input.targetEnergy = picker.targetEnergy
+        input.measured = energyByKey.count
+        let nowPlaying = NowPlaying.shared
+        if input.isActive, nowPlaying.queueIndex + 1 < nowPlaying.queueSongs.count {
+            let upcoming = nowPlaying.queueSongs[(nowPlaying.queueIndex + 1)...]
+            input.upcoming = upcoming.count
+            input.upcomingWithEnergy = upcoming.filter { song in
+                energy(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song)) != nil
+            }.count
+        }
+
+        input.targetGenre = picker.targetGenre
+        input.targetLanguage = picker.targetLanguage
+        input.genresKnown = genreByKey.count
+        input.languagesKnown = languageByKey.count
+        input.rememberedArtists = longTermMemory.artists.count
+        input.events = stats.events
+        return input
+    }
 
     // MARK: - Lifecycle
 
@@ -145,7 +241,7 @@ final class RadioSession {
         let builder = RadioPoolBuilder(seed: seed, allowExplicit: allowExplicit)
         self.builder = builder
         let useYouTube = SettingsStore.shared.radioYouTubeSignal
-        Log.player.info(
+        trace(
             "RADIO_START seed=\(seed.title) extraSeeds=\(extraSeeds.count) "
                 + "tuning=\(tuning.discovery.rawValue)/\(tuning.variety.rawValue)"
         )
@@ -173,7 +269,7 @@ final class RadioSession {
             isPreparing = false
             // The listener moved on while the station was being built.
             guard isCurrent(seed) else {
-                Log.player.info("RADIO_START dropped: seed is no longer current")
+                trace("RADIO_START dropped: seed is no longer current")
                 stop()
                 return
             }
@@ -272,6 +368,7 @@ final class RadioSession {
             }
         } else {
             seedEnergy = energies.reduce(0, +) / Double(energies.count)
+            stats.energyOrigin = Set(profiles.compactMap { $0.energy?.source.rawValue }).sorted().joined(separator: "+")
             energyStatus = .ready
             applyEnergyTarget()
         }
@@ -281,7 +378,7 @@ final class RadioSession {
             normalize: RadioLanguagePolicy.normalize
         )
         let energy = seedEnergy.map { String(format: "%.2f", $0) } ?? "?"
-        Log.player.info(
+        trace(
             "RADIO_SEEDS energy=\(energy) genre=\(picker.targetGenre ?? "?") "
                 + "language=\(picker.targetLanguage ?? "?") seeds=\(profiles.count)"
         )
@@ -302,6 +399,8 @@ final class RadioSession {
     /// Ends the session. Called whenever a regular queue replaces the radio.
     func stop() {
         guard isActive || builder != nil else { return }
+        lastSession = diagnosticsInput(endedAt: Date())
+        stats = Stats()
         generation &+= 1
         adjustmentID &+= 1
         isActive = false
@@ -364,6 +463,7 @@ final class RadioSession {
         // Recovery can start the same song twice; count it once.
         guard key != lastNotedKey else { return }
         lastNotedKey = key
+        stats.played += 1
         let now = Date()
         // A guest appearance counts as a play of that artist too.
         for artist in RadioKeys.artistKeys(song) {
@@ -385,7 +485,8 @@ final class RadioSession {
         anchorKey = RadioLongSessionPolicy.nextAnchor(goodSongs: good)
         guard let anchor = anchorKey.flatMap({ song(forKey: $0) }) ?? seed else { return }
         let depth = anchorKey.flatMap { depthByKey[$0] } ?? 0
-        Log.player.info("RADIO_LONG reanchor on=\(anchor.title) depth=\(depth)")
+        stats.reanchors += 1
+        trace("RADIO_LONG reanchor on=\(anchor.title) depth=\(depth)")
         startExpansion(around: anchor, depth: depth)
     }
 
@@ -403,6 +504,7 @@ final class RadioSession {
         guard isActive, !isPreparing else { return }
         lastInteractionAt = Date()
         let early = seconds.isFinite && seconds < RadioFeedbackPolicy.earlySkipSeconds
+        if early { stats.earlySkips += 1 } else { stats.lateSkips += 1 }
         remember(
             artist: RadioKeys.artistKey(song),
             delta: early ? RadioMemoryPolicy.earlySkipDelta : RadioMemoryPolicy.lateSkipDelta
@@ -413,7 +515,7 @@ final class RadioSession {
             artist: RadioKeys.artistKey(song),
             at: seconds
         )
-        Log.player.info(
+        trace(
             "RADIO_FEEDBACK skip artist=\(RadioKeys.artistKey(song)) at=\(seconds.isFinite ? Int(seconds) : -1)s "
                 + "rebuild=\(decision.rebuildUpcoming) recenter=\(decision.recenter)"
         )
@@ -424,17 +526,19 @@ final class RadioSession {
         guard isActive, !isPreparing else { return }
         let before = feedback
         let decision = feedback.liked(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song))
+        stats.likes += 1
         songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
         lastInteractionAt = Date()
         noteGoodSong(RadioKeys.key(song))
         remember(artist: RadioKeys.artistKey(song), delta: RadioMemoryPolicy.likeDelta)
-        Log.player.info("RADIO_FEEDBACK like artist=\(RadioKeys.artistKey(song))")
+        trace("RADIO_FEEDBACK like artist=\(RadioKeys.artistKey(song))")
         apply(decision, before: before)
     }
 
     func noteCompleted(_ song: SongItem) {
         guard isActive else { return }
         feedback.completed(key: RadioKeys.key(song))
+        stats.completed += 1
         songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
         noteGoodSong(RadioKeys.key(song))
         remember(artist: RadioKeys.artistKey(song), delta: RadioMemoryPolicy.completedDelta)
@@ -457,13 +561,13 @@ final class RadioSession {
                 guard session == generation, isActive, !Task.isCancelled else { return }
                 ensureBuffer()
                 if nowPlaying.hasNext {
-                    Log.player.info("RADIO_QUEUE_END recovered")
+                    trace("RADIO_QUEUE_END recovered")
                     nowPlaying.playNext(automatic: true)
                     return
                 }
             }
             guard session == generation else { return }
-            Log.player.info("RADIO_QUEUE_END nothing left to play")
+            trace("RADIO_QUEUE_END nothing left to play")
             nowPlaying.pauseAtEndOfQueue()
         }
     }
@@ -494,7 +598,7 @@ final class RadioSession {
         tuning = next
         picker.tuning = next
         applyEnergyTarget()
-        Log.player.info(
+        trace(
             "RADIO_TUNING discovery=\(next.discovery.rawValue) variety=\(next.variety.rawValue) "
                 + "energy=\(next.energy.rawValue)"
         )
@@ -528,7 +632,8 @@ final class RadioSession {
         let adjustment = adjustmentID
         let session = generation
         showNotice(String(localized: "Back to the vibe of “\(anchor.title)”"), canUndo: true)
-        Log.player.info("RADIO_FEEDBACK recenter on=\(anchor.title)")
+        stats.recenters += 1
+        trace("RADIO_FEEDBACK recenter on=\(anchor.title)")
 
         let depth = depthByKey[RadioKeys.key(anchor)] ?? 0
         Task {
@@ -554,7 +659,7 @@ final class RadioSession {
         picker.focus = []
         picker.focusRemaining = 0
         rebuildUpcoming(restoring: snapshot.upcoming)
-        Log.player.info("RADIO_FEEDBACK undo")
+        trace("RADIO_FEEDBACK undo")
     }
 
     private func showNotice(_ message: String, canUndo: Bool) {
@@ -580,7 +685,7 @@ final class RadioSession {
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
-        Log.player.info("RADIO_QUEUE installed picks=\(picks.count) pool=\(candidates.count)")
+        trace("RADIO_QUEUE installed picks=\(picks.count) pool=\(candidates.count)")
         expandIfNeeded()
     }
 
@@ -797,10 +902,11 @@ final class RadioSession {
         }
         guard let estimate = RadioEnergyPolicy.neighbourEstimate(neighbours) else { return }
         seedEnergy = estimate
+        stats.energyOrigin = "neighbours (\(neighbours.count) songs)"
         energyStatus = .ready
         applyEnergyTarget()
         let value = String(format: "%.2f", estimate)
-        Log.player.info("RADIO_ENERGY seed=\(value) source=neighbours count=\(neighbours.count)")
+        trace("RADIO_ENERGY seed=\(value) source=neighbours count=\(neighbours.count)")
     }
 
     /// The opening songs were picked before any energy was known. Once the
@@ -820,7 +926,7 @@ final class RadioSession {
             return energyOff || genreOff || languageOff
         }
         guard off else { return }
-        Log.player.info("RADIO_ENERGY refining the opening songs")
+        trace("RADIO_ENERGY refining the opening songs")
         rebuildUpcoming()
     }
 
@@ -881,6 +987,7 @@ final class RadioSession {
     private func startExpansion(around anchor: SongItem, depth: Int) {
         guard isActive, !isPreparing, expansionTask == nil, let builder else { return }
         lastExpansionAt = Date()
+        stats.expansions += 1
         let session = generation
         expansionTask = Task {
             let pool = await builder.expand(around: anchor, depth: depth)
@@ -936,6 +1043,7 @@ final class RadioSession {
     /// seed, then re-picks the upcoming songs once with that knowledge.
     private func startYouTubeSignal(seed: SongItem, builder: RadioPoolBuilder) {
         let session = generation
+        stats.youTube = .waiting
         Task {
             // A Spotify seed gets its YouTube carrier while it starts playing.
             var videoID: String?
@@ -948,12 +1056,15 @@ final class RadioSession {
                 try? await Task.sleep(for: .seconds(1))
             }
             guard let videoID else {
-                Log.player.info("RADIO_YOUTUBE skipped: the seed has no YouTube id")
+                stats.youTube = .noVideo
+                trace("RADIO_YOUTUBE skipped: the seed has no YouTube id")
                 return
             }
             let pool = await builder.youTubeNeighbours(videoID: videoID)
-            guard session == generation, isActive,
-                  !pool.isEmpty || !pool.coListenedKeys.isEmpty else { return }
+            guard session == generation, isActive else { return }
+            stats.youTube = .done(matched: pool.coListenedKeys.count, added: pool.candidates.count)
+            trace("RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count)")
+            guard !pool.isEmpty || !pool.coListenedKeys.isEmpty else { return }
             absorb(pool)
             rebuildUpcoming()
         }

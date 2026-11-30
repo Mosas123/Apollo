@@ -94,6 +94,11 @@ struct PlayerSettingsView: View {
                     icon: "dot.radiowaves.left.and.right",
                     isOn: $settings.radioYouTubeSignal
                 )
+                NavigationLink {
+                    RadioDiagnosticsView()
+                } label: {
+                    Label("Radio diagnostics", systemImage: "waveform.path.ecg")
+                }
                 Button("Forget radio memory", role: .destructive) {
                     Task { await RadioMemoryStore.shared.reset() }
                 }

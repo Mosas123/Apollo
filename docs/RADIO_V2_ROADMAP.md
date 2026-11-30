@@ -215,7 +215,7 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 ## Fase 8: coherencia de idioma
 
-**Estado:** implementada en local (`feat/radio-v2-next`), sin push.
+**Estado:** implementada (PR #84). Falta QA en el iPhone.
 
 - El idioma de cada canción sale de su letra en LRCLIB (el proveedor que ya usa la pantalla de letras), reconocido en el iPhone con NaturalLanguage. El título solo se usa si es largo y claro. Caché de 90 días.
 - El objetivo es el idioma de la semilla (o el que comparten las semillas). Mismo idioma suma un poco; distinto resta.
@@ -223,7 +223,7 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 ## Fase 9: memoria entre sesiones
 
-**Estado:** implementada en local, sin push.
+**Estado:** implementada (PR #84). Falta QA en el iPhone.
 
 - Likes, skips y canciones completas se recuerdan **por artista** entre sesiones y se desvanecen (vida media de un mes). En una radio nueva son un empujón suave (×0.55 a ×1.6), nunca un bloqueo.
 - Las canciones que una radio ya puso varias veces esta semana bajan un poco, para que no se sienta repetitiva.
@@ -231,7 +231,7 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 ## Fase 10: radio desde varias canciones
 
-**Estado:** implementada en local, sin push.
+**Estado:** implementada (PR #84). Falta QA en el iPhone.
 
 - "Iniciar radio" en el menú de una playlist: hasta 5 semillas repartidas por la lista y por artistas distintos. Empieza a sonar la primera.
 - Los pools de todas las semillas se juntan; los artistas en los que coinciden varias semillas suben. Las demás semillas nunca se eligen como canciones y sirven de anclas.
@@ -240,7 +240,18 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 ## Fase 7: diagnóstico, QA y merge
 
-- Diagnóstico en Ajustes → Radio: tamaño del pool por anillo, mezcla real, distancia mínima observada, likes y skips, cobertura de energía, rellenos.
+**Estado:** diagnóstico implementado (`RadioDiagnostics` + `RadioDiagnosticsView`). Falta el QA y el merge.
+
+- [x] Diagnóstico en Ajustes → Reproductor → Radio → **Diagnóstico de la radio**, en vivo mientras está abierto (se actualiza cada 2 s, solo números locales):
+  - Sesión: semilla, estado (activa, escucha pasiva o terminada hace X min) y controles.
+  - Pool: candidatas por anillo, sin usar, rellenos en segundo plano y qué hizo YouTube.
+  - Cola: elegidas por anillo, mezcla real frente a la objetivo, la **menor distancia observada** entre canciones que comparten artista (contando invitados) frente a la regla, y cuántas traen invitados.
+  - Feedback: likes, skips tempranos y tardíos, completas, re-centrados, re-anclajes y artistas sacados.
+  - Energía: estado, referencia y **de dónde salió** (deezer, tags, análisis o vecinos), objetivo, canciones medidas y cobertura de las próximas.
+  - Género, idioma y artistas recordados de radios anteriores.
+  - Los últimos 40 eventos con el minuto en que pasaron.
+- [x] Botón **Copiar reporte**: texto plano en inglés para pegarlo en un reporte de error.
+- [x] Al terminar una radio, la pantalla muestra la última sesión.
 - Checklist de QA en dispositivo: inicio, 1 h, 3 h, cambios de controles, likes y skips, modo avión.
 - Merge a `main` solo con QA y un build estable.
 

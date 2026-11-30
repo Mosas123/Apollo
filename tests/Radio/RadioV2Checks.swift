@@ -15,6 +15,7 @@ struct SplitMix64: RandomNumberGenerator {
 @main
 struct RadioV2Checks {
     static func main() {
+        diagnosticsReport()
         artistRule()
         artistCredits()
         guestAppearancesCount()
@@ -66,6 +67,47 @@ struct RadioV2Checks {
             }
         }
         return pool
+    }
+
+    static func diagnosticsReport() {
+        precondition(RadioDiagnostics.smallestArtistGap([["a"], ["b"], ["c"]]) == nil, "no repeats yet")
+        precondition(RadioDiagnostics.smallestArtistGap([["a"], ["b"], ["x", "a"], ["a"]]) == 0, "back-to-back is 0")
+        precondition(RadioDiagnostics.smallestArtistGap([["s"], ["b"], ["c"], ["d", "s"]]) == 2, "guests count")
+        precondition(RadioDiagnostics.percentages([1, 2, 1]) == "25% / 50% / 25%")
+        precondition(RadioDiagnostics.percentages([0, 0, 0]) == "– / – / –")
+
+        let start = Date(timeIntervalSince1970: 0)
+        var input = RadioDiagnosticsInput()
+        input.isActive = true
+        input.seedTitle = "NÁUFRAGOS"
+        input.seedArtist = "Mora"
+        input.startedAt = start
+        input.now = start.addingTimeInterval(34 * 60)
+        input.poolByRing = [20, 80, 40]
+        input.picksByRing = [5, 10, 5]
+        input.queueArtists = [["mora"], ["x", "mora"], ["y"]]
+        input.removedArtists = ["z", "w"]
+        input.energyStatus = .ready
+        input.energyOrigin = "neighbours"
+        input.referenceEnergy = 0.684
+        input.youTube = .done(matched: 7, added: 3)
+        input.events = [RadioDiagnosticEvent(second: 75, message: "RADIO_START seed=NÁUFRAGOS")]
+        let report = RadioDiagnostics(input).report
+        for expected in [
+            "Seed: NÁUFRAGOS — Mora",
+            "State: active · 34 min",
+            "Candidates: 140 (anchor 20 · near 80 · discovery 40)",
+            "Mix: 25% / 50% / 25%",
+            "Smallest gap between songs sharing an artist: 0",
+            "Songs with guest artists: 1",
+            "Removed artists: w, z",
+            "reference 0.68 from neighbours",
+            "7 songs listened together (3 new)",
+            "+01:15 RADIO_START seed=NÁUFRAGOS"
+        ] {
+            precondition(report.contains(expected), "report misses: \(expected)")
+        }
+        precondition(RadioDiagnostics(RadioDiagnosticsInput()).report.contains("State: not started"))
     }
 
     static func artistRule() {

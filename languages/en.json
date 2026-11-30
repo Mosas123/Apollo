@@ -759,5 +759,9 @@
   "No energy data for this station yet": "No energy data for this station yet",
   "A radio from the songs of this playlist": "A radio from the songs of this playlist",
   "Forget radio memory": "Forget radio memory",
-  "Radios also remember your likes and skips on this device, fading over a month.": "Radios also remember your likes and skips on this device, fading over a month."
+  "Radios also remember your likes and skips on this device, fading over a month.": "Radios also remember your likes and skips on this device, fading over a month.",
+  "Copied": "Copied",
+  "Copy report": "Copy report",
+  "Radio diagnostics": "Radio diagnostics",
+  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report."
 }
