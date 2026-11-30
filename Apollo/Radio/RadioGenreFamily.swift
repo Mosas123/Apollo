@@ -1,0 +1,335 @@
+import Foundation
+
+/// One genre vocabulary shared by every source. Apple says "Hip-Hop/Rap",
+/// Deezer "Rap/Hip Hop", MusicBrainz "hip hop": all three become `hip-hop`,
+/// so sources can vote and songs from different sources compare.
+///
+/// Families sit in groups. A group's generic family ("latin", "rock") is
+/// what a coarse source knows; its specific families ("tropical",
+/// "latin-urban") are what a precise one knows.
+struct RadioGenreFamily: Hashable, Sendable {
+    let id: String
+    let group: String
+
+    /// The group's own family ("rock", "latin").
+    var isGeneric: Bool { id == group }
+
+    /// A family that only says "somewhere in this group" ("Latin Music",
+    /// "Asian Music"): any precise answer beats it.
+    var isCoarse: Bool { isGeneric && RadioGenreFamilies.umbrellaGroups.contains(group) }
+}
+
+/// One source's opinion about a song's genre.
+struct RadioGenreVote: Codable, Hashable, Sendable {
+    let family: String
+    let weight: Double
+    let source: String
+}
+
+/// Where a genre vote comes from, most precise first.
+enum RadioGenreSource: String, Codable, CaseIterable, Sendable {
+    /// Apple's per-track genre.
+    case apple
+    /// Deezer's album genres.
+    case deezer
+    /// MusicBrainz artist genres and tags.
+    case musicbrainz
+
+    /// How much one answer counts in the vote: per-track beats per-album
+    /// beats per-artist.
+    var weight: Double {
+        switch self {
+        case .apple: return 1.0
+        case .deezer: return 0.8
+        case .musicbrainz: return 0.6
+        }
+    }
+}
+
+enum RadioGenreFamilies {
+    private struct Entry {
+        let id: String
+        let group: String
+        let phrases: [String]
+    }
+
+    /// Groups whose members still sit well together (rock and metal, hip-hop
+    /// and R&B). In the other groups each member is its own world: salsa is
+    /// not reggaeton, K-pop is not J-pop.
+    static let blendingGroups: Set<String> = ["rock", "urban", "reggae", "electronic"]
+
+    /// Groups whose own name is only an umbrella, never a genre of its own.
+    static let umbrellaGroups: Set<String> = ["latin", "asian", "world", "urban"]
+
+    /// Checked in order, so compound names come before the words inside them
+    /// ("latin pop" before "latin" and "pop", "ska punk" before "ska").
+    /// Phrases match whole words, so "reggae" never matches "reggaeton" and
+    /// "dance" never matches "dancehall".
+    private static let table: [Entry] = [
+        Entry(id: "children", group: "children", phrases: [
+            "children", "kids", "infantil", "infantiles", "infantis", "enfants", "lullaby", "lullabies"
+        ]),
+        Entry(id: "christian", group: "christian", phrases: [
+            "christian", "gospel", "worship", "ccm", "cristiana", "cristiano", "cristianos",
+            "crista", "chretienne", "religiosa", "religious"
+        ]),
+        Entry(id: "soundtrack", group: "soundtrack", phrases: [
+            "soundtrack", "soundtracks", "film", "films", "movie", "movies", "games", "video game",
+            "anime", "musicals", "broadway", "banda sonora", "bso", "score"
+        ]),
+        Entry(id: "jazz", group: "jazz", phrases: ["latin jazz"]),
+        Entry(id: "punk", group: "rock", phrases: ["ska punk"]),
+        Entry(id: "electronic", group: "electronic", phrases: ["tropical house", "afro house", "latin house"]),
+        Entry(id: "pop", group: "pop", phrases: ["dance pop", "pop dance"]),
+        Entry(id: "alternative", group: "rock", phrases: ["latin alternative", "rock alternativo"]),
+        Entry(id: "latin-urban", group: "latin", phrases: [
+            "urbano latino", "latin urban", "latin trap", "trap latino", "latin rap", "rap latino",
+            "latin hip hop", "reggaeton", "regueton", "dembow", "perreo", "urbano"
+        ]),
+        Entry(id: "tropical", group: "latin", phrases: [
+            "tropical", "salsa", "bachata", "merengue", "cumbia", "vallenato", "son cubano", "timba", "tropicale"
+        ]),
+        Entry(id: "regional-mexican", group: "latin", phrases: [
+            "regional mexicano", "musica mexicana", "mexicano", "mexicana", "mexican", "banda", "norteno",
+            "corridos", "corrido", "mariachi", "ranchera", "grupero", "tejano", "duranguense", "sierreno"
+        ]),
+        Entry(id: "latin-pop", group: "latin", phrases: [
+            "latin pop", "pop latino", "pop en espanol", "baladas", "balada", "boleros", "bolero"
+        ]),
+        Entry(id: "latin", group: "latin", phrases: [
+            "latin", "latino", "latina", "latinos", "musica latina", "raices"
+        ]),
+        Entry(id: "brazilian", group: "brazilian", phrases: [
+            "brazilian", "brasileira", "brasileiro", "mpb", "sertanejo", "samba", "bossa nova", "bossa",
+            "pagode", "forro", "axe", "funk carioca", "funk brasileiro", "baile funk", "brega", "piseiro"
+        ]),
+        Entry(id: "african", group: "african", phrases: [
+            "african", "afrique", "africaine", "afrobeats", "afrobeat", "afropop", "afro", "amapiano",
+            "highlife", "bongo flava", "soukous", "kizomba"
+        ]),
+        Entry(id: "reggae", group: "reggae", phrases: [
+            "reggae", "roots reggae", "ska", "rocksteady", "dub", "lovers rock"
+        ]),
+        Entry(id: "dancehall", group: "reggae", phrases: ["dancehall", "ragga", "soca"]),
+        Entry(id: "kpop", group: "asian", phrases: ["k pop", "kpop", "korean"]),
+        Entry(id: "jpop", group: "asian", phrases: ["j pop", "jpop", "j rock", "japanese", "city pop", "enka"]),
+        Entry(id: "asian", group: "asian", phrases: [
+            "asian", "c pop", "mandopop", "cantopop", "chinese", "thai"
+        ]),
+        Entry(id: "indian", group: "world", phrases: ["indian", "bollywood", "filmi", "punjabi", "bhangra"]),
+        Entry(id: "world", group: "world", phrases: [
+            "world", "worldwide", "celtic", "flamenco", "arabic", "middle eastern", "turkish", "greek",
+            "klezmer", "polka"
+        ]),
+        Entry(id: "electronic", group: "electronic", phrases: [
+            "electronic", "electronica", "electro", "edm", "house", "techno", "trance", "drum and bass",
+            "drum n bass", "dnb", "dubstep", "uk garage", "breakbeat", "hardstyle", "ambient", "downtempo",
+            "chillout", "trip hop", "idm", "synthwave", "disco", "eurodance", "jungle", "future bass", "lofi",
+            "lo fi", "alternative dance", "dance"
+        ]),
+        Entry(id: "r&b", group: "urban", phrases: [
+            "r b", "rnb", "rhythm and blues", "soul", "neo soul", "funk", "motown", "new jack swing", "quiet storm"
+        ]),
+        Entry(id: "hip-hop", group: "urban", phrases: [
+            "hip hop", "hiphop", "rap", "trap", "drill", "grime", "boom bap"
+        ]),
+        Entry(id: "urban", group: "urban", phrases: ["urban", "urban contemporary"]),
+        Entry(id: "metal", group: "rock", phrases: [
+            "metal", "heavy metal", "metalcore", "deathcore", "thrash", "doom", "grindcore", "djent"
+        ]),
+        Entry(id: "punk", group: "rock", phrases: ["punk", "pop punk", "hardcore", "post hardcore", "emo"]),
+        Entry(id: "alternative", group: "rock", phrases: [
+            "alternative", "alternativo", "alternativa", "indie", "grunge", "shoegaze", "britpop", "new wave"
+        ]),
+        Entry(id: "rock", group: "rock", phrases: [
+            "rock", "rock and roll", "rock n roll", "rockabilly", "prog", "psychedelic", "surf"
+        ]),
+        Entry(id: "country", group: "country", phrases: ["country", "bluegrass", "honky tonk"]),
+        Entry(id: "folk", group: "folk", phrases: [
+            "folk", "singer songwriter", "cantautor", "americana", "acoustic", "folklore", "folclore", "chanson"
+        ]),
+        Entry(id: "jazz", group: "jazz", phrases: ["jazz", "swing", "bebop", "big band"]),
+        Entry(id: "blues", group: "blues", phrases: ["blues"]),
+        Entry(id: "classical", group: "classical", phrases: [
+            "classical", "classique", "clasica", "neoclassical", "opera", "orchestral", "baroque", "symphony"
+        ]),
+        Entry(id: "easy-listening", group: "easy-listening", phrases: [
+            "easy listening", "new age", "lounge", "relaxation", "meditation"
+        ]),
+        Entry(id: "pop", group: "pop", phrases: [
+            "pop", "dance pop", "electropop", "synthpop", "synth pop", "teen pop", "europop",
+            "adult contemporary", "variete", "schlager"
+        ])
+    ]
+
+    private static let tokenizedTable: [(family: RadioGenreFamily, phrases: [[String]])] = table.map { entry in
+        let family = RadioGenreFamily(id: entry.id, group: entry.group)
+        return (family: family, phrases: entry.phrases.map { RadioGenreFamilies.tokens($0) })
+    }
+
+    /// Every family, by id. Stored genres are ids, so this is the fast path.
+    static let byID: [String: RadioGenreFamily] = {
+        var families: [String: RadioGenreFamily] = [:]
+        for entry in table where families[entry.id] == nil {
+            families[entry.id] = RadioGenreFamily(id: entry.id, group: entry.group)
+        }
+        return families
+    }()
+
+    /// The family a source's genre name belongs to, or nil when the name says
+    /// nothing about the music ("Music", "Holiday", "Comedy").
+    static func classify(_ name: String?) -> RadioGenreFamily? {
+        guard let name else { return nil }
+        if let known = byID[name] { return known }
+        let words = tokens(name)
+        guard !words.isEmpty else { return nil }
+        if let known = byID[words.joined(separator: "-")] { return known }
+        for entry in tokenizedTable where entry.phrases.contains(where: { containsPhrase(words, $0) }) {
+            return entry.family
+        }
+        return nil
+    }
+
+    /// Votes from one source's list of genres or tags: the first counts the
+    /// most, the rest less and less. Unknown names are skipped.
+    static func votes(from names: [String], source: RadioGenreSource, limit: Int = 5) -> [RadioGenreVote] {
+        var result: [RadioGenreVote] = []
+        for name in names {
+            guard result.count < limit, let family = classify(name) else { continue }
+            let weight = source.weight / Double(result.count + 1)
+            result.append(RadioGenreVote(family: family.id, weight: weight, source: source.rawValue))
+        }
+        return result
+    }
+
+    /// The sources' verdict: the group with the most weight, then its most
+    /// voted family. An umbrella answer ("Latin Music") only stands when no
+    /// source was more precise. Ties go to the earliest vote.
+    static func resolve(_ votes: [RadioGenreVote]) -> RadioGenreFamily? {
+        var groups: [String] = []
+        var groupWeight: [String: Double] = [:]
+        var families: [String] = []
+        var familyWeight: [String: Double] = [:]
+        for vote in votes {
+            guard let family = classify(vote.family), vote.weight > 0 else { continue }
+            if groupWeight[family.group] == nil { groups.append(family.group) }
+            groupWeight[family.group, default: 0] += vote.weight
+            if familyWeight[family.id] == nil { families.append(family.id) }
+            familyWeight[family.id, default: 0] += vote.weight
+        }
+        guard let group = best(groups, by: groupWeight) else { return nil }
+        let members = families.compactMap { byID[$0] }.filter { $0.group == group }
+        let precise = members.filter { !$0.isCoarse }.map(\.id)
+        if let id = best(precise, by: familyWeight) { return byID[id] }
+        return members.first
+    }
+
+    /// Whether two genres fit together: true when they are the same family,
+    /// nil when one is too coarse to tell or both blend (rock and metal),
+    /// false when they clash.
+    static func relation(_ lhs: RadioGenreFamily, _ rhs: RadioGenreFamily) -> Bool? {
+        if lhs.id == rhs.id { return true }
+        guard lhs.group == rhs.group else { return false }
+        if lhs.isGeneric || rhs.isGeneric || blendingGroups.contains(lhs.group) { return nil }
+        return false
+    }
+
+    // MARK: - Helpers
+
+    private static func best(_ keys: [String], by weight: [String: Double]) -> String? {
+        var winner: String?
+        var top = -Double.infinity
+        for key in keys {
+            let value = weight[key] ?? 0
+            if value > top + 1e-9 {
+                winner = key
+                top = value
+            }
+        }
+        return winner
+    }
+
+    static func tokens(_ text: String) -> [String] {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+            .split { !($0.isLetter || $0.isNumber) }
+            .map(String.init)
+    }
+
+    private static func containsPhrase(_ words: [String], _ phrase: [String]) -> Bool {
+        guard !phrase.isEmpty, phrase.count <= words.count else { return false }
+        for start in 0...(words.count - phrase.count) where Array(words[start..<(start + phrase.count)]) == phrase {
+            return true
+        }
+        return false
+    }
+}
+
+/// What the sources have said about one song so far, kept on disk so a
+/// later, richer lookup only asks the sources not yet asked.
+struct RadioGenreReading: Codable, Equatable, Sendable {
+    var votes: [RadioGenreVote] = []
+    var tried: [String] = []
+
+    var family: RadioGenreFamily? { RadioGenreFamilies.resolve(votes) }
+
+    /// Sources whose votes count in the verdict, in order of first vote.
+    var sources: [String] {
+        var seen: [String] = []
+        for vote in votes where !seen.contains(vote.source) {
+            seen.append(vote.source)
+        }
+        return seen
+    }
+
+    /// Nothing known yet, or only an umbrella answer ("Latin Music").
+    var needsMore: Bool { family?.isCoarse ?? true }
+
+    func hasTried(_ source: RadioGenreSource) -> Bool { tried.contains(source.rawValue) }
+
+    mutating func add(_ newVotes: [RadioGenreVote], from source: RadioGenreSource) {
+        votes.removeAll { $0.source == source.rawValue }
+        votes.append(contentsOf: newVotes)
+        if !hasTried(source) { tried.append(source.rawValue) }
+    }
+}
+
+/// Which sources a lookup may ask over the network. Cached answers are
+/// always read.
+struct RadioGenreLookup: Equatable, Sendable {
+    var apple: Bool
+    var deezer: Bool
+    var musicBrainz: Bool
+    /// Ask Apple and Deezer together instead of Deezer first. For seeds,
+    /// whose genre steers the whole station.
+    var thorough: Bool
+
+    static let cacheOnly = RadioGenreLookup(apple: false, deezer: false, musicBrainz: false, thorough: false)
+    /// Deezer only: cheap, for every song of a measurement run.
+    static let light = RadioGenreLookup(apple: false, deezer: true, musicBrainz: false, thorough: false)
+    /// Deezer, then Apple when Deezer is unsure. Apple is rate limited.
+    static let standard = RadioGenreLookup(apple: true, deezer: true, musicBrainz: false, thorough: false)
+    /// Apple and Deezer together, then MusicBrainz when they are unsure.
+    static let seed = RadioGenreLookup(apple: true, deezer: true, musicBrainz: true, thorough: true)
+
+    func allows(_ source: RadioGenreSource) -> Bool {
+        switch source {
+        case .apple: return apple
+        case .deezer: return deezer
+        case .musicbrainz: return musicBrainz
+        }
+    }
+
+    /// The sources to ask, in rounds. Each round runs only while the answer
+    /// is still missing or an umbrella: Deezer first (cheap), then Apple
+    /// (rate limited), then MusicBrainz (one request per second and the
+    /// slowest). A thorough lookup asks Apple together with Deezer.
+    func rounds(for reading: RadioGenreReading) -> [[RadioGenreSource]] {
+        let untried = RadioGenreSource.allCases.filter { allows($0) && !reading.hasTried($0) }
+        let deezer = untried.filter { $0 == .deezer }
+        let apple = untried.filter { $0 == .apple }
+        let musicBrainz = untried.filter { $0 == .musicbrainz }
+        let rounds = thorough ? [apple + deezer, musicBrainz] : [deezer, apple, musicBrainz]
+        return rounds.filter { !$0.isEmpty }
+    }
+}

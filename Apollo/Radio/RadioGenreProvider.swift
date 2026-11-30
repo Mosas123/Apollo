@@ -1,39 +1,138 @@
 import Foundation
 
-/// Apple's per-song genre, cached on disk. Uses the same iTunes search the
-/// catalogue enrichment uses, with a small budget per run because that
-/// service is rate limited.
+/// What the genre chain knows about one song.
+struct RadioGenreAnswer: Sendable {
+    /// A `RadioGenreFamilies` id ("reggae", "latin-urban"…).
+    let family: String
+    /// The sources that voted, e.g. ["deezer", "apple"].
+    let sources: [String]
+}
+
+/// A song's genre from a chain of sources, like the energy chain:
+///
+/// 1. Disk cache: every source's earlier answer for the song (30 days).
+/// 2. Deezer: the genres of the song's album. No key, and the track match is
+///    shared with the energy lookup.
+/// 3. Apple: the per-track genre. Precise but rate limited, so it is asked
+///    only when Deezer is missing or vague (or for seeds).
+/// 4. MusicBrainz: the artist's genres and tags, one request per second, so
+///    only for seeds that are still unknown; tags already fetched in this
+///    run are free for any song of that artist.
+///
+/// Each source's names become a family of one shared vocabulary and vote
+/// (`RadioGenreFamilies.resolve`). New sources (user add-ons, an on-device
+/// model once the playback engine shares its audio) only add votes here.
 actor RadioGenreProvider {
     static let shared = RadioGenreProvider()
 
     private static let ttl: TimeInterval = 30 * 24 * 60 * 60
+    private static let memoryLimit = 2000
     private let apple = AppleCatalogClient()
-    private var memory: [String: String] = [:]
-    private var misses = Set<String>()
+    private let musicBrainz = MusicBrainzClient()
+    private var memory: [String: RadioGenreReading] = [:]
 
-    /// `allowNetwork` false only reads what is already known.
-    func genre(for song: SongItem, allowNetwork: Bool) async -> String? {
+    func genre(for song: SongItem, lookup: RadioGenreLookup) async -> RadioGenreAnswer? {
         let songKey = RadioKeys.key(song)
         guard !songKey.isEmpty else { return nil }
-        if let known = memory[songKey] { return known }
-        let cacheKey = "genre.\(songKey)"
-        if let cached = await RadioDiscoveryCache.shared.load(String.self, for: cacheKey) {
-            memory[songKey] = cached
-            return cached
-        }
-        guard allowNetwork, !misses.contains(songKey) else { return nil }
+        let initial = await storedReading(for: songKey)
+        var reading = initial
 
+        // Artist tags fetched earlier in this run cost nothing.
+        if reading.needsMore, !reading.hasTried(.musicbrainz),
+           let artist = song.artists.first?.name,
+           let tags = await musicBrainz.cachedArtistTags(name: artist), !tags.isEmpty {
+            reading.add(RadioGenreFamilies.votes(from: tags, source: .musicbrainz), from: .musicbrainz)
+        }
+
+        for round in lookup.rounds(for: reading) {
+            guard reading.needsMore else { break }
+            for (source, votes) in await ask(round, about: song) {
+                reading.add(votes, from: source)
+            }
+        }
+
+        if reading != initial {
+            if memory.count >= Self.memoryLimit {
+                memory.removeAll(keepingCapacity: true)
+            }
+            memory[songKey] = reading
+            // Only answers go to disk: a source that failed (offline, rate
+            // limited) is asked again in the next app run.
+            if !reading.votes.isEmpty {
+                await RadioDiscoveryCache.shared.store(reading, for: Self.cacheKey(songKey), ttl: Self.ttl)
+            }
+        }
+        guard let family = reading.family else { return nil }
+        return RadioGenreAnswer(family: family.id, sources: reading.sources)
+    }
+
+    // MARK: - Cache
+
+    private static func cacheKey(_ songKey: String) -> String { "genre.v2.\(songKey)" }
+
+    private func storedReading(for songKey: String) async -> RadioGenreReading {
+        if let known = memory[songKey] { return known }
+        var reading = await RadioDiscoveryCache.shared.load(RadioGenreReading.self, for: Self.cacheKey(songKey))
+            ?? RadioGenreReading()
+        // Apple genres cached before the chain existed still count.
+        if !reading.hasTried(.apple),
+           let legacy = await RadioDiscoveryCache.shared.load(String.self, for: "genre.\(songKey)") {
+            reading.add(RadioGenreFamilies.votes(from: [legacy], source: .apple), from: .apple)
+        }
+        return reading
+    }
+
+    // MARK: - Sources
+
+    /// One round: its sources in parallel, answers in source order so ties
+    /// always break the same way.
+    private func ask(
+        _ sources: [RadioGenreSource],
+        about song: SongItem
+    ) async -> [(RadioGenreSource, [RadioGenreVote])] {
+        let answers = await withTaskGroup(of: (RadioGenreSource, [RadioGenreVote]).self) { group in
+            for source in sources {
+                group.addTask { (source, await self.votes(from: source, for: song)) }
+            }
+            var collected: [(RadioGenreSource, [RadioGenreVote])] = []
+            for await answer in group {
+                collected.append(answer)
+            }
+            return collected
+        }
+        let order = RadioGenreSource.allCases
+        return answers.sorted { lhs, rhs in
+            (order.firstIndex(of: lhs.0) ?? 0) < (order.firstIndex(of: rhs.0) ?? 0)
+        }
+    }
+
+    private func votes(from source: RadioGenreSource, for song: SongItem) async -> [RadioGenreVote] {
+        let artists = song.artists.map(\.name)
+        switch source {
+        case .apple:
+            guard let genre = await appleGenre(for: song) else { return [] }
+            return RadioGenreFamilies.votes(from: [genre], source: .apple)
+        case .deezer:
+            let names = await DeezerRadioClient.shared.albumGenres(
+                isrc: song.isrc,
+                title: song.title,
+                artists: artists
+            ) ?? []
+            return RadioGenreFamilies.votes(from: names, source: .deezer)
+        case .musicbrainz:
+            guard let artist = artists.first, !artist.isEmpty else { return [] }
+            let tags = await musicBrainz.artistTags(name: artist, limit: 8)
+            return RadioGenreFamilies.votes(from: tags, source: .musicbrainz)
+        }
+    }
+
+    /// Apple's per-track genre, through the same iTunes search the catalogue
+    /// enrichment uses.
+    private func appleGenre(for song: SongItem) async -> String? {
         let artist = song.artists.first?.name ?? ""
         let term = [song.title, artist].filter { !$0.isEmpty }.joined(separator: " ")
         let items = (try? await apple.search(term: term, entity: .song, limit: 5)) ?? []
-        guard let genre = Self.bestMatch(for: song, artist: artist, in: items)?.genre,
-              RadioGenrePolicy.normalize(genre) != nil else {
-            misses.insert(songKey)
-            return nil
-        }
-        memory[songKey] = genre
-        await RadioDiscoveryCache.shared.store(genre, for: cacheKey, ttl: Self.ttl)
-        return genre
+        return Self.bestMatch(for: song, artist: artist, in: items)?.genre
     }
 
     private static func bestMatch(

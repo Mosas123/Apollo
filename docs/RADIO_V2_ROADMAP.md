@@ -175,8 +175,25 @@ An album can mix salsa with reggaeton (and so can an artist). "Same album" or "s
 - [x] The seed's artist and album songs are measured first, and with those measurements the opening of the queue is **refined once**.
 - [x] **Per-song genre:** the same data the catalogue enrichment already uses (Apple's per-track `primaryGenreName`, via the iTunes search, cached 30 days). Same genre as the seed adds, a different one subtracts, unknown is neutral. A song only "confirms" in the lead-in if no known signal (energy or genre) contradicts it. Budget of 3 Apple lookups per round because that service is rate-limited.
 - When the seed's own genre can't be found, the genre its artist's songs share (at least 2, a 60 % majority) becomes the target. A different known genre costs 0.3 (it used to be 0.12, too weak to stop a co-listened pop hit).
-- Note: **only** the Apple source is used for comparison; the database genre may come from MusicBrainz per artist and would give false "doesn't match" results.
 - [ ] If Apple gives a whole album the same genre, energy is the only thing that separates songs. Possible extra signals later: YouTube Music as a names-only signal (Phase 6) and Music Understanding's instrument activity (downloads today, live audio with ApoloEngine).
+
+### Genre chain
+
+Apple alone left too many songs (and seeds) without a genre: a Bob Marley station had "Target genre: unknown" and drifted into Jennifer Lopez, Rihanna and the Black Eyed Peas. The genre now comes from a chain of sources, like the energy chain (`RadioGenreProvider`, `RadioGenreFamily.swift`):
+
+- [x] **One vocabulary.** Every source's names become a family of one shared list: Apple's "Hip-Hop/Rap", Deezer's "Rap/Hip Hop" and MusicBrainz's "hip hop" are all `hip-hop`. Families sit in groups ("tropical", "latin-urban" and "regional-mexican" are in `latin`). Names that say nothing about the music ("Music", "Holiday", "jamaican") are ignored. Matching uses whole words, so "reggae" never matches "reggaeton".
+- [x] **Sources, cheapest first:**
+  1. Disk cache: every source's earlier answer for the song (30 days). Apple genres cached before the chain still count.
+  2. **Deezer album genres** (no key). The track match is shared with the energy lookup, and album genres are cached per album (90 days).
+  3. **Apple per-track genre**, only when Deezer is missing or only says "Latin Music", within the existing budget of 3 per round.
+  4. **MusicBrainz artist genres and tags**, only for seeds that are still unknown (1 request per second). Tags already fetched in this app run are free for any song of that artist.
+  Seeds ask Apple and Deezer together.
+- [x] **Voting.** Apple counts 1.0, Deezer 0.8, MusicBrainz 0.6 (later tags of one source count less). The heaviest group wins, then its most voted family; an umbrella answer ("Latin Music", "Asian Music") only stands when no source was more precise.
+- [x] **Matching.** Same family: match. Different groups: clash (−0.3). Same group: members of `rock`, `urban` (hip-hop and R&B), `reggae` and `electronic` blend (neutral); in `latin` and `asian` each member is its own world (salsa still clashes with reggaeton). An umbrella next to a precise family is neutral.
+- [x] **Seed artist's songs.** Their consensus works on groups first, then on one family when the songs agree; it also narrows an umbrella target ("latin" becomes "tropical"). A late, vaguer seed answer never undoes a precise target.
+- [x] **Diagnostics** show where the target genre came from and how many songs each source classified.
+- Considered and left out: Spotify artist genres (being removed, often empty), Music Understanding (no genre), Discogs (genre and style, but 25–60 requests per minute), Last.fm tags (needs an API key and is non-commercial only; a good fit for a user add-on through the `metadata` capability).
+- [ ] Later, with ApoloEngine audio: an on-device style classifier. Essentia's Discogs-EffNet (400 styles) is the reference, but its AGPL licence rules out bundling it as is.
 
 ### When ApoloEngine is the only engine (later)
 
