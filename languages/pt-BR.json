@@ -739,5 +739,7 @@
   "The demo addon is already installed.": "O complemento de demonstração já está instalado.",
   "Enter a valid HTTPS manifest URL.": "Insira uma URL HTTPS válida para o manifesto.",
   "More from %@": "Mais de %@",
-  "Discovery": "Descoberta"
+  "Discovery": "Descoberta",
+  "Back to the vibe of “%@”": "De volta à vibe de “%@”",
+  "Undo": "Desfazer"
 }

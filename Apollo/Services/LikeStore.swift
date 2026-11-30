@@ -63,6 +63,9 @@ class LikeStore: ObservableObject {
                 TasteProfileStore.shared.recordUnlike(artist: primaryArtist)
             }
             PlaybackEventRecorder.shared.recordSave(song, saved: target)
+            if target {
+                RadioSession.shared.noteLike(song)
+            }
             NotificationCenter.default.post(name: Notification.Name("apollo.likeChanged"), object: nil)
         } catch {
             var reverted = liked

@@ -1,12 +1,20 @@
 import Foundation
 import Observation
 
+/// A short message shown in the queue after the radio changed course.
+struct RadioNotice: Equatable, Identifiable {
+    let id: Int
+    let message: String
+    let canUndo: Bool
+}
+
 /// Owns a song radio from "Start radio" until another queue replaces it.
 /// `NowPlaying` only reports events; every radio decision lives here.
 ///
 /// The pool is built once per session. Picking the next songs is local and
 /// instant, so the queue never waits on the network; the pool grows in the
-/// background before it runs low.
+/// background before it runs low. Likes and skips re-pick only the upcoming
+/// songs, never the one playing.
 @MainActor
 @Observable
 final class RadioSession {
@@ -17,15 +25,28 @@ final class RadioSession {
     private(set) var isPreparing = false
     private(set) var seedTitle: String?
     private(set) var tuning = RadioTuning()
+    private(set) var notice: RadioNotice?
+
+    private struct UndoSnapshot {
+        let feedback: RadioFeedbackPolicy
+        let upcoming: [SongItem]
+    }
 
     @ObservationIgnored private var seed: SongItem?
     @ObservationIgnored private var builder: RadioPoolBuilder?
     @ObservationIgnored private var candidates: [RadioCandidate] = []
+    @ObservationIgnored private var ringByKey: [String: RadioRing] = [:]
     @ObservationIgnored private var songs: [String: SongItem] = [:]
     @ObservationIgnored private var picker = RadioPicker()
+    @ObservationIgnored private var feedback = RadioFeedbackPolicy()
+    @ObservationIgnored private var undoSnapshot: UndoSnapshot?
     @ObservationIgnored private var generation = 0
+    /// Bumped by every re-centre and undo, so a late re-centre never lands
+    /// on top of an undo.
+    @ObservationIgnored private var adjustmentID = 0
     @ObservationIgnored private var expansionTask: Task<Void, Never>?
     @ObservationIgnored private var endOfQueueTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var lastExpansionAt = Date.distantPast
 
     private init() {}
@@ -76,18 +97,25 @@ final class RadioSession {
     func stop() {
         guard isActive || builder != nil else { return }
         generation &+= 1
+        adjustmentID &+= 1
         isActive = false
         isPreparing = false
         seedTitle = nil
+        notice = nil
         seed = nil
         builder = nil
         candidates.removeAll()
+        ringByKey.removeAll()
         songs.removeAll()
         picker = RadioPicker()
+        feedback = RadioFeedbackPolicy()
+        undoSnapshot = nil
         expansionTask?.cancel()
         expansionTask = nil
         endOfQueueTask?.cancel()
         endOfQueueTask = nil
+        noticeTask?.cancel()
+        noticeTask = nil
         lastExpansionAt = .distantPast
     }
 
@@ -96,6 +124,38 @@ final class RadioSession {
     /// A queue song started playing: keep the buffer topped up.
     func noteTrackStarted() {
         ensureBuffer()
+    }
+
+    /// The listener skipped `song` after `seconds` of playback. Called
+    /// before the queue advances, so the very next song is kept.
+    func noteSkip(_ song: SongItem, at seconds: TimeInterval) {
+        guard isActive, !isPreparing else { return }
+        let before = feedback
+        let decision = feedback.skipped(
+            key: RadioKeys.key(song),
+            artist: RadioKeys.artistKey(song),
+            at: seconds
+        )
+        Log.player.info(
+            "RADIO_FEEDBACK skip artist=\(RadioKeys.artistKey(song)) at=\(seconds.isFinite ? Int(seconds) : -1)s "
+                + "rebuild=\(decision.rebuildUpcoming) recenter=\(decision.recenter)"
+        )
+        apply(decision, before: before)
+    }
+
+    func noteLike(_ song: SongItem) {
+        guard isActive, !isPreparing else { return }
+        let before = feedback
+        let decision = feedback.liked(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song))
+        songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
+        Log.player.info("RADIO_FEEDBACK like artist=\(RadioKeys.artistKey(song))")
+        apply(decision, before: before)
+    }
+
+    func noteCompleted(_ song: SongItem) {
+        guard isActive else { return }
+        feedback.completed(key: RadioKeys.key(song))
+        songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
     }
 
     /// The queue ran out at EOF. Never let the radio go silent: refill, or
@@ -126,6 +186,71 @@ final class RadioSession {
         }
     }
 
+    // MARK: - Feedback
+
+    private func apply(_ decision: RadioFeedbackDecision, before: RadioFeedbackPolicy) {
+        if decision.recenter {
+            recenter(on: decision.recenterKey, before: before)
+            return
+        }
+        if let key = decision.expandAroundKey,
+           let anchor = song(forKey: key),
+           Date().timeIntervalSince(lastExpansionAt) >= 10 {
+            startExpansion(around: anchor)
+        }
+        if decision.rebuildUpcoming {
+            rebuildUpcoming()
+        }
+    }
+
+    /// Three early skips in a row: steer the next songs back to the
+    /// neighbourhood of the last song that worked, with an undo.
+    private func recenter(on key: String?, before: RadioFeedbackPolicy) {
+        guard let builder, let anchor = key.flatMap({ song(forKey: $0) }) ?? seed else { return }
+        undoSnapshot = UndoSnapshot(feedback: before, upcoming: upcomingAfterNext())
+        adjustmentID &+= 1
+        let adjustment = adjustmentID
+        let session = generation
+        showNotice(String(localized: "Back to the vibe of “\(anchor.title)”"), canUndo: true)
+        Log.player.info("RADIO_FEEDBACK recenter on=\(anchor.title)")
+
+        Task {
+            let (pool, artists) = await builder.neighborhood(of: anchor)
+            guard session == generation, isActive, adjustment == adjustmentID else { return }
+            absorb(pool)
+            picker.focus = artists
+            picker.focusRemaining = RadioBufferPolicy.targetAhead
+            rebuildUpcoming()
+        }
+    }
+
+    /// Restores the feedback and the upcoming songs from before the last
+    /// re-centre.
+    func undoLastAdjustment() {
+        guard isActive, let snapshot = undoSnapshot else { return }
+        undoSnapshot = nil
+        adjustmentID &+= 1
+        notice = nil
+        noticeTask?.cancel()
+        feedback = snapshot.feedback
+        picker.focus = []
+        picker.focusRemaining = 0
+        rebuildUpcoming(restoring: snapshot.upcoming)
+        Log.player.info("RADIO_FEEDBACK undo")
+    }
+
+    private func showNotice(_ message: String, canUndo: Bool) {
+        let notice = RadioNotice(id: adjustmentID, message: message, canUndo: canUndo)
+        self.notice = notice
+        noticeTask?.cancel()
+        noticeTask = Task {
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, self.notice?.id == notice.id else { return }
+            self.notice = nil
+            self.undoSnapshot = nil
+        }
+    }
+
     // MARK: - Queue
 
     private func installQueue() {
@@ -147,10 +272,7 @@ final class RadioSession {
         let ahead = max(nowPlaying.queueSongs.count - nowPlaying.queueIndex - 1, 0)
         let needed = RadioBufferPolicy.picksNeeded(ahead: ahead)
         if needed > 0 {
-            // The listener may have reordered or removed songs: the artist
-            // rule always looks at the real queue.
-            picker.artistHistory = nowPlaying.queueSongs.map(RadioKeys.artistKey)
-            picker.used.formUnion(nowPlaying.queueSongs.map(RadioKeys.key))
+            syncPicker(with: nowPlaying.queueSongs)
             let picks = pickSongs(needed)
             if !picks.isEmpty {
                 nowPlaying.queueSongs.append(contentsOf: picks)
@@ -161,23 +283,85 @@ final class RadioSession {
         expandIfNeeded()
     }
 
+    /// Re-picks the radio songs after the next one. Songs the listener added
+    /// themselves stay in place; the next song stays because it may already
+    /// be preloaded. `restoring` puts back a previous upcoming list (undo).
+    private func rebuildUpcoming(restoring saved: [SongItem]? = nil) {
+        let nowPlaying = NowPlaying.shared
+        guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
+        let firstUpcoming = nowPlaying.queueIndex + 1
+        let history = Array(nowPlaying.queueSongs[..<firstUpcoming])
+        let upcoming = Array(nowPlaying.queueSongs[firstUpcoming...])
+        var rebuilt = history + upcoming.prefix(1)
+        for song in upcoming.dropFirst() {
+            let key = RadioKeys.key(song)
+            if let ring = ringByKey[key] {
+                picker.release(key, ring: ring)
+            } else {
+                rebuilt.append(song)
+            }
+        }
+        if let saved {
+            var present = Set(rebuilt.map(RadioKeys.key))
+            for song in saved {
+                let key = RadioKeys.key(song)
+                guard present.insert(key).inserted else { continue }
+                rebuilt.append(song)
+                picker.used.insert(key)
+            }
+        }
+        nowPlaying.queueSongs = rebuilt
+        nowPlaying.queueDidChange()
+        nowPlaying.persistQueueState()
+        ensureBuffer()
+    }
+
+    private func upcomingAfterNext() -> [SongItem] {
+        let nowPlaying = NowPlaying.shared
+        let start = nowPlaying.queueIndex + 2
+        guard start < nowPlaying.queueSongs.count else { return [] }
+        return Array(nowPlaying.queueSongs[start...])
+    }
+
+    /// The artist rule always looks at the real queue: the listener may have
+    /// reordered or removed songs.
+    private func syncPicker(with queue: [SongItem]) {
+        picker.artistHistory = queue.map(RadioKeys.artistKey)
+        picker.used.formUnion(queue.map(RadioKeys.key))
+    }
+
     private func pickSongs(_ count: Int) -> [SongItem] {
         var generator = SystemRandomNumberGenerator()
-        return picker.pick(count, from: candidates, using: &generator).compactMap { songs[$0.key] }
+        return picker.pick(count, from: weightedPool(), using: &generator).compactMap { songs[$0.key] }
+    }
+
+    /// The pool as feedback sees it: removed artists are gone, liked and
+    /// skipped artists carry their session weight.
+    private func weightedPool() -> [RadioCandidate] {
+        candidates.compactMap { candidate in
+            guard !feedback.isRemoved(candidate.artistKey) else { return nil }
+            var weighted = candidate
+            weighted.weight = feedback.weight(for: candidate.artistKey)
+            return weighted
+        }
     }
 
     // MARK: - Pool
 
     private func expandIfNeeded() {
-        guard isActive, !isPreparing, expansionTask == nil, let builder else { return }
+        guard isActive, !isPreparing, expansionTask == nil else { return }
         let nowPlaying = NowPlaying.shared
         let ahead = max(nowPlaying.queueSongs.count - nowPlaying.queueIndex - 1, 0)
         guard RadioBufferPolicy.shouldExpand(
-            unused: picker.unusedCount(in: candidates),
+            unused: picker.unusedCount(in: weightedPool()),
             ahead: ahead,
             secondsSinceLastExpansion: Date().timeIntervalSince(lastExpansionAt)
-        ) else { return }
-        guard let anchor = expansionAnchor() else { return }
+        ), let anchor = expansionAnchor() else { return }
+        startExpansion(around: anchor)
+    }
+
+    private func startExpansion(around anchor: SongItem) {
+        guard isActive, !isPreparing, expansionTask == nil, let builder else { return }
         lastExpansionAt = Date()
         let session = generation
         expansionTask = Task {
@@ -191,9 +375,12 @@ final class RadioSession {
         }
     }
 
-    /// The song the pool grows around. Phase 1: the current song, so the
-    /// station follows where the listener is now.
+    /// The song the pool grows around: the last one the listener liked or
+    /// finished, otherwise the one playing now.
     private func expansionAnchor() -> SongItem? {
+        if let key = feedback.lastGoodKey, let liked = song(forKey: key) {
+            return liked
+        }
         let nowPlaying = NowPlaying.shared
         if nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) {
             return nowPlaying.queueSongs[nowPlaying.queueIndex]
@@ -201,9 +388,16 @@ final class RadioSession {
         return seed
     }
 
+    private func song(forKey key: String) -> SongItem? {
+        if let song = songs[key] { return song }
+        if let seed, RadioKeys.key(seed) == key { return seed }
+        return NowPlaying.shared.queueSongs.first { RadioKeys.key($0) == key }
+    }
+
     private func absorb(_ pool: RadioPool) {
         for candidate in pool.candidates where songs[candidate.key] == nil {
             candidates.append(candidate)
+            ringByKey[candidate.key] = candidate.ring
         }
         songs.merge(pool.songs) { current, _ in current }
     }

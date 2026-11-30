@@ -78,6 +78,7 @@
 "Autoplay Similar" = "Continuar com músicas parecidas";
 "Back" = "Voltar";
 "Back to player" = "Voltar ao player";
+"Back to the vibe of “%@”" = "De volta à vibe de “%@”";
 "Bass Boost" = "Reforço de graves";
 "Bass Reducer" = "Redução de graves";
 "Best FLAC" = "Melhor qualidade FLAC";
@@ -688,6 +689,7 @@
 "URL" = "URL";
 "Unable to complete this action." = "Não foi possível concluir esta ação.";
 "Unavailable" = "Indisponível";
+"Undo" = "Desfazer";
 "Unfavorite" = "Remover dos favoritos";
 "Unfollow artist" = "Deixar de seguir artista";
 "Unlike" = "Descurtir";

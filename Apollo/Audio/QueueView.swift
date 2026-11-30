@@ -9,6 +9,7 @@ import SwiftUI
 
 struct QueueView<ProgressSlider: View>: View {
     private let np = NowPlaying.shared
+    private let radio = RadioSession.shared
     private let player = PlayerController.shared
     @ObservedObject private var likeStore = LikeStore.shared
 
@@ -57,6 +58,11 @@ struct QueueView<ProgressSlider: View>: View {
             }
 
             queueListHeaderRow
+
+            if let notice = radio.notice {
+                radioNoticeRow(notice)
+                    .transition(.opacity)
+            }
 
             ScrollViewReader { proxy in
                 List {
@@ -118,6 +124,38 @@ struct QueueView<ProgressSlider: View>: View {
                 .padding(.bottom, 16)
             }
         }
+    }
+
+    // MARK: - Radio notice
+
+    /// Shown for a few seconds after the radio changed course, with an undo.
+    private func radioNoticeRow(_ notice: RadioNotice) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+            Text(notice.message)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            if notice.canUndo {
+                Button("Undo") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        radio.undoLastAdjustment()
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
+        .animation(.easeInOut(duration: 0.2), value: notice.id)
     }
 
     // MARK: - Queue Header

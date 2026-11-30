@@ -22,6 +22,13 @@ struct RadioV2Checks {
         popularityBias()
         vibePolicy()
         bufferPolicy()
+        likeBoostsAndBecomesSeed()
+        earlySkipsRemoveAnArtist()
+        lateSkipIsWeakAndBreaksTheStreak()
+        threeEarlySkipsRecenter()
+        weightsStayBounded()
+        focusLeadsTheNextPicks()
+        releaseLetsASongComeBack()
         print("RadioV2Checks passed")
     }
 
@@ -153,5 +160,112 @@ struct RadioV2Checks {
                      "an empty queue must not wait for the long cooldown")
         precondition(!RadioBufferPolicy.shouldExpand(unused: 0, ahead: 0, secondsSinceLastExpansion: 1),
                      "but must not hammer the network either")
+    }
+
+    // MARK: - Phase 2: feedback
+
+    static func likeBoostsAndBecomesSeed() {
+        var policy = RadioFeedbackPolicy()
+        let decision = policy.liked(key: "song", artist: "a")
+        precondition(policy.weight(for: "a") == RadioFeedbackPolicy.likeBoost)
+        precondition(decision.expandAroundKey == "song", "a liked song becomes a secondary seed")
+        precondition(decision.rebuildUpcoming && !decision.recenter)
+        precondition(policy.lastGoodKey == "song")
+        precondition(policy.weight(for: "other") == 1, "other artists are untouched")
+    }
+
+    static func earlySkipsRemoveAnArtist() {
+        var policy = RadioFeedbackPolicy()
+        let first = policy.skipped(key: "s1", artist: "a", at: 5)
+        precondition(first.rebuildUpcoming)
+        precondition(abs(policy.weight(for: "a") - RadioFeedbackPolicy.earlySkipPenalty) < 0.0001)
+        precondition(!policy.isRemoved("a"), "one early skip is not enough")
+        _ = policy.completed(key: "s2")
+        _ = policy.skipped(key: "s3", artist: "a", at: 12)
+        precondition(policy.isRemoved("a"), "two early skips remove the artist")
+
+        // A later like brings the artist back.
+        _ = policy.liked(key: "s4", artist: "a")
+        precondition(!policy.isRemoved("a"))
+        precondition(!policy.isRemoved(""), "unknown artists are never removed")
+    }
+
+    static func lateSkipIsWeakAndBreaksTheStreak() {
+        var policy = RadioFeedbackPolicy()
+        _ = policy.skipped(key: "s1", artist: "a", at: 3)
+        _ = policy.skipped(key: "s2", artist: "b", at: 4)
+        let late = policy.skipped(key: "s3", artist: "c", at: 95)
+        precondition(late == RadioFeedbackDecision(), "a late skip changes nothing upcoming")
+        precondition(abs(policy.weight(for: "c") - RadioFeedbackPolicy.lateSkipPenalty) < 0.0001)
+        precondition(policy.consecutiveEarlySkips == 0, "a late skip breaks the early-skip streak")
+        precondition(!policy.isRemoved("c"))
+    }
+
+    static func threeEarlySkipsRecenter() {
+        var policy = RadioFeedbackPolicy()
+        policy.completed(key: "good")
+        _ = policy.skipped(key: "s1", artist: "a", at: 2)
+        _ = policy.skipped(key: "s2", artist: "b", at: 2)
+        let third = policy.skipped(key: "s3", artist: "c", at: 2)
+        precondition(third.recenter, "three early skips in a row re-center")
+        precondition(third.recenterKey == "good", "re-center on the last good song")
+        precondition(policy.consecutiveEarlySkips == 0, "the streak restarts after a re-center")
+
+        var fresh = RadioFeedbackPolicy()
+        _ = fresh.skipped(key: "s1", artist: "a", at: 1)
+        _ = fresh.skipped(key: "s2", artist: "b", at: 1)
+        let seedRecenter = fresh.skipped(key: "s3", artist: "c", at: 1)
+        precondition(seedRecenter.recenter && seedRecenter.recenterKey == nil, "nothing good yet: the seed")
+
+        var broken = RadioFeedbackPolicy()
+        _ = broken.skipped(key: "s1", artist: "a", at: 1)
+        _ = broken.skipped(key: "s2", artist: "b", at: 1)
+        broken.completed(key: "ok")
+        let afterBreak = broken.skipped(key: "s3", artist: "c", at: 1)
+        precondition(!afterBreak.recenter, "a finished song breaks the streak")
+    }
+
+    static func weightsStayBounded() {
+        var policy = RadioFeedbackPolicy()
+        for index in 0..<20 {
+            _ = policy.liked(key: "l\(index)", artist: "a")
+            _ = policy.skipped(key: "s\(index)", artist: "b", at: 200)
+        }
+        precondition(policy.weight(for: "a") <= RadioFeedbackPolicy.maximumWeight)
+        precondition(policy.weight(for: "b") >= RadioFeedbackPolicy.minimumWeight)
+    }
+
+    static func focusLeadsTheNextPicks() {
+        let pool = widePool()
+        var picker = RadioPicker()
+        picker.focus = ["r1-a3", "r1-a4", "r2-a7"]
+        picker.focusRemaining = 4
+        var generator = SplitMix64(state: 11)
+        let focused = picker.pick(4, from: pool, using: &generator)
+        precondition(
+            focused.allSatisfy { picker.focus.contains($0.artistKey) },
+            "re-centred picks come from the focus"
+        )
+        for index in 1..<focused.count {
+            precondition(focused[index].artistKey != focused[index - 1].artistKey, "focus keeps artist variety")
+        }
+        precondition(picker.focusRemaining == 0)
+        let after = picker.pick(10, from: pool, using: &generator)
+        precondition(after.contains { !picker.focus.contains($0.artistKey) }, "focus ends after its picks")
+    }
+
+    static func releaseLetsASongComeBack() {
+        let pool = [RadioCandidate(key: "only", artistKey: "a", ring: .near, vibe: 0.7, popularity: 0.5)]
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 5)
+        precondition(picker.next(from: pool, using: &generator)?.key == "only")
+        precondition(picker.ringCounts[1] == 1)
+        picker.release("only", ring: .near)
+        precondition(picker.ringCounts[1] == 0 && !picker.used.contains("only"))
+        picker.artistHistory = []
+        precondition(
+            picker.next(from: pool, using: &generator)?.key == "only",
+            "a released song can be picked again"
+        )
     }
 }

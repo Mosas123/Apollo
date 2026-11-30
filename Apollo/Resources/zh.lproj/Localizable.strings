@@ -78,6 +78,7 @@
 "Autoplay Similar" = "自动播放相似歌曲";
 "Back" = "返回";
 "Back to player" = "返回播放器";
+"Back to the vibe of “%@”" = "回到「%@」的氛围";
 "Bass Boost" = "增强低音";
 "Bass Reducer" = "降低低音";
 "Best FLAC" = "最佳 FLAC 音质";
@@ -688,6 +689,7 @@
 "URL" = "网址";
 "Unable to complete this action." = "无法完成此操作。";
 "Unavailable" = "不可用";
+"Undo" = "撤销";
 "Unfavorite" = "取消收藏";
 "Unfollow artist" = "取消关注艺人";
 "Unlike" = "取消喜欢";

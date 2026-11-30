@@ -433,6 +433,10 @@ final class NowPlaying {
         ) else { return }
         if !automatic {
             lastManualSkipTime = Date()
+            if queueSongs.indices.contains(queueIndex) {
+                // Before advancing: the radio keeps the next song as it is.
+                RadioSession.shared.noteSkip(queueSongs[queueIndex], at: currentTime)
+            }
             PlaybackEventRecorder.shared.skipCurrent(position: currentTime)
             let progress = duration > 0 ? currentTime / duration : 0
             if progress < 0.5 {
@@ -799,6 +803,9 @@ final class NowPlaying {
         currentTime = duration
         TasteProfileStore.shared.recordCompletion(artist: artist)
         PlaybackEventRecorder.shared.completeCurrent(duration: duration)
+        if queueSongs.indices.contains(queueIndex) {
+            RadioSession.shared.noteCompleted(queueSongs[queueIndex])
+        }
         if let finishedId = videoId,
            duration >= 600 || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" {
             let episodeKey = queueSongs.first { $0.videoId == finishedId }?.catalogID ?? finishedId

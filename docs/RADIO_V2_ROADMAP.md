@@ -69,6 +69,8 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 
 ## Fase 1: núcleo (sesión, pool y cola infinita)
 
+**Estado:** implementada; IPA compilada en el PR #84. Falta QA en el iPhone.
+
 **Pool en anillos**, cada candidata con `ring`, `vibe` (0–1), `artistKey` y `source`:
 
 | Anillo | Qué es | Fuentes |
@@ -102,6 +104,8 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 
 ## Fase 2: feedback simple y predecible
 
+**Estado:** implementada (`RadioFeedbackPolicy`, foco del picker, aviso con Deshacer en la Queue). Falta QA en el iPhone.
+
 | Evento | Efecto |
 |---|---|
 | Like | Artista ×1.3 en la sesión; la canción pasa a ser semilla secundaria del pool |
@@ -110,7 +114,8 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 | Skip después de 30 s | Señal débil, artista ×0.85 |
 | 3 skips tempranos seguidos | Re-centrar en la última canción con like o escuchada completa; aviso con **Deshacer** |
 
-- Solo se reconstruye lo que viene; la canción actual y el historial no se tocan. Cooldown de 5 s.
+- Solo se reconstruye lo que viene: la canción actual, la siguiente (que puede estar precargada) y las canciones que agregaste tú no se tocan.
+- El re-centrado prefiere durante 8 canciones al artista de la canción ancla y a sus relacionados, sin romper la regla de variedad.
 
 **Aceptación:** tests puros de `RadioFeedbackPolicy` para cada fila de la tabla.
 

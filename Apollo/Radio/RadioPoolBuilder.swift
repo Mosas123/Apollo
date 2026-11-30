@@ -52,6 +52,8 @@ actor RadioPoolBuilder {
     private var knownKeys = Set<String>()
     private var knownTitles = Set<String>()
     private var knownArtists = Set<String>()
+    /// Spotify artist id per song key, so re-centring does not search again.
+    private var artistIDBySong: [String: String] = [:]
 
     init(seed: SongItem, allowExplicit: Bool) {
         self.seed = seed
@@ -233,6 +235,21 @@ actor RadioPoolBuilder {
         return pool
     }
 
+    /// Re-centring: new candidates around `song` plus the artists of its
+    /// neighbourhood (its artist and its related artists), which the picker
+    /// prefers for the next songs.
+    func neighborhood(of song: SongItem) async -> (pool: RadioPool, artists: Set<String>) {
+        let pool = await expand(around: song)
+        var artists: Set<String> = [RadioKeys.artistKey(song)]
+        if let id = await resolveArtistID(for: song) {
+            for artist in (relatedIndex[id] ?? []).prefix(10) {
+                artists.insert(TextMatch.normalizeArtist(artist.name))
+            }
+        }
+        artists.remove("")
+        return (pool, artists)
+    }
+
     /// Last resort when no artist data is reachable: a plain catalogue
     /// search around `song`. The artist rule still spreads the results.
     func fallback(around song: SongItem) async -> RadioPool {
@@ -360,6 +377,18 @@ actor RadioPoolBuilder {
         if let id = song.artists.first(where: { $0.id?.hasPrefix("spotify:artist:") == true })?.id {
             return Self.rawID(id)
         }
+        let songKey = RadioKeys.key(song)
+        if let cached = artistIDBySong[songKey] {
+            return cached
+        }
+        let resolved = await searchArtistID(for: song)
+        if let resolved {
+            artistIDBySong[songKey] = resolved
+        }
+        return resolved
+    }
+
+    private func searchArtistID(for song: SongItem) async -> String? {
         let artistName = song.artists.first?.name ?? ""
         let wanted = TextMatch.normalizeArtist(artistName)
         let query = [song.title, artistName].filter { !$0.isEmpty }.joined(separator: " ")

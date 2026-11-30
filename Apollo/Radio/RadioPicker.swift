@@ -43,6 +43,9 @@ struct RadioPicker: Sendable {
     var used: Set<String> = []
     /// Picks per ring so far; drives the ring mix.
     var ringCounts: [Int] = [0, 0, 0]
+    /// Re-centring: artists preferred for the next `focusRemaining` picks.
+    var focus: Set<String> = []
+    var focusRemaining = 0
 
     init(tuning: RadioTuning = RadioTuning()) {
         self.tuning = tuning
@@ -52,7 +55,31 @@ struct RadioPicker: Sendable {
         from pool: [RadioCandidate],
         using generator: inout R
     ) -> RadioCandidate? {
-        for rule in tuning.variety.rule.relaxations {
+        if focusRemaining > 0, !focus.isEmpty {
+            let focused = pool.filter { focus.contains($0.artistKey) }
+            // The focus never overrides the variety rule beyond its first
+            // relaxation: a re-centred queue must not become one artist.
+            let rules = Array(tuning.variety.rule.relaxations.prefix(2))
+            if let pick = pickOne(from: focused, rules: rules, using: &generator) {
+                focusRemaining -= 1
+                return pick
+            }
+        }
+        return pickOne(from: pool, rules: tuning.variety.rule.relaxations, using: &generator)
+    }
+
+    /// A queued song was removed before it played: it may come back later.
+    mutating func release(_ key: String, ring: RadioRing) {
+        guard used.remove(key) != nil else { return }
+        ringCounts[ring.rawValue] = max(ringCounts[ring.rawValue] - 1, 0)
+    }
+
+    private mutating func pickOne<R: RandomNumberGenerator>(
+        from pool: [RadioCandidate],
+        rules: [RadioArtistRule],
+        using generator: inout R
+    ) -> RadioCandidate? {
+        for rule in rules {
             let eligible = pool.filter {
                 !used.contains($0.key) && rule.allows($0.artistKey, after: artistHistory)
             }
