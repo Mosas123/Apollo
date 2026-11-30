@@ -8,14 +8,25 @@ struct RadioArtistRule: Equatable, Sendable {
     let windowSize: Int
     let maxPerWindow: Int
 
-    /// `history` is the session's artist keys, oldest first.
+    /// `history` holds every credited act of each queued song, oldest first.
+    /// A song passes only if each of its acts does: a guest appearance
+    /// counts like a song of that artist.
+    func allows(_ artists: [String], after history: [[String]]) -> Bool {
+        artists.allSatisfy { allowsAct($0, after: history) }
+    }
+
+    /// One act against a history of single artists.
     func allows(_ artist: String, after history: [String]) -> Bool {
+        allowsAct(artist, after: history.map { [$0] })
+    }
+
+    private func allowsAct(_ artist: String, after history: [[String]]) -> Bool {
         guard !artist.isEmpty else { return true }
-        if let last = history.lastIndex(of: artist), history.count - 1 - last < minGap {
+        if let last = history.lastIndex(where: { $0.contains(artist) }), history.count - 1 - last < minGap {
             return false
         }
         var count = 0
-        for previous in history.suffix(max(windowSize - 1, 0)) where previous == artist {
+        for previous in history.suffix(max(windowSize - 1, 0)) where previous.contains(artist) {
             count += 1
         }
         return count < maxPerWindow
@@ -43,8 +54,9 @@ struct RadioPicker: Sendable {
     static let coListenedBonus = 0.08
 
     var tuning: RadioTuning
-    /// Artist keys of the session queue, oldest first (played + upcoming).
-    var artistHistory: [String] = []
+    /// Credited acts of each song in the session queue, oldest first
+    /// (played + upcoming).
+    var artistHistory: [[String]] = []
     /// Every key queued in this session. Never picked again.
     var used: Set<String> = []
     /// Picks per ring so far; drives the ring mix.
@@ -107,7 +119,7 @@ struct RadioPicker: Sendable {
     ) -> RadioCandidate? {
         for rule in rules {
             let allowed = pool.filter {
-                !used.contains($0.key) && rule.allows($0.artistKey, after: artistHistory)
+                !used.contains($0.key) && rule.allows($0.artistKeys, after: artistHistory)
             }
             // Fluency is soft: it only applies while something smooth is left.
             let smooth = allowed.filter { RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy) }
@@ -183,7 +195,7 @@ struct RadioPicker: Sendable {
 
     private mutating func commit(_ candidate: RadioCandidate) {
         used.insert(candidate.key)
-        artistHistory.append(candidate.artistKey)
+        artistHistory.append(candidate.artistKeys)
         ringCounts[candidate.ring.rawValue] += 1
         if let energy = candidate.energy {
             lastEnergy = energy

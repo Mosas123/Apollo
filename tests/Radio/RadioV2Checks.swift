@@ -16,6 +16,8 @@ struct SplitMix64: RandomNumberGenerator {
 struct RadioV2Checks {
     static func main() {
         artistRule()
+        artistCredits()
+        guestAppearancesCount()
         relaxationNeverRepeatsBackToBack()
         longSessionRespectsRulesAndMix()
         discoveryShiftsTheMix()
@@ -77,6 +79,48 @@ struct RadioV2Checks {
         precondition(!rule.allows("a", after: capped), "window cap of 3 per 20 must hold")
     }
 
+    static func artistCredits() {
+        precondition(RadioArtistCredits.acts(in: "KAROL G, Judeline, rusowsky") == ["KAROL G", "Judeline", "rusowsky"])
+        precondition(RadioArtistCredits.acts(in: "Mora feat. Bad Bunny") == ["Mora", "Bad Bunny"])
+        precondition(RadioArtistCredits.acts(in: "Marc Seguí x Rauw Alejandro") == ["Marc Seguí", "Rauw Alejandro"])
+        precondition(RadioArtistCredits.acts(in: "Malcolm X") == ["Malcolm X"], "a name ending in X stays whole")
+        precondition(RadioArtistCredits.featured(inTitle: "Tiroteo (feat. Pol Granch) - Remix") == ["Pol Granch"])
+        precondition(RadioArtistCredits.featured(inTitle: "Song - ft. A & B") == ["A", "B"])
+        precondition(RadioArtistCredits.featured(inTitle: "Left Behind").isEmpty, "no guest inside a word")
+        precondition(RadioArtistCredits.featured(inTitle: "Tuyo").isEmpty)
+    }
+
+    /// The seed artist often appears as a guest on other artists' songs:
+    /// those appearances must respect the same gap and cap.
+    static func guestAppearancesCount() {
+        let rule = RadioVariety.balanced.rule
+        precondition(!rule.allows(["x", "s"], after: [["s"]]), "a guest right after the artist is refused")
+        precondition(!rule.allows(["s"], after: [["y", "s"], ["z"]]), "a recent guest spot blocks the artist")
+        precondition(rule.allows(["x"], after: [["y", "s"]]), "other acts are unaffected")
+
+        var pool: [RadioCandidate] = []
+        for index in 0..<60 {
+            var candidate = RadioCandidate(
+                key: "k\(index)", artistKey: "a\(index)", ring: .near, vibe: 0.8, popularity: 0.5
+            )
+            if index.isMultiple(of: 2) { candidate.otherArtistKeys = ["s"] }
+            pool.append(candidate)
+        }
+        var picker = RadioPicker()
+        picker.artistHistory = [["s"]]
+        var history: [[String]] = [["s"]]
+        var generator = SplitMix64(state: 11)
+        for step in 0..<40 {
+            guard let pick = picker.next(from: pool, using: &generator) else {
+                preconditionFailure("pool ran dry at \(step)")
+            }
+            precondition(rule.allows(pick.artistKeys, after: history), "guest rule broken at \(step)")
+            history.append(pick.artistKeys)
+        }
+        let guestSpots = history.suffix(20).filter { $0.contains("s") }.count
+        precondition(guestSpots <= rule.maxPerWindow, "seed artist as guest capped per 20, got \(guestSpots)")
+    }
+
     static func relaxationNeverRepeatsBackToBack() {
         var pool: [RadioCandidate] = []
         for track in 0..<5 {
@@ -94,7 +138,7 @@ struct RadioV2Checks {
 
         // One artist only: one pick, then nothing rather than a back-to-back.
         var single = RadioPicker()
-        single.artistHistory = ["a"]
+        single.artistHistory = [["a"]]
         let onlyA = pool.filter { $0.artistKey == "a" }
         precondition(single.next(from: onlyA, using: &generator) == nil, "never the same artist twice in a row")
     }

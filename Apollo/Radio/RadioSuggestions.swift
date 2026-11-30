@@ -9,7 +9,7 @@ enum RadioSuggestions {
         let builder = RadioPoolBuilder(seed: song, allowExplicit: !ExplicitContentPolicy.hidesExplicit)
         let pool = await builder.build(quick: quick)
         var picker = RadioPicker(tuning: RadioTuning(discovery: .balanced, variety: .varied))
-        picker.artistHistory = [RadioKeys.artistKey(song)]
+        picker.artistHistory = [RadioKeys.artistKeys(song)]
         picker.used = [RadioKeys.key(song)]
         var generator = SystemRandomNumberGenerator()
         return picker.pick(limit, from: pool.candidates, using: &generator).compactMap { pool.songs[$0.key] }

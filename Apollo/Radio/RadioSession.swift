@@ -255,7 +255,10 @@ final class RadioSession {
         guard key != lastNotedKey else { return }
         lastNotedKey = key
         let now = Date()
-        artistPlays.append(RadioArtistPlay(artist: RadioKeys.artistKey(song), at: now))
+        // A guest appearance counts as a play of that artist too.
+        for artist in RadioKeys.artistKeys(song) {
+            artistPlays.append(RadioArtistPlay(artist: artist, at: now))
+        }
         artistPlays.removeAll { now.timeIntervalSince($0.at) > RadioLongSessionPolicy.artistCooldown }
         tracksSinceAnchor += 1
         if RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: tracksSinceAnchor) {
@@ -454,7 +457,7 @@ final class RadioSession {
         let nowPlaying = NowPlaying.shared
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
         let current = nowPlaying.queueSongs[nowPlaying.queueIndex]
-        picker.artistHistory = [RadioKeys.artistKey(current)]
+        picker.artistHistory = [RadioKeys.artistKeys(current)]
         picker.used = [RadioKeys.key(current)]
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
@@ -525,7 +528,7 @@ final class RadioSession {
     /// The artist rule always looks at the real queue: the listener may have
     /// reordered or removed songs.
     private func syncPicker(with queue: [SongItem]) {
-        picker.artistHistory = queue.map(RadioKeys.artistKey)
+        picker.artistHistory = queue.map(RadioKeys.artistKeys)
         picker.used.formUnion(queue.map(RadioKeys.key))
         picker.lastEnergy = queue.last.flatMap { energy(key: RadioKeys.key($0), artist: RadioKeys.artistKey($0)) }
     }
@@ -545,7 +548,8 @@ final class RadioSession {
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
         let all = candidates.compactMap { candidate -> RadioCandidate? in
-            guard !feedback.isRemoved(candidate.artistKey) else { return nil }
+            // An artist taken out of the session doesn't sneak back as a guest.
+            guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }
             var weighted = candidate
             weighted.weight = feedback.weight(for: candidate.artistKey)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
@@ -561,7 +565,7 @@ final class RadioSession {
             now: Date()
         )
         guard !resting.isEmpty else { return base }
-        let rested = base.filter { !resting.contains($0.artistKey) }
+        let rested = base.filter { candidate in !candidate.artistKeys.contains(where: resting.contains) }
         return picker.unusedCount(in: rested) >= RadioBufferPolicy.targetAhead ? rested : base
     }
 

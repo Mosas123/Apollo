@@ -31,6 +31,55 @@ struct RadioCandidate: Equatable, Sendable {
     /// Listeners of the seed song also play this one (YouTube Music's song
     /// radio, names only).
     var coListened = false
+    /// Normalised keys of the song's other credited acts ("feat." guests…).
+    var otherArtistKeys: [String] = []
+
+    /// Every credited act, primary first: the artist rule counts a guest
+    /// appearance like any other song by that artist.
+    var artistKeys: [String] {
+        ([artistKey] + otherArtistKeys).filter { !$0.isEmpty }
+    }
+}
+
+/// Finds every act credited on a song, so an artist who appears as a guest
+/// ("A feat. B", "A, B", "A & B", "Song (feat. B)") still counts as playing.
+enum RadioArtistCredits {
+    private static let separators = [" featuring ", " feat. ", " feat ", " ft. ", " ft ", " & ", " x ", ","]
+
+    /// Acts listed inside one artist field.
+    static func acts(in name: String) -> [String] {
+        var parts = [name]
+        for separator in separators {
+            parts = parts.flatMap { split($0, by: separator) }
+        }
+        return parts
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Acts named after "feat." / "ft." / "featuring" in a title.
+    static func featured(inTitle title: String) -> [String] {
+        guard let marker = title.range(
+            of: #"(?:^|[\s(\[])(?:feat\.?|ft\.?|featuring)\s+"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) else { return [] }
+        var rest = title[marker.upperBound...]
+        if let close = rest.firstIndex(where: { $0 == ")" || $0 == "]" }) {
+            rest = rest[..<close]
+        }
+        return acts(in: String(rest))
+    }
+
+    private static func split(_ text: String, by separator: String) -> [String] {
+        var parts: [String] = []
+        var rest = Substring(text)
+        while let range = rest.range(of: separator, options: .caseInsensitive) {
+            parts.append(String(rest[..<range.lowerBound]))
+            rest = rest[range.upperBound...]
+        }
+        parts.append(String(rest))
+        return parts
+    }
 }
 
 /// Vibe score of a candidate: ring base, a small decay by rank inside its

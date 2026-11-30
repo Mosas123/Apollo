@@ -20,6 +20,20 @@ enum RadioKeys {
         TextMatch.normalizeArtist(song.artists.first?.name ?? "")
     }
 
+    /// Every credited act, primary first: listed artists, acts joined in one
+    /// name, and a "feat." in the title.
+    static func artistKeys(_ song: SongItem) -> [String] {
+        let primary = artistKey(song)
+        var keys = primary.isEmpty ? [] : [primary]
+        let names = song.artists.flatMap { RadioArtistCredits.acts(in: $0.name) }
+            + RadioArtistCredits.featured(inTitle: song.title)
+        for name in names {
+            let key = TextMatch.normalizeArtist(name)
+            if !key.isEmpty, !keys.contains(key) { keys.append(key) }
+        }
+        return keys
+    }
+
     static func titleKey(_ song: SongItem) -> String {
         "\(TextMatch.normalizeTitle(song.title))|\(artistKey(song))"
     }
@@ -346,7 +360,8 @@ actor RadioPoolBuilder {
             ring: ring,
             vibe: RadioVibePolicy.score(ring: ring, rank: rank, sourceCount: sources, hops: hops),
             popularity: popularity,
-            coListened: coListened
+            coListened: coListened,
+            otherArtistKeys: Array(RadioKeys.artistKeys(song).dropFirst())
         ))
         pool.songs[key] = stamped
     }

@@ -90,6 +90,7 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 - Distancia mínima entre canciones del mismo artista: Enfocada 3, Equilibrada 5, Variada 8.
 - Máximo por cada 20 canciones: 4 / 3 / 2.
 - Ninguna canción se repite en la sesión.
+- Cuenta **todos los artistas acreditados**: si el artista semilla sale como invitado (feat., «A, B», «A & B», «A x B» o «(feat. B)» en el título), esa canción cuenta como suya para la distancia y el tope. Lo mismo vale para sacar a un artista de la sesión y para el descanso de las sesiones largas.
 
 **Cola infinita:**
 - Siempre hay **5 o más** canciones por delante, elegidas del pool en el acto.
