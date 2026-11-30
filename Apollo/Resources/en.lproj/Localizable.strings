@@ -319,6 +319,7 @@
 "Links" = "Links";
 "Liquid Glass" = "Liquid Glass";
 "Listen together" = "Listen together";
+"Listened together" = "Listened together";
 "Listening" = "Listening";
 "Live performances" = "Live performances";
 "Loading album..." = "Loading album...";
@@ -607,6 +608,7 @@
 "Something went wrong." = "Something went wrong.";
 "Song not found on YouTube Music." = "Song not found on YouTube Music.";
 "Song options" = "Song options";
+"Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.";
 "Song title — e.g. Adele - Hello" = "Song title — e.g. Adele - Hello";
 "Songs" = "Songs";
 "Songs you like are saved here." = "Songs you like are saved here.";
@@ -737,6 +739,7 @@
 "Works" = "Works";
 "Yesterday" = "Yesterday";
 "YouTube Music" = "YouTube Music";
+"YouTube Music co-listening" = "YouTube Music co-listening";
 "YouTube Music couldn't authorize this change. Sign in again and retry." = "YouTube Music couldn't authorize this change. Sign in again and retry.";
 "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources." = "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources.";
 "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored." = "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored.";

@@ -110,6 +110,7 @@ final class RadioSession {
         picker = RadioPicker(tuning: tuning)
         let builder = RadioPoolBuilder(seed: seed, allowExplicit: !ExplicitContentPolicy.hidesExplicit)
         self.builder = builder
+        let useYouTube = SettingsStore.shared.radioYouTubeSignal
         Log.player.info("RADIO_START seed=\(seed.title) tuning=\(tuning.discovery.rawValue)/\(tuning.variety.rawValue)")
 
         // The seed's energy is the target "Same energy" keeps; it is looked
@@ -149,6 +150,9 @@ final class RadioSession {
             }
             absorb(pool)
             installQueue()
+            if useYouTube {
+                startYouTubeSignal(seed: seed, builder: builder)
+            }
             if advanceWhenReady {
                 let nowPlaying = NowPlaying.shared
                 if nowPlaying.hasNext {
@@ -647,6 +651,47 @@ final class RadioSession {
             ringByKey[candidate.key] = candidate.ring
         }
         songs.merge(pool.songs) { current, _ in current }
+        if !pool.coListenedKeys.isEmpty {
+            for index in candidates.indices where pool.coListenedKeys.contains(candidates[index].key) {
+                candidates[index].coListened = true
+            }
+        }
+    }
+
+    // MARK: - YouTube co-listening (names only)
+
+    /// Asks YouTube Music which songs its listeners play together with the
+    /// seed, then re-picks the upcoming songs once with that knowledge.
+    private func startYouTubeSignal(seed: SongItem, builder: RadioPoolBuilder) {
+        let session = generation
+        Task {
+            // A Spotify seed gets its YouTube carrier while it starts playing.
+            var videoID: String?
+            for _ in 0..<12 {
+                guard session == generation, isActive else { return }
+                if let id = youTubeVideoID(for: seed) {
+                    videoID = id
+                    break
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard let videoID else {
+                Log.player.info("RADIO_YOUTUBE skipped: the seed has no YouTube id")
+                return
+            }
+            let pool = await builder.youTubeNeighbours(videoID: videoID)
+            guard session == generation, isActive,
+                  !pool.isEmpty || !pool.coListenedKeys.isEmpty else { return }
+            absorb(pool)
+            rebuildUpcoming()
+        }
+    }
+
+    private func youTubeVideoID(for seed: SongItem) -> String? {
+        if MusicPlaybackIdentity.isYouTube(seed.videoId) { return seed.videoId }
+        guard isCurrent(seed), let playing = NowPlaying.shared.videoId,
+              MusicPlaybackIdentity.isYouTube(playing) else { return nil }
+        return playing
     }
 
     private func isCurrent(_ seed: SongItem) -> Bool {

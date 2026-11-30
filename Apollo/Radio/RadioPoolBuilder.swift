@@ -4,6 +4,8 @@ import Foundation
 struct RadioPool: Sendable {
     var candidates: [RadioCandidate] = []
     var songs: [String: SongItem] = [:]
+    /// Keys already in the session's pool that a co-listening source confirmed.
+    var coListenedKeys: Set<String> = []
 
     var isEmpty: Bool { candidates.isEmpty }
 }
@@ -32,6 +34,7 @@ actor RadioPoolBuilder {
         static let deezerRadio = "deezer-radio"
         static let deezerRelated = "deezer-related"
         static let listenBrainz = "listenbrainz"
+        static let youTube = "youtube"
     }
 
     private let seed: SongItem
@@ -52,6 +55,8 @@ actor RadioPoolBuilder {
     private var knownKeys = Set<String>()
     private var knownTitles = Set<String>()
     private var knownArtists = Set<String>()
+    /// Song key per title key, to recognise a co-listened song already pooled.
+    private var keyByTitle: [String: String] = [:]
     /// Spotify artist id per song key, so re-centring does not search again.
     private var artistIDBySong: [String: String] = [:]
 
@@ -239,6 +244,38 @@ actor RadioPoolBuilder {
         return pool
     }
 
+    /// Songs YouTube Music listeners play together with the seed. Names are
+    /// matched exactly in Spotify; songs already pooled are only marked.
+    func youTubeNeighbours(videoID: String) async -> RadioPool {
+        let neighbours = await RadioYouTubeSignal.shared.neighbours(ofVideoID: videoID, limit: 20)
+        var pool = RadioPool()
+        var missing: [(title: String, artist: String)] = []
+        for neighbour in neighbours {
+            addSource(Source.youTube, to: neighbour.artist)
+            let titleKey = "\(TextMatch.normalizeTitle(neighbour.title))|\(TextMatch.normalizeArtist(neighbour.artist))"
+            if let key = keyByTitle[titleKey] {
+                pool.coListenedKeys.insert(key)
+            } else {
+                missing.append((neighbour.title, neighbour.artist))
+            }
+        }
+        let resolved = await resolveTracks(Array(missing.prefix(12)))
+        for (rank, song) in resolved.enumerated() {
+            let artistRing = ring(forArtist: RadioKeys.artistKey(song)) == .anchor ? RadioRing.anchor : .near
+            add(
+                song,
+                ring: artistRing,
+                rank: rank,
+                popularity: 0.6,
+                reason: String(localized: "Listened together"),
+                coListened: true,
+                to: &pool
+            )
+        }
+        Log.player.info("RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count)")
+        return pool
+    }
+
     /// Re-centring: new candidates around `song` plus the artists of its
     /// neighbourhood (its artist and its related artists), which the picker
     /// prefers for the next songs.
@@ -281,14 +318,17 @@ actor RadioPoolBuilder {
         popularity: Double,
         hops: Int = 0,
         reason customReason: String? = nil,
+        coListened: Bool = false,
         to pool: inout RadioPool
     ) {
         if !allowExplicit, song.isExplicit { return }
         let key = RadioKeys.key(song)
+        let titleKey = RadioKeys.titleKey(song)
         guard !key.isEmpty,
               !knownKeys.contains(key),
-              knownTitles.insert(RadioKeys.titleKey(song)).inserted else { return }
+              knownTitles.insert(titleKey).inserted else { return }
         knownKeys.insert(key)
+        keyByTitle[titleKey] = key
 
         let artistKey = RadioKeys.artistKey(song)
         knownArtists.insert(artistKey)
@@ -300,7 +340,8 @@ actor RadioPoolBuilder {
             artistKey: artistKey,
             ring: ring,
             vibe: RadioVibePolicy.score(ring: ring, rank: rank, sourceCount: sources, hops: hops),
-            popularity: popularity
+            popularity: popularity,
+            coListened: coListened
         ))
         pool.songs[key] = stamped
     }

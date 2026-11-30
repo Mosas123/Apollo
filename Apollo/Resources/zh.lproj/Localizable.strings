@@ -319,6 +319,7 @@
 "Links" = "链接";
 "Liquid Glass" = "Liquid Glass";
 "Listen together" = "一起听";
+"Listened together" = "常被一起收听";
 "Listening" = "聆听";
 "Live performances" = "现场演出";
 "Loading album..." = "正在加载专辑...";
@@ -607,6 +608,7 @@
 "Something went wrong." = "出错了，请重试。";
 "Song not found on YouTube Music." = "未在 YouTube Music 中找到这首歌。";
 "Song options" = "歌曲选项";
+"Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "歌曲电台会学习人们在 YouTube Music 上一起收听哪些歌曲。只使用歌曲名称，不会从 YouTube 播放任何内容。";
 "Song title — e.g. Adele - Hello" = "歌曲名称 — 例如 Adele - Hello";
 "Songs" = "歌曲";
 "Songs you like are saved here." = "你喜欢的歌曲会保存在这里。";
@@ -737,6 +739,7 @@
 "Works" = "连接正常";
 "Yesterday" = "昨天";
 "YouTube Music" = "YouTube Music";
+"YouTube Music co-listening" = "YouTube Music 共同收听";
 "YouTube Music couldn't authorize this change. Sign in again and retry." = "YouTube Music 无法授权此更改，请重新登录后重试。";
 "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources." = "YouTube Music 是主要曲库。启用的扩展可补充搜索结果和播放音源。";
 "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored." = "YouTube Music 拒绝了此更改（HTTP %ld），已恢复之前的选择。";

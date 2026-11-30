@@ -38,6 +38,7 @@ struct RadioV2Checks {
         leadInPrefersConfirmedEnergy()
         genrePolicy()
         leadInPrefersTheSeedGenre()
+        coListenedConfirmsButNeverOverrides()
         print("RadioV2Checks passed")
     }
 
@@ -471,5 +472,25 @@ struct RadioV2Checks {
         var generator = SplitMix64(state: 9)
         let opening = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
         precondition(opening.allSatisfy { $0.genre == "Salsa y Tropical" }, "the opening keeps the seed's genre")
+    }
+
+    // MARK: - Phase 6: YouTube co-listening (names only)
+
+    static func coListenedConfirmsButNeverOverrides() {
+        var picker = RadioPicker()
+        picker.targetEnergy = 0.5
+        picker.targetGenre = "Salsa y Tropical"
+        var together = RadioCandidate(key: "t", artistKey: "t", ring: .near, vibe: 0.7, popularity: 0.5)
+        together.coListened = true
+        let alone = RadioCandidate(key: "a", artistKey: "a", ring: .near, vibe: 0.7, popularity: 0.5)
+        precondition(picker.isConfirmed(together), "co-listening alone confirms a song")
+        precondition(picker.score(together) > picker.score(alone), "co-listening adds a small bonus")
+
+        var wrongEnergy = together
+        wrongEnergy.energy = 0.95
+        precondition(!picker.isConfirmed(wrongEnergy), "known energy far from the seed still wins")
+        var wrongGenre = together
+        wrongGenre.genre = "Urbano latino"
+        precondition(!picker.isConfirmed(wrongGenre), "a known different genre still wins")
     }
 }

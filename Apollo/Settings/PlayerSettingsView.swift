@@ -89,6 +89,18 @@ struct PlayerSettingsView: View {
             }
 
             Section {
+                SettingsToggleRow(
+                    "YouTube Music co-listening",
+                    icon: "dot.radiowaves.left.and.right",
+                    isOn: $settings.radioYouTubeSignal
+                )
+            } header: {
+                Text("Radio")
+            } footer: {
+                Text("Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.")
+            }
+
+            Section {
                 SettingsToggleRow("Swipe Artwork to Skip", icon: "hand.draw", isOn: $settings.artworkSwipeNavigation)
             } header: {
                 Text("Gestures")

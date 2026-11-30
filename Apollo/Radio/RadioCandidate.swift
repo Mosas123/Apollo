@@ -28,6 +28,9 @@ struct RadioCandidate: Equatable, Sendable {
     var energy: Double?
     /// The song's own genre when known (never the artist's or the album's).
     var genre: String?
+    /// Listeners of the seed song also play this one (YouTube Music's song
+    /// radio, names only).
+    var coListened = false
 }
 
 /// Vibe score of a candidate: ring base, a small decay by rank inside its

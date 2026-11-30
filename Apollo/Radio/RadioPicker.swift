@@ -39,6 +39,8 @@ struct RadioPicker: Sendable {
     /// The first songs decide whether the station "gets" the listener: they
     /// come only from the anchor and near rings, best vibe first.
     static let leadInCount = 5
+    /// Score bonus for songs listeners play together with the seed.
+    static let coListenedBonus = 0.08
 
     var tuning: RadioTuning
     /// Artist keys of the session queue, oldest first (played + upcoming).
@@ -88,7 +90,7 @@ struct RadioPicker: Sendable {
         }
         let genreAgrees = RadioGenrePolicy.matches(candidate.genre, targetGenre)
         if energyAgrees == false || genreAgrees == false { return false }
-        return energyAgrees == true || genreAgrees == true
+        return energyAgrees == true || genreAgrees == true || candidate.coListened
     }
 
     /// A queued song was removed before it played: it may come back later.
@@ -160,7 +162,8 @@ struct RadioPicker: Sendable {
         let popularity = (candidate.popularity - 0.5) * 2 * tuning.discovery.popularityBias
         let energy = RadioEnergyPolicy.penalty(energy: candidate.energy, target: targetEnergy)
         let genre = RadioGenrePolicy.adjustment(genre: candidate.genre, target: targetGenre)
-        return candidate.vibe * candidate.weight + popularity - energy + genre
+        let together = candidate.coListened ? Self.coListenedBonus : 0
+        return candidate.vibe * candidate.weight + popularity - energy + genre + together
     }
 
     /// The ring furthest behind its target share among rings that still have

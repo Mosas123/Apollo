@@ -319,6 +319,7 @@
 "Links" = "Liens";
 "Liquid Glass" = "Liquid Glass";
 "Listen together" = "Écouter ensemble";
+"Listened together" = "Écoutées ensemble";
 "Listening" = "Écoute";
 "Live performances" = "Concerts et sessions live";
 "Loading album..." = "Chargement de l’album…";
@@ -607,6 +608,7 @@
 "Something went wrong." = "Une erreur s’est produite.";
 "Song not found on YouTube Music." = "Morceau introuvable sur YouTube Music.";
 "Song options" = "Options du morceau";
+"Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "Les radios de titre apprennent quels morceaux les gens écoutent ensemble sur YouTube Music. Seuls les noms des titres sont utilisés ; rien n’est lu depuis YouTube.";
 "Song title — e.g. Adele - Hello" = "Titre du morceau — ex. Adele - Hello";
 "Songs" = "Morceaux";
 "Songs you like are saved here." = "Vos titres aimés sont enregistrés ici.";
@@ -737,6 +739,7 @@
 "Works" = "Œuvres";
 "Yesterday" = "Hier";
 "YouTube Music" = "YouTube Music";
+"YouTube Music co-listening" = "Co-écoute YouTube Music";
 "YouTube Music couldn't authorize this change. Sign in again and retry." = "YouTube Music n’a pas pu autoriser cette modification. Reconnectez-vous et réessayez.";
 "YouTube Music is the main catalog. Enabled add-ons can provide additional search results and playback sources." = "YouTube Music est le catalogue principal. Les extensions activées peuvent fournir des résultats de recherche et des sources audio supplémentaires.";
 "YouTube Music rejected the change (HTTP %ld). Your previous selection was restored." = "YouTube Music a refusé la modification (HTTP %ld). Votre sélection précédente a été rétablie.";

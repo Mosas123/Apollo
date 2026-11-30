@@ -14,9 +14,9 @@ La radio es **un buen DJ que entendió la canción** y sabe acompañar sin aburr
 
 | # | Expectativa | Fase |
 |---|---|---|
-| 1 | Fidelidad al vibe (mood, energía, sensación) | 1 (anillos + vibe), 4 (energía) |
+| 1 | Fidelidad al vibe (mood, energía, sensación) | 1 (anillos + vibe), 4 (energía y género por canción), 6 (co-escucha) |
 | 2 | Continuidad, nunca se detiene | 1 (pool + buffer local) |
-| 3 | Descubrimiento con criterio | 1 (anillo de descubrimiento), 6 (señal YouTube) |
+| 3 | Descubrimiento con criterio | 1 (anillo de descubrimiento), 6 (co-escucha) |
 | 4 | No ciclar los mismos artistas | 1 (regla única de artistas) |
 | 5 | Reacciona a likes y skips | 2 |
 | 6 | Control sutil | 3 |
@@ -195,13 +195,17 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 **Aceptación:** simulación pura de 6 h, sin repeticiones, sin loops de artistas y sin que el vibe se salga de la correa.
 
-## Fase 6: YouTube Music como señal (opcional, por decidir)
+## Fase 6: YouTube Music como señal de co-escucha (solo nombres)
 
-- Se lee la radio `RDAMVM` **solo para sacar nombres** (título y artista).
-- Cada nombre se busca en Spotify con coincidencia exacta. **Nunca se reproduce nada de YouTube**, así que no se cuelan videos.
-- Si un nombre no aparece en Spotify, se descarta.
-- Solo aporta al bono de consenso del vibe.
-- Desactivado por defecto hasta pasar QA.
+**Estado:** implementada (`RadioYouTubeSignal`). Ajuste "Co-escucha de YouTube Music" en Ajustes → Reproductor → Radio, **encendido** para poder compararlo en QA. Falta QA en el iPhone.
+
+- Al iniciar la radio se lee la radio `RDAMVM` de la canción en YouTube Music, una sola petición con caché de 7 días.
+- Solo se toman **título y artista**, y solo de pistas de audio oficiales o videos oficiales; covers, lyric videos y subidas de usuarios se descartan.
+- Cada nombre se busca en Spotify con **coincidencia exacta**. Lo que no aparece se descarta. **Nada se reproduce desde YouTube.**
+- Las canciones que ya estaban en el pool solo se **marcan** como "se escuchan juntas"; las nuevas entran como cercanas con ese motivo.
+- "Se escuchan juntas" da un bono pequeño y cuenta como señal que **confirma** en el lead-in, pero **nunca pasa por encima** de una energía o un género conocidos que contradigan al seed.
+- Con un seed de Spotify, se espera hasta 12 s a que su versión reproducible de YouTube esté resuelta. Si no la hay (por ejemplo, suena por un add-on), la radio sigue sin esta señal.
+- Si YouTube cambia o falla, la radio sigue con el resto de fuentes.
 
 ## Fase 7: diagnóstico, QA y merge
 
