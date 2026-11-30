@@ -43,6 +43,17 @@ struct RadioCandidate: Equatable, Sendable {
     }
 }
 
+/// YouTube Music co-listening is a confirming signal only.
+enum RadioCoListeningPolicy {
+    /// A co-listened song may join the pool only when its artist is the
+    /// seed's or one another source (Spotify, Deezer, ListenBrainz) already
+    /// links to the seed. Songs already in the pool are always marked.
+    static func isLinked(_ artist: String, seedArtist: String, linkedArtists: Set<String>) -> Bool {
+        guard !artist.isEmpty else { return false }
+        return artist == seedArtist || linkedArtists.contains(artist)
+    }
+}
+
 /// Finds every act credited on a song, so an artist who appears as a guest
 /// ("A feat. B", "A, B", "A & B", "Song (feat. B)") still counts as playing.
 enum RadioArtistCredits {

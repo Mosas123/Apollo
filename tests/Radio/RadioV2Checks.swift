@@ -16,6 +16,7 @@ struct SplitMix64: RandomNumberGenerator {
 struct RadioV2Checks {
     static func main() {
         diagnosticsReport()
+        youTubeOnlyConfirmsAndGenreHolds()
         openingRotates()
         artistRule()
         artistCredits()
@@ -68,6 +69,36 @@ struct RadioV2Checks {
             }
         }
         return pool
+    }
+
+    /// Bug: a Bob Marley radio filled with Rihanna, J.Lo and Black Eyed Peas
+    /// from YouTube's party mix, with the seed's genre unknown.
+    static func youTubeOnlyConfirmsAndGenreHolds() {
+        let linked: Set<String> = ["peter tosh", "jimmy cliff"]
+        precondition(RadioCoListeningPolicy.isLinked("bob marley", seedArtist: "bob marley", linkedArtists: linked))
+        precondition(RadioCoListeningPolicy.isLinked("peter tosh", seedArtist: "bob marley", linkedArtists: linked))
+        precondition(!RadioCoListeningPolicy.isLinked("rihanna", seedArtist: "bob marley", linkedArtists: linked),
+                     "YouTube alone never brings a new artist")
+        precondition(!RadioCoListeningPolicy.isLinked("", seedArtist: "", linkedArtists: linked))
+
+        // The seed's genre unknown: its artist's songs stand in.
+        precondition(RadioGenrePolicy.consensus(["Reggae", "Reggae", "Pop"]) == "reggae")
+        precondition(RadioGenrePolicy.consensus(["Reggae", nil]) == nil, "one known genre is not enough")
+        precondition(RadioGenrePolicy.consensus(["Reggae", "Pop"]) == nil, "no agreement")
+        precondition(RadioGenrePolicy.consensus(["Reggae", "Reggae", "Pop", "Pop"]) == nil, "no clear majority")
+        precondition(RadioGenrePolicy.consensus([]) == nil)
+
+        // A co-listened pop hit loses to a less similar reggae song.
+        var hit = RadioCandidate(key: "umbrella", artistKey: "rihanna", ring: .near, vibe: 0.9, popularity: 0.5)
+        hit.genre = "Pop"
+        hit.coListened = true
+        var reggae = RadioCandidate(key: "buffalo", artistKey: "peter tosh", ring: .near, vibe: 0.7, popularity: 0.5)
+        reggae.genre = "Reggae"
+        var picker = RadioPicker()
+        picker.targetGenre = "Reggae"
+        precondition(picker.score(reggae) > picker.score(hit), "another known genre costs more than co-listening gives")
+        var generator = SplitMix64(state: 13)
+        precondition(picker.next(from: [hit, reggae], using: &generator)?.key == "buffalo", "the opening stays in genre")
     }
 
     static func diagnosticsReport() {

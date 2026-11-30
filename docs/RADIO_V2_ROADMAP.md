@@ -174,6 +174,7 @@ An album can mix salsa with reggaeton (and so can an artist). "Same album" or "s
 - [x] An artist's average energy only stands in for their other songs when their measurements **agree** (spread ≤ 0.2); if the artist is varied, each song needs its own measurement.
 - [x] The seed's artist and album songs are measured first, and with those measurements the opening of the queue is **refined once**.
 - [x] **Per-song genre:** the same data the catalogue enrichment already uses (Apple's per-track `primaryGenreName`, via the iTunes search, cached 30 days). Same genre as the seed adds, a different one subtracts, unknown is neutral. A song only "confirms" in the lead-in if no known signal (energy or genre) contradicts it. Budget of 3 Apple lookups per round because that service is rate-limited.
+- When the seed's own genre can't be found, the genre its artist's songs share (at least 2, a 60 % majority) becomes the target. A different known genre costs 0.3 (it used to be 0.12, too weak to stop a co-listened pop hit).
 - Note: **only** the Apple source is used for comparison; the database genre may come from MusicBrainz per artist and would give false "doesn't match" results.
 - [ ] If Apple gives a whole album the same genre, energy is the only thing that separates songs. Possible extra signals later: YouTube Music as a names-only signal (Phase 6) and Music Understanding's instrument activity (downloads today, live audio with ApoloEngine).
 
@@ -208,7 +209,7 @@ This requires a PR in ApoloEngine and happens **only when Nelson says so**.
 - When the radio starts, the song's `RDAMVM` radio on YouTube Music is read: one request, cached for 7 days.
 - Only **title and artist** are taken, and only from official audio tracks or official videos; covers, lyric videos and user uploads are discarded.
 - Each name is looked up on Spotify with an **exact match**. Anything not found is discarded. **Nothing plays from YouTube.**
-- Songs already in the pool are only **marked** as "listened together"; new ones enter as near with that reason.
+- Songs already in the pool are only **marked** as "listened together". A new song only enters (as near, with that reason) when its artist is the seed's or one another source already links to the seed: **YouTube only confirms, it never brings new artists**. Its mixes of very famous songs drift into party hits (a Bob Marley radio got Rihanna, J.Lo and Black Eyed Peas, Nov 30, 2026).
 - "Listened together" gives a small bonus and counts as a **confirming** signal in the lead-in, but it **never overrides** a known energy or genre that contradicts the seed.
 - With a Spotify seed, the radio waits up to 12 s for its playable YouTube version to resolve. If there is none (e.g. it plays through an add-on), the radio continues without this signal.
 - If YouTube changes or fails, the radio continues with the other sources.
@@ -227,7 +228,7 @@ This requires a PR in ApoloEngine and happens **only when Nelson says so**.
 
 - Likes, skips and completed songs are remembered **per artist** across sessions and fade (half-life of one month). In a new radio they are a gentle nudge (×0.55 to ×1.6), never a block.
 - Songs a radio already played this week step back: ×0.9 after one play, ×0.8 after two and ×0.7 from three.
-- **Rotating opening:** the songs each radio opened with are remembered (per seed song). Starting the same song's radio again holds those songs back (×0.7 for the first 3 days, ×0.85 up to a week) and the opening comes from other equally safe songs. They can still play later in the session. The diagnostics show how many were held back.
+- **Rotating opening:** the songs each radio opened with are remembered (per seed song). Starting the same song's radio again holds those songs back (×0.7 for the first 3 days, ×0.85 up to a week) and the opening comes from other equally safe songs. This only applies to the first 5 songs: later in the session those songs are as welcome as any other, so restarting a radio a few times doesn't push its best songs away. The diagnostics show how many were held back.
 - Everything lives on the device (Application Support). "Forget radio memory" button in Settings → Player → Radio.
 
 ## Phase 10: radio from several songs
