@@ -186,6 +186,30 @@ final class RadioSession {
         }
     }
 
+    // MARK: - Controls
+
+    func setDiscovery(_ discovery: RadioDiscovery) {
+        updateTuning { $0.discovery = discovery }
+    }
+
+    func setVariety(_ variety: RadioVariety) {
+        updateTuning { $0.variety = variety }
+    }
+
+    /// Re-picks only the upcoming radio songs with the new controls. Local and
+    /// instant: the pool is already in memory.
+    private func updateTuning(_ change: (inout RadioTuning) -> Void) {
+        guard isActive else { return }
+        var next = tuning
+        change(&next)
+        guard next != tuning else { return }
+        tuning = next
+        picker.tuning = next
+        Log.player.info("RADIO_TUNING discovery=\(next.discovery.rawValue) variety=\(next.variety.rawValue)")
+        guard !isPreparing else { return }
+        rebuildUpcoming()
+    }
+
     // MARK: - Feedback
 
     private func apply(_ decision: RadioFeedbackDecision, before: RadioFeedbackPolicy) {

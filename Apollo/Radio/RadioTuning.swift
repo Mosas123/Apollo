@@ -46,8 +46,19 @@ enum RadioVariety: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Calmer ↔ more energy, relative to the seed. Shown in the queue now,
+/// active once energy data exists (roadmap phase 4).
+enum RadioEnergyShift: String, CaseIterable, Identifiable, Sendable {
+    case calmer
+    case same
+    case more
+
+    var id: String { rawValue }
+}
+
 /// Live, session-only controls of a song radio.
 struct RadioTuning: Equatable, Sendable {
     var discovery: RadioDiscovery = .balanced
     var variety: RadioVariety = .balanced
+    var energy: RadioEnergyShift = .same
 }

@@ -59,6 +59,10 @@ struct QueueView<ProgressSlider: View>: View {
 
             queueListHeaderRow
 
+            if radio.isActive {
+                radioControlsRow
+            }
+
             if let notice = radio.notice {
                 radioNoticeRow(notice)
                     .transition(.opacity)
@@ -267,16 +271,123 @@ struct QueueView<ProgressSlider: View>: View {
     }
 
     private var queueListHeaderRow: some View {
-        HStack {
-            Text("Queue")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .textCase(.uppercase)
+        HStack(spacing: 8) {
+            if radio.isActive {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Radio")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .textCase(.uppercase)
+                    if let seed = radio.seedTitle {
+                        Text(String(localized: "Based on “\(seed)”"))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                }
+                if radio.isPreparing {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                }
+            } else {
+                Text("Queue")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .textCase(.uppercase)
+            }
 
             Spacer()
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
+    }
+
+    // MARK: - Radio controls
+
+    /// Discovery, variety and energy of the running song radio. Changes only
+    /// re-pick the upcoming radio songs, instantly and without network.
+    private var radioControlsRow: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Picker("Discovery", selection: discoveryBinding) {
+                    ForEach(RadioDiscovery.allCases) { option in
+                        Text(Self.label(for: option)).tag(option)
+                    }
+                }
+            } label: {
+                radioPillLabel(icon: "sparkles", title: Self.label(for: radio.tuning.discovery))
+            }
+            .accessibilityLabel("Discovery")
+
+            Menu {
+                Picker("Variety", selection: varietyBinding) {
+                    ForEach(RadioVariety.allCases) { option in
+                        Text(Self.label(for: option)).tag(option)
+                    }
+                }
+            } label: {
+                radioPillLabel(icon: "person.2", title: Self.label(for: radio.tuning.variety))
+            }
+            .accessibilityLabel("Variety")
+
+            // Energy needs per-song data first (roadmap phase 4).
+            radioPillLabel(icon: "bolt", title: "Energy", showsChevron: false)
+                .opacity(0.4)
+                .accessibilityLabel("Energy")
+                .accessibilityHint("Coming soon")
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+        .sensoryFeedback(.selection, trigger: radio.tuning)
+    }
+
+    private var discoveryBinding: Binding<RadioDiscovery> {
+        Binding(get: { radio.tuning.discovery }, set: { radio.setDiscovery($0) })
+    }
+
+    private var varietyBinding: Binding<RadioVariety> {
+        Binding(get: { radio.tuning.variety }, set: { radio.setVariety($0) })
+    }
+
+    private func radioPillLabel(
+        icon: String,
+        title: LocalizedStringKey,
+        showsChevron: Bool = true
+    ) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .opacity(0.6)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
+        .background(Capsule().fill(.white.opacity(0.07)))
+    }
+
+    private static func label(for discovery: RadioDiscovery) -> LocalizedStringKey {
+        switch discovery {
+        case .familiar: return "Familiar"
+        case .balanced: return "Mixed"
+        case .explore: return "Explore"
+        }
+    }
+
+    private static func label(for variety: RadioVariety) -> LocalizedStringKey {
+        switch variety {
+        case .focused: return "Focused"
+        case .balanced: return "Balanced"
+        case .varied: return "Varied"
+        }
     }
 
     private var emptyQueueRow: some View {

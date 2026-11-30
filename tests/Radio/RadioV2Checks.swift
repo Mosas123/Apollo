@@ -29,6 +29,8 @@ struct RadioV2Checks {
         weightsStayBounded()
         focusLeadsTheNextPicks()
         releaseLetsASongComeBack()
+        leadInStartsSafe()
+        tuningChangesTheNextPicks()
         print("RadioV2Checks passed")
     }
 
@@ -267,5 +269,38 @@ struct RadioV2Checks {
             picker.next(from: pool, using: &generator)?.key == "only",
             "a released song can be picked again"
         )
+    }
+
+    // MARK: - Phase 3: lead-in and controls
+
+    static func leadInStartsSafe() {
+        let pool = widePool()
+        for discovery in RadioDiscovery.allCases {
+            var picker = RadioPicker(tuning: RadioTuning(discovery: discovery))
+            var generator = SplitMix64(state: 21)
+            let first = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
+            precondition(first.count == RadioPicker.leadInCount)
+            precondition(first.allSatisfy { $0.ring != .discovery }, "\(discovery): no discovery in the lead-in")
+            let rest = picker.pick(40, from: pool, using: &generator)
+            precondition(rest.contains { $0.ring == .discovery }, "\(discovery): discovery opens after the lead-in")
+        }
+
+        // A seed with nothing safe still gets a station.
+        let onlyDiscovery = pool.filter { $0.ring == .discovery }
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 2)
+        precondition(picker.pick(3, from: onlyDiscovery, using: &generator).count == 3)
+    }
+
+    static func tuningChangesTheNextPicks() {
+        let pool = widePool()
+        var picker = RadioPicker(tuning: RadioTuning(discovery: .familiar))
+        var generator = SplitMix64(state: 8)
+        _ = picker.pick(30, from: pool, using: &generator)
+        let before = picker.ringCounts[2]
+        picker.tuning.discovery = .explore
+        _ = picker.pick(30, from: pool, using: &generator)
+        let added = picker.ringCounts[2] - before
+        precondition(added >= 12, "switching to Explore must lean the next picks to discovery, got \(added)")
     }
 }

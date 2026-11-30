@@ -79,6 +79,8 @@
 "Back" = "Volver";
 "Back to player" = "Volver al reproductor";
 "Back to the vibe of “%@”" = "Volviendo al vibe de «%@»";
+"Balanced" = "Equilibrada";
+"Based on “%@”" = "Basada en «%@»";
 "Bass Boost" = "Más graves";
 "Bass Reducer" = "Menos graves";
 "Best FLAC" = "Mejor calidad FLAC";
@@ -112,6 +114,7 @@
 "Close search" = "Cerrar búsqueda";
 "Closest matches to this song" = "Las más parecidas a esta canción";
 "Collapse player" = "Minimizar reproductor";
+"Coming soon" = "Muy pronto";
 "Comment options" = "Opciones del comentario";
 "Comments" = "Comentarios";
 "Comments are disabled for this song" = "Los comentarios están desactivados para esta canción";
@@ -237,6 +240,7 @@
 "Explore" = "Explorar";
 "Explore failed" = "No se pudo cargar Explorar";
 "Failed to report comment" = "No se pudo enviar la denuncia";
+"Familiar" = "Familiar";
 "Fans Also Like" = "También te puede gustar";
 "Favorite" = "Añadir a favoritos";
 "Favorited" = "En favoritos";
@@ -251,6 +255,7 @@
 "Finding similar tracks…" = "Buscando música similar…";
 "Flat" = "Plano";
 "Focus" = "Concéntrate";
+"Focused" = "Enfocada";
 "Follow artist" = "Seguir al artista";
 "For You" = "Para ti";
 "For You (AI)" = "Para ti (IA)";
@@ -358,6 +363,7 @@
 "Minimum Duration" = "Duración mínima";
 "Minimum Track Duration" = "Duración mínima de la canción";
 "Misinformation" = "Información falsa";
+"Mixed" = "Mezcla";
 "Mixed for you" = "Mezclado para ti";
 "Model" = "Modelo";
 "Mood & Genres" = "Estados de ánimo y géneros";
@@ -704,6 +710,7 @@
 "User authentication token" = "Token de acceso del usuario";
 "V-Shape" = "En V";
 "VBR (lossless)" = "Tasa variable (sin pérdida)";
+"Varied" = "Variada";
 "Variety" = "Variedad";
 "Version" = "Versión";
 "Version %@" = "Versión %@";

@@ -121,13 +121,17 @@ NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
 
 ## Fase 3: controles en la Queue (fila compacta)
 
+**Estado:** implementada (encabezado, fila de controles, lead-in seguro). Falta QA en el iPhone.
+
 - Encabezado: **Radio · basada en «canción»**.
 - Fila compacta siempre visible con 3 menús:
-  - **Descubrimiento**: Familiar / Equilibrado / Explorar
+  - **Descubrimiento**: Familiar / Mezcla / Explorar
   - **Variedad**: Enfocada / Equilibrada / Variada
   - **Energía**: Más calmada / Igual / Más energía (activa desde la fase 4)
-- Cada cambio vuelve a elegir **solo** las próximas canciones, sin red y con un debounce de 600 ms.
+- Cada cambio vuelve a elegir **solo** las próximas canciones de la radio, al instante y sin red (la actual, la siguiente y las que agregaste tú no se tocan).
 - Todos los textos van en `Localizable.strings` (en, es, fr, pt-BR, zh).
+- **Lead-in seguro** (del análisis de psicología del streaming): las primeras 5 canciones de cada radio salen solo de los anillos ancla y cercano, ordenadas por vibe. El descubrimiento entra después: ahí se decide el "esta app me entiende".
+- Los controles son de la sesión: cada radio nueva empieza en Mezcla / Equilibrada.
 
 **Aceptación:** cambiar un control actualiza la cola en menos de 100 ms y no hace peticiones de red.
 

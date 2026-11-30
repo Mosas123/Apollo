@@ -36,6 +36,10 @@ struct RadioArtistRule: Equatable, Sendable {
 /// Chooses the next songs from the pool. Pure and network-free: refills are
 /// instant and the rules can be tested deterministically.
 struct RadioPicker: Sendable {
+    /// The first songs decide whether the station "gets" the listener: they
+    /// come only from the anchor and near rings, best vibe first.
+    static let leadInCount = 5
+
     var tuning: RadioTuning
     /// Artist keys of the session queue, oldest first (played + upcoming).
     var artistHistory: [String] = []
@@ -60,12 +64,13 @@ struct RadioPicker: Sendable {
             // The focus never overrides the variety rule beyond its first
             // relaxation: a re-centred queue must not become one artist.
             let rules = Array(tuning.variety.rule.relaxations.prefix(2))
-            if let pick = pickOne(from: focused, rules: rules, using: &generator) {
+            if let pick = pickOne(from: focused, rules: rules, leadIn: false, using: &generator) {
                 focusRemaining -= 1
                 return pick
             }
         }
-        return pickOne(from: pool, rules: tuning.variety.rule.relaxations, using: &generator)
+        let leadIn = ringCounts.reduce(0, +) < Self.leadInCount
+        return pickOne(from: pool, rules: tuning.variety.rule.relaxations, leadIn: leadIn, using: &generator)
     }
 
     /// A queued song was removed before it played: it may come back later.
@@ -77,11 +82,22 @@ struct RadioPicker: Sendable {
     private mutating func pickOne<R: RandomNumberGenerator>(
         from pool: [RadioCandidate],
         rules: [RadioArtistRule],
+        leadIn: Bool,
         using generator: inout R
     ) -> RadioCandidate? {
         for rule in rules {
             let eligible = pool.filter {
                 !used.contains($0.key) && rule.allows($0.artistKey, after: artistHistory)
+            }
+            if leadIn {
+                // Safest first: no discovery yet, and no ring quota.
+                let safe = eligible
+                    .filter { $0.ring != .discovery }
+                    .sorted { score($0) > score($1) }
+                if let pick = safe.prefix(3).randomElement(using: &generator) {
+                    commit(pick)
+                    return pick
+                }
             }
             guard let ring = chooseRing(available: Set(eligible.map(\.ring))) else { continue }
             let ranked = eligible

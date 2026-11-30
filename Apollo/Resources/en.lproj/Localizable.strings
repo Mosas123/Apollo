@@ -79,6 +79,8 @@
 "Back" = "Back";
 "Back to player" = "Back to player";
 "Back to the vibe of “%@”" = "Back to the vibe of “%@”";
+"Balanced" = "Balanced";
+"Based on “%@”" = "Based on “%@”";
 "Bass Boost" = "Bass Boost";
 "Bass Reducer" = "Bass Reducer";
 "Best FLAC" = "Best FLAC";
@@ -112,6 +114,7 @@
 "Close search" = "Close search";
 "Closest matches to this song" = "Closest matches to this song";
 "Collapse player" = "Collapse player";
+"Coming soon" = "Coming soon";
 "Comment options" = "Comment options";
 "Comments" = "Comments";
 "Comments are disabled for this song" = "Comments are disabled for this song";
@@ -237,6 +240,7 @@
 "Explore" = "Explore";
 "Explore failed" = "Explore failed";
 "Failed to report comment" = "Failed to report comment";
+"Familiar" = "Familiar";
 "Fans Also Like" = "Fans Also Like";
 "Favorite" = "Favorite";
 "Favorited" = "Favorited";
@@ -251,6 +255,7 @@
 "Finding similar tracks…" = "Finding similar tracks…";
 "Flat" = "Flat";
 "Focus" = "Focus";
+"Focused" = "Focused";
 "Follow artist" = "Follow artist";
 "For You" = "For You";
 "For You (AI)" = "For You (AI)";
@@ -358,6 +363,7 @@
 "Minimum Duration" = "Minimum Duration";
 "Minimum Track Duration" = "Minimum Track Duration";
 "Misinformation" = "Misinformation";
+"Mixed" = "Mixed";
 "Mixed for you" = "Mixed for you";
 "Model" = "Model";
 "Mood & Genres" = "Mood & Genres";
@@ -704,6 +710,7 @@
 "User authentication token" = "User authentication token";
 "V-Shape" = "V-Shape";
 "VBR (lossless)" = "VBR (lossless)";
+"Varied" = "Varied";
 "Variety" = "Variety";
 "Version" = "Version";
 "Version %@" = "Version %@";
