@@ -36,6 +36,14 @@ struct AudioCarrierMatchChecks {
         precondition(TextMatch.carrierDurationFits(wanted: 159, candidate: 185, isVideo: false), "audio has more room")
         precondition(!TextMatch.carrierDurationFits(wanted: 159, candidate: 210, isVideo: false), "but not 50 s")
         precondition(TextMatch.carrierDurationFits(wanted: 0, candidate: 300, isVideo: true), "unknown duration passes")
+
+        // DJ mixes (bug: "No Te Quieren Conmigo" played "TODAS PERREAN POR MI RKT").
+        precondition(!TextMatch.sameRecordingVersion("No Te Quieren Conmigo", "No Te Quieren Conmigo RKT"), "RKT edit")
+        precondition(TextMatch.sameRecordingVersion("Todas Perrean Por Mi RKT", "TODAS PERREAN POR MI RKT"), "RKT on both")
+        precondition(!TextMatch.sameRecordingVersion("Song", "Enganchado Song 2025"), "medley upload")
+        precondition(!TextMatch.partialTitleDurationFits(wanted: 197, candidate: 0, isVideo: false), "unknown length")
+        precondition(!TextMatch.partialTitleDurationFits(wanted: 197, candidate: 1800, isVideo: false), "a 30 min mix")
+        precondition(TextMatch.partialTitleDurationFits(wanted: 197, candidate: 199, isVideo: false), "a longer upload name")
         print("Audio carrier match checks passed")
     }
 }

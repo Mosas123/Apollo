@@ -155,7 +155,7 @@ enum TextMatch {
             "karaoke", "remix", "mix", "live", "acoustic", "demo", "cover",
             "slowed", "nightcore", "clean", "explicit", "extended", "bootleg",
             "mashup", "medley", "rework", "edit", "remaster", "remastered",
-            "reverb", "tribute"
+            "reverb", "tribute", "rkt", "megamix", "enganchado", "enganchados", "turreo"
         ] where words.contains(marker) {
             markers.insert(marker)
         }
@@ -185,7 +185,9 @@ enum TextMatch {
     static let recordingMarkers: Set<String> = [
         "instrumental", "karaoke", "remix", "live", "acoustic", "demo", "cover",
         "slowed", "nightcore", "sped-up", "reverb", "acappella", "mashup",
-        "medley", "rework", "bootleg", "extended", "tribute"
+        "medley", "rework", "bootleg", "extended", "tribute",
+        // DJ edits and mixes common in Latin uploads.
+        "rkt", "megamix", "enganchado", "enganchados", "turreo"
     ]
 
     /// Music videos often add intros, skits or longer endings: a video upload
@@ -194,6 +196,14 @@ enum TextMatch {
     static func carrierDurationFits(wanted: Int, candidate: Int, isVideo: Bool) -> Bool {
         guard wanted > 0, candidate > 0 else { return true }
         return abs(candidate - wanted) <= (isVideo ? 10 : 45)
+    }
+
+    /// A carrier whose title only contains the track's (or the reverse): a
+    /// DJ mix, a medley, a long upload name. It must prove itself with a
+    /// duration known on both sides that fits; a long mix has none to offer.
+    static func partialTitleDurationFits(wanted: Int, candidate: Int, isVideo: Bool) -> Bool {
+        guard wanted > 0, candidate > 0 else { return false }
+        return carrierDurationFits(wanted: wanted, candidate: candidate, isVideo: isVideo)
     }
 
     /// A playable carrier must be the same recording: "7 Lágrimas" must not
