@@ -26,6 +26,8 @@ struct RadioCandidate: Equatable, Sendable {
     var weight: Double = 1
     /// 0…1 when known (measured, or estimated from the artist's other songs).
     var energy: Double?
+    /// The song's own genre when known (never the artist's or the album's).
+    var genre: String?
 }
 
 /// Vibe score of a candidate: ring base, a small decay by rank inside its

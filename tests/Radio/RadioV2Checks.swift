@@ -36,6 +36,8 @@ struct RadioV2Checks {
         pickerKeepsEnergyFluent()
         pickerFollowsTheEnergyTarget()
         leadInPrefersConfirmedEnergy()
+        genrePolicy()
+        leadInPrefersTheSeedGenre()
         print("RadioV2Checks passed")
     }
 
@@ -420,5 +422,54 @@ struct RadioV2Checks {
         let opening = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
         precondition(opening.count == RadioPicker.leadInCount)
         precondition(opening.allSatisfy { $0.key.hasPrefix("match") }, "the opening must match the seed's energy")
+    }
+
+    // MARK: - Per-song genre
+
+    static func genrePolicy() {
+        precondition(RadioGenrePolicy.normalize("  Música Tropical ") == "musica tropical")
+        precondition(RadioGenrePolicy.normalize("") == nil && RadioGenrePolicy.normalize(nil) == nil)
+        precondition(RadioGenrePolicy.matches("Salsa y Tropical", "salsa y tropical") == true)
+        precondition(RadioGenrePolicy.matches("Salsa y Tropical", "Urbano latino") == false)
+        precondition(RadioGenrePolicy.matches(nil, "Urbano latino") == nil)
+        precondition(RadioGenrePolicy.adjustment(genre: "Pop", target: "Pop") > 0)
+        precondition(RadioGenrePolicy.adjustment(genre: "Pop", target: "Rock") < 0)
+        precondition(RadioGenrePolicy.adjustment(genre: nil, target: "Rock") == 0, "unknown genre is neutral")
+
+        var picker = RadioPicker()
+        picker.targetGenre = "Salsa y Tropical"
+        picker.targetEnergy = 0.5
+        let sameGenre = RadioCandidate(
+            key: "a", artistKey: "a", ring: .near, vibe: 0.7, popularity: 0.5, genre: "Salsa y Tropical"
+        )
+        let otherGenreRightEnergy = RadioCandidate(
+            key: "b", artistKey: "b", ring: .near, vibe: 0.7, popularity: 0.5, energy: 0.5, genre: "Urbano latino"
+        )
+        let unknown = RadioCandidate(key: "c", artistKey: "c", ring: .near, vibe: 0.7, popularity: 0.5)
+        precondition(picker.isConfirmed(sameGenre))
+        precondition(!picker.isConfirmed(otherGenreRightEnergy), "a known different genre is never confirmed")
+        precondition(!picker.isConfirmed(unknown), "no data is not a confirmation")
+        precondition(picker.score(sameGenre) > picker.score(otherGenreRightEnergy))
+    }
+
+    /// Two songs of the same artist and album, different genres: the one
+    /// sharing the seed's genre opens the station.
+    static func leadInPrefersTheSeedGenre() {
+        var pool: [RadioCandidate] = []
+        for index in 0..<6 {
+            pool.append(RadioCandidate(
+                key: "urbano\(index)", artistKey: "u\(index)", ring: .near, vibe: 0.9, popularity: 0.5,
+                genre: "Urbano latino"
+            ))
+            pool.append(RadioCandidate(
+                key: "salsa\(index)", artistKey: "s\(index)", ring: .near, vibe: 0.75, popularity: 0.5,
+                genre: "Salsa y Tropical"
+            ))
+        }
+        var picker = RadioPicker()
+        picker.targetGenre = "Salsa y Tropical"
+        var generator = SplitMix64(state: 9)
+        let opening = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
+        precondition(opening.allSatisfy { $0.genre == "Salsa y Tropical" }, "the opening keeps the seed's genre")
     }
 }

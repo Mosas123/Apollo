@@ -171,10 +171,9 @@ Un álbum puede juntar salsa con reggaeton (y un artista también). "Mismo álbu
 - [x] El **lead-in** prefiere canciones cuya **energía propia** coincide con la del seed.
 - [x] La energía promedio de un artista solo se usa para estimar sus otras canciones si sus mediciones **coinciden** (diferencia ≤ 0.2); si el artista es variado, cada canción necesita su propia medición.
 - [x] Se miden primero las canciones del artista y del álbum del seed, y con esas mediciones la apertura de la cola **se refina una sola vez**.
-- [ ] **Falta una señal de género por canción.** La energía separa una balada de un perreo, pero no siempre salsa de reggaeton (tempos parecidos). Opciones:
-  - YouTube Music como **señal de nombres** (Fase 6): su radio es por canción. Solo se usan títulos y artistas y se buscan en Spotify; nunca se reproduce nada de YouTube.
-  - Tags por grabación de MusicBrainz vía ISRC: gratis, pero con poca cobertura.
-  - Music Understanding con **actividad de instrumentos** (metales, percusión, caja de ritmos) sobre descargas, y sobre el audio en vivo cuando ApoloEngine esté listo.
+- [x] **Género por canción:** el mismo dato que ya usa el enriquecimiento del catálogo (`primaryGenreName` de Apple por track, vía la búsqueda de iTunes, en caché 30 días). Mismo género que el seed suma, distinto resta, desconocido es neutro. Una canción solo "confirma" en el lead-in si ninguna señal conocida (energía o género) la contradice. Presupuesto de 3 consultas a Apple por ronda porque ese servicio tiene límite.
+- Nota: para comparar se usa **solo** la fuente de Apple; el género de la base de datos puede venir de MusicBrainz por artista y daría falsos "no coincide".
+- [ ] Si Apple le pone a todo un álbum el mismo género, la energía es la única que separa. Señales extra posibles más adelante: YouTube Music como señal de nombres (Fase 6) y la actividad de instrumentos de Music Understanding (descargas hoy, audio en vivo con ApoloEngine).
 
 ### Cuando ApoloEngine sea el motor único (más adelante)
 

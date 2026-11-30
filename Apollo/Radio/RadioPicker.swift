@@ -54,6 +54,8 @@ struct RadioPicker: Sendable {
     var targetEnergy: Double?
     /// Energy of the last queued song, for the fluency rule.
     var lastEnergy: Double?
+    /// The seed song's own genre.
+    var targetGenre: String?
 
     init(tuning: RadioTuning = RadioTuning()) {
         self.tuning = tuning
@@ -77,10 +79,16 @@ struct RadioPicker: Sendable {
         return pickOne(from: pool, rules: tuning.variety.rule.relaxations, leadIn: leadIn, using: &generator)
     }
 
-    /// The song's own measured energy sits within the target's tolerance.
+    /// The song's own data agrees with the seed: at least one known signal
+    /// (energy within tolerance, same genre) and none against it.
     func isConfirmed(_ candidate: RadioCandidate) -> Bool {
-        guard let energy = candidate.energy, let targetEnergy else { return false }
-        return abs(energy - targetEnergy) <= RadioEnergyPolicy.tolerance
+        var energyAgrees: Bool?
+        if let energy = candidate.energy, let targetEnergy {
+            energyAgrees = abs(energy - targetEnergy) <= RadioEnergyPolicy.tolerance
+        }
+        let genreAgrees = RadioGenrePolicy.matches(candidate.genre, targetGenre)
+        if energyAgrees == false || genreAgrees == false { return false }
+        return energyAgrees == true || genreAgrees == true
     }
 
     /// A queued song was removed before it played: it may come back later.
@@ -151,7 +159,8 @@ struct RadioPicker: Sendable {
     func score(_ candidate: RadioCandidate) -> Double {
         let popularity = (candidate.popularity - 0.5) * 2 * tuning.discovery.popularityBias
         let energy = RadioEnergyPolicy.penalty(energy: candidate.energy, target: targetEnergy)
-        return candidate.vibe * candidate.weight + popularity - energy
+        let genre = RadioGenrePolicy.adjustment(genre: candidate.genre, target: targetGenre)
+        return candidate.vibe * candidate.weight + popularity - energy + genre
     }
 
     /// The ring furthest behind its target share among rings that still have

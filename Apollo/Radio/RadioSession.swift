@@ -38,6 +38,7 @@ final class RadioSession {
         let key: String
         let artist: String
         let value: Double?
+        var genre: String?
     }
 
     /// Measured energies of one artist. The average only stands in for the
@@ -82,6 +83,7 @@ final class RadioSession {
     @ObservationIgnored private var lastExpansionAt = Date.distantPast
     @ObservationIgnored private var seedEnergy: Double?
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
+    @ObservationIgnored private var genreByKey: [String: String] = [:]
     @ObservationIgnored private var artistEnergy: [String: ArtistEnergy] = [:]
     /// The first measurements re-check the opening songs once.
     @ObservationIgnored private var refinedOpening = false
@@ -112,6 +114,14 @@ final class RadioSession {
 
         // The seed's energy is the target "Same energy" keeps; it is looked
         // up while the pool is being built.
+        Task {
+            let genre = await RadioGenreProvider.shared.genre(for: seed, allowNetwork: true)
+            guard session == generation, isActive, let genre else { return }
+            genreByKey[RadioKeys.key(seed)] = genre
+            picker.targetGenre = genre
+            Log.player.info("RADIO_GENRE seed=\(genre)")
+        }
+
         Task {
             let reading = await RadioEnergyProvider.shared.seedReading(for: seed)
             guard session == generation, isActive, let reading else { return }
@@ -177,6 +187,7 @@ final class RadioSession {
         lastExpansionAt = .distantPast
         seedEnergy = nil
         energyByKey.removeAll()
+        genreByKey.removeAll()
         artistEnergy.removeAll()
         measuredKeys.removeAll()
         energyTask?.cancel()
@@ -445,6 +456,7 @@ final class RadioSession {
             var weighted = candidate
             weighted.weight = feedback.weight(for: candidate.artistKey)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
+            weighted.genre = genreByKey[candidate.key]
             return weighted
         }
     }
@@ -463,6 +475,9 @@ final class RadioSession {
 
     private func record(_ measurement: EnergyMeasurement) {
         measuredKeys.insert(measurement.key)
+        if let genre = measurement.genre {
+            genreByKey[measurement.key] = genre
+        }
         guard let value = measurement.value else { return }
         energyByKey[measurement.key] = value
         guard !measurement.artist.isEmpty else { return }
@@ -472,6 +487,8 @@ final class RadioSession {
     /// Measures, in the background and a few at a time, the next songs of
     /// the queue and one song per artist of the pool. The artist averages
     /// cover the rest of the pool.
+    private static let genreLookupsPerRun = 3
+
     private func measureEnergyIfNeeded() {
         guard isActive, !isPreparing, energyTask == nil,
               Date().timeIntervalSince(lastEnergyRunAt) >= 15 else { return }
@@ -483,15 +500,20 @@ final class RadioSession {
             var start = 0
             while start < backlog.count {
                 let chunk = Array(backlog[start..<min(start + 3, backlog.count)])
+                // Apple's catalogue is rate limited: only the first songs of
+                // each run may look a genre up; the rest read the cache.
+                let genreLookups = start < Self.genreLookupsPerRun
                 start += 3
                 let results = await withTaskGroup(of: EnergyMeasurement.self) { group in
                     for song in chunk {
                         group.addTask {
                             let reading = await RadioEnergyProvider.shared.reading(for: song)
+                            let genre = await RadioGenreProvider.shared.genre(for: song, allowNetwork: genreLookups)
                             return EnergyMeasurement(
                                 key: RadioKeys.key(song),
                                 artist: RadioKeys.artistKey(song),
-                                value: reading?.value
+                                value: reading?.value,
+                                genre: genre
                             )
                         }
                     }
@@ -517,11 +539,14 @@ final class RadioSession {
     /// one of them turned out far from the seed (a reggaeton album mate after
     /// a salsa seed, for example).
     private func refineOpeningIfNeeded() {
-        guard !refinedOpening, let target = picker.targetEnergy else { return }
+        guard !refinedOpening, picker.targetEnergy != nil || picker.targetGenre != nil else { return }
         refinedOpening = true
         let off = upcomingAfterNext().contains { song in
-            guard let value = energy(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song)) else { return false }
-            return RadioEnergyPolicy.penalty(energy: value, target: target) > 0
+            let key = RadioKeys.key(song)
+            let value = energy(key: key, artist: RadioKeys.artistKey(song))
+            let energyOff = RadioEnergyPolicy.penalty(energy: value, target: picker.targetEnergy) > 0
+            let genreOff = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == false
+            return energyOff || genreOff
         }
         guard off else { return }
         Log.player.info("RADIO_ENERGY refining the opening songs")
