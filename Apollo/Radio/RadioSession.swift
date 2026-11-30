@@ -40,6 +40,30 @@ final class RadioSession {
         let value: Double?
     }
 
+    /// Measured energies of one artist. The average only stands in for the
+    /// artist's other songs when they agree: many artists (and albums) mix
+    /// genres, and a salsa track must not inherit a reggaeton average.
+    private struct ArtistEnergy {
+        var sum: Double = 0
+        var count = 0
+        var lowest: Double = 1
+        var highest: Double = 0
+
+        static let maximumSpread = 0.2
+
+        var estimate: Double? {
+            guard count > 0, highest - lowest <= Self.maximumSpread else { return nil }
+            return sum / Double(count)
+        }
+
+        mutating func add(_ value: Double) {
+            sum += value
+            count += 1
+            lowest = min(lowest, value)
+            highest = max(highest, value)
+        }
+    }
+
     @ObservationIgnored private var seed: SongItem?
     @ObservationIgnored private var builder: RadioPoolBuilder?
     @ObservationIgnored private var candidates: [RadioCandidate] = []
@@ -58,7 +82,9 @@ final class RadioSession {
     @ObservationIgnored private var lastExpansionAt = Date.distantPast
     @ObservationIgnored private var seedEnergy: Double?
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
-    @ObservationIgnored private var artistEnergy: [String: (sum: Double, count: Int)] = [:]
+    @ObservationIgnored private var artistEnergy: [String: ArtistEnergy] = [:]
+    /// The first measurements re-check the opening songs once.
+    @ObservationIgnored private var refinedOpening = false
     @ObservationIgnored private var measuredKeys = Set<String>()
     @ObservationIgnored private var energyTask: Task<Void, Never>?
     @ObservationIgnored private var lastEnergyRunAt = Date.distantPast
@@ -156,6 +182,7 @@ final class RadioSession {
         energyTask?.cancel()
         energyTask = nil
         lastEnergyRunAt = .distantPast
+        refinedOpening = false
     }
 
     // MARK: - Events from NowPlaying
@@ -431,8 +458,7 @@ final class RadioSession {
     /// A song's measured energy, or its artist's average as an estimate.
     private func energy(key: String, artist: String) -> Double? {
         if let measured = energyByKey[key] { return measured }
-        guard let total = artistEnergy[artist], total.count > 0 else { return nil }
-        return total.sum / Double(total.count)
+        return artistEnergy[artist]?.estimate
     }
 
     private func record(_ measurement: EnergyMeasurement) {
@@ -440,8 +466,7 @@ final class RadioSession {
         guard let value = measurement.value else { return }
         energyByKey[measurement.key] = value
         guard !measurement.artist.isEmpty else { return }
-        let total = artistEnergy[measurement.artist] ?? (sum: 0, count: 0)
-        artistEnergy[measurement.artist] = (sum: total.sum + value, count: total.count + 1)
+        artistEnergy[measurement.artist, default: ArtistEnergy()].add(value)
     }
 
     /// Measures, in the background and a few at a time, the next songs of
@@ -483,7 +508,24 @@ final class RadioSession {
             }
             energyTask = nil
             Log.player.info("RADIO_ENERGY measured=\(energyByKey.count) artists=\(artistEnergy.count)")
+            refineOpeningIfNeeded()
         }
+    }
+
+    /// The opening songs were picked before any energy was known. Once the
+    /// first measurements land, re-pick the upcoming songs a single time if
+    /// one of them turned out far from the seed (a reggaeton album mate after
+    /// a salsa seed, for example).
+    private func refineOpeningIfNeeded() {
+        guard !refinedOpening, let target = picker.targetEnergy else { return }
+        refinedOpening = true
+        let off = upcomingAfterNext().contains { song in
+            guard let value = energy(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song)) else { return false }
+            return RadioEnergyPolicy.penalty(energy: value, target: target) > 0
+        }
+        guard off else { return }
+        Log.player.info("RADIO_ENERGY refining the opening songs")
+        rebuildUpcoming()
     }
 
     private func energyBacklog(limit: Int) -> [SongItem] {
@@ -493,6 +535,22 @@ final class RadioSession {
         if nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) {
             for song in nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(11) {
                 guard seen.insert(RadioKeys.key(song)).inserted else { continue }
+                result.append(song)
+            }
+        }
+        // The seed's own artist and album first: they are the most likely to
+        // hide songs of another genre.
+        if let seed {
+            let seedArtist = RadioKeys.artistKey(seed)
+            let seedAlbum = seed.album.flatMap { $0.isEmpty ? nil : $0 }
+            let close = candidates
+                .filter { candidate in
+                    candidate.artistKey == seedArtist
+                        || (seedAlbum != nil && songs[candidate.key]?.album == seedAlbum)
+                }
+                .sorted { $0.vibe > $1.vibe }
+            for candidate in close.prefix(8) where result.count < limit {
+                guard let song = songs[candidate.key], seen.insert(candidate.key).inserted else { continue }
                 result.append(song)
             }
         }

@@ -163,6 +163,19 @@ No hay datos de energía gratis y completos desde que Spotify cerró `audio-feat
 - La capacidad `metadata` de los add-ons ya está reservada en el manifiesto pero no tiene endpoint: esta fase define su respuesta (campos opcionales) y documenta cómo un add-on puede aportar características de audio.
 - Descartadas por ahora: ReccoBeats (poco confiable según los foros), GetSongBPM (solo da BPM y exige un enlace de vuelta), y las de pago (FreqBlog, Soundcharts, Cyanite). Un add-on del usuario puede envolver cualquiera de ellas si quiere.
 
+### Artistas y álbumes que mezclan géneros
+
+Un álbum puede juntar salsa con reggaeton (y un artista también). "Mismo álbum" o "mismo artista" no significa "mismo sonido":
+
+- [x] Las canciones del álbum del seed entran como **cercanas, a un salto**, con el motivo "Del álbum…", y ya no como ancla.
+- [x] El **lead-in** prefiere canciones cuya **energía propia** coincide con la del seed.
+- [x] La energía promedio de un artista solo se usa para estimar sus otras canciones si sus mediciones **coinciden** (diferencia ≤ 0.2); si el artista es variado, cada canción necesita su propia medición.
+- [x] Se miden primero las canciones del artista y del álbum del seed, y con esas mediciones la apertura de la cola **se refina una sola vez**.
+- [ ] **Falta una señal de género por canción.** La energía separa una balada de un perreo, pero no siempre salsa de reggaeton (tempos parecidos). Opciones:
+  - YouTube Music como **señal de nombres** (Fase 6): su radio es por canción. Solo se usan títulos y artistas y se buscan en Spotify; nunca se reproduce nada de YouTube.
+  - Tags por grabación de MusicBrainz vía ISRC: gratis, pero con poca cobertura.
+  - Music Understanding con **actividad de instrumentos** (metales, percusión, caja de ritmos) sobre descargas, y sobre el audio en vivo cuando ApoloEngine esté listo.
+
 ### Cuando ApoloEngine sea el motor único (más adelante)
 
 Se suman dos fuentes al inicio de la cadena, sin gastar datos extra:

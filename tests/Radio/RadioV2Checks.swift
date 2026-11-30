@@ -35,6 +35,7 @@ struct RadioV2Checks {
         energyTargetAndPenalty()
         pickerKeepsEnergyFluent()
         pickerFollowsTheEnergyTarget()
+        leadInPrefersConfirmedEnergy()
         print("RadioV2Checks passed")
     }
 
@@ -397,5 +398,27 @@ struct RadioV2Checks {
         let energeticAverage = energeticPicks.compactMap(\.energy).reduce(0, +) / Double(energeticPicks.count)
         precondition(calmAverage < 0.4, "calm target average \(calmAverage)")
         precondition(energeticAverage > 0.6, "energetic target average \(energeticAverage)")
+    }
+
+    /// A salsa seed next to reggaeton album mates: songs whose own energy
+    /// matches the seed open the station, even with a lower vibe.
+    static func leadInPrefersConfirmedEnergy() {
+        var pool: [RadioCandidate] = []
+        for index in 0..<8 {
+            // Album mates of another sound: high vibe, energy far from the seed.
+            pool.append(RadioCandidate(
+                key: "album\(index)", artistKey: "seed", ring: .near, vibe: 0.9, popularity: 0.5, energy: 0.9
+            ))
+            // Related artists that match the seed's energy.
+            pool.append(RadioCandidate(
+                key: "match\(index)", artistKey: "m\(index)", ring: .near, vibe: 0.7, popularity: 0.5, energy: 0.45
+            ))
+        }
+        var picker = RadioPicker()
+        picker.targetEnergy = 0.5
+        var generator = SplitMix64(state: 3)
+        let opening = picker.pick(RadioPicker.leadInCount, from: pool, using: &generator)
+        precondition(opening.count == RadioPicker.leadInCount)
+        precondition(opening.allSatisfy { $0.key.hasPrefix("match") }, "the opening must match the seed's energy")
     }
 }

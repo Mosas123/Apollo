@@ -114,8 +114,12 @@ actor RadioPoolBuilder {
         for (rank, song) in snapshot.topTracks.prefix(10).enumerated() {
             add(song, ring: .anchor, rank: rank, popularity: popularity(rank, of: 10), to: &pool)
         }
+        // Same album is not same sound: albums often mix genres (salsa next
+        // to reggaeton). Album mates enter as near, one hop away, and only
+        // lead the station once their own energy matches the seed's.
         for (rank, song) in album.prefix(12).enumerated() {
-            add(song, ring: .anchor, rank: rank + 4, popularity: 0.35, to: &pool)
+            let albumReason = song.album.map { String(localized: "From \($0)") }
+            add(song, ring: .near, rank: rank + 2, popularity: 0.35, hops: 1, reason: albumReason, to: &pool)
         }
 
         // Ring 1: related artists of the same sound.
@@ -276,6 +280,7 @@ actor RadioPoolBuilder {
         rank: Int,
         popularity: Double,
         hops: Int = 0,
+        reason customReason: String? = nil,
         to pool: inout RadioPool
     ) {
         if !allowExplicit, song.isExplicit { return }
@@ -289,7 +294,7 @@ actor RadioPoolBuilder {
         knownArtists.insert(artistKey)
         let sources = artistKey == seedArtistKey ? 1 : max(artistSources[artistKey]?.count ?? 1, 1)
         var stamped = song
-        stamped.stationReason = reason(for: ring, song: song)
+        stamped.stationReason = customReason ?? reason(for: ring, song: song)
         pool.candidates.append(RadioCandidate(
             key: key,
             artistKey: artistKey,

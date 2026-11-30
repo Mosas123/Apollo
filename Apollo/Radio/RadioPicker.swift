@@ -77,6 +77,12 @@ struct RadioPicker: Sendable {
         return pickOne(from: pool, rules: tuning.variety.rule.relaxations, leadIn: leadIn, using: &generator)
     }
 
+    /// The song's own measured energy sits within the target's tolerance.
+    func isConfirmed(_ candidate: RadioCandidate) -> Bool {
+        guard let energy = candidate.energy, let targetEnergy else { return false }
+        return abs(energy - targetEnergy) <= RadioEnergyPolicy.tolerance
+    }
+
     /// A queued song was removed before it played: it may come back later.
     mutating func release(_ key: String, ring: RadioRing) {
         guard used.remove(key) != nil else { return }
@@ -97,11 +103,13 @@ struct RadioPicker: Sendable {
             let smooth = allowed.filter { RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy) }
             let eligible = smooth.isEmpty ? allowed : smooth
             if leadIn {
-                // Safest first: no discovery yet, and no ring quota.
-                let safe = eligible
-                    .filter { $0.ring != .discovery }
-                    .sorted { score($0) > score($1) }
-                if let pick = safe.prefix(3).randomElement(using: &generator) {
+                // Safest first: no discovery yet, and no ring quota. Songs whose
+                // own energy is known to match the target come first: an
+                // artist or an album can mix very different genres.
+                let safe = eligible.filter { $0.ring != .discovery }
+                let confirmed = safe.filter { isConfirmed($0) }
+                let ranked = (confirmed.isEmpty ? safe : confirmed).sorted { score($0) > score($1) }
+                if let pick = ranked.prefix(3).randomElement(using: &generator) {
                     commit(pick)
                     return pick
                 }
