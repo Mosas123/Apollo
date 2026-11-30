@@ -29,6 +29,13 @@ struct AudioCarrierMatchChecks {
         precondition(TextMatch.sameRecordingVersion("Song - Remastered 2011", "Song"), "a remaster is the same performance")
         precondition(TextMatch.sameRecordingVersion("Song", "Song (Explicit)"), "explicit is decided elsewhere")
         precondition(TextMatch.sameRecordingVersion("Live Your Life", "Live Your Life"), "a word of the title itself")
+
+        // Music videos with intros or skits are not the track.
+        precondition(TextMatch.carrierDurationFits(wanted: 159, candidate: 162, isVideo: true), "a few seconds is fine")
+        precondition(!TextMatch.carrierDurationFits(wanted: 159, candidate: 185, isVideo: true), "a video intro is not")
+        precondition(TextMatch.carrierDurationFits(wanted: 159, candidate: 185, isVideo: false), "audio has more room")
+        precondition(!TextMatch.carrierDurationFits(wanted: 159, candidate: 210, isVideo: false), "but not 50 s")
+        precondition(TextMatch.carrierDurationFits(wanted: 0, candidate: 300, isVideo: true), "unknown duration passes")
         print("Audio carrier match checks passed")
     }
 }

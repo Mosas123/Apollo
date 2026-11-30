@@ -246,8 +246,14 @@ final class SpotifyAudioResolver {
             }
 
             if song.duration > 0, candidate.duration > 0 {
+                // A music video with an intro or a skit is not the track.
+                guard TextMatch.carrierDurationFits(
+                    wanted: song.duration,
+                    candidate: candidate.duration,
+                    isVideo: candidate.isVideo == true
+                ) else { return nil }
                 let delta = abs(candidate.duration - song.duration)
-                if delta <= 5 { score += 30 } else if delta <= 15 { score += 10 } else if delta > 45 { return nil }
+                if delta <= 5 { score += 30 } else if delta <= 15 { score += 10 }
             }
 
             if candidate.isVideo == true { score -= 5 }

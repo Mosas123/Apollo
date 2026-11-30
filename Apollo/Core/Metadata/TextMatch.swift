@@ -188,6 +188,14 @@ enum TextMatch {
         "medley", "rework", "bootleg", "extended", "tribute"
     ]
 
+    /// Music videos often add intros, skits or longer endings: a video upload
+    /// may differ from the track by a few seconds only; an audio upload by up
+    /// to 45 s (lead-ins, slightly different masters). Unknown durations pass.
+    static func carrierDurationFits(wanted: Int, candidate: Int, isVideo: Bool) -> Bool {
+        guard wanted > 0, candidate > 0 else { return true }
+        return abs(candidate - wanted) <= (isVideo ? 10 : 45)
+    }
+
     /// A playable carrier must be the same recording: "7 Lágrimas" must not
     /// play "7 Lágrimas (Remix)", and a studio track must not play a live one.
     static func sameRecordingVersion(_ wanted: String, _ candidate: String) -> Bool {
