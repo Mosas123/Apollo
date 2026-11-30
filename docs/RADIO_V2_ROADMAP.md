@@ -20,7 +20,7 @@ La radio es **un buen DJ que entendió la canción** y sabe acompañar sin aburr
 | 4 | No ciclar los mismos artistas | 1 (regla única de artistas) |
 | 5 | Reacciona a likes y skips | 2 |
 | 6 | Control sutil | 3 |
-| 7 | Funciona bien durante horas | 5 |
+| 7 | Funciona bien durante horas | 5 (correa, descanso de artistas, escucha pasiva) |
 
 ## Lecciones de `feat/radio-mood-controls`
 
@@ -189,11 +189,15 @@ Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
 
 ## Fase 5: sesiones largas (horas)
 
-- **Correa:** cada ~25 canciones se elige una ancla nueva entre las que funcionaron. Se descarta cualquier candidata con un vibe frente al seed original menor que 0.35.
-- Ninguna canción se repite. Después de 2 h, cada artista tiene un cooldown de 30 min.
-- El pool se refresca alrededor de la ancla nueva.
+**Estado:** implementada (`RadioLongSessionPolicy` + sesión). Falta QA en el iPhone.
 
-**Aceptación:** simulación pura de 6 h, sin repeticiones, sin loops de artistas y sin que el vibe se salga de la correa.
+- **Correa:** cada 25 canciones la radio se re-ancla en la canción más reciente que funcionó (like o escuchada completa), siempre que esté a 3 saltos o menos del seed; si no, en el seed. Cada salto desde el seed baja el vibe de lo que trae, y nada por debajo de 0.35 entra a la cola.
+- **Descanso de artistas:** después de 2 horas, un artista descansa 30 minutos entre reproducciones (además de la regla de variedad).
+- **Escucha pasiva** (del análisis de psicología): si nadie toca la radio en 20 minutos (sin skips, likes ni controles), el descubrimiento se limita a Mezcla. Así nada suena demasiado raro mientras nadie está mirando. Al volver a tocar algo, todo vuelve a como lo dejaste.
+- Ninguna canción se repite en la sesión.
+- Todas estas reglas son **suaves**: si alguna dejara la cola sin canciones, se ignora antes que quedarse en silencio.
+
+**Aceptación:** simulación pura de 6 horas (unas 100 canciones) sin repeticiones, con la regla de artistas y el descanso respetados. ✅ en tests.
 
 ## Fase 6: YouTube Music como señal de co-escucha (solo nombres)
 

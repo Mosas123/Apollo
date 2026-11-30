@@ -186,7 +186,11 @@ actor RadioPoolBuilder {
 
     /// New candidates around `song` (normally the current or last enjoyed
     /// track): its artist's related artists first, then the frontier.
-    func expand(around song: SongItem) async -> RadioPool {
+    /// `depth` is how many hops `song` already is from the seed: each hop
+    /// lowers the vibe of what it brings, which is what keeps long sessions
+    /// on a leash.
+    func expand(around song: SongItem, depth: Int = 0) async -> RadioPool {
+        let hops = depth + 1
         var pool = RadioPool()
         var targets: [CatalogArtist] = []
 
@@ -195,7 +199,7 @@ actor RadioPoolBuilder {
                 register(snapshot, id: anchorID)
                 let artistRing = ring(forArtist: TextMatch.normalizeArtist(snapshot.artist.name))
                 for (rank, track) in snapshot.topTracks.prefix(6).enumerated() {
-                    add(track, ring: artistRing, rank: rank, popularity: popularity(rank, of: 6), hops: 1, to: &pool)
+                    add(track, ring: artistRing, rank: rank, popularity: popularity(rank, of: 6), hops: hops, to: &pool)
                 }
             }
             targets = Array(
@@ -230,7 +234,7 @@ actor RadioPoolBuilder {
             let artistRing = ring(forArtist: TextMatch.normalizeArtist(expansion.artist.name))
             for (rank, track) in expansion.topTracks.prefix(6).enumerated() {
                 let score = popularity(rank, of: 6)
-                add(track, ring: artistRing, rank: rank + index, popularity: score, hops: 1, to: &pool)
+                add(track, ring: artistRing, rank: rank + index, popularity: score, hops: hops, to: &pool)
             }
         }
         for (rank, track) in (await similarSongs).enumerated() {
@@ -239,7 +243,7 @@ actor RadioPoolBuilder {
 
         Log.player.info("RADIO_POOL expanded around=\(song.title) \(summary(pool))")
         if pool.isEmpty {
-            return await fallback(around: song)
+            return await fallback(around: song, depth: depth)
         }
         return pool
     }
@@ -279,8 +283,8 @@ actor RadioPoolBuilder {
     /// Re-centring: new candidates around `song` plus the artists of its
     /// neighbourhood (its artist and its related artists), which the picker
     /// prefers for the next songs.
-    func neighborhood(of song: SongItem) async -> (pool: RadioPool, artists: Set<String>) {
-        let pool = await expand(around: song)
+    func neighborhood(of song: SongItem, depth: Int = 0) async -> (pool: RadioPool, artists: Set<String>) {
+        let pool = await expand(around: song, depth: depth)
         var artists: Set<String> = [RadioKeys.artistKey(song)]
         if let id = await resolveArtistID(for: song) {
             for artist in (relatedIndex[id] ?? []).prefix(10) {
@@ -293,7 +297,7 @@ actor RadioPoolBuilder {
 
     /// Last resort when no artist data is reachable: a plain catalogue
     /// search around `song`. The artist rule still spreads the results.
-    func fallback(around song: SongItem) async -> RadioPool {
+    func fallback(around song: SongItem, depth: Int = 0) async -> RadioPool {
         let artistName = song.artists.first?.name ?? ""
         let titleQuery = [song.title, artistName].filter { !$0.isEmpty }.joined(separator: " ")
         var pool = RadioPool()
@@ -302,7 +306,8 @@ actor RadioPoolBuilder {
             for (rank, track) in results.tracks.enumerated() {
                 let item = SpotifyCatalogMapper.song(from: track)
                 let artistRing = ring(forArtist: RadioKeys.artistKey(item))
-                add(item, ring: artistRing, rank: rank, popularity: popularity(rank, of: 20), hops: 1, to: &pool)
+                let score = popularity(rank, of: 20)
+                add(item, ring: artistRing, rank: rank, popularity: score, hops: depth + 1, to: &pool)
             }
         }
         Log.player.info("RADIO_POOL fallback around=\(song.title) \(summary(pool))")

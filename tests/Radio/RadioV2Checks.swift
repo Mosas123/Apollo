@@ -39,6 +39,8 @@ struct RadioV2Checks {
         genrePolicy()
         leadInPrefersTheSeedGenre()
         coListenedConfirmsButNeverOverrides()
+        longSessionRules()
+        sixHourSession()
         print("RadioV2Checks passed")
     }
 
@@ -492,5 +494,74 @@ struct RadioV2Checks {
         var wrongGenre = together
         wrongGenre.genre = "Urbano latino"
         precondition(!picker.isConfirmed(wrongGenre), "a known different genre still wins")
+    }
+
+    // MARK: - Phase 5: long sessions
+
+    static func longSessionRules() {
+        precondition(!RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: 24))
+        precondition(RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: 25))
+        precondition(RadioLongSessionPolicy.nextAnchor(goodSongs: []) == nil, "nothing good yet: the seed")
+        precondition(
+            RadioLongSessionPolicy.nextAnchor(goodSongs: [(key: "near", depth: 1), (key: "far", depth: 5)]) == "near",
+            "an anchor too far from the seed is skipped"
+        )
+        precondition(
+            RadioLongSessionPolicy.nextAnchor(goodSongs: [(key: "old", depth: 1), (key: "new", depth: 2)]) == "new",
+            "the most recent good song wins"
+        )
+
+        precondition(RadioLongSessionPolicy.isWithinLeash(vibe: 0.5))
+        precondition(!RadioLongSessionPolicy.isWithinLeash(vibe: 0.3))
+        let deep = RadioVibePolicy.score(ring: .discovery, rank: 9, sourceCount: 1, hops: 4)
+        precondition(!RadioLongSessionPolicy.isWithinLeash(vibe: deep), "four hops of discovery fall off the leash")
+        let near = RadioVibePolicy.score(ring: .near, rank: 0, sourceCount: 1, hops: 1)
+        precondition(RadioLongSessionPolicy.isWithinLeash(vibe: near))
+
+        let start = Date(timeIntervalSince1970: 0)
+        let plays = [
+            RadioArtistPlay(artist: "a", at: start.addingTimeInterval(100 * 60)),
+            RadioArtistPlay(artist: "b", at: start.addingTimeInterval(130 * 60))
+        ]
+        let early = RadioLongSessionPolicy.restingArtists(
+            plays: plays, sessionStart: start, now: start.addingTimeInterval(110 * 60)
+        )
+        precondition(early.isEmpty, "nothing rests during the first two hours")
+        let resting = RadioLongSessionPolicy.restingArtists(
+            plays: plays, sessionStart: start, now: start.addingTimeInterval(135 * 60)
+        )
+        precondition(resting == ["b"], "only artists played in the last 30 minutes rest: \(resting)")
+
+        precondition(!RadioLongSessionPolicy.isPassive(lastInteraction: start, now: start.addingTimeInterval(19 * 60)))
+        precondition(RadioLongSessionPolicy.isPassive(lastInteraction: start, now: start.addingTimeInterval(20 * 60)))
+        precondition(RadioLongSessionPolicy.effectiveDiscovery(.explore, passive: true) == .balanced)
+        precondition(RadioLongSessionPolicy.effectiveDiscovery(.familiar, passive: true) == .familiar)
+        precondition(RadioLongSessionPolicy.effectiveDiscovery(.explore, passive: false) == .explore)
+    }
+
+    /// Six hours of background listening: no song twice, every artist rule
+    /// and the after-two-hours artist rest respected.
+    static func sixHourSession() {
+        let pool = widePool()
+        var picker = RadioPicker()
+        var generator = SplitMix64(state: 99)
+        let start = Date(timeIntervalSince1970: 0)
+        var now = start
+        var plays: [RadioArtistPlay] = []
+        var history: [String] = []
+        var keys = Set<String>()
+        while now.timeIntervalSince(start) < 6 * 60 * 60 {
+            let resting = RadioLongSessionPolicy.restingArtists(plays: plays, sessionStart: start, now: now)
+            let available = pool.filter { !resting.contains($0.artistKey) }
+            guard let pick = picker.next(from: available, using: &generator) else {
+                preconditionFailure("the pool ran dry after \(keys.count) songs")
+            }
+            precondition(keys.insert(pick.key).inserted, "a song repeated after \(keys.count) songs")
+            precondition(RadioVariety.balanced.rule.allows(pick.artistKey, after: history), "artist rule broken")
+            history.append(pick.artistKey)
+            plays.append(RadioArtistPlay(artist: pick.artistKey, at: now))
+            now = now.addingTimeInterval(3.5 * 60)
+        }
+        precondition(keys.count > 100, "six hours is about a hundred songs, got \(keys.count)")
     }
 }

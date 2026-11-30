@@ -87,6 +87,18 @@ final class RadioSession {
     @ObservationIgnored private var artistEnergy: [String: ArtistEnergy] = [:]
     /// The first measurements re-check the opening songs once.
     @ObservationIgnored private var refinedOpening = false
+
+    // Long sessions (roadmap phase 5).
+    @ObservationIgnored private var sessionStartedAt = Date()
+    @ObservationIgnored private var lastInteractionAt = Date()
+    @ObservationIgnored private var tracksSinceAnchor = 0
+    @ObservationIgnored private var anchorKey: String?
+    /// Hops from the seed of every pooled song; anchors stay within reach.
+    @ObservationIgnored private var depthByKey: [String: Int] = [:]
+    /// Liked or finished songs, oldest first: candidates to anchor on.
+    @ObservationIgnored private var goodSongs: [String] = []
+    @ObservationIgnored private var artistPlays: [RadioArtistPlay] = []
+    @ObservationIgnored private var lastNotedKey: String?
     @ObservationIgnored private var measuredKeys = Set<String>()
     @ObservationIgnored private var energyTask: Task<Void, Never>?
     @ObservationIgnored private var lastEnergyRunAt = Date.distantPast
@@ -108,6 +120,8 @@ final class RadioSession {
         self.seed = seed
         tuning = RadioTuning()
         picker = RadioPicker(tuning: tuning)
+        sessionStartedAt = Date()
+        lastInteractionAt = Date()
         let builder = RadioPoolBuilder(seed: seed, allowExplicit: !ExplicitContentPolicy.hidesExplicit)
         self.builder = builder
         let useYouTube = SettingsStore.shared.radioYouTubeSignal
@@ -198,19 +212,66 @@ final class RadioSession {
         energyTask = nil
         lastEnergyRunAt = .distantPast
         refinedOpening = false
+        tracksSinceAnchor = 0
+        anchorKey = nil
+        depthByKey.removeAll()
+        goodSongs.removeAll()
+        artistPlays.removeAll()
+        lastNotedKey = nil
     }
 
     // MARK: - Events from NowPlaying
 
-    /// A queue song started playing: keep the buffer topped up.
+    /// A queue song started playing: keep the buffer topped up, and every
+    /// ~25 songs re-anchor the station on a song that worked.
     func noteTrackStarted() {
+        noteLongSessionTrack()
         ensureBuffer()
+    }
+
+    private func noteLongSessionTrack() {
+        guard isActive, !isPreparing else { return }
+        let nowPlaying = NowPlaying.shared
+        guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
+        let song = nowPlaying.queueSongs[nowPlaying.queueIndex]
+        let key = RadioKeys.key(song)
+        // Recovery can start the same song twice; count it once.
+        guard key != lastNotedKey else { return }
+        lastNotedKey = key
+        let now = Date()
+        artistPlays.append(RadioArtistPlay(artist: RadioKeys.artistKey(song), at: now))
+        artistPlays.removeAll { now.timeIntervalSince($0.at) > RadioLongSessionPolicy.artistCooldown }
+        tracksSinceAnchor += 1
+        if RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: tracksSinceAnchor) {
+            reanchor()
+        }
+    }
+
+    /// Grows the pool around the most recent good song that is still close
+    /// to the seed (or the seed itself): new music, same vibe.
+    private func reanchor() {
+        tracksSinceAnchor = 0
+        let good = goodSongs.map { (key: $0, depth: depthByKey[$0] ?? 0) }
+        anchorKey = RadioLongSessionPolicy.nextAnchor(goodSongs: good)
+        guard let anchor = anchorKey.flatMap({ song(forKey: $0) }) ?? seed else { return }
+        let depth = anchorKey.flatMap { depthByKey[$0] } ?? 0
+        Log.player.info("RADIO_LONG reanchor on=\(anchor.title) depth=\(depth)")
+        startExpansion(around: anchor, depth: depth)
+    }
+
+    private func noteGoodSong(_ key: String) {
+        goodSongs.removeAll { $0 == key }
+        goodSongs.append(key)
+        if goodSongs.count > 20 {
+            goodSongs.removeFirst(goodSongs.count - 20)
+        }
     }
 
     /// The listener skipped `song` after `seconds` of playback. Called
     /// before the queue advances, so the very next song is kept.
     func noteSkip(_ song: SongItem, at seconds: TimeInterval) {
         guard isActive, !isPreparing else { return }
+        lastInteractionAt = Date()
         let before = feedback
         let decision = feedback.skipped(
             key: RadioKeys.key(song),
@@ -229,6 +290,8 @@ final class RadioSession {
         let before = feedback
         let decision = feedback.liked(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song))
         songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
+        lastInteractionAt = Date()
+        noteGoodSong(RadioKeys.key(song))
         Log.player.info("RADIO_FEEDBACK like artist=\(RadioKeys.artistKey(song))")
         apply(decision, before: before)
     }
@@ -237,6 +300,7 @@ final class RadioSession {
         guard isActive else { return }
         feedback.completed(key: RadioKeys.key(song))
         songs[RadioKeys.key(song)] = songs[RadioKeys.key(song)] ?? song
+        noteGoodSong(RadioKeys.key(song))
     }
 
     /// The queue ran out at EOF. Never let the radio go silent: refill, or
@@ -289,6 +353,7 @@ final class RadioSession {
         var next = tuning
         change(&next)
         guard next != tuning else { return }
+        lastInteractionAt = Date()
         tuning = next
         picker.tuning = next
         applyEnergyTarget()
@@ -310,7 +375,7 @@ final class RadioSession {
         if let key = decision.expandAroundKey,
            let anchor = song(forKey: key),
            Date().timeIntervalSince(lastExpansionAt) >= 10 {
-            startExpansion(around: anchor)
+            startExpansion(around: anchor, depth: depthByKey[key] ?? 0)
         }
         if decision.rebuildUpcoming {
             rebuildUpcoming()
@@ -328,10 +393,11 @@ final class RadioSession {
         showNotice(String(localized: "Back to the vibe of “\(anchor.title)”"), canUndo: true)
         Log.player.info("RADIO_FEEDBACK recenter on=\(anchor.title)")
 
+        let depth = depthByKey[RadioKeys.key(anchor)] ?? 0
         Task {
-            let (pool, artists) = await builder.neighborhood(of: anchor)
+            let (pool, artists) = await builder.neighborhood(of: anchor, depth: depth)
             guard session == generation, isActive, adjustment == adjustmentID else { return }
-            absorb(pool)
+            absorb(pool, depth: depth + 1)
             picker.focus = artists
             picker.focusRemaining = RadioBufferPolicy.targetAhead
             rebuildUpcoming()
@@ -342,6 +408,7 @@ final class RadioSession {
     /// re-centre.
     func undoLastAdjustment() {
         guard isActive, let snapshot = undoSnapshot else { return }
+        lastInteractionAt = Date()
         undoSnapshot = nil
         adjustmentID &+= 1
         notice = nil
@@ -449,13 +516,19 @@ final class RadioSession {
 
     private func pickSongs(_ count: Int) -> [SongItem] {
         var generator = SystemRandomNumberGenerator()
+        // Nobody has touched the radio for a while: background listening
+        // wants stability, so discovery is capped at Mixed.
+        let passive = RadioLongSessionPolicy.isPassive(lastInteraction: lastInteractionAt, now: Date())
+        let chosen = tuning.discovery
+        picker.tuning.discovery = RadioLongSessionPolicy.effectiveDiscovery(chosen, passive: passive)
+        defer { picker.tuning.discovery = chosen }
         return picker.pick(count, from: weightedPool(), using: &generator).compactMap { songs[$0.key] }
     }
 
     /// The pool as feedback sees it: removed artists are gone, liked and
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
-        candidates.compactMap { candidate in
+        let all = candidates.compactMap { candidate -> RadioCandidate? in
             guard !feedback.isRemoved(candidate.artistKey) else { return nil }
             var weighted = candidate
             weighted.weight = feedback.weight(for: candidate.artistKey)
@@ -463,6 +536,17 @@ final class RadioSession {
             weighted.genre = genreByKey[candidate.key]
             return weighted
         }
+        // Long-session rules are soft: they never starve the queue.
+        let leashed = all.filter { RadioLongSessionPolicy.isWithinLeash(vibe: $0.vibe) }
+        let base = picker.unusedCount(in: leashed) >= RadioBufferPolicy.targetAhead ? leashed : all
+        let resting = RadioLongSessionPolicy.restingArtists(
+            plays: artistPlays,
+            sessionStart: sessionStartedAt,
+            now: Date()
+        )
+        guard !resting.isEmpty else { return base }
+        let rested = base.filter { !resting.contains($0.artistKey) }
+        return picker.unusedCount(in: rested) >= RadioBufferPolicy.targetAhead ? rested : base
     }
 
     // MARK: - Energy
@@ -608,27 +692,30 @@ final class RadioSession {
             ahead: ahead,
             secondsSinceLastExpansion: Date().timeIntervalSince(lastExpansionAt)
         ), let anchor = expansionAnchor() else { return }
-        startExpansion(around: anchor)
+        startExpansion(around: anchor, depth: depthByKey[RadioKeys.key(anchor)] ?? 0)
     }
 
-    private func startExpansion(around anchor: SongItem) {
+    private func startExpansion(around anchor: SongItem, depth: Int) {
         guard isActive, !isPreparing, expansionTask == nil, let builder else { return }
         lastExpansionAt = Date()
         let session = generation
         expansionTask = Task {
-            let pool = await builder.expand(around: anchor)
+            let pool = await builder.expand(around: anchor, depth: depth)
             guard session == generation, isActive else { return }
             expansionTask = nil
-            absorb(pool)
+            absorb(pool, depth: depth + 1)
             if !pool.isEmpty {
                 ensureBuffer()
             }
         }
     }
 
-    /// The song the pool grows around: the last one the listener liked or
-    /// finished, otherwise the one playing now.
+    /// The song the pool grows around: the long-session anchor, else the last
+    /// one the listener liked or finished, else the one playing now.
     private func expansionAnchor() -> SongItem? {
+        if let key = anchorKey, let anchor = song(forKey: key) {
+            return anchor
+        }
         if let key = feedback.lastGoodKey, let liked = song(forKey: key) {
             return liked
         }
@@ -645,10 +732,12 @@ final class RadioSession {
         return NowPlaying.shared.queueSongs.first { RadioKeys.key($0) == key }
     }
 
-    private func absorb(_ pool: RadioPool) {
+    /// `depth`: hops from the seed of the songs this pool brings.
+    private func absorb(_ pool: RadioPool, depth: Int = 0) {
         for candidate in pool.candidates where songs[candidate.key] == nil {
             candidates.append(candidate)
             ringByKey[candidate.key] = candidate.ring
+            depthByKey[candidate.key] = depth
         }
         songs.merge(pool.songs) { current, _ in current }
         if !pool.coListenedKeys.isEmpty {
