@@ -10,10 +10,14 @@
 "2010s" = "Años 2010";
 "30 minutes" = "30 minutos";
 "45 minutes" = "45 minutos";
+"A book you haven't met yet." = "Un libro que todavía no conoces.";
+"A fresh song, chosen for right now." = "Una canción nueva, elegida para este momento.";
+"A new episode from somewhere unexpected." = "Un episodio nuevo de donde menos lo esperas.";
 "A radio from the songs of this playlist" = "Una radio con las canciones de esta playlist";
 "AI Provider" = "Proveedor de IA";
 "API Key" = "Clave de API";
 "API Secret" = "Secreto de API";
+"APOLLO'S PICK" = "ELEGIDO POR APOLLO";
 "About" = "Acerca de";
 "Accent Color" = "Color de acento";
 "Account" = "Cuenta";
@@ -87,6 +91,7 @@
 "Best FLAC" = "Mejor calidad FLAC";
 "Bitrate" = "Tasa de bits";
 "Blue" = "Azul";
+"Brain diagnostics" = "Diagnóstico del cerebro";
 "Brown" = "Marrón";
 "Button 1" = "Botón 1";
 "Button 2" = "Botón 2";
@@ -196,6 +201,7 @@
 "Deselect All" = "Desmarcar todo";
 "Details" = "Detalles";
 "Details Template" = "Plantilla de detalles";
+"Developer mode is on" = "Modo desarrollador activado";
 "Diagnostics" = "Diagnóstico";
 "Disabled" = "Desactivado";
 "Disabled providers are skipped when fetching lyrics." = "Solo se buscan letras en los proveedores que tengas activados.";
@@ -205,6 +211,9 @@
 "Discovery" = "Descubrimiento";
 "Dislike" = "No me gusta";
 "Dismiss" = "Cerrar";
+"Don't learn from this session" = "No aprender de esta sesión";
+"Don't recommend %@" = "No recomendar a %@";
+"Don't recommend this song" = "No recomendar esta canción";
 "Done" = "Listo";
 "Download" = "Descargar";
 "Download Quality" = "Calidad de las descargas";
@@ -253,6 +262,7 @@
 "Featured playlists for you" = "Playlists destacadas para ti";
 "February" = "Febrero";
 "Feel Good" = "Buenas vibras";
+"Find your next listen" = "Encuentra qué escuchar";
 "Finding album…" = "Buscando álbum…";
 "Finding artist…" = "Buscando artista…";
 "Finding similar tracks…" = "Buscando música similar…";
@@ -262,6 +272,7 @@
 "Follow artist" = "Seguir al artista";
 "For You" = "Para ti";
 "For You (AI)" = "Para ti (IA)";
+"For sleep, kids or a party" = "Para dormir, niños o una fiesta";
 "Forget radio memory" = "Borrar la memoria de la radio";
 "Forgotten Favorites" = "Favoritas para recordar";
 "From %@" = "Del álbum %@";
@@ -303,6 +314,7 @@
 "Installed" = "Instalados";
 "Installed Addons" = "Complementos instalados";
 "Integrations" = "Servicios e integraciones";
+"It can come back in radios and recommendations" = "Puede volver a salir en radios y recomendaciones";
 "Its saved manifest and enabled status will be removed from this device." = "Se eliminarán de este dispositivo los datos y ajustes del complemento.";
 "January" = "Enero";
 "Jazz" = "Jazz";
@@ -311,8 +323,10 @@
 "Keep Listening" = "Sigue escuchando";
 "Label" = "Etiqueta";
 "Last week" = "La semana pasada";
+"Learning paused for this session" = "Aprendizaje pausado en esta sesión";
 "Left" = "A la izquierda";
 "Lesser-known related tracks" = "Canciones similares menos conocidas";
+"Let the sky decide" = "Deja que el cielo decida";
 "Library" = "Biblioteca";
 "Library Sync" = "Sincronización de la biblioteca";
 "Light" = "Claro";
@@ -425,6 +439,8 @@
 "No songs found" = "No se encontraron canciones";
 "No stations found." = "No se encontraron emisoras.";
 "Not configured" = "Sin configurar";
+"Not even as a guest" = "Ni siquiera como invitado";
+"Not in radios or recommendations" = "Fuera de radios y recomendaciones";
 "Not logged in" = "No has iniciado sesión";
 "Not resolved yet" = "Todavía no disponible";
 "Not sure what to play? Discover a podcast." = "¿No sabes qué escuchar? Descubre un podcast.";
@@ -447,6 +463,7 @@
 "Opaque" = "Opaco";
 "Open Playlist" = "Abrir playlist";
 "Open Podcast" = "Abrir podcast";
+"Open a new world" = "Abre un mundo nuevo";
 "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key." = "Opcional. Recibe sugerencias basadas en lo que escuchas. La app comprueba cada canción en YouTube Music. Necesitas tu propia clave de API.";
 "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search." = "Opcional. Consigue una clave gratuita en podcastindex.org para completar las portadas y los datos de los podcasts. Si no la configuras, se usará la búsqueda de podcasts de iTunes.";
 "Options" = "Opciones";
@@ -516,6 +533,8 @@
 "Recently Added" = "Añadido recientemente";
 "Recently Played" = "Escuchado recientemente";
 "Recently searched" = "Búsquedas recientes";
+"Recommend %@ again" = "Volver a recomendar a %@";
+"Recommend this song again" = "Volver a recomendar esta canción";
 "Red" = "Rojo";
 "Refetch" = "Buscar de nuevo";
 "Region" = "Región";
@@ -661,6 +680,7 @@
 "Syncs with your YouTube Music account. This cannot be changed later." = "Se sincroniza con tu cuenta de YouTube Music. Esta opción no se puede cambiar después.";
 "System" = "Sistema";
 "Tab Bar" = "Barra de pestañas";
+"Tap to learn from it again" = "Toca para volver a aprender";
 "Teal" = "Verde azulado";
 "Template" = "Plantilla";
 "Test key" = "Probar clave";
@@ -739,6 +759,7 @@
 "Vocal" = "Voces";
 "Waiting for login…" = "Esperando a que inicies sesión…";
 "Watching" = "Viendo";
+"What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes." = "Lo que Apollo ha aprendido en este iPhone. Las conclusiones necesitan varias sesiones y se desvanecen si cambia tu forma de escuchar.";
 "What's going on?" = "¿Qué ocurre?";
 "When off, lyrics are not fetched or shown in the player." = "Al desactivarlo, no se buscan ni se muestran letras en el reproductor.";
 "When off, searches and playback are not recorded locally." = "Al desactivarlo, las búsquedas y reproducciones no se guardan en el dispositivo.";

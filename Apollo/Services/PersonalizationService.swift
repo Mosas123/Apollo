@@ -132,25 +132,11 @@ actor PersonalizationService {
             return .dailyDiscover(items: [])
         }
 
-        let seeds = likedSongs.shuffled().prefix(3)
-        var seenIds = Set<String>()
-        var discovered: [YTItem] = []
-
-        for entity in seeds {
-            guard discovered.count < 10 else { break }
-            let similar = await RadioSuggestions.similarSongs(to: SongItem(entity: entity), limit: 6, quick: true)
-            guard !similar.isEmpty else { continue }
-            let related = similar.map { YTItem.song($0) }
-            for item in related {
-                if let videoId = item.videoId, !seenIds.contains(videoId) {
-                    seenIds.insert(videoId)
-                    discovered.append(item)
-                }
-                if discovered.count >= 10 { break }
-            }
-        }
-
-        return .dailyDiscover(items: discovered)
+        // Songs close to several liked songs at once rise; blocks, the
+        // memory against repetition and variety rules come from the engine.
+        let seeds = likedSongs.shuffled().prefix(3).map { SongItem(entity: $0) }
+        let discovered = await Brain.recommend(.dailyDiscover, seeds: seeds)
+        return .dailyDiscover(items: discovered.map { YTItem.song($0) })
     }
 
     func buildSimilarRecommendations() async -> [HomeSection] {

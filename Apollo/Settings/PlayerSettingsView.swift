@@ -94,13 +94,25 @@ struct PlayerSettingsView: View {
                     icon: "dot.radiowaves.left.and.right",
                     isOn: $settings.radioYouTubeSignal
                 )
-                NavigationLink {
-                    RadioDiagnosticsView()
-                } label: {
-                    Label("Radio diagnostics", systemImage: "waveform.path.ecg")
+                if settings.developerMode {
+                    NavigationLink {
+                        RadioDiagnosticsView()
+                    } label: {
+                        Label("Radio diagnostics", systemImage: "waveform.path.ecg")
+                    }
+                    NavigationLink {
+                        BrainDiagnosticsView()
+                    } label: {
+                        Label("Brain diagnostics", systemImage: "brain")
+                    }
                 }
                 Button("Forget radio memory", role: .destructive) {
-                    Task { await RadioMemoryStore.shared.reset() }
+                    Task {
+                        await RadioMemoryStore.shared.reset()
+                        await BrainSignalLog.shared.reset()
+                        await BrainModelStore.shared.reset()
+                        await BrainFatigueStore.shared.reset()
+                    }
                 }
             } header: {
                 Text("Radio")

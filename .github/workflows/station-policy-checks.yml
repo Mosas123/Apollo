@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "Apollo/Radio/**"
+      - "Apollo/Brain/**"
+      - "tests/Brain/**"
+      - "scripts/test-brain.sh"
       - "Apollo/Core/Metadata/TextMatch.swift"
       - "Apollo/Catalog/Spotify/SpotifyAudioResolver.swift"
       - "tests/Metadata/AudioCarrierMatchChecks.swift"

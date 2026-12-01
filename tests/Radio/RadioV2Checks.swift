@@ -54,6 +54,9 @@ struct RadioV2Checks {
         languagePolicy()
         memoryPolicy()
         seedSelection()
+        brainPlan()
+        saferOpeningAndSmootherJumps()
+        recommendEngine()
         print("RadioV2Checks passed")
     }
 
@@ -734,6 +737,188 @@ struct RadioV2Checks {
         asked.add(RadioGenreFamilies.votes(from: ["Reggae"], source: .deezer), from: .deezer)
         precondition(RadioGenreLookup.standard.rounds(for: asked) == [[.apple]], "only untried sources")
         precondition(RadioGenreLookup.light.rounds(for: asked).isEmpty)
+    }
+
+    // MARK: - Brain B3: the radio learns
+
+    static func brainPlan() {
+        // No conclusions: exactly Radio v2.
+        let neutral = RadioBrainPlan(profile: ListenerProfile())
+        precondition(neutral == .neutral)
+        precondition(neutral.tuning == RadioTuning() && neutral.opening == .normal)
+        precondition(neutral.maxJump == RadioEnergyPolicy.maxJump && neutral.notes.isEmpty)
+        precondition(neutral.summary.contains("plays as Radio v2"))
+        let fresh = RadioPicker()
+        precondition(fresh.opening == .normal && fresh.maxJump == RadioEnergyPolicy.maxJump && fresh.isOpening)
+
+        func conclusion<Value: Equatable & Sendable>(
+            _ value: Value,
+            scope: String = "overall"
+        ) -> BrainConclusion<Value> {
+            BrainConclusion(value: value, evidence: 50, reason: "because", scope: scope)
+        }
+
+        // The lean sets Discovery; a neutral lean changes nothing.
+        var explorer = ListenerProfile()
+        explorer.discovery = conclusion(BrainDiscoveryLean.explore, scope: "weekday nights")
+        let explore = RadioBrainPlan(profile: explorer)
+        precondition(explore.tuning.discovery == .explore)
+        precondition(explore.summary.contains("discovery explore") && explore.summary.contains("weekday nights"))
+        var undecided = ListenerProfile()
+        undecided.discovery = conclusion(BrainDiscoveryLean.neutral)
+        precondition(RadioBrainPlan(profile: undecided) == .neutral, "a neutral lean is Radio v2")
+
+        // What the listener keeps choosing beats the lean, even the default.
+        var chooser = explorer
+        chooser.controls["discovery"] = conclusion("familiar")
+        precondition(RadioBrainPlan(profile: chooser).tuning.discovery == .familiar)
+        chooser.controls["discovery"] = conclusion("balanced")
+        let kept = RadioBrainPlan(profile: chooser)
+        precondition(kept.tuning.discovery == .balanced && kept.notes.isEmpty)
+        chooser.controls["variety"] = conclusion("varied")
+        chooser.controls["energy"] = conclusion("calmer")
+        let varied = RadioBrainPlan(profile: chooser)
+        precondition(varied.tuning.variety == .varied)
+        precondition(varied.tuning.energy == .same, "the Energy habit is not applied in B3")
+        chooser.controls["variety"] = conclusion("nonsense")
+        precondition(RadioBrainPlan(profile: chooser).tuning.variety == .balanced, "unknown values are ignored")
+
+        // Opening and fluency.
+        var skipper = ListenerProfile()
+        skipper.opening = conclusion(BrainOpeningCaution.safer)
+        precondition(RadioBrainPlan(profile: skipper).opening == .safer)
+        skipper.opening = conclusion(BrainOpeningCaution.verySafe)
+        precondition(RadioBrainPlan(profile: skipper).opening == .verySafe)
+        skipper.opening = conclusion(BrainOpeningCaution.normal)
+        precondition(RadioBrainPlan(profile: skipper) == .neutral)
+        var sensitive = ListenerProfile()
+        sensitive.energyTolerance = conclusion(0.15)
+        precondition(RadioBrainPlan(profile: sensitive).maxJump == 0.15)
+        sensitive.energyTolerance = conclusion(0.25)
+        precondition(RadioBrainPlan(profile: sensitive) == .neutral, "today's tolerance changes nothing")
+
+        // The diagnostics say what the brain did.
+        var input = RadioDiagnosticsInput()
+        input.isActive = true
+        input.brainPlan = explore.summary
+        precondition(RadioDiagnostics(input).report.contains("Brain: discovery explore"))
+        precondition(!RadioDiagnostics(RadioDiagnosticsInput()).report.contains("Brain:"))
+    }
+
+    static func saferOpeningAndSmootherJumps() {
+        // Discovery songs sound great but are new: a safer opening holds them back longer.
+        var pool: [RadioCandidate] = []
+        for index in 0..<20 {
+            pool.append(RadioCandidate(
+                key: "d\(index)", artistKey: "d\(index)", ring: .discovery, vibe: 0.95, popularity: 0.5
+            ))
+            pool.append(RadioCandidate(
+                key: "n\(index)", artistKey: "n\(index)", ring: .near, vibe: 0.6, popularity: 0.5
+            ))
+        }
+        var tuning = RadioTuning()
+        tuning.discovery = .explore
+        var generator = SplitMix64(state: 21)
+        var normal = RadioPicker(tuning: tuning)
+        let normalPicks = normal.pick(8, from: pool, using: &generator)
+        precondition(normalPicks.prefix(5).allSatisfy { $0.ring != .discovery })
+        precondition(normalPicks[5].ring == .discovery, "after a normal opening discovery comes in")
+
+        for opening in [RadioOpening.safer, .verySafe] {
+            var careful = RadioPicker(tuning: tuning)
+            careful.opening = opening
+            let picks = careful.pick(opening.songs + 1, from: pool, using: &generator)
+            precondition(picks.prefix(opening.songs).allSatisfy { $0.ring != .discovery }, "the opening stays safe")
+            precondition(picks[opening.songs].ring == .discovery, "then the radio opens up as usual")
+        }
+
+        // A listener who skips after big jumps gets smaller ones.
+        precondition(RadioEnergyPolicy.allowsJump(from: 0.5, to: 0.7))
+        precondition(!RadioEnergyPolicy.allowsJump(from: 0.5, to: 0.7, limit: 0.15))
+        let far = RadioCandidate(key: "far", artistKey: "far", ring: .near, vibe: 0.9, popularity: 0.5, energy: 0.7)
+        let close = RadioCandidate(
+            key: "close", artistKey: "close", ring: .near, vibe: 0.5, popularity: 0.5, energy: 0.6
+        )
+        for state in 0..<10 {
+            var smooth = RadioPicker()
+            smooth.maxJump = 0.15
+            smooth.lastEnergy = 0.5
+            var seeded = SplitMix64(state: UInt64(state))
+            precondition(smooth.next(from: [far, close], using: &seeded)?.key == "close", "only the small jump fits")
+        }
+    }
+
+    // MARK: - Brain B4c: one engine
+
+    static func recommendEngine() {
+        // Merging: a song several sources agree on keeps its closest ring and rises.
+        let far = RadioCandidate(key: "s1", artistKey: "x", ring: .discovery, vibe: 0.6, popularity: 0.5)
+        var close = RadioCandidate(key: "s1", artistKey: "x", ring: .near, vibe: 0.5, popularity: 0.5)
+        close.coListened = true
+        let strong = RadioCandidate(key: "s2", artistKey: "y", ring: .near, vibe: 0.98, popularity: 0.5)
+        let merged = BrainRecommendPolicy.merge([[far, strong], [close, strong], [far]])
+        precondition(merged.map(\.key) == ["s1", "s2"], "one entry per song, in order of first appearance")
+        precondition(merged[0].ring == .near && merged[0].coListened, "the closest ring wins; co-listening is kept")
+        precondition(abs(merged[0].vibe - 0.7) < 0.000_1, "best vibe plus 0.05 for each extra source")
+        precondition(merged[1].vibe == 1, "never above 1")
+        precondition(BrainRecommendPolicy.merge([[far, far]]).first?.vibe == 0.6, "a source counts once")
+        precondition(BrainRecommendPolicy.merge([]).isEmpty)
+
+        // Choosing: never excluded or blocked; fresh first; tired only to reach the minimum.
+        func candidate(_ key: String, vibe: Double) -> RadioCandidate {
+            RadioCandidate(key: key, artistKey: "artist-\(key)", ring: .near, vibe: vibe, popularity: 0.5)
+        }
+        let pool = [
+            candidate("seed", vibe: 0.99), candidate("blocked", vibe: 0.98),
+            candidate("t1", vibe: 0.97), candidate("t2", vibe: 0.96),
+            candidate("f1", vibe: 0.6), candidate("f2", vibe: 0.6), candidate("f3", vibe: 0.6)
+        ]
+        var objective = BrainObjective.dailyDiscover
+        objective.excluding = ["seed"]
+        objective.count = 3
+        objective.minimum = 3
+        var generator = SplitMix64(state: 5)
+        let tired: Set<String> = ["t1", "t2"]
+        let enough = BrainRecommendPolicy.choose(
+            from: pool, objective: objective,
+            isBlocked: { $0.key == "blocked" }, isTired: { tired.contains($0.key) }, using: &generator
+        ).map(\.key)
+        precondition(Set(enough) == ["f1", "f2", "f3"], "enough fresh songs: nothing tired, blocked or excluded")
+
+        objective.count = 5
+        objective.minimum = 5
+        let topped = BrainRecommendPolicy.choose(
+            from: pool, objective: objective,
+            isBlocked: { $0.key == "blocked" }, isTired: { tired.contains($0.key) }, using: &generator
+        ).map(\.key)
+        precondition(topped.count == 5 && Set(topped) == ["f1", "f2", "f3", "t1", "t2"], "tired songs fill up")
+        precondition(Set(topped.prefix(3)) == ["f1", "f2", "f3"], "fresh songs come first")
+        precondition(!topped.contains("blocked") && !topped.contains("seed"), "blocks are law, seeds never return")
+
+        // Ready-made lists (AI picks, taste search) become candidates, one per song.
+        let listed = BrainRecommendPolicy.listCandidates(
+            [(key: "a1", artists: ["bad bunny", "jhayco"]), (key: "a1", artists: ["bad bunny"]),
+             (key: "", artists: ["nobody"]), (key: "a2", artists: [])],
+            ring: .near,
+            vibe: 0.8
+        )
+        precondition(listed.map(\.key) == ["a1", "a2"], "no duplicates, no empty keys")
+        precondition(listed[0].artistKey == "bad bunny" && listed[0].otherArtistKeys == ["jhayco"])
+        precondition(listed[0].artistKeys == ["bad bunny", "jhayco"], "guests count for blocks and variety")
+        precondition(listed.allSatisfy { $0.ring == .near && $0.vibe == 0.8 })
+        // An AI pick a station also brings rises above both.
+        let station = [RadioCandidate(key: "a1", artistKey: "bad bunny", ring: .anchor, vibe: 0.7, popularity: 0.5)]
+        let agreed = BrainRecommendPolicy.merge([listed, station])
+        precondition(agreed[0].ring == .anchor && abs(agreed[0].vibe - 0.85) < 0.000_1)
+
+        // The objectives screens ask for.
+        precondition(BrainObjective.surprise.shelf == .surprise && BrainObjective.surprise.count == 30)
+        precondition(BrainObjective.surprise.minimum == 10)
+        precondition(BrainObjective.forYou.shelf == .forYou && BrainObjective.forYou.minimum == 8)
+        let similar = BrainObjective.similar(limit: 8)
+        precondition(similar.shelf == nil && similar.count == 8 && similar.minimum == 8)
+        precondition(similar.tuning.variety == .varied && similar.opening == .normal)
+        precondition(BrainObjective.dailyDiscover.shelf == .dailyDiscover && BrainObjective.dailyDiscover.count == 10)
     }
 
     /// Bug 7: a salsa song by a reggaeton artist (BAILE INoLVIDABLE) got a
