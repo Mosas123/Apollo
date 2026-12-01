@@ -66,6 +66,12 @@ struct RadioDiagnosticsInput: Sendable {
     /// jumps the step rule kept out of them.
     var lastAllowed = 0
     var lastKeptOutByGenre = 0
+    /// The station's subgenre, how many pool songs have a known one, how
+    /// many artists' tags were read, and the upcoming songs' subgenres.
+    var targetSubgenre: String?
+    var subgenresKnown = 0
+    var artistsTagged = 0
+    var upcomingSubgenres: [String?] = []
     /// Pool songs by what is known of their genre.
     var poolPreciseGenres = 0
     var poolUmbrellaGenres = 0
@@ -205,7 +211,8 @@ struct RadioDiagnostics: Equatable, Sendable {
             Self.transitions(input),
             "Held back (opened a recent radio from this seed): \(input.heldBack)",
             "Dropped once measured: \(input.droppedOnceMeasured) genre jumps · \(input.droppedForEnergy) far in energy",
-            "Genre jumps kept out at the last pick: \(input.lastKeptOutByGenre) of \(input.lastAllowed) songs"
+            "Genre jumps kept out at the last pick: \(input.lastKeptOutByGenre) of \(input.lastAllowed) songs",
+            Self.subgenreMatch(input)
         ]))
 
         var feedback = [
@@ -256,6 +263,7 @@ struct RadioDiagnostics: Equatable, Sendable {
         genre += " (known for \(input.genresKnown) songs)"
         var genreLines = [
             genre,
+            Self.subgenreLine(input),
             "Seed genre votes: \(input.seedGenreVotes ?? "not asked yet")",
             "Seed sound (audio model): \(Self.describeSound(input.seedSound))"
         ]
@@ -295,6 +303,27 @@ struct RadioDiagnostics: Equatable, Sendable {
         }
         let widened = "\(format(base)) → \(format(input.genreEnergyTolerance))"
         return "Tolerance for the station's genre: " + widened + (share ?? "")
+    }
+
+    /// "Target subgenre: bachata (falls back to tropical) · known for 34
+    /// pool songs · 12 artists' tags read".
+    static func subgenreLine(_ input: RadioDiagnosticsInput) -> String {
+        let known = "known for \(input.subgenresKnown) pool songs · \(input.artistsTagged) artists' tags read"
+        guard let target = input.targetSubgenre else {
+            return "Target subgenre: none (the family decides) · " + known
+        }
+        return "Target subgenre: \(target) (falls back to \(input.targetGenre ?? "the family")) · " + known
+    }
+
+    /// "Subgenre match: 6 of 7 upcoming with a known subgenre (1 unknown)".
+    static func subgenreMatch(_ input: RadioDiagnosticsInput) -> String {
+        let known = input.upcomingSubgenres.compactMap { $0 }
+        let unknown = input.upcomingSubgenres.count - known.count
+        guard let target = input.targetSubgenre else {
+            return "Subgenre match: no target subgenre (\(known.count) upcoming with one known)"
+        }
+        let matching = known.filter { $0 == target }.count
+        return "Subgenre match: \(matching) of \(known.count) upcoming with a known subgenre (\(unknown) unknown)"
     }
 
     /// "bad bunny ×0.36 · aventura ×1.30": the four weights furthest from 1;

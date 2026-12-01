@@ -13,6 +13,8 @@ struct RadioGenreAnswer: Sendable {
     var artistKnown = false
     /// What the audio model heard agrees with `family`.
     var hearingAgrees = false
+    /// The finer name inside `family` ("bachata"), when a source knows it.
+    var subgenre: String?
     /// Every source asked, with its answer (diagnostics).
     var summary = ""
     /// What the audio model heard ("Salsa 0.62 · Son 0.18"), or why it
@@ -120,10 +122,19 @@ actor RadioGenreProvider {
             outlier: reading.isOutlierForArtist,
             artistKnown: reading.artistFamily != nil,
             hearingAgrees: reading.hearingAgrees,
+            subgenre: reading.subgenre,
             summary: reading.summary,
             audio: audio,
             audioDetails: audioDetails
         )
+    }
+
+    /// The subgenres an artist's MusicBrainz tags name, first mention first
+    /// (Prince Royce: ["bachata"]). Nil when MusicBrainz couldn't be
+    /// reached; the client caches answers for a day.
+    func artistSubgenres(named artist: String) async -> [String]? {
+        guard let tags = await musicBrainz.artistTagsLookup(name: artist, limit: 8) else { return nil }
+        return RadioSubgenres.subgenres(in: tags)
     }
 
     /// The seed as it really played (ApoloEngine's audio): its hearing
@@ -152,6 +163,7 @@ actor RadioGenreProvider {
             outlier: reading.isOutlierForArtist,
             artistKnown: reading.artistFamily != nil,
             hearingAgrees: reading.hearingAgrees,
+            subgenre: reading.subgenre,
             summary: reading.summary,
             audio: RadioStylePolicy.describe(hearing.styles),
             audioDetails: RadioStylePolicy.details(hearing)

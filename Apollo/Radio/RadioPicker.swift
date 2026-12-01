@@ -107,6 +107,16 @@ struct RadioPicker: Sendable {
     static let soundMatchWeight = 0.16
     /// The seed song's own genre.
     var targetGenre: String?
+    /// The seed song's subgenre inside `targetGenre` ("bachata"), when known.
+    var targetSubgenre: String?
+    /// Subgenres of the songs in the session queue, oldest first (nil when
+    /// unknown), for the subgenre floor.
+    var subgenreHistory: [String?] = []
+    /// Score for a song of the station's subgenre: a nudge, the rings and
+    /// the genre rules do the hard part.
+    static let subgenreBonus = 0.1
+    /// How many recent songs the subgenre floor looks at.
+    static let subgenreWindow = 8
     /// The seed song's sung language.
     var targetLanguage: String?
 
@@ -179,7 +189,7 @@ struct RadioPicker: Sendable {
             let even = allowed.filter {
                 RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy, limit: maxJump)
             }
-            let eligible = [smooth, gentle, even].first { !$0.isEmpty } ?? allowed
+            let eligible = keepingSubgenre([smooth, gentle, even].first { !$0.isEmpty } ?? allowed)
             if leadIn {
                 // Safest first: no discovery yet, and no ring quota. Songs whose
                 // own energy is known to match the target come first: an
@@ -227,6 +237,20 @@ struct RadioPicker: Sendable {
         return count
     }
 
+    /// While the last 8 songs already hold as many songs of another known
+    /// subgenre as the Variety control allows (1 focused, 3 balanced, 5
+    /// varied), the next one is of the station's subgenre or unknown, if any
+    /// such song is left. Unknown subgenres never count against it.
+    func keepingSubgenre(_ songs: [RadioCandidate]) -> [RadioCandidate] {
+        guard let targetSubgenre else { return songs }
+        let others = subgenreHistory.suffix(Self.subgenreWindow).filter { known in
+            known != nil && known != targetSubgenre
+        }.count
+        guard others >= tuning.variety.otherSubgenres else { return songs }
+        let fitting = songs.filter { $0.subgenre == nil || $0.subgenre == targetSubgenre }
+        return fitting.isEmpty ? songs : fitting
+    }
+
     /// The station's genre among the songs still to pick, measured energies
     /// only (an artist's estimate is an average and hides the spread).
     mutating func resolveGenreTolerance(in pool: [RadioCandidate]) {
@@ -253,6 +277,7 @@ struct RadioPicker: Sendable {
             tolerance: inGenre ? genreEnergyTolerance : RadioEnergyPolicy.tolerance
         )
         let genre = RadioGenrePolicy.adjustment(genre: candidate.genre, target: targetGenre)
+            + (candidate.subgenre != nil && candidate.subgenre == targetSubgenre ? Self.subgenreBonus : 0)
         let together = candidate.coListened ? Self.coListenedBonus : 0
         let language = RadioLanguagePolicy.adjustment(language: candidate.language, target: targetLanguage)
         let sound = RadioSoundMatch.bonus(previous: lastSound, next: candidate.sound, weight: Self.soundMatchWeight)
@@ -285,6 +310,7 @@ struct RadioPicker: Sendable {
             lastGenre = genre
         }
         lastSound = candidate.sound
+        subgenreHistory.append(candidate.subgenre)
     }
 }
 

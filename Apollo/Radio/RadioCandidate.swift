@@ -30,6 +30,8 @@ struct RadioCandidate: Equatable, Sendable {
     var energyMeasured = false
     /// The song's own genre when known (never the artist's or the album's).
     var genre: String?
+    /// The finer name inside `genre` ("bachata" in tropical) when known.
+    var subgenre: String?
     /// Listeners of the seed song also play this one (YouTube Music's song
     /// radio, names only).
     var coListened = false

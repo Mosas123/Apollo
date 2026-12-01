@@ -44,6 +44,17 @@ enum RadioVariety: String, CaseIterable, Identifiable, Sendable {
         case .varied: return RadioArtistRule(minGap: 8, windowSize: 20, maxPerWindow: 2)
         }
     }
+
+    /// Songs of another known subgenre (salsa on a bachata station) allowed
+    /// among the last 8 before the next one must be of the station's
+    /// subgenre, or unknown, while one is left.
+    var otherSubgenres: Int {
+        switch self {
+        case .focused: return 1
+        case .balanced: return 3
+        case .varied: return 5
+        }
+    }
 }
 
 /// Calmer ↔ more energy, relative to the seed. Shown in the queue now,

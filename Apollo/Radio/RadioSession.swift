@@ -49,6 +49,7 @@ final class RadioSession {
         /// Its sound was asked for (a preview), heard or not.
         var triedSound = false
         var genre: String?
+        var subgenre: String?
         var genreSources: [String] = []
         var language: String?
     }
@@ -115,6 +116,12 @@ final class RadioSession {
     @ObservationIgnored private var seedArtistKnown = false
     @ObservationIgnored private var artistCheckStarted = false
     @ObservationIgnored private var youTubeRun = 0
+    /// Subgenres the genre sources named, by song key.
+    @ObservationIgnored private var subgenreByKey: [String: String] = [:]
+    /// Subgenres each artist's MusicBrainz tags name, by artist key, and
+    /// the artists already asked.
+    @ObservationIgnored private var artistSubgenres: [String: [String]] = [:]
+    @ObservationIgnored private var artistSubgenresAsked = Set<String>()
     /// The genre the artist's own songs said the seed doesn't fit with:
     /// hearing it again keeps that verdict.
     @ObservationIgnored private var outlierByArtistSongs: String?
@@ -317,8 +324,14 @@ final class RadioSession {
             input.upcomingSound = upcoming.prefix(8).map { soundLine($0) }
             let shown = nowPlaying.queueSongs[nowPlaying.queueIndex...].prefix(9).map(RadioKeys.key)
             input.queueGenres = shown.map { genreByKey[$0] }
+            input.upcomingSubgenres = upcoming.prefix(8).map { song in
+                subgenre(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song))
+            }
             input.queueSoundProfiles = shown.filter { soundByKey[$0] != nil }.count
         }
+        input.targetSubgenre = picker.targetSubgenre
+        input.subgenresKnown = candidates.filter { subgenre(key: $0.key, artist: $0.artistKey) != nil }.count
+        input.artistsTagged = artistSubgenres.count
         input.energyScale = soundScale
             ? "sound (moods + measures; queue previews always, the rest of the pool off cellular)"
             : "tempo (Deezer)"
@@ -420,6 +433,7 @@ final class RadioSession {
             guard session == generation, isActive else { return }
             applySeedProfiles(profiles)
             await adoptPreviewHearing(of: seed, session: session)
+            refreshTargetSubgenre()
             await checkSeedAgainstArtist(session: session)
         }
 
@@ -548,6 +562,7 @@ final class RadioSession {
         for profile in profiles {
             if let genre = profile.genre {
                 genreByKey[profile.key] = genre.family
+                subgenreByKey[profile.key] = genre.subgenre
                 countGenreSources(genre.sources)
             }
             if let language = profile.language { languageByKey[profile.key] = language }
@@ -649,6 +664,9 @@ final class RadioSession {
         seedIsOutlier = false
         seedGenreHeard = false
         seedEnergyHeard = false
+        subgenreByKey.removeAll()
+        artistSubgenres.removeAll()
+        artistSubgenresAsked.removeAll()
         seedArtistKnown = false
         artistCheckStarted = false
         outlierByArtistSongs = nil
@@ -946,6 +964,7 @@ final class RadioSession {
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         picker.lastGenre = genreByKey[RadioKeys.key(current)]
         picker.lastSound = soundByKey[RadioKeys.key(current)]
+        picker.subgenreHistory = [subgenre(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))]
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
         openingKeys = Set(picks.prefix(picker.opening.songs).map(RadioKeys.key))
@@ -1043,6 +1062,9 @@ final class RadioSession {
         let lastKey = queue.last.map(RadioKeys.key)
         picker.lastGenre = lastKey.flatMap { genreByKey[$0] }
         picker.lastSound = lastKey.flatMap { soundByKey[$0] }
+        picker.subgenreHistory = queue.map { song in
+            subgenre(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song))
+        }
     }
 
     private func pickSongs(_ count: Int) -> [SongItem] {
@@ -1108,6 +1130,7 @@ final class RadioSession {
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.energyMeasured = energyByKey[candidate.key] != nil
             weighted.genre = genreByKey[candidate.key]
+            weighted.subgenre = subgenre(key: candidate.key, artist: candidate.artistKey)
             weighted.language = languageByKey[candidate.key]
             weighted.sound = soundByKey[candidate.key]
             return weighted
@@ -1185,6 +1208,7 @@ final class RadioSession {
         }
         if let genre = measurement.genre {
             genreByKey[measurement.key] = genre
+            subgenreByKey[measurement.key] = measurement.subgenre
             countGenreSources(measurement.genreSources)
         }
         if let language = measurement.language {
@@ -1266,6 +1290,7 @@ final class RadioSession {
                                 sound: heard.flatMap { RadioStylePolicy.soundProfile(of: $0) },
                                 triedSound: hearSound,
                                 genre: genre?.family,
+                                subgenre: genre?.subgenre,
                                 genreSources: genre?.sources ?? [],
                                 language: language
                             )
@@ -1291,6 +1316,7 @@ final class RadioSession {
             adoptNeighbourGenreIfNeeded()
             refineOpeningIfNeeded()
             dropClashingUpcoming()
+            await lookUpArtistSubgenres(session: session)
             // Songs that entered the queue meanwhile (a rebuild, the heard
             // style's songs) are measured in the next round, without
             // waiting for the next song.
@@ -1318,6 +1344,8 @@ final class RadioSession {
         picker.targetGenre = genre
         stats.genreOrigin = "seed artist's songs"
         trace("RADIO_GENRE target=\(genre) source=seed artist's songs")
+        picker.targetSubgenre = nil
+        refreshTargetSubgenre()
         rebuildUpcoming()
     }
 
@@ -1398,6 +1426,72 @@ final class RadioSession {
             return nil
         }
         return max(RadioEnergyPolicy.tolerance * 2, picker.genreEnergyTolerance)
+    }
+
+    /// A song's subgenre: what its genre sources named, else what its heard
+    /// sound points to inside its family (salsa), else its artist's
+    /// MusicBrainz tags when they fit its family (Prince Royce's bachata).
+    private func subgenre(key: String, artist: String) -> String? {
+        if let named = subgenreByKey[key] { return named }
+        let family = genreByKey[key]
+        if let heard = RadioSubgenres.subgenre(fromSound: soundByKey[key], family: family) { return heard }
+        guard let tags = artistSubgenres[artist] else { return nil }
+        return RadioSubgenres.fromArtist(tags, songFamily: family)
+    }
+
+    /// The station's subgenre: the seed's, when it belongs to the target
+    /// genre. Otherwise the family decides alone. A change re-picks the
+    /// songs after the next one.
+    private func refreshTargetSubgenre() {
+        guard let seed else { return }
+        let found = subgenre(key: RadioKeys.key(seed), artist: RadioKeys.artistKey(seed))
+        let next = RadioSubgenres.family(of: found) == picker.targetGenre ? found : nil
+        guard next != picker.targetSubgenre else { return }
+        picker.targetSubgenre = next
+        trace("RADIO_GENRE subgenre=\(next ?? "none") target=\(picker.targetGenre ?? "?")")
+        if !isPreparing, !openingKeys.isEmpty {
+            rebuildUpcoming()
+        }
+    }
+
+    /// Artists whose MusicBrainz tags are read per measuring round.
+    private static let artistTagLookupsPerRound = 3
+
+    /// MusicBrainz tags of a few more artists per measuring round (two
+    /// requests each at one per second, cached for a day): the seed's
+    /// first, then the queue's, then the pool's closest. Their subgenres
+    /// stand in for songs no source names one for.
+    private func lookUpArtistSubgenres(session: Int) async {
+        var wanted: [SongItem] = []
+        var queued = Set<String>()
+        func want(_ song: SongItem?) {
+            guard let song else { return }
+            let artist = RadioKeys.artistKey(song)
+            guard !artist.isEmpty, !artistSubgenresAsked.contains(artist), queued.insert(artist).inserted else { return }
+            wanted.append(song)
+        }
+        want(seed)
+        let nowPlaying = NowPlaying.shared
+        if nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) {
+            nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(9).forEach { want($0) }
+        }
+        for candidate in candidates.sorted(by: { $0.vibe > $1.vibe }) where wanted.count < Self.artistTagLookupsPerRound {
+            want(songs[candidate.key])
+        }
+        for song in wanted.prefix(Self.artistTagLookupsPerRound) {
+            let artist = RadioKeys.artistKey(song)
+            artistSubgenresAsked.insert(artist)
+            guard let name = song.artists.first?.name, !name.isEmpty else { continue }
+            let tags = await RadioGenreProvider.shared.artistSubgenres(named: name)
+            guard session == generation, isActive else { return }
+            if let tags {
+                artistSubgenres[artist] = tags
+            } else {
+                // Unreachable: ask again in a later round.
+                artistSubgenresAsked.remove(artist)
+            }
+        }
+        refreshTargetSubgenre()
     }
 
     /// Keys of the next `count` songs after the one playing.
@@ -1764,6 +1858,7 @@ final class RadioSession {
         seedIsOutlier = answer.outlier || RadioGenreFamilies.contradicts(previous, answer.family)
             || outlierByArtistSongs == answer.family
         genreByKey[RadioKeys.key(seed)] = answer.family
+        subgenreByKey[RadioKeys.key(seed)] = answer.subgenre
         stats.seedGenreVotes = answer.summary
             + (seedIsOutlier ? " (the song doesn't sound like its artist)" : "")
         stats.seedSound = answer.audio
@@ -1787,6 +1882,7 @@ final class RadioSession {
         if !partial || !seedEnergyHeard {
             adoptHeardEnergy(hearing)
         }
+        refreshTargetSubgenre()
         if seedIsOutlier, !wasOutlier {
             if SettingsStore.shared.radioYouTubeSignal, let builder {
                 startYouTubeSignal(seed: seed, builder: builder)

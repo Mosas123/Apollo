@@ -24,6 +24,10 @@ struct RadioGenreVote: Codable, Hashable, Sendable {
     let family: String
     let weight: Double
     let source: String
+    /// The finer name inside the family ("bachata" in tropical), from the
+    /// sources that name one reliably: the recording's tags, the heard
+    /// style, the artist's tags. Optional so cached votes still decode.
+    var subgenre: String?
 }
 
 /// Where a genre vote comes from, most precise first.
@@ -56,6 +60,10 @@ enum RadioGenreSource: String, Codable, CaseIterable, Sendable {
     /// Sources that describe the song itself, not its album or artist.
     /// Apple's track genre is left out: in practice it is the album's.
     var isPerSong: Bool { self == .recording || self == .audio }
+
+    /// Sources whose names are fine enough for a subgenre: the song's own
+    /// tags and sound, and the artist's tags.
+    var namesSubgenres: Bool { self == .recording || self == .audio || self == .musicbrainz }
 }
 
 enum RadioGenreFamilies {
@@ -142,7 +150,8 @@ enum RadioGenreFamilies {
             "electronic", "electronica", "electro", "edm", "house", "techno", "trance", "drum and bass",
             "drum n bass", "dnb", "dubstep", "uk garage", "breakbeat", "hardstyle", "ambient", "downtempo",
             "chillout", "trip hop", "idm", "synthwave", "disco", "eurodance", "jungle", "future bass", "lofi",
-            "lo fi", "alternative dance", "liquid funk", "brostep", "retrowave", "darksynth", "moombahton", "dance"
+            "lo fi", "alternative dance", "liquid funk", "brostep", "retrowave", "darksynth", "moombahton", "psytrance",
+            "dance"
         ]),
         Entry(id: "r&b", group: "urban", phrases: [
             // The Discogs style Rhythm & Blues loses its ampersand to tokens.
@@ -216,7 +225,13 @@ enum RadioGenreFamilies {
         for name in names {
             guard result.count < limit, let family = classify(name) else { continue }
             let weight = source.weight / Double(result.count + 1)
-            result.append(RadioGenreVote(family: family.id, weight: weight, source: source.rawValue))
+            var vote = RadioGenreVote(family: family.id, weight: weight, source: source.rawValue)
+            // Apple's and Deezer's names are the album's ("Salsa y Tropical"
+            // for a bachata album): no subgenre from them.
+            if source.namesSubgenres {
+                vote.subgenre = RadioSubgenres.subgenre(of: name)
+            }
+            result.append(vote)
         }
         return result
     }
@@ -433,6 +448,24 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     /// most.
     private static func fits(_ family: RadioGenreFamily, _ artist: RadioGenreFamily) -> Bool {
         RadioGenreFamilies.distance(family, artist) <= 1
+    }
+
+    /// The song's subgenre inside its verdict family: what the song itself
+    /// is (its recording's tags, then its sound), else what its artist
+    /// plays when that fits the family (Prince Royce's "bachata" for a
+    /// tropical song, never Bad Bunny's "reggaeton" for his salsa song).
+    var subgenre: String? {
+        guard let family = verdict, !family.isGeneric else { return nil }
+        for source in [RadioGenreSource.recording, .audio, .musicbrainz] {
+            // The hearing names a subgenre only when it heard the song's
+            // family: "African · Soukous · Son" is no son for a bachata.
+            if source == .audio, answer(of: .audio)?.id != family.id { continue }
+            let fitting = votes
+                .filter { $0.source == source.rawValue && RadioSubgenres.family(of: $0.subgenre) == family.id }
+                .max { $0.weight < $1.weight }
+            if let found = fitting?.subgenre { return found }
+        }
+        return nil
     }
 
     /// What the audio model heard agrees with the verdict (same family, or

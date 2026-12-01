@@ -8,6 +8,7 @@ OUT="${TMPDIR:-/tmp}/radio-style-checks"
 
 swiftc \
   "$ROOT/Apollo/Radio/RadioGenreFamily.swift" \
+  "$ROOT/Apollo/Radio/RadioSubgenre.swift" \
   "$ROOT/Apollo/Radio/RadioStyleFrontEnd.swift" \
   "$ROOT/Apollo/Radio/RadioStylePolicy.swift" \
   "$ROOT/Apollo/Radio/RadioSoundPolicy.swift" \

@@ -464,6 +464,7 @@ struct RadioStyleChecks {
         let votes = RadioStylePolicy.votes(styles)
         precondition(votes.count == 2 && votes.allSatisfy { $0.source == "audio" && $0.family == "tropical" })
         precondition(votes[0].weight > votes[1].weight, "the strongest style counts the most")
+        precondition(votes[0].subgenre == "salsa" && votes[1].subgenre == "son", "heard styles name subgenres")
     }
 
     /// QA, Dec 1 (Dile al Amor): a hearing torn between two families that
