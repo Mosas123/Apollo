@@ -330,9 +330,42 @@ enum RadioStylePolicy {
         return RadioGenreFamilies.classify(name) == nil ? parent(of: label) : name
     }
 
-    /// Votes for the genre chain, strongest style first.
+    /// How close a style of a clashing family may come to the strongest one
+    /// before the hearing is a close call.
+    static let closeCallMargin: Float = 0.08
+
+    /// The strongest style and the strongest one of a family that clashes
+    /// with it, when they are within `closeCallMargin` (Dile al Amor: Bolero
+    /// 0.65, Reggaeton 0.63). Styles of one family (salsa, cumbia) or of
+    /// siblings that blend (alternative and pop rock) are no rivals.
+    static func closeCall(_ styles: [RadioStyleScore]) -> (top: RadioStyleScore, rival: RadioStyleScore)? {
+        let ordered = styles.sorted(by: ranksBefore)
+        guard let top = ordered.first,
+              let topFamily = RadioGenreFamilies.classify(genreName(for: top.label)) else { return nil }
+        for style in ordered.dropFirst() {
+            guard top.score - style.score <= closeCallMargin + 0.000_001 else { break }
+            guard let family = RadioGenreFamilies.classify(genreName(for: style.label)) else { continue }
+            if RadioGenreFamilies.relation(topFamily, family) == false {
+                return (top: top, rival: style)
+            }
+        }
+        return nil
+    }
+
+    /// Votes for the genre chain, strongest style first. None for a close
+    /// call: the model can't tell, so the catalogues decide.
     static func votes(_ styles: [RadioStyleScore]) -> [RadioGenreVote] {
-        RadioGenreFamilies.votes(from: styles.map { genreName(for: $0.label) }, source: .audio)
+        guard closeCall(styles) == nil else { return [] }
+        return RadioGenreFamilies.votes(from: styles.map { genreName(for: $0.label) }, source: .audio)
+    }
+
+    /// The audio answer's note in the report: what it heard, or why it
+    /// doesn't vote ("unsure: Bolero 0.65 vs Reggaeton 0.63").
+    static func note(_ styles: [RadioStyleScore]) -> String {
+        guard let call = closeCall(styles) else { return describe(styles) }
+        let top = "\(style(of: call.top.label)) \(String(format: "%.2f", Double(call.top.score)))"
+        let rival = "\(style(of: call.rival.label)) \(String(format: "%.2f", Double(call.rival.score)))"
+        return "unsure: \(top) vs \(rival)"
     }
 
     /// "Salsa 0.62 · Son Montuno 0.18".

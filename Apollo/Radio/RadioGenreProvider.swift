@@ -137,7 +137,7 @@ actor RadioGenreProvider {
         reading.add(
             RadioStylePolicy.votes(hearing.styles),
             from: .audio,
-            note: RadioStylePolicy.describe(hearing.styles)
+            note: RadioStylePolicy.note(hearing.styles)
         )
         if remember {
             memory[songKey] = reading
@@ -230,7 +230,7 @@ actor RadioGenreProvider {
             case let .heard(hearing):
                 return RadioGenreSourceAnswer(
                     votes: RadioStylePolicy.votes(hearing.styles),
-                    note: RadioStylePolicy.describe(hearing.styles),
+                    note: RadioStylePolicy.note(hearing.styles),
                     details: RadioStylePolicy.details(hearing)
                 )
             case let .unavailable(reason):

@@ -20,6 +20,7 @@ struct RadioStyleChecks {
         fillStyles()
         soundMeasures()
         discogsLabelsBecomeGenres()
+        closeCalls()
         print("RadioStyleChecks passed")
     }
 
@@ -463,5 +464,35 @@ struct RadioStyleChecks {
         let votes = RadioStylePolicy.votes(styles)
         precondition(votes.count == 2 && votes.allSatisfy { $0.source == "audio" && $0.family == "tropical" })
         precondition(votes[0].weight > votes[1].weight, "the strongest style counts the most")
+    }
+
+    /// QA, Dec 1 (Dile al Amor): a hearing torn between two families that
+    /// clash doesn't vote; the catalogues decide.
+    static func closeCalls() {
+        let dile = [
+            RadioStyleScore(label: "Latin---Bolero", score: 0.65),
+            RadioStyleScore(label: "Latin---Reggaeton", score: 0.63),
+            RadioStyleScore(label: "Funk / Soul---Rhythm & Blues", score: 0.5)
+        ]
+        precondition(RadioStylePolicy.votes(dile).isEmpty, "Bolero against Reggaeton: the catalogues decide")
+        precondition(RadioStylePolicy.note(dile) == "unsure: Bolero 0.65 vs Reggaeton 0.63")
+        let baile = [
+            RadioStyleScore(label: "Latin---Salsa", score: 0.22),
+            RadioStyleScore(label: "Latin---Cumbia", score: 0.19),
+            RadioStyleScore(label: "Latin---Descarga", score: 0.13)
+        ]
+        precondition(!RadioStylePolicy.votes(baile).isEmpty, "one family: salsa and cumbia")
+        precondition(RadioStylePolicy.note(baile) == RadioStylePolicy.describe(baile))
+        let rock = [
+            RadioStyleScore(label: "Rock---Alternative Rock", score: 0.5),
+            RadioStyleScore(label: "Rock---Pop Rock", score: 0.45)
+        ]
+        precondition(!RadioStylePolicy.votes(rock).isEmpty, "siblings that blend are no rivals")
+        let clear = [
+            RadioStyleScore(label: "Latin---Bolero", score: 0.65),
+            RadioStyleScore(label: "Latin---Reggaeton", score: 0.5)
+        ]
+        precondition(!RadioStylePolicy.votes(clear).isEmpty, "0.15 apart: the hearing stands")
+        precondition(RadioStylePolicy.closeCall([]) == nil)
     }
 }
