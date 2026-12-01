@@ -141,6 +141,8 @@ final class RadioSession {
         /// What the audio model heard in the main seed, or why it didn't listen.
         var seedSound: String?
         var seedSoundDetails: String?
+        /// Hearing the seed as it plays through ApoloEngine.
+        var liveListening: String?
         var events: [RadioDiagnosticEvent] = []
     }
 
@@ -227,6 +229,7 @@ final class RadioSession {
         input.seedGenreVotes = stats.seedGenreVotes
         input.seedSound = stats.seedSound
         input.seedSoundDetails = stats.seedSoundDetails
+        input.liveListening = stats.liveListening
         input.genreSources = stats.genreSources
         input.targetLanguage = picker.targetLanguage
         input.genresKnown = genreByKey.count
@@ -312,6 +315,7 @@ final class RadioSession {
             if useYouTube {
                 startYouTubeSignal(seed: seed, builder: builder)
             }
+            startListening(to: seed)
             if advanceWhenReady {
                 let nowPlaying = NowPlaying.shared
                 if nowPlaying.hasNext {
@@ -445,6 +449,7 @@ final class RadioSession {
     /// Ends the session. Called whenever a regular queue replaces the radio.
     func stop() {
         guard isActive || builder != nil else { return }
+        RadioAudioListener.shared.stop()
         lastSession = diagnosticsInput(endedAt: Date())
         stats = Stats()
         generation &+= 1
@@ -1176,6 +1181,112 @@ final class RadioSession {
             guard !pool.isEmpty || !pool.coListenedKeys.isEmpty else { return }
             absorb(pool)
             rebuildUpcoming()
+        }
+    }
+
+    // MARK: - Hearing the seed as it plays
+
+    /// With ApoloEngine playing music and the style model installed, the
+    /// seed is heard as it really plays (any format, no extra data) instead
+    /// of only Deezer's 30 s preview. The station starts as usual and is
+    /// refined when the hearing arrives: after 35 s, and again with up to
+    /// 95 s (or when the song ends, if it had at least 15 s).
+    private func startListening(to seed: SongItem) {
+        let settings = SettingsStore.shared
+        guard settings.radioAudioStyle else { return }
+        guard settings.apoloBetaEnabled else {
+            stats.liveListening = "off (needs ApoloEngine Beta for music)"
+            return
+        }
+        let session = generation
+        stats.liveListening = "waiting for the seed to play"
+        Task {
+            guard await RadioStyleModel.shared.isInstalled else {
+                stats.liveListening = "off (model not downloaded)"
+                return
+            }
+            var playing = false
+            for _ in 0..<30 {
+                guard session == generation, isActive else { return }
+                if isCurrent(seed) {
+                    playing = true
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard playing else {
+                stats.liveListening = "skipped (the seed isn't playing)"
+                return
+            }
+            let listener = RadioAudioListener.shared
+            listener.listen()
+            stats.liveListening = "listening"
+            trace("RADIO_STYLE_LIVE listening")
+            await followListening(seed: seed, listener: listener, session: session)
+            if session == generation {
+                listener.stop()
+            }
+        }
+    }
+
+    /// Polls the listener every 2 s for up to 10 minutes (pauses included).
+    private func followListening(seed: SongItem, listener: RadioAudioListener, session: Int) async {
+        var heard = 0
+        for _ in 0..<300 {
+            try? await Task.sleep(for: .seconds(2))
+            guard session == generation, isActive else { return }
+            let progress = listener.progress
+            let finished = progress.full || progress.ended
+            let first = heard == 0 && progress.seconds >= 35
+            let last = finished && progress.seconds >= max(RadioStyleFrontEnd.minimumSeconds, heard + 20)
+            if first || last {
+                heard = progress.seconds
+                await heardWhilePlaying(seed: seed, signal: listener.snapshot(), seconds: heard, session: session)
+            }
+            if finished {
+                if heard == 0 {
+                    stats.liveListening = "skipped (the seed played less than 15 s)"
+                }
+                return
+            }
+        }
+    }
+
+    private func heardWhilePlaying(seed: SongItem, signal: [Float], seconds: Int, session: Int) async {
+        guard session == generation, isActive else { return }
+        let source = "the song as it played, \(seconds) s"
+        let hearing: RadioStyleHearing?
+        do {
+            hearing = try await RadioAudioStyle.shared.analyze(signal: signal, source: source)
+        } catch {
+            stats.liveListening = "failed: \(error.localizedDescription)"
+            return
+        }
+        guard let hearing else { return }
+        await RadioAudioStyle.shared.remember(hearing, for: seed)
+        guard let answer = await RadioGenreProvider.shared.hear(seed, hearing: hearing),
+              session == generation, isActive else { return }
+
+        let wasOutlier = seedIsOutlier
+        seedIsOutlier = answer.outlier
+        genreByKey[RadioKeys.key(seed)] = answer.family
+        stats.seedGenreVotes = answer.summary
+            + (answer.outlier ? " (the song doesn't sound like its artist)" : "")
+        stats.seedSound = answer.audio
+        stats.seedSoundDetails = answer.audioDetails
+        stats.liveListening = "heard \(seconds) s"
+        let previous = picker.targetGenre
+        trace(
+            "RADIO_STYLE_LIVE seconds=\(seconds) heard=\(answer.audio ?? "?") "
+                + "genre=\(answer.family) outlier=\(answer.outlier)"
+        )
+        if previous != answer.family {
+            picker.targetGenre = answer.family
+            stats.genreOrigin = "seed (" + answer.sources.sorted().joined(separator: "+") + ", heard while playing)"
+            rebuildUpcoming()
+        }
+        if answer.outlier, !wasOutlier, SettingsStore.shared.radioYouTubeSignal, let builder {
+            startYouTubeSignal(seed: seed, builder: builder)
         }
     }
 

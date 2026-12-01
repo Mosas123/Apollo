@@ -16,7 +16,8 @@ struct RadioStyleHearing: Codable, Equatable, Sendable {
     var top: [RadioStyleScore]
     /// The strongest style in each third of the preview, in time order.
     var parts: [String]
-    /// Which preview was heard ("BAILE INoLVIDABLE — Bad Bunny, Deezer 3117395011").
+    /// What was heard ("Deezer preview of BAILE INoLVIDABLE — Bad Bunny
+    /// (3117395011)", "the song as it played, 95 s").
     var source: String
 }
 
@@ -99,14 +100,14 @@ enum RadioStylePolicy {
     }
 
     /// "top 5: Cloud Rap 0.42 · Trap 0.35 · … · by third: Cloud Rap / Trap /
-    /// Salsa · preview: BAILE INoLVIDABLE — Bad Bunny, Deezer 3117395011".
+    /// Salsa · from: Deezer preview of BAILE INoLVIDABLE — Bad Bunny (…)".
     static func details(_ hearing: RadioStyleHearing) -> String {
         var text = "top 5: \(describe(hearing.top))"
         if !hearing.parts.isEmpty {
             text += " · by third: " + hearing.parts.joined(separator: " / ")
         }
         if !hearing.source.isEmpty {
-            text += " · preview: " + hearing.source
+            text += " · from: " + hearing.source
         }
         return text
     }

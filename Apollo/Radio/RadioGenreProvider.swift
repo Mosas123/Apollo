@@ -117,6 +117,33 @@ actor RadioGenreProvider {
         )
     }
 
+    /// The seed as it really played (ApoloEngine's audio): its hearing
+    /// replaces the preview's audio votes, and the verdict is worked out
+    /// again.
+    func hear(_ song: SongItem, hearing: RadioStyleHearing) async -> RadioGenreAnswer? {
+        let songKey = RadioKeys.key(song)
+        guard !songKey.isEmpty else { return nil }
+        var reading = await storedReading(for: songKey)
+        reading.add(
+            RadioStylePolicy.votes(hearing.styles),
+            from: .audio,
+            note: RadioStylePolicy.describe(hearing.styles)
+        )
+        memory[songKey] = reading
+        if !reading.votes.isEmpty {
+            await RadioDiscoveryCache.shared.store(reading, for: Self.cacheKey(songKey), ttl: Self.ttl)
+        }
+        guard let family = reading.verdict else { return nil }
+        return RadioGenreAnswer(
+            family: family.id,
+            sources: reading.sources,
+            outlier: reading.isOutlierForArtist,
+            summary: reading.summary,
+            audio: RadioStylePolicy.describe(hearing.styles),
+            audioDetails: RadioStylePolicy.details(hearing)
+        )
+    }
+
     // MARK: - Cache
 
     /// v3: the audio source and the notes (Nov 30, 2026); older readings

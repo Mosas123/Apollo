@@ -19,6 +19,8 @@ enum RadioStyleFrontEnd {
     static let bands = 96
     static let patchFrames = 128
     static let patchHop = 62
+    /// The shortest audio worth asking the model about.
+    static let minimumSeconds = 15
     static let bins = frameSize / 2 + 1
 
     // MARK: - Mel scale (Slaney)

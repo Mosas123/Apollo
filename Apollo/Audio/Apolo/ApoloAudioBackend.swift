@@ -29,6 +29,11 @@ final class ApoloAudioBackend {
             Log.player.info("APOLO_DIAG \(event)")
             self?.recordSeekDiagnostic(event)
         }
+        // Read-only copies of the decoded audio for the radio's style model.
+        // The listener ignores them unless a radio asked to hear its seed.
+        engine.setPCMHandler { samples, format, source in
+            RadioAudioListener.shared.receive(samples, format: format, source: source)
+        }
     }
 
     var state: PlaybackState { engine.state }

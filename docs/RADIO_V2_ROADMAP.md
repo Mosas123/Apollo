@@ -208,7 +208,8 @@ Apple alone left too many songs (and seeds) without a genre: a Bob Marley statio
 - [x] **Why a source had no answer** is in the report: `apple 10 results, none matched`, `recording not found`, `deezer no match`, `audio no preview`… Apple now looks at 10 results instead of 5.
 - [ ] To investigate with the new report: why Apple doesn't match some seeds (seen with Bad Bunny and Drake seeds).
 - Considered and left out: Spotify artist genres (being removed, often empty), Music Understanding (no genre), Discogs (genre and style, but 25–60 requests per minute), Last.fm tags (needs an API key and is non-commercial only; a good fit for a user add-on through the `metadata` capability).
-- [ ] Later, with ApoloEngine audio: the same model on the audio already playing (no preview download), and for more songs than the seed.
+- [x] **Hearing the seed as it plays (beta, needs ApoloEngine Beta for music).** ApoloEngine's branch `feat/pcm-observer` adds a read-only PCM handler (`setPCMHandler`) on both routes. `RadioAudioListener` mixes and resamples what plays to 16 kHz mono into a buffer allocated beforehand (no allocation on the audio thread) and stops when another song starts. The radio starts as usual and is refined twice: after 35 s, and with up to 95 s (or when the song ends, if it had at least 15 s). That hearing replaces the preview's audio votes, the verdict is worked out again, the target genre changes if needed (the upcoming songs are rebuilt) and YouTube may open if the seed turns out to be an outlier. The report says `Hearing the seed as it plays: listening / heard 95 s / off (…)`.
+- [ ] Later: hear more songs than the seed, and estimate energy from the same audio.
 
 ### When ApoloEngine is the only engine (later)
 

@@ -75,6 +75,9 @@ struct RadioDiagnosticsInput: Sendable {
     var seedSound: String?
     /// Its top 5 styles, the strongest per third and which preview.
     var seedSoundDetails: String?
+    /// Hearing the seed as it plays through ApoloEngine ("listening",
+    /// "heard 95 s", "off (needs ApoloEngine Beta for music)").
+    var liveListening: String?
     /// Songs each genre source helped to classify.
     var genreSources: [String: Int] = [:]
     var targetLanguage: String?
@@ -204,6 +207,9 @@ struct RadioDiagnostics: Equatable, Sendable {
         ]
         if let details = input.seedSoundDetails {
             genreLines.append("Seed sound details: \(details)")
+        }
+        if let live = input.liveListening {
+            genreLines.append("Hearing the seed as it plays: \(live)")
         }
         genreLines.append("Genre sources: \(Self.counts(input.genreSources))")
         genreLines.append(

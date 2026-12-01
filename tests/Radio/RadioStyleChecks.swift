@@ -11,6 +11,7 @@ struct RadioStyleChecks {
         frontEndMatchesTheReference()
         framingAndPatches()
         resampling()
+        streamingResampling()
         confidentStyles()
         hearingByThirds()
         discogsLabelsBecomeGenres()
@@ -101,6 +102,63 @@ struct RadioStyleChecks {
         precondition(RadioStyleFrontEnd.monoSignal(channels: [], sampleRate: 44100).isEmpty)
     }
 
+    /// ApoloEngine hands its audio over buffer by buffer: resampling the
+    /// pieces must give the same samples as resampling the whole song.
+    static func streamingResampling() {
+        let frames = 44100
+        let left: [Float] = (0..<frames).map { (index: Int) -> Float in Float(sin(Double(index) * 0.031)) }
+        let right: [Float] = (0..<frames).map { (index: Int) -> Float in Float(cos(Double(index) * 0.007)) }
+        let whole = RadioStyleFrontEnd.monoSignal(channels: [left, right], sampleRate: 44100)
+
+        var interleaved = [Float](repeating: 0, count: frames * 2)
+        for index in 0..<frames {
+            interleaved[index * 2] = left[index]
+            interleaved[index * 2 + 1] = right[index]
+        }
+        var resampler = RadioStreamResampler(sourceRate: 44100)
+        var output = [Float](repeating: 0, count: whole.count + 8)
+        var written = 0
+        var start = 0
+        for size in [1000, 4096, 333, 1, 20_000] where start < frames {
+            let end = min(start + size, frames)
+            interleaved.withUnsafeBufferPointer { all in
+                let piece = UnsafeBufferPointer(rebasing: all[(start * 2)..<(end * 2)])
+                output.withUnsafeMutableBufferPointer { out in
+                    guard let base = out.baseAddress else { return }
+                    written += resampler.append(piece, channels: 2, into: base + written, capacity: out.count - written)
+                }
+            }
+            start = end
+        }
+        if start < frames {
+            interleaved.withUnsafeBufferPointer { all in
+                let piece = UnsafeBufferPointer(rebasing: all[(start * 2)..<(frames * 2)])
+                output.withUnsafeMutableBufferPointer { out in
+                    guard let base = out.baseAddress else { return }
+                    written += resampler.append(piece, channels: 2, into: base + written, capacity: out.count - written)
+                }
+            }
+        }
+        precondition(written == whole.count || written == whole.count - 1, "written \(written) of \(whole.count)")
+        var worst: Float = 0
+        for index in 0..<written {
+            worst = max(worst, abs(output[index] - whole[index]))
+        }
+        precondition(worst < 1e-6, "pieces drift from the whole: \(worst)")
+
+        // A full buffer stops cleanly.
+        var limited = RadioStreamResampler(sourceRate: 48000)
+        let mono = [Float](repeating: 0.5, count: 4800)
+        var small = [Float](repeating: 0, count: 100)
+        let filled = mono.withUnsafeBufferPointer { input in
+            small.withUnsafeMutableBufferPointer { out -> Int in
+                guard let base = out.baseAddress else { return 0 }
+                return limited.append(input, channels: 1, into: base, capacity: 100)
+            }
+        }
+        precondition(filled == 100 && small.allSatisfy { $0 == 0.5 })
+    }
+
     static func confidentStyles() {
         let labels = ["Latin---Salsa", "Latin---Reggaeton", "Latin---Son Montuno", "Pop---Ballad", "Rock---Punk"]
         let salsa: [Float] = [0.6, 0.1, 0.2, 0.05, 0.01]
@@ -142,7 +200,7 @@ struct RadioStyleChecks {
         precondition(hearing.top.count == 3)
         let details = RadioStylePolicy.details(hearing)
         precondition(details.hasPrefix("top 5: Salsa 0.57"), details)
-        precondition(details.hasSuffix("by third: Cloud Rap / Salsa / Salsa · preview: " + source), details)
+        precondition(details.hasSuffix("by third: Cloud Rap / Salsa / Salsa · from: " + source), details)
     }
 
     /// Discogs styles map onto the shared vocabulary; unknown styles fall

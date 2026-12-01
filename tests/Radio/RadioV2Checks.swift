@@ -163,6 +163,9 @@ struct RadioV2Checks {
         input.seedSound = "Salsa 0.62 · Son Montuno 0.18"
         precondition(RadioDiagnostics(input).report.contains("Seed sound (audio model): Salsa 0.62 · Son Montuno 0.18"))
         precondition(!RadioDiagnostics(input).report.contains("Seed sound details"), "no details, no line")
+        precondition(!RadioDiagnostics(input).report.contains("Hearing the seed as it plays"))
+        input.liveListening = "heard 95 s"
+        precondition(RadioDiagnostics(input).report.contains("Hearing the seed as it plays: heard 95 s"))
         input.seedSoundDetails = "top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
         precondition(RadioDiagnostics(input).report.contains(
             "Seed sound details: top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
