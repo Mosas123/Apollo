@@ -33,9 +33,9 @@ struct RadioStyleChecks {
         let bands = RadioStyleFrontEnd.bands
         precondition(bank.count == bins * bands)
         let edges = RadioStyleFrontEnd.bandEdges()
-        let binWidth = 8000.0 / Double(bins - 1)
+        let binWidth: Double = 8000 / Double(bins - 1)
         for band in [10, 48, 95] {
-            var area = 0.0
+            var area: Double = 0
             for bin in 0..<bins {
                 area += Double(bank[bin * bands + band]) * binWidth
             }
@@ -80,17 +80,20 @@ struct RadioStyleChecks {
 
     static func resampling() {
         // Stereo 44.1 kHz with opposite channels mixes down to silence.
-        let left = (0..<44100).map { Float(sin(Double($0) * 0.05)) }
+        let left: [Float] = (0..<44100).map { (index: Int) -> Float in Float(sin(Double(index) * 0.05)) }
         let right = left.map { -$0 }
         let silent = RadioStyleFrontEnd.monoSignal(channels: [left, right], sampleRate: 44100)
         precondition(silent.count == 16000)
         precondition(silent.allSatisfy { abs($0) < 1e-6 })
 
         // A ramp stays a ramp at the new rate.
-        let ramp = (0..<48000).map { Float($0) }
+        let ramp: [Float] = (0..<48000).map { (index: Int) -> Float in Float(index) }
         let resampled = RadioStyleFrontEnd.monoSignal(channels: [ramp], sampleRate: 48000)
         precondition(resampled.count == 16000)
-        precondition(abs(resampled[100] - 300) < 1e-3 && abs(resampled[15999] - 47997) < 1e-2)
+        let early: Float = resampled[100]
+        let late: Float = resampled[15999]
+        precondition(abs(early - 300) < 1e-3, "sample 100 sits at input 300")
+        precondition(abs(late - 47997) < 1e-2, "the last sample sits at input 47997")
 
         let native = RadioStyleFrontEnd.monoSignal(channels: [[1, 2, 3]], sampleRate: 16000)
         precondition(native == [1, 2, 3], "16 kHz mono passes through")
@@ -114,7 +117,10 @@ struct RadioStyleChecks {
 
         let rows: [[Float]] = [[0.2, 0.4], [0.4, 0]]
         let mean = RadioStylePolicy.average(rows)
-        precondition(abs(mean[0] - 0.3) < 1e-6 && abs(mean[1] - 0.2) < 1e-6)
+        let first: Float = mean[0]
+        let second: Float = mean[1]
+        precondition(abs(first - 0.3) < 1e-6)
+        precondition(abs(second - 0.2) < 1e-6)
         precondition(RadioStylePolicy.average([]).isEmpty)
     }
 

@@ -35,12 +35,21 @@ enum RadioStylePolicy {
     /// The styles the model is confident about, strongest first: the top one
     /// when it reaches `minimumTop`, and up to two more that reach 30 % of it.
     static func confident(_ scores: [Float], labels: [String]) -> [RadioStyleScore] {
-        let ranked = zip(labels, scores)
-            .map { label, score in RadioStyleScore(label: label, score: score) }
-            .sorted { $0.score == $1.score ? $0.label < $1.label : $0.score > $1.score }
+        var styles: [RadioStyleScore] = []
+        for (label, score) in zip(labels, scores) {
+            styles.append(RadioStyleScore(label: label, score: score))
+        }
+        let ranked = styles.sorted(by: ranksBefore)
         guard let top = ranked.first, top.score >= minimumTop else { return [] }
-        let threshold = max(minimumTop, top.score * relativeFloor)
-        return Array(ranked.prefix { $0.score >= threshold }.prefix(maximumStyles))
+        let threshold: Float = max(minimumTop, top.score * relativeFloor)
+        let strong = ranked.filter { (style: RadioStyleScore) -> Bool in style.score >= threshold }
+        return Array(strong.prefix(maximumStyles))
+    }
+
+    /// Higher score first; ties by label, so the order is stable.
+    private static func ranksBefore(_ lhs: RadioStyleScore, _ rhs: RadioStyleScore) -> Bool {
+        if lhs.score != rhs.score { return lhs.score > rhs.score }
+        return lhs.label < rhs.label
     }
 
     /// "Latin---Salsa" → "Salsa".

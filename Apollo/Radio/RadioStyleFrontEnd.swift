@@ -82,8 +82,9 @@ enum RadioStyleFrontEnd {
         return bank
     }()
 
-    static let window: [Float] = (0..<frameSize).map { index in
-        Float(0.5 - 0.5 * cos(2 * Double.pi * Double(index) / Double(frameSize - 1)))
+    static let window: [Float] = (0..<frameSize).map { (index: Int) -> Float in
+        let phase: Double = 2 * Double.pi * Double(index) / Double(frameSize - 1)
+        return Float(0.5 - 0.5 * cos(phase))
     }
 
     /// DFT basis, `frameSize` rows × `2 * bins` columns: cosines, then minus
@@ -93,7 +94,8 @@ enum RadioStyleFrontEnd {
         var values = [Float](repeating: 0, count: frameSize * columns)
         for sample in 0..<frameSize {
             for bin in 0..<bins {
-                let angle = 2 * Double.pi * Double(bin * sample % frameSize) / Double(frameSize)
+                let turns = Double((bin * sample) % frameSize) / Double(frameSize)
+                let angle: Double = 2 * Double.pi * turns
                 values[sample * columns + bin] = Float(cos(angle))
                 values[sample * columns + bins + bin] = Float(-sin(angle))
             }
