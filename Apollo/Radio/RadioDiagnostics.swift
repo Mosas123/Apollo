@@ -87,6 +87,8 @@ struct RadioDiagnosticsInput: Sendable {
     var seedSoundDetails: String?
     /// Songs of the heard style added when the seed doesn't sound like its artist.
     var styleFill: String?
+    /// Radio picks that left the queue once measured (a genre jump).
+    var droppedOnceMeasured = 0
     /// Hearing the seed as it plays through ApoloEngine ("listening",
     /// "heard 95 s", "off (needs ApoloEngine Beta for music)").
     var liveListening: String?
@@ -185,7 +187,8 @@ struct RadioDiagnostics: Equatable, Sendable {
             "Smallest gap between songs sharing an artist: \(gap) (\(ruleText))",
             "Songs with guest artists: \(guests)",
             Self.transitions(input),
-            "Held back (opened a recent radio from this seed): \(input.heldBack)"
+            "Held back (opened a recent radio from this seed): \(input.heldBack)",
+            "Dropped once measured (a genre jump from the station's): \(input.droppedOnceMeasured)"
         ]))
 
         var feedback = [

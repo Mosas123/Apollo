@@ -178,6 +178,8 @@ final class RadioSession {
         var liveListening: String?
         /// Songs of the heard style added when the seed doesn't sound like its artist.
         var styleFill: String?
+        /// Radio picks that left the queue once measured (a genre jump).
+        var droppedOnceMeasured = 0
         var events: [RadioDiagnosticEvent] = []
     }
 
@@ -308,6 +310,7 @@ final class RadioSession {
         input.seedSound = stats.seedSound
         input.seedSoundDetails = stats.seedSoundDetails
         input.styleFill = stats.styleFill
+        input.droppedOnceMeasured = stats.droppedOnceMeasured
         input.liveListening = stats.liveListening
         input.genreSources = stats.genreSources
         input.targetLanguage = picker.targetLanguage
@@ -1175,12 +1178,15 @@ final class RadioSession {
     /// the queue and one song per artist of the pool. The artist averages
     /// cover the rest of the pool.
     private static let genreLookupsPerRun = 3
+    /// Upcoming songs that always get Apple's genre (rate limited).
+    private static let appleQueueSongs = 5
 
     private func measureEnergyIfNeeded() {
         guard isActive, !isPreparing, energyTask == nil,
               Date().timeIntervalSince(lastEnergyRunAt) >= 15 else { return }
         let onCellular = NetworkStatus.shared.isCellular
         let queueKeys = soundQueueKeys()
+        let nextKeys = upcomingKeys(Self.appleQueueSongs)
         let backlog = energyBacklog(limit: 18, queueKeys: queueKeys, onCellular: onCellular)
         guard !backlog.isEmpty else { return }
         lastEnergyRunAt = Date()
@@ -1192,13 +1198,17 @@ final class RadioSession {
                 let chunk = Array(backlog[start..<min(start + 3, backlog.count)])
                 // Apple's catalogue is rate limited: only the first songs of
                 // each run may look a genre up; the rest read the cache.
-                let genreLookups = start < Self.genreLookupsPerRun
+                let firstChunk = start < Self.genreLookupsPerRun
                 start += 3
                 let results = await withTaskGroup(of: EnergyMeasurement.self) { group in
                     for song in chunk {
                         // The queue's previews always; the rest of the pool
                         // only off cellular data (about 0.5 MB each).
                         let hearSound = onSoundScale && (queueKeys.contains(RadioKeys.key(song)) || !onCellular)
+                        // The next songs always get Apple's genre: Deezer
+                        // files most Latin albums as "Latin Music", which
+                        // can't tell reggaeton from bachata.
+                        let genreLookups = firstChunk || nextKeys.contains(RadioKeys.key(song))
                         group.addTask {
                             var reading: RadioEnergyReading?
                             if !onSoundScale {
@@ -1256,6 +1266,7 @@ final class RadioSession {
             }
             adoptNeighbourGenreIfNeeded()
             refineOpeningIfNeeded()
+            dropClashingUpcoming()
             // Songs that entered the queue meanwhile (a rebuild, the heard
             // style's songs) are measured in the next round, without
             // waiting for the next song.
@@ -1328,10 +1339,57 @@ final class RadioSession {
     private func isOff(_ song: SongItem) -> Bool {
         let key = RadioKeys.key(song)
         let value = energy(key: key, artist: RadioKeys.artistKey(song))
-        let energyOff = RadioEnergyPolicy.penalty(energy: value, target: picker.targetEnergy) > 0
-        let genreOff = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == false
+        let genreMatch = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre)
+        // A song of the station's own genre only counts as off when its
+        // energy is far from the target: energy readings are the noisier
+        // signal (a slower bachata on a bachata station stays).
+        let slack = genreMatch == true ? RadioEnergyPolicy.tolerance : 0
+        let gap = value.flatMap { measured in picker.targetEnergy.map { abs(measured - $0) } }
+        let energyOff = (gap ?? 0) > RadioEnergyPolicy.tolerance + slack
+        let genreOff = genreMatch == false
         let languageOff = RadioLanguagePolicy.matches(languageByKey[key], picker.targetLanguage) == false
         return energyOff || genreOff || languageOff
+    }
+
+    /// Keys of the next `count` songs after the one playing.
+    private func upcomingKeys(_ count: Int) -> Set<String> {
+        let nowPlaying = NowPlaying.shared
+        guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return [] }
+        return Set(nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex + 1).prefix(count).map(RadioKeys.key))
+    }
+
+    /// Radio picks found to be a genre jump from the station's once measured
+    /// (a reggaeton filed as "Latin Music" until Apple answered) leave the
+    /// queue, and the buffer refills at the end. The next song only with
+    /// more than 30 s left of the current one, as when the target changes.
+    /// Songs the listener added always stay.
+    private func dropClashingUpcoming() {
+        let nowPlaying = NowPlaying.shared
+        guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
+        let firstUpcoming = nowPlaying.queueIndex + 1
+        let remaining = nowPlaying.duration - nowPlaying.currentTime
+        let nextReplaceable = nowPlaying.duration > 0 && remaining > 30
+        var kept = Array(nowPlaying.queueSongs[..<firstUpcoming])
+        var dropped: [String] = []
+        for (offset, song) in nowPlaying.queueSongs[firstUpcoming...].enumerated() {
+            let key = RadioKeys.key(song)
+            guard let ring = ringByKey[key], offset > 0 || nextReplaceable,
+                  RadioGenreFamilies.step(from: picker.targetGenre, to: genreByKey[key]) >= 2 else {
+                kept.append(song)
+                continue
+            }
+            // Its ring slot frees up; the song itself is not picked again.
+            picker.release(key, ring: ring)
+            picker.used.insert(key)
+            dropped.append(song.title)
+        }
+        guard !dropped.isEmpty else { return }
+        trace("RADIO_QUEUE dropped once measured: " + dropped.joined(separator: ", "))
+        stats.droppedOnceMeasured += dropped.count
+        nowPlaying.queueSongs = kept
+        nowPlaying.queueDidChange()
+        nowPlaying.persistQueueState()
+        ensureBuffer()
     }
 
     /// The song playing and the next 8: on the sound scale their previews

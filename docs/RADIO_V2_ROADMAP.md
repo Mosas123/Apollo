@@ -232,6 +232,10 @@ Apple alone left too many songs (and seeds) without a genre: a Bob Marley statio
   - Apple's genre overrules a hearing that is one step off when the artist's MusicBrainz tags agree with Apple (`RadioGenreReading.overruledHearing`). A jump away from both is still the hearing's call (a salsa song by a reggaeton artist). Report: `audio latin-pop (overruled: apple and musicbrainz agree on tropical)`.
   - The outlier fix above (a bridge is no outlier).
   - Deezer matching: when the exact title isn't found, the same song in another version counts (`DeezerRadioClient.coreTitle`: no brackets, featured acts or " - Remix" ending), and a third search uses the bare title. Remixes get a preview, an energy and a genre.
+- [x] **QA (Dec 1), Rechazame (Prince Royce, bachata).** The target was tropical, yet half the songs in a row were genre jumps: reggaeton such as Pepas and Dile came in at the seed's high energy (0.83: the moods model hears bachata as very danceable and happy), while a real bachata, Propuesta Indecente, was re-picked for being 0.2 calmer. Reggaeton slipped through because Deezer files most Latin albums as "Latin Music", one step from everything Latin, and Apple (which says "Urbano latino") was only asked for 3 songs per measuring round. Fixed:
+  - The next 5 queue songs always get Apple's genre.
+  - Radio picks found to be a genre jump from the station's once measured leave the queue, and the buffer refills at the end (the next song only with more than 30 s left). Songs the listener added stay. Report: `Dropped once measured (a genre jump from the station's): N`; trace `RADIO_QUEUE dropped once measured: …`.
+  - A song of the station's own genre only counts as off for energy beyond twice the tolerance (0.30 instead of 0.15): energy is the noisier signal.
 - [ ] Step 2: hear every song as it plays (the ApoloEngine tap already used for the seed); a full-song reading replaces the preview's, and previews get a wider tolerance in the picker.
 - [ ] Step 3: the next song from the prefetch (`StreamPrebuffer`, needs a read-only "file ready" hook), before it plays.
 - [ ] Later: without the model, the sound measures alone, once calibrated.
