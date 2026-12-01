@@ -158,6 +158,18 @@ struct RadioV2Checks {
         }
         precondition(RadioDiagnostics(RadioDiagnosticsInput()).report.contains("State: not started"))
         precondition(report.contains("Seed genre votes: not asked yet"))
+        precondition(report.contains("Seed sound (audio model): not asked yet"))
+        input.seedSound = "off"
+        precondition(RadioDiagnostics(input).report.contains(
+            "Seed sound (audio model): off (Settings → Player → Radio → Song style from audio)"
+        ))
+        input.seedSound = "Salsa 0.62 · Son Montuno 0.18"
+        precondition(RadioDiagnostics(input).report.contains("Seed sound (audio model): Salsa 0.62 · Son Montuno 0.18"))
+        precondition(!RadioDiagnostics(input).report.contains("Seed sound details"), "no details, no line")
+        input.seedSoundDetails = "top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
+        precondition(RadioDiagnostics(input).report.contains(
+            "Seed sound details: top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
+        ))
 
         // Bug 7: the report shows what every source said about the seed.
         input.seedGenreVotes = "apple no answer · recording tropical · musicbrainz latin-urban"
@@ -722,15 +734,17 @@ struct RadioV2Checks {
         precondition(RadioGenreLookup.cacheOnly.rounds(for: empty).isEmpty)
         precondition(RadioGenreLookup.light.rounds(for: empty) == [[.deezer]])
         precondition(RadioGenreLookup.standard.rounds(for: empty) == [[.deezer], [.apple]])
-        precondition(RadioGenreLookup.seed.rounds(for: empty) == [[.apple, .deezer, .recording], [.musicbrainz]],
-                     "seeds ask Apple, Deezer and the recording together, then the artist")
+        let seedRounds = RadioGenreLookup.seed.rounds(for: empty)
+        precondition(seedRounds == [[.apple, .deezer, .recording, .audio], [.musicbrainz]],
+                     "seeds ask Apple, Deezer and the per-song sources together, then the artist")
         precondition(!RadioGenreLookup.standard.allows(.recording), "only seeds ask for the recording")
+        precondition(!RadioGenreLookup.standard.allows(.audio), "only seeds are listened to")
 
         var seedAsked = RadioGenreReading()
         seedAsked.add([], from: .apple)
         seedAsked.add([], from: .deezer)
         seedAsked.add([], from: .musicbrainz)
-        precondition(RadioGenreLookup.seed.rounds(for: seedAsked) == [[.recording]],
+        precondition(RadioGenreLookup.seed.rounds(for: seedAsked) == [[.recording, .audio]],
                      "a reading cached before recordings existed still asks the recording")
 
         var asked = RadioGenreReading()
@@ -953,6 +967,75 @@ struct RadioV2Checks {
 
         precondition(RadioGenreReading().summary == "not asked yet")
         precondition(RadioGenreSource.recording.weight > RadioGenreSource.apple.weight)
+        precondition(RadioGenreSource.audio.weight > RadioGenreSource.recording.weight, "hearing beats reading")
+        precondition(RadioGenreSource.audio.isPerSong && !RadioGenreSource.deezer.isPerSong)
+
+        // The report says why a source had no answer.
+        var noted = RadioGenreReading()
+        noted.add([], from: .apple, note: "10 results, none matched")
+        noted.add([], from: .recording, note: "not found")
+        noted.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer, note: "ignored")
+        precondition(noted.summary == "apple 10 results, none matched · recording not found · deezer latin")
+        noted.add(RadioGenreFamilies.votes(from: ["salsa"], source: .recording), from: .recording)
+        precondition(noted.notes?["recording"] == nil, "an answer clears the note")
+        let encodedNotes = try? JSONEncoder().encode(noted)
+        let decodedNotes = encodedNotes.flatMap { try? JSONDecoder().decode(RadioGenreReading.self, from: $0) }
+        precondition(decodedNotes == noted, "notes survive the disk cache")
+        let legacy = Data(#"{"votes":[],"tried":["apple"]}"#.utf8)
+        precondition((try? JSONDecoder().decode(RadioGenreReading.self, from: legacy)) != nil,
+                     "readings cached before notes still decode")
+
+        // The audio model hears salsa first but also some reggaeton: the song
+        // keeps its own genre, but it isn't called an outlier (careful).
+        var mixed = RadioGenreReading()
+        mixed.add(RadioGenreFamilies.votes(from: ["Salsa", "Reggaeton"], source: .audio), from: .audio)
+        mixed.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(mixed.verdict?.id == "tropical", "a precise per-song answer is the verdict")
+        precondition(!mixed.isOutlierForArtist, "some reggaeton heard: not an outlier")
+
+        var heard = RadioGenreReading()
+        heard.add(RadioGenreFamilies.votes(from: ["Salsa", "Son Montuno"], source: .audio), from: .audio)
+        heard.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(heard.isOutlierForArtist && heard.verdict?.id == "tropical")
+
+        // QA, Nov 30: the model hears Bad Bunny's salsa as trap (Discogs
+        // files his music under hip hop). A neighbour of the artist's genre
+        // confirms the artist: no outlier, and the album and artist decide.
+        var trap = RadioGenreReading()
+        trap.add([], from: .apple)
+        trap.add([], from: .recording)
+        trap.add(RadioGenreFamilies.votes(from: ["Cloud Rap", "Trap", "Pop Rap"], source: .audio), from: .audio)
+        trap.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        trap.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(trap.songFamily?.id == "hip-hop")
+        precondition(!trap.isOutlierForArtist, "trap next to reggaeton is no surprise")
+        precondition(trap.verdict?.id == "latin-urban", "the album and artist are the more precise answer")
+        guard let hipHop = RadioGenreFamilies.classify("hip-hop"),
+              let urbano = RadioGenreFamilies.classify("reggaeton"),
+              let salsaFamily = RadioGenreFamilies.classify("salsa") else {
+            preconditionFailure("families")
+        }
+        precondition(RadioGenreFamilies.areNeighbours(hipHop, urbano))
+        precondition(RadioGenreFamilies.areNeighbours(urbano, hipHop))
+        precondition(!RadioGenreFamilies.areNeighbours(salsaFamily, urbano), "salsa is not reggaeton")
+        precondition(!RadioGenreFamilies.areNeighbours(urbano, urbano), "a family is not its own neighbour")
+
+        // QA, Nov 30: "El Cantante" (Héctor Lavoe), heard as salsa.
+        var lavoe = RadioGenreReading()
+        lavoe.add(RadioGenreFamilies.votes(from: ["Salsa y Tropical"], source: .apple), from: .apple)
+        lavoe.add([], from: .recording, note: "no genres")
+        lavoe.add(RadioGenreFamilies.votes(from: ["Salsa", "Guaguancó", "Afro-Cuban"], source: .audio), from: .audio)
+        lavoe.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        lavoe.add([], from: .musicbrainz, note: "no genres")
+        precondition(lavoe.verdict?.id == "tropical" && !lavoe.isOutlierForArtist)
+        precondition(lavoe.summary
+            == "apple tropical · recording no genres · audio tropical · deezer latin · musicbrainz no genres")
+
+        // An umbrella per-song answer doesn't override the album and artist.
+        var vague = RadioGenreReading()
+        vague.add(RadioGenreFamilies.votes(from: ["Latin"], source: .audio), from: .audio)
+        vague.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
+        precondition(vague.verdict?.id == "latin-urban")
     }
 
     /// Bug 8: the discovery ring was always empty because the seed's own

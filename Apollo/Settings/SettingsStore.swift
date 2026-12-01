@@ -451,6 +451,13 @@ final class SettingsStore: @unchecked Sendable {
         didSet { Self.defaults.set(radioYouTubeSignal, forKey: Keys.radioYouTubeSignal) }
     }
 
+    /// Song radios listen to a 30 s preview of the seed with an on-device
+    /// model to tell its style (salsa vs reggaeton). Opt-in: the model is a
+    /// separate, non-commercial download.
+    var radioAudioStyle: Bool {
+        didSet { Self.defaults.set(radioAudioStyle, forKey: Keys.radioAudioStyle) }
+    }
+
     /// Hidden technical screens (radio and brain diagnostics). Toggled by
     /// tapping the version in About seven times.
     var developerMode: Bool {
@@ -597,6 +604,7 @@ final class SettingsStore: @unchecked Sendable {
         static let gaplessPlayback = "settings.gaplessPlayback"
         static let autoplaySimilar = "settings.autoplaySimilar"
         static let radioYouTubeSignal = "settings.radioYouTubeSignal"
+        static let radioAudioStyle = "settings.radioAudioStyle"
         static let developerMode = "settings.developerMode"
         static let persistQueue = "settings.persistQueue"
         static let playerVolume = "settings.playerVolume"
@@ -738,6 +746,7 @@ final class SettingsStore: @unchecked Sendable {
         gaplessPlayback = Self.load(Keys.gaplessPlayback, default: true)
         autoplaySimilar = Self.load(Keys.autoplaySimilar, default: true)
         radioYouTubeSignal = Self.load(Keys.radioYouTubeSignal, default: true)
+        radioAudioStyle = Self.load(Keys.radioAudioStyle, default: false)
         developerMode = Self.load(Keys.developerMode, default: false)
         persistQueue = Self.load(Keys.persistQueue, default: false)
         playerVolume = Self.load(Keys.playerVolume, default: 1)

@@ -11,6 +11,22 @@ struct RadioGenreAnswer: Sendable {
     var outlier = false
     /// Every source asked, with its answer (diagnostics).
     var summary = ""
+    /// What the audio model heard ("Salsa 0.62 · Son 0.18"), or why it
+    /// didn't listen ("off", "model not downloaded"). Nil when not asked.
+    var audio: String?
+    /// Top 5 styles, the strongest per third and which preview (report).
+    var audioDetails: String?
+}
+
+/// One source's answer: its votes, or why it has none.
+private struct RadioGenreSourceAnswer: Sendable {
+    var votes: [RadioGenreVote] = []
+    var note: String?
+    /// A passing failure (a download that broke): ask again next time
+    /// instead of remembering "no answer".
+    var retry = false
+    /// The audio model's full hearing, for the report.
+    var details: String?
 }
 
 /// A song's genre from a chain of sources, like the energy chain:
@@ -24,9 +40,12 @@ struct RadioGenreAnswer: Sendable {
 ///    only for seeds that are still unknown; tags already fetched in this
 ///    run are free for any song of that artist.
 ///
+/// 5. Seeds only: MusicBrainz genres of the recording itself, and (opt-in)
+///    the styles an on-device model hears in a 30 s preview.
+///
 /// Each source's names become a family of one shared vocabulary and vote
-/// (`RadioGenreFamilies.resolve`). New sources (user add-ons, an on-device
-/// model once the playback engine shares its audio) only add votes here.
+/// (`RadioGenreFamilies.resolve`). New sources (user add-ons, the audio the
+/// playback engine already plays) only add votes here.
 actor RadioGenreProvider {
     static let shared = RadioGenreProvider()
 
@@ -49,12 +68,31 @@ actor RadioGenreProvider {
             reading.add(RadioGenreFamilies.votes(from: tags, source: .musicbrainz), from: .musicbrainz)
         }
 
+        var audio: String?
+        var audioDetails: String?
         for round in lookup.rounds(for: reading) {
             // A thorough lookup asks every round, to compare song and artist.
             guard lookup.thorough || reading.needsMore else { break }
-            for (source, votes) in await ask(round, about: song) {
-                reading.add(votes, from: source)
+            var sources = round
+            // The audio model only counts as asked once it can listen, so a
+            // seed is heard as soon as the user turns it on.
+            if sources.contains(.audio), let reason = await RadioAudioStyle.shared.unavailableReason() {
+                sources.removeAll { $0 == .audio }
+                audio = reason
             }
+            for (source, answer) in await ask(sources, about: song) {
+                if source == .audio {
+                    audio = answer.note
+                    audioDetails = answer.details
+                }
+                guard !answer.retry else { continue }
+                reading.add(answer.votes, from: source, note: answer.note)
+            }
+        }
+        if lookup.audio, audio == nil, reading.hasTried(.audio),
+           let hearing = await RadioAudioStyle.shared.cached(song) {
+            audio = RadioStylePolicy.describe(hearing.styles)
+            audioDetails = RadioStylePolicy.details(hearing)
         }
 
         if reading != initial {
@@ -73,13 +111,17 @@ actor RadioGenreProvider {
             family: family.id,
             sources: reading.sources,
             outlier: reading.isOutlierForArtist,
-            summary: reading.summary
+            summary: reading.summary,
+            audio: audio,
+            audioDetails: audioDetails
         )
     }
 
     // MARK: - Cache
 
-    private static func cacheKey(_ songKey: String) -> String { "genre.v2.\(songKey)" }
+    /// v3: the audio source and the notes (Nov 30, 2026); older readings
+    /// are asked again so seeds get heard and the report shows reasons.
+    private static func cacheKey(_ songKey: String) -> String { "genre.v3.\(songKey)" }
 
     private func storedReading(for songKey: String) async -> RadioGenreReading {
         if let known = memory[songKey] { return known }
@@ -100,12 +142,12 @@ actor RadioGenreProvider {
     private func ask(
         _ sources: [RadioGenreSource],
         about song: SongItem
-    ) async -> [(RadioGenreSource, [RadioGenreVote])] {
-        let answers = await withTaskGroup(of: (RadioGenreSource, [RadioGenreVote]).self) { group in
+    ) async -> [(RadioGenreSource, RadioGenreSourceAnswer)] {
+        let answers = await withTaskGroup(of: (RadioGenreSource, RadioGenreSourceAnswer).self) { group in
             for source in sources {
-                group.addTask { (source, await self.votes(from: source, for: song)) }
+                group.addTask { (source, await self.answer(from: source, for: song)) }
             }
-            var collected: [(RadioGenreSource, [RadioGenreVote])] = []
+            var collected: [(RadioGenreSource, RadioGenreSourceAnswer)] = []
             for await answer in group {
                 collected.append(answer)
             }
@@ -117,41 +159,74 @@ actor RadioGenreProvider {
         }
     }
 
-    private func votes(from source: RadioGenreSource, for song: SongItem) async -> [RadioGenreVote] {
+    private func answer(from source: RadioGenreSource, for song: SongItem) async -> RadioGenreSourceAnswer {
         let artists = song.artists.map(\.name)
         switch source {
         case .apple:
-            guard let genre = await appleGenre(for: song) else { return [] }
-            return RadioGenreFamilies.votes(from: [genre], source: .apple)
+            return await appleAnswer(for: song)
         case .deezer:
-            let names = await DeezerRadioClient.shared.albumGenres(
+            guard let names = await DeezerRadioClient.shared.albumGenres(
                 isrc: song.isrc,
                 title: song.title,
                 artists: artists
-            ) ?? []
-            return RadioGenreFamilies.votes(from: names, source: .deezer)
+            ) else { return RadioGenreSourceAnswer(note: "no match") }
+            return Self.sourceAnswer(RadioGenreFamilies.votes(from: names, source: .deezer), names: names)
         case .recording:
             let durationMS = song.duration > 0 ? song.duration * 1000 : nil
-            let genres = await musicBrainz.recordingGenres(
+            guard let genres = await musicBrainz.recordingGenres(
                 title: song.title,
                 artist: artists.first ?? "",
                 durationMS: durationMS
-            )
-            return RadioGenreFamilies.votes(from: genres, source: .recording)
+            ) else { return RadioGenreSourceAnswer(note: "not found") }
+            return Self.sourceAnswer(RadioGenreFamilies.votes(from: genres, source: .recording), names: genres)
+        case .audio:
+            switch await RadioAudioStyle.shared.listen(to: song) {
+            case let .heard(hearing):
+                return RadioGenreSourceAnswer(
+                    votes: RadioStylePolicy.votes(hearing.styles),
+                    note: RadioStylePolicy.describe(hearing.styles),
+                    details: RadioStylePolicy.details(hearing)
+                )
+            case let .unavailable(reason):
+                return RadioGenreSourceAnswer(note: reason)
+            case let .failed(reason):
+                return RadioGenreSourceAnswer(note: reason, retry: true)
+            }
         case .musicbrainz:
-            guard let artist = artists.first, !artist.isEmpty else { return [] }
+            guard let artist = artists.first, !artist.isEmpty else { return RadioGenreSourceAnswer(note: "no artist") }
             let tags = await musicBrainz.artistTags(name: artist, limit: 8)
-            return RadioGenreFamilies.votes(from: tags, source: .musicbrainz)
+            return Self.sourceAnswer(RadioGenreFamilies.votes(from: tags, source: .musicbrainz), names: tags)
         }
     }
 
+    /// Votes, or why there are none: no names at all, or only names that say
+    /// nothing about the music ("Music", "Holiday").
+    private static func sourceAnswer(_ votes: [RadioGenreVote], names: [String]) -> RadioGenreSourceAnswer {
+        guard votes.isEmpty else { return RadioGenreSourceAnswer(votes: votes) }
+        let note = names.isEmpty ? "no genres" : "only \(names.prefix(2).joined(separator: ", "))"
+        return RadioGenreSourceAnswer(note: note)
+    }
+
     /// Apple's per-track genre, through the same iTunes search the catalogue
-    /// enrichment uses.
-    private func appleGenre(for song: SongItem) async -> String? {
+    /// enrichment uses. The note says why there is none, so a seed Apple
+    /// can't match shows the reason in the radio report.
+    private func appleAnswer(for song: SongItem) async -> RadioGenreSourceAnswer {
         let artist = song.artists.first?.name ?? ""
         let term = [song.title, artist].filter { !$0.isEmpty }.joined(separator: " ")
-        let items = (try? await apple.search(term: term, entity: .song, limit: 5)) ?? []
-        return Self.bestMatch(for: song, artist: artist, in: items)?.genre
+        let items: [AppleCatalogItem]
+        do {
+            items = try await apple.search(term: term, entity: .song, limit: 10)
+        } catch AppleCatalogError.http(let code) {
+            return RadioGenreSourceAnswer(note: "HTTP \(code)")
+        } catch {
+            return RadioGenreSourceAnswer(note: "unreachable")
+        }
+        guard !items.isEmpty else { return RadioGenreSourceAnswer(note: "no results") }
+        guard let match = Self.bestMatch(for: song, artist: artist, in: items) else {
+            return RadioGenreSourceAnswer(note: "\(items.count) results, none matched")
+        }
+        guard let genre = match.genre, !genre.isEmpty else { return RadioGenreSourceAnswer(note: "no genre") }
+        return Self.sourceAnswer(RadioGenreFamilies.votes(from: [genre], source: .apple), names: [genre])
     }
 
     private static func bestMatch(

@@ -33,15 +33,19 @@ enum RadioGenreSource: String, Codable, CaseIterable, Sendable {
     /// MusicBrainz genres and tags of the recording itself: what the
     /// community says this one song is.
     case recording
+    /// The styles an on-device model hears in the song's audio (Essentia's
+    /// Discogs-EffNet on a 30 s preview): what the song sounds like.
+    case audio
     /// Deezer's album genres.
     case deezer
     /// MusicBrainz artist genres and tags.
     case musicbrainz
 
     /// How much one answer counts in the vote: per-song beats per-album
-    /// beats per-artist.
+    /// beats per-artist, and hearing the song beats reading about it.
     var weight: Double {
         switch self {
+        case .audio: return 1.5
         case .recording: return 1.2
         case .apple: return 1.0
         case .deezer: return 0.8
@@ -51,7 +55,7 @@ enum RadioGenreSource: String, Codable, CaseIterable, Sendable {
 
     /// Sources that describe the song itself, not its album or artist.
     /// Apple's track genre is left out: in practice it is the album's.
-    var isPerSong: Bool { self == .recording }
+    var isPerSong: Bool { self == .recording || self == .audio }
 }
 
 enum RadioGenreFamilies {
@@ -95,7 +99,10 @@ enum RadioGenreFamilies {
             "latin hip hop", "reggaeton", "regueton", "dembow", "perreo", "urbano"
         ]),
         Entry(id: "tropical", group: "latin", phrases: [
-            "tropical", "salsa", "bachata", "merengue", "cumbia", "vallenato", "son cubano", "timba", "tropicale"
+            "tropical", "salsa", "bachata", "merengue", "cumbia", "vallenato", "son cubano", "timba", "tropicale",
+            // Discogs styles (the audio model's vocabulary).
+            "son montuno", "guaracha", "guaguanco", "mambo", "cha cha", "boogaloo", "pachanga", "charanga",
+            "descarga", "afro cuban", "rumba", "cubano", "porro", "compas", "guajira"
         ]),
         Entry(id: "regional-mexican", group: "latin", phrases: [
             "regional mexicano", "musica mexicana", "mexicano", "mexicana", "mexican", "banda", "norteno",
@@ -109,7 +116,8 @@ enum RadioGenreFamilies {
         ]),
         Entry(id: "brazilian", group: "brazilian", phrases: [
             "brazilian", "brasileira", "brasileiro", "mpb", "sertanejo", "samba", "bossa nova", "bossa",
-            "pagode", "forro", "axe", "funk carioca", "funk brasileiro", "baile funk", "brega", "piseiro"
+            "pagode", "forro", "axe", "funk carioca", "funk brasileiro", "baile funk", "brega", "piseiro",
+            "baiao", "batucada", "bossanova"
         ]),
         Entry(id: "african", group: "african", phrases: [
             "african", "afrique", "africaine", "afrobeats", "afrobeat", "afropop", "afro", "amapiano",
@@ -118,7 +126,7 @@ enum RadioGenreFamilies {
         Entry(id: "reggae", group: "reggae", phrases: [
             "reggae", "roots reggae", "ska", "rocksteady", "dub", "lovers rock"
         ]),
-        Entry(id: "dancehall", group: "reggae", phrases: ["dancehall", "ragga", "soca"]),
+        Entry(id: "dancehall", group: "reggae", phrases: ["dancehall", "ragga", "soca", "calypso"]),
         Entry(id: "kpop", group: "asian", phrases: ["k pop", "kpop", "korean"]),
         Entry(id: "jpop", group: "asian", phrases: ["j pop", "jpop", "j rock", "japanese", "city pop", "enka"]),
         Entry(id: "asian", group: "asian", phrases: [
@@ -154,7 +162,8 @@ enum RadioGenreFamilies {
         ]),
         Entry(id: "country", group: "country", phrases: ["country", "bluegrass", "honky tonk"]),
         Entry(id: "folk", group: "folk", phrases: [
-            "folk", "singer songwriter", "cantautor", "americana", "acoustic", "folklore", "folclore", "chanson"
+            "folk", "singer songwriter", "cantautor", "americana", "acoustic", "folklore", "folclore", "chanson",
+            "nueva cancion"
         ]),
         Entry(id: "jazz", group: "jazz", phrases: ["jazz", "swing", "bebop", "big band"]),
         Entry(id: "blues", group: "blues", phrases: ["blues"]),
@@ -232,6 +241,22 @@ enum RadioGenreFamilies {
         return members.first
     }
 
+    /// Families of different groups that sound alike: Latin trap is trap,
+    /// reggaeton grew out of dancehall, Latin pop is pop. An audio model
+    /// trained on one often names the other (it hears Bad Bunny as trap).
+    private static let neighbourPairs: [Set<String>] = [
+        ["latin-urban", "hip-hop"],
+        ["latin-urban", "dancehall"],
+        ["latin-urban", "r&b"],
+        ["latin-pop", "pop"]
+    ]
+
+    /// Two different families of different groups that still sound alike.
+    static func areNeighbours(_ lhs: RadioGenreFamily, _ rhs: RadioGenreFamily) -> Bool {
+        let pair: Set<String> = [lhs.id, rhs.id]
+        return lhs.id != rhs.id && neighbourPairs.contains(pair)
+    }
+
     /// Whether two genres fit together: true when they are the same family,
     /// nil when one is too coarse to tell or both blend (rock and metal),
     /// false when they clash.
@@ -278,6 +303,9 @@ enum RadioGenreFamilies {
 struct RadioGenreReading: Codable, Equatable, Sendable {
     var votes: [RadioGenreVote] = []
     var tried: [String] = []
+    /// Why a source gave no answer ("not found", "no tags", "HTTP 403"),
+    /// for diagnostics. Optional so readings cached before it still decode.
+    var notes: [String: String]?
 
     var family: RadioGenreFamily? { RadioGenreFamilies.resolve(votes) }
 
@@ -291,18 +319,42 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         RadioGenreFamilies.resolve(votes.filter { $0.source == RadioGenreSource.musicbrainz.rawValue })
     }
 
-    /// The song doesn't sound like its artist: a salsa song by a reggaeton
-    /// artist. Its artist's neighbours are then the wrong company.
-    var isOutlierForArtist: Bool {
-        guard let song = songFamily, let artist = artistFamily else { return false }
-        return RadioGenreFamilies.relation(song, artist) == false
+    /// What its album and artist say: every source but the per-song ones.
+    var contextFamily: RadioGenreFamily? {
+        RadioGenreFamilies.resolve(votes.filter { RadioGenreSource(rawValue: $0.source)?.isPerSong != true })
     }
 
-    /// The song's genre: what the song itself is when it doesn't sound like
-    /// its artist (the artist's many tags must not outvote it), otherwise
-    /// every source's vote.
+    /// The song doesn't sound like its artist: a salsa song by a reggaeton
+    /// artist. Its artist's neighbours are then the wrong company. Careful on
+    /// purpose: a neighbouring genre (trap for a reggaeton artist) is no
+    /// surprise, and when any precise per-song answer still fits the artist
+    /// (the model also hears some reggaeton), the song is not an outlier.
+    var isOutlierForArtist: Bool {
+        guard let song = songFamily, let artist = artistFamily,
+              RadioGenreFamilies.relation(song, artist) == false,
+              !RadioGenreFamilies.areNeighbours(song, artist) else { return false }
+        let perSong = votes
+            .filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
+            .compactMap { RadioGenreFamilies.classify($0.family) }
+        return !perSong.contains { family in
+            !family.isGeneric && Self.fits(family, artist)
+        }
+    }
+
+    /// Same family, siblings that blend, or neighbours across groups.
+    private static func fits(_ family: RadioGenreFamily, _ artist: RadioGenreFamily) -> Bool {
+        RadioGenreFamilies.relation(family, artist) != false || RadioGenreFamilies.areNeighbours(family, artist)
+    }
+
+    /// The song's genre: what the song itself is when a per-song source
+    /// knows it precisely (an album or artist must not outvote the song),
+    /// otherwise every source's vote. When the song only sounds like a
+    /// neighbour of what its album and artist say (trap on a reggaeton
+    /// album), they are the more precise answer.
     var verdict: RadioGenreFamily? {
-        isOutlierForArtist ? songFamily : family
+        guard let song = songFamily, !song.isGeneric else { return family }
+        if let context = contextFamily, RadioGenreFamilies.areNeighbours(song, context) { return context }
+        return song
     }
 
     /// Every source asked, with its answer: "apple latin-urban · recording
@@ -312,7 +364,8 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         let asked = tried.sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
         guard !asked.isEmpty else { return "not asked yet" }
         return asked.map { source in
-            let answer = RadioGenreFamilies.resolve(votes.filter { $0.source == source })?.id ?? "no answer"
+            let answer = RadioGenreFamilies.resolve(votes.filter { $0.source == source })?.id
+                ?? notes?[source] ?? "no answer"
             return "\(source) \(answer)"
         }.joined(separator: " · ")
     }
@@ -331,10 +384,14 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
 
     func hasTried(_ source: RadioGenreSource) -> Bool { tried.contains(source.rawValue) }
 
-    mutating func add(_ newVotes: [RadioGenreVote], from source: RadioGenreSource) {
+    /// `note`: why the source had no answer, kept only while it has none.
+    mutating func add(_ newVotes: [RadioGenreVote], from source: RadioGenreSource, note: String? = nil) {
         votes.removeAll { $0.source == source.rawValue }
         votes.append(contentsOf: newVotes)
         if !hasTried(source) { tried.append(source.rawValue) }
+        var known = notes ?? [:]
+        known[source.rawValue] = newVotes.isEmpty ? note : nil
+        notes = known.isEmpty ? nil : known
     }
 }
 
@@ -344,26 +401,32 @@ struct RadioGenreLookup: Equatable, Sendable {
     var apple: Bool
     var deezer: Bool
     var musicBrainz: Bool
-    /// Ask Apple, Deezer and the MusicBrainz recording together, then always
-    /// the MusicBrainz artist too (to compare song and artist). For seeds,
-    /// whose genre steers the whole station.
+    /// Ask Apple, Deezer and the per-song sources (recording, audio)
+    /// together, then always the MusicBrainz artist too (to compare song and
+    /// artist). For seeds, whose genre steers the whole station.
     var thorough: Bool
     /// MusicBrainz genres of the recording itself (two requests at one per
     /// second, so only for seeds).
     var recording = false
+    /// The on-device audio model on a 30 s preview (about 0.5 MB, so only for
+    /// seeds, and only when the user turned it on).
+    var audio = false
 
     static let cacheOnly = RadioGenreLookup(apple: false, deezer: false, musicBrainz: false, thorough: false)
     /// Deezer only: cheap, for every song of a measurement run.
     static let light = RadioGenreLookup(apple: false, deezer: true, musicBrainz: false, thorough: false)
     /// Deezer, then Apple when Deezer is unsure. Apple is rate limited.
     static let standard = RadioGenreLookup(apple: true, deezer: true, musicBrainz: false, thorough: false)
-    /// Apple, Deezer and the recording together, then the artist.
-    static let seed = RadioGenreLookup(apple: true, deezer: true, musicBrainz: true, thorough: true, recording: true)
+    /// Apple, Deezer, the recording and the audio together, then the artist.
+    static let seed = RadioGenreLookup(
+        apple: true, deezer: true, musicBrainz: true, thorough: true, recording: true, audio: true
+    )
 
     func allows(_ source: RadioGenreSource) -> Bool {
         switch source {
         case .apple: return apple
         case .recording: return recording
+        case .audio: return audio
         case .deezer: return deezer
         case .musicbrainz: return musicBrainz
         }
@@ -372,15 +435,15 @@ struct RadioGenreLookup: Equatable, Sendable {
     /// The sources to ask, in rounds. A normal lookup runs each round only
     /// while the answer is still missing or an umbrella: Deezer first
     /// (cheap), then Apple (rate limited), then MusicBrainz (one request per
-    /// second and the slowest). A thorough lookup asks Apple, Deezer and the
-    /// recording together, then always the artist.
+    /// second and the slowest). A thorough lookup asks Apple, Deezer and the per-song
+    /// sources together, then always the artist.
     func rounds(for reading: RadioGenreReading) -> [[RadioGenreSource]] {
         let untried = RadioGenreSource.allCases.filter { allows($0) && !reading.hasTried($0) }
         let deezer = untried.filter { $0 == .deezer }
         let apple = untried.filter { $0 == .apple }
-        let recording = untried.filter { $0 == .recording }
+        let perSong = untried.filter(\.isPerSong)
         let musicBrainz = untried.filter { $0 == .musicbrainz }
-        let rounds = thorough ? [apple + deezer + recording, musicBrainz] : [deezer, apple, recording, musicBrainz]
+        let rounds = thorough ? [apple + deezer + perSong, musicBrainz] : [deezer, apple, perSong, musicBrainz]
         return rounds.filter { !$0.isEmpty }
     }
 }

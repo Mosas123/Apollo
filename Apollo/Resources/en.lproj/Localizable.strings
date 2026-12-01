@@ -174,6 +174,7 @@
 "Create" = "Create";
 "Create one below to start collecting songs." = "Create one below to start collecting songs.";
 "Create playlist" = "Create playlist";
+"Credits" = "Credits";
 "Custom model" = "Custom model";
 "Customize Radio" = "Customize Radio";
 "Custom…" = "Custom…";
@@ -193,6 +194,7 @@
 "Delete all offline tracks" = "Delete all offline tracks";
 "Delete comment" = "Delete comment";
 "Delete comment?" = "Delete comment?";
+"Delete model" = "Delete model";
 "Delete reply" = "Delete reply";
 "Delete reply?" = "Delete reply?";
 "Delete “%@”?" = "Delete “%@”?";
@@ -205,6 +207,7 @@
 "Diagnostics" = "Diagnostics";
 "Disabled" = "Disabled";
 "Disabled providers are skipped when fetching lyrics." = "Disabled providers are skipped when fetching lyrics.";
+"Discogs-EffNet by Pablo Alonso-Jiménez, Xavier Serra and Dmitry Bogdanov, Music Technology Group, Universitat Pompeu Fabra. Converted to Core ML by the Apollo project." = "Discogs-EffNet by Pablo Alonso-Jiménez, Xavier Serra and Dmitry Bogdanov, Music Technology Group, Universitat Pompeu Fabra. Converted to Core ML by the Apollo project.";
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain.";
 "Discover a bug? Let us know" = "Discover a bug? Let us know";
@@ -222,6 +225,7 @@
 "Download episodes for offline playback" = "Download episodes for offline playback";
 "Download failed. Try again." = "Download failed. Try again.";
 "Download lossless file?" = "Download lossless file?";
+"Download model" = "Download model";
 "Downloaded" = "Downloaded";
 "Downloading" = "Downloading";
 "Downloading…" = "Downloading…";
@@ -248,9 +252,11 @@
 "Equalizer Off" = "Equalizer Off";
 "Equalizer On" = "Equalizer On";
 "Error" = "Error";
+"Essentia models" = "Essentia models";
 "Expires in" = "Expires in";
 "Explore" = "Explore";
 "Explore failed" = "Explore failed";
+"Failed" = "Failed";
 "Failed to report comment" = "Failed to report comment";
 "Familiar" = "Familiar";
 "Fans Also Like" = "Fans Also Like";
@@ -329,6 +335,7 @@
 "Let the sky decide" = "Let the sky decide";
 "Library" = "Library";
 "Library Sync" = "Library Sync";
+"Licence: CC BY-NC-SA 4.0 (non-commercial)" = "Licence: CC BY-NC-SA 4.0 (non-commercial)";
 "Light" = "Light";
 "Like" = "Like";
 "Liked Songs" = "Liked Songs";
@@ -439,6 +446,7 @@
 "No songs found" = "No songs found";
 "No stations found." = "No stations found.";
 "Not configured" = "Not configured";
+"Not downloaded" = "Not downloaded";
 "Not even as a guest" = "Not even as a guest";
 "Not in radios or recommendations" = "Not in radios or recommendations";
 "Not logged in" = "Not logged in";
@@ -458,6 +466,7 @@
 "Off" = "Off";
 "Off and Auto work with YouTube alone. CD, Best FLAC and Dolby Atmos need an installed music add-on, because the add-on is the search engine for those qualities. Add one in Settings → Integrations → Music Addons to unlock them." = "Off and Auto work with YouTube alone. CD, Best FLAC and Dolby Atmos need an installed music add-on, because the add-on is the search engine for those qualities. Add one in Settings → Integrations → Music Addons to unlock them.";
 "Offline" = "Offline";
+"On" = "On";
 "On Air Now" = "On Air Now";
 "Online" = "Online";
 "Opaque" = "Opaque";
@@ -529,6 +538,7 @@
 "Rating" = "Rating";
 "Re-sync" = "Re-sync";
 "Read more" = "Read more";
+"Ready" = "Ready";
 "Recalculate" = "Recalculate";
 "Recently Added" = "Recently Added";
 "Recently Played" = "Recently Played";
@@ -637,6 +647,8 @@
 "Song not found on YouTube Music." = "Song not found on YouTube Music.";
 "Song options" = "Song options";
 "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.";
+"Song radios listen to a 30-second preview of the song you start from (about 0.5 MB) to tell its style, for example salsa or reggaeton, even when its artist usually plays something else. The analysis runs on this device." = "Song radios listen to a 30-second preview of the song you start from (about 0.5 MB) to tell its style, for example salsa or reggaeton, even when its artist usually plays something else. The analysis runs on this device.";
+"Song style from audio" = "Song style from audio";
 "Song title — e.g. Adele - Hello" = "Song title — e.g. Adele - Hello";
 "Songs" = "Songs";
 "Songs you like are saved here." = "Songs you like are saved here.";
@@ -693,6 +705,7 @@
 "The download timed out." = "The download timed out.";
 "The manifest could not be fetched. Check the URL and connection." = "The manifest could not be fetched. Check the URL and connection.";
 "The manifest exceeds the 64 KB size limit." = "The manifest exceeds the 64 KB size limit.";
+"The model is a separate download and is not part of Apollo's source code." = "The model is a separate download and is not part of Apollo's source code.";
 "The server closed the download early. Try again." = "The server closed the download early. Try again.";
 "The server did not return a valid manifest response." = "The server did not return a valid manifest response.";
 "The stream URL returned by the server was invalid" = "The stream URL returned by the server was invalid";

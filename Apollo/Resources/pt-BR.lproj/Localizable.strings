@@ -174,6 +174,7 @@
 "Create" = "Criar";
 "Create one below to start collecting songs." = "Crie uma abaixo para começar a adicionar músicas.";
 "Create playlist" = "Criar playlist";
+"Credits" = "Créditos";
 "Custom model" = "Modelo personalizado";
 "Customize Radio" = "Personalizar rádio";
 "Custom…" = "Personalizado…";
@@ -193,6 +194,7 @@
 "Delete all offline tracks" = "Excluir todas as músicas offline";
 "Delete comment" = "Excluir comentário";
 "Delete comment?" = "Excluir comentário?";
+"Delete model" = "Apagar modelo";
 "Delete reply" = "Excluir resposta";
 "Delete reply?" = "Excluir resposta?";
 "Delete “%@”?" = "Excluir “%@”?";
@@ -205,6 +207,7 @@
 "Diagnostics" = "Diagnóstico";
 "Disabled" = "Desativado";
 "Disabled providers are skipped when fetching lyrics." = "Os provedores desativados não são usados na busca de letras.";
+"Discogs-EffNet by Pablo Alonso-Jiménez, Xavier Serra and Dmitry Bogdanov, Music Technology Group, Universitat Pompeu Fabra. Converted to Core ML by the Apollo project." = "Discogs-EffNet de Pablo Alonso-Jiménez, Xavier Serra e Dmitry Bogdanov, Music Technology Group, Universitat Pompeu Fabra. Convertido para Core ML pelo projeto Apollo.";
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "O Rich Presence do Discord usa o SDK Social do Discord. O token fica criptografado nas Chaves.";
 "Discover a bug? Let us know" = "Encontrou um bug? Avise a gente";
@@ -222,6 +225,7 @@
 "Download episodes for offline playback" = "Baixar episódios para ouvir offline";
 "Download failed. Try again." = "Falha no download. Tente novamente.";
 "Download lossless file?" = "Baixar arquivo sem perdas?";
+"Download model" = "Baixar modelo";
 "Downloaded" = "Baixado";
 "Downloading" = "Baixando";
 "Downloading…" = "Baixando…";
@@ -248,9 +252,11 @@
 "Equalizer Off" = "Equalizador desativado";
 "Equalizer On" = "Equalizador ativado";
 "Error" = "Erro";
+"Essentia models" = "Modelos do Essentia";
 "Expires in" = "Expira em";
 "Explore" = "Explorar";
 "Explore failed" = "Falha ao carregar Explorar";
+"Failed" = "Falhou";
 "Failed to report comment" = "Não foi possível denunciar o comentário";
 "Familiar" = "Familiar";
 "Fans Also Like" = "Os fãs também curtem";
@@ -329,6 +335,7 @@
 "Let the sky decide" = "Deixe o céu decidir";
 "Library" = "Biblioteca";
 "Library Sync" = "Sincronização da biblioteca";
+"Licence: CC BY-NC-SA 4.0 (non-commercial)" = "Licença: CC BY-NC-SA 4.0 (não comercial)";
 "Light" = "Claro";
 "Like" = "Curtir";
 "Liked Songs" = "Músicas curtidas";
@@ -439,6 +446,7 @@
 "No songs found" = "Nenhuma música encontrada";
 "No stations found." = "Nenhuma estação encontrada.";
 "Not configured" = "Não configurado";
+"Not downloaded" = "Não baixado";
 "Not even as a guest" = "Nem mesmo como participação";
 "Not in radios or recommendations" = "Fora de rádios e recomendações";
 "Not logged in" = "Não conectado";
@@ -458,6 +466,7 @@
 "Off" = "Desativada";
 "Off and Auto work with YouTube alone. CD, Best FLAC and Dolby Atmos need an installed music add-on, because the add-on is the search engine for those qualities. Add one in Settings → Integrations → Music Addons to unlock them." = "Desativada e Automática funcionam apenas com o YouTube. CD, Melhor qualidade FLAC e Dolby Atmos precisam de um complemento de música para encontrar essas versões. Adicione um em Configurações → Integrações → Complementos de música.";
 "Offline" = "Offline";
+"On" = "Ativada";
 "On Air Now" = "No ar agora";
 "Online" = "Online";
 "Opaque" = "Opaco";
@@ -529,6 +538,7 @@
 "Rating" = "Avaliação";
 "Re-sync" = "Sincronizar novamente";
 "Read more" = "Ler mais";
+"Ready" = "Pronto";
 "Recalculate" = "Recalcular";
 "Recently Added" = "Adicionadas recentemente";
 "Recently Played" = "Reproduzidas recentemente";
@@ -637,6 +647,8 @@
 "Song not found on YouTube Music." = "Música não encontrada no YouTube Music.";
 "Song options" = "Opções da música";
 "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "As rádios de música aprendem quais músicas as pessoas ouvem juntas no YouTube Music. Só os nomes das músicas são usados; nada toca pelo YouTube.";
+"Song radios listen to a 30-second preview of the song you start from (about 0.5 MB) to tell its style, for example salsa or reggaeton, even when its artist usually plays something else. The analysis runs on this device." = "As rádios de músicas ouvem uma prévia de 30 segundos da música inicial (cerca de 0,5 MB) para reconhecer o estilo dela, por exemplo salsa ou reggaeton, mesmo quando o artista costuma tocar outra coisa. A análise é feita neste dispositivo.";
+"Song style from audio" = "Estilo da música pelo áudio";
 "Song title — e.g. Adele - Hello" = "Título da música — ex.: Adele - Hello";
 "Songs" = "Músicas";
 "Songs you like are saved here." = "Suas músicas curtidas são salvas aqui.";
@@ -693,6 +705,7 @@
 "The download timed out." = "O tempo limite do download foi excedido.";
 "The manifest could not be fetched. Check the URL and connection." = "Não foi possível obter o manifesto. Confira a URL e sua conexão.";
 "The manifest exceeds the 64 KB size limit." = "O manifesto excede o limite de 64 KB.";
+"The model is a separate download and is not part of Apollo's source code." = "O modelo é baixado à parte e não faz parte do código-fonte do Apollo.";
 "The server closed the download early. Try again." = "O servidor interrompeu o download. Tente novamente.";
 "The server did not return a valid manifest response." = "O servidor não retornou um manifesto válido.";
 "The stream URL returned by the server was invalid" = "A URL da transmissão retornada pelo servidor é inválida";

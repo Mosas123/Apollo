@@ -94,6 +94,13 @@ struct PlayerSettingsView: View {
                     icon: "dot.radiowaves.left.and.right",
                     isOn: $settings.radioYouTubeSignal
                 )
+                SettingsNavigationRow(
+                    "Song style from audio",
+                    icon: "waveform.badge.magnifyingglass",
+                    detail: settings.radioAudioStyle ? String(localized: "On") : String(localized: "Off")
+                ) {
+                    RadioStyleSettingsView()
+                }
                 if settings.developerMode {
                     NavigationLink {
                         RadioDiagnosticsView()
