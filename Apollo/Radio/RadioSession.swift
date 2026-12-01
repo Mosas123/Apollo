@@ -1259,7 +1259,7 @@ final class RadioSession {
         do {
             hearing = try await RadioAudioStyle.shared.analyze(signal: signal, source: source)
         } catch {
-            stats.liveListening = "failed: \(error.localizedDescription)"
+            stats.liveListening = "failed: \(RadioStyleErrorText.describe(error))"
             return
         }
         guard let hearing else { return }
@@ -1274,7 +1274,8 @@ final class RadioSession {
             + (answer.outlier ? " (the song doesn't sound like its artist)" : "")
         stats.seedSound = answer.audio
         stats.seedSoundDetails = answer.audioDetails
-        stats.liveListening = "heard \(seconds) s"
+        let units = await RadioStyleModel.shared.lastUnits
+        stats.liveListening = "heard \(seconds) s (\(units))"
         let previous = picker.targetGenre
         trace(
             "RADIO_STYLE_LIVE seconds=\(seconds) heard=\(answer.audio ?? "?") "

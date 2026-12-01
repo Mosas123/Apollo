@@ -67,6 +67,8 @@ actor RadioStyleModel {
     private var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
     private var manifest: RadioStyleManifest?
     private var installing = false
+    /// Where the last prediction ran, for the report.
+    private(set) var lastUnits = ""
 
     // MARK: - State
 
@@ -127,13 +129,17 @@ actor RadioStyleModel {
     /// tried once more on the CPU only.
     func activations(patches: [[Float]]) throws -> [[Float]] {
         do {
-            return try activationsOnce(patches: patches)
+            let rows = try activationsOnce(patches: patches)
+            lastUnits = computeUnits == .cpuOnly ? "CPU only" : "CPU and Neural Engine"
+            return rows
         } catch {
             guard computeUnits != .cpuOnly else { throw error }
-            Log.player.error("RADIO_STYLE prediction failed, retrying on the CPU only: \(String(describing: error))")
+            Log.player.error("RADIO_STYLE prediction failed, retrying on the CPU only: \(Self.describe(error))")
             computeUnits = .cpuOnly
             model = nil
-            return try activationsOnce(patches: patches)
+            let rows = try activationsOnce(patches: patches)
+            lastUnits = "CPU only, after: \(Self.describe(error))"
+            return rows
         }
     }
 
@@ -301,8 +307,23 @@ actor RadioStyleModel {
     }
 
     private static func describe(_ error: Error) -> String {
+        RadioStyleErrorText.describe(error)
+    }
+}
+
+/// Errors as the radio report shows them: Core ML's own messages are vague
+/// ("Unable to compute the prediction using ML Program"), so the domain,
+/// code and underlying error go with them.
+enum RadioStyleErrorText {
+    static func describe(_ error: Error) -> String {
         if let error = error as? RadioStyleModelError { return error.description }
-        return error.localizedDescription
+        if let error = error as? RadioAudioStyleError { return error.description }
+        let nsError = error as NSError
+        var text = "\(nsError.domain) \(nsError.code): \(nsError.localizedDescription)"
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " (underlying \(underlying.domain) \(underlying.code): \(underlying.localizedDescription))"
+        }
+        return text
     }
 }
 

@@ -128,9 +128,7 @@ actor RadioAudioStyle {
     }
 
     private static func describe(_ error: Error) -> String {
-        if let error = error as? RadioAudioStyleError { return error.description }
-        if let error = error as? RadioStyleModelError { return error.description }
-        return error.localizedDescription
+        RadioStyleErrorText.describe(error)
     }
 }
 

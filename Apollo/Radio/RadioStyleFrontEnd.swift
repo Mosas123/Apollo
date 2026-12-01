@@ -112,43 +112,51 @@ enum RadioStyleFrontEnd {
         return (samples + hopSize - 1) / hopSize + 1
     }
 
+    /// Frames analysed at a time, so a long signal (95 s, about 5 900
+    /// frames) never holds its whole spectrum in memory.
+    static let blockFrames = 256
+
     /// Log mel bands, `frames` rows × `bands` columns (row-major).
     static func melFrames(_ signal: [Float]) -> [Float] {
         let frames = frameCount(samples: signal.count)
         guard frames > 0 else { return [] }
 
-        var windowed = [Float](repeating: 0, count: frames * frameSize)
-        let firstStart = -((frameSize + 1) / 2)
-        for frame in 0..<frames {
-            let start = firstStart + frame * hopSize
-            let row = frame * frameSize
-            for index in 0..<frameSize {
-                let position = start + index
-                guard position >= 0, position < signal.count else { continue }
-                windowed[row + index] = signal[position] * window[index]
-            }
-        }
-
         let columns = 2 * bins
-        var spectrum = [Float](repeating: 0, count: frames * columns)
-        vDSP_mmul(windowed, 1, basis, 1, &spectrum, 1,
-                  vDSP_Length(frames), vDSP_Length(columns), vDSP_Length(frameSize))
-
-        var power = [Float](repeating: 0, count: frames * bins)
-        for frame in 0..<frames {
-            let row = frame * columns
-            for bin in 0..<bins {
-                let real = spectrum[row + bin]
-                let imaginary = spectrum[row + bins + bin]
-                power[frame * bins + bin] = real * real + imaginary * imaginary
-            }
-        }
-
         var mel = [Float](repeating: 0, count: frames * bands)
-        vDSP_mmul(power, 1, filterBank, 1, &mel, 1,
-                  vDSP_Length(frames), vDSP_Length(bands), vDSP_Length(bins))
-        for index in mel.indices {
-            mel[index] = log10(1 + 10000 * mel[index])
+        var windowed = [Float](repeating: 0, count: blockFrames * frameSize)
+        var spectrum = [Float](repeating: 0, count: blockFrames * columns)
+        var power = [Float](repeating: 0, count: blockFrames * bins)
+        var block = [Float](repeating: 0, count: blockFrames * bands)
+        let firstStart = -((frameSize + 1) / 2)
+        var first = 0
+        while first < frames {
+            let count = min(blockFrames, frames - first)
+            for local in 0..<count {
+                let start = firstStart + (first + local) * hopSize
+                let row = local * frameSize
+                for index in 0..<frameSize {
+                    let position = start + index
+                    let inside = position >= 0 && position < signal.count
+                    windowed[row + index] = inside ? signal[position] * window[index] : 0
+                }
+            }
+            vDSP_mmul(windowed, 1, basis, 1, &spectrum, 1,
+                      vDSP_Length(count), vDSP_Length(columns), vDSP_Length(frameSize))
+            for local in 0..<count {
+                let row = local * columns
+                for bin in 0..<bins {
+                    let real = spectrum[row + bin]
+                    let imaginary = spectrum[row + bins + bin]
+                    power[local * bins + bin] = real * real + imaginary * imaginary
+                }
+            }
+            vDSP_mmul(power, 1, filterBank, 1, &block, 1,
+                      vDSP_Length(count), vDSP_Length(bands), vDSP_Length(bins))
+            let offset = first * bands
+            for index in 0..<(count * bands) {
+                mel[offset + index] = log10(1 + 10000 * block[index])
+            }
+            first += count
         }
         return mel
     }
