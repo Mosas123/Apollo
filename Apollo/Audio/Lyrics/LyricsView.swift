@@ -211,6 +211,14 @@ struct LyricsView<ProgressSlider: View>: View {
                 resyncButton
             }
         }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            PlayerSheetState.shared.lyricsScrollFrame = frame
+        }
+        .onDisappear {
+            PlayerSheetState.shared.lyricsScrollFrame = .zero
+        }
     }
 
     // MARK: - Re-sync Button

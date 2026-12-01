@@ -2314,23 +2314,25 @@ extension PlayerController {
         }
 
         let seekStarted = Date()
-        let firstTarget = initialPos + 1.25
-        guard let firstPTS = await seekAndAwaitPreroll(firstTarget, timeoutSeconds: 3.5) else {
+        let firstTarget = initialPos + 3.2
+        guard let firstPTS = await seekAndAwaitPreroll(firstTarget, timeoutSeconds: 6.0) else {
             return nil
         }
         var anchorPTS = firstPTS
         var outNow = currentTime
+        let firstSeekSeconds = Double(Self.msSince(seekStarted)) / 1000.0
         Log.player.info(
             "UPGRADE_TRACE step=stagedSeeked videoId=\(videoId) route=libavcodec seekMs=\(Self.msSince(seekStarted)) target=\(String(format: "%.3f", firstTarget)) pcmPTS=\(String(format: "%.3f", anchorPTS)) outPos=\(String(format: "%.3f", outNow)) stagedPos=\(String(format: "%.3f", staged.currentTime))"
         )
 
-        if outNow >= anchorPTS - 0.06 {
-            let retryTarget = outNow + 0.65
+        if outNow >= anchorPTS - 0.12 {
+            let leadNeeded = max(2.2, firstSeekSeconds * 0.75 + 1.0)
+            let retryTarget = outNow + leadNeeded
             if staged.duration > 0, retryTarget >= staged.duration - 1.0 {
                 return nil
             }
             let retryStarted = Date()
-            guard let retryPTS = await seekAndAwaitPreroll(retryTarget, timeoutSeconds: 2.5) else {
+            guard let retryPTS = await seekAndAwaitPreroll(retryTarget, timeoutSeconds: 4.5) else {
                 return nil
             }
             anchorPTS = retryPTS
@@ -2342,7 +2344,7 @@ extension PlayerController {
         }
 
         let libavStartLead: TimeInterval = 0.115
-        let catchupDeadline = Date().addingTimeInterval(3.0)
+        let catchupDeadline = Date().addingTimeInterval(8.0)
         let outAtWaitStart = outNow
         while Date() < catchupDeadline {
             guard canProceed(), apoloFailedMessage(from: staged.state) == nil else {

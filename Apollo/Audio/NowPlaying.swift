@@ -657,7 +657,14 @@ final class NowPlaying {
         )
         enrichTask?.cancel()
         liveResolveTask?.cancel()
-        self.title = title
+        let isSameTrack = self.videoId == videoId
+        let incomingTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let incomingUsable = !incomingTitle.isEmpty && incomingTitle != videoId && incomingTitle != "Unknown"
+        let currentTitle = self.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentUsable = !currentTitle.isEmpty && currentTitle != videoId && currentTitle != "Unknown"
+        if !isSameTrack || incomingUsable || !currentUsable {
+            self.title = title
+        }
         // A deferred metadata update can arrive without artist credits (the
         // resolved stream only carries a title). Preserve a name only when it
         // was set for THIS track; a new track must never inherit the old one.
@@ -859,6 +866,19 @@ final class NowPlaying {
         if !metadata.title.isEmpty { title = metadata.title }
         if !metadata.artist.isEmpty { artist = metadata.artist }
         if let album = metadata.album, !album.isEmpty { albumTitle = album }
+        if queueSongs.indices.contains(queueIndex),
+           queueSongs[queueIndex].videoId == videoId {
+            let cur = queueSongs[queueIndex].title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cur.isEmpty || cur == videoId || cur == "Unknown", !metadata.title.isEmpty {
+                queueSongs[queueIndex].title = metadata.title
+            }
+            if queueSongs[queueIndex].artists.isEmpty, !metadata.artist.isEmpty {
+                queueSongs[queueIndex].artists = [YTArtist(name: metadata.artist)]
+            }
+            if (queueSongs[queueIndex].album ?? "").isEmpty, let album = metadata.album, !album.isEmpty {
+                queueSongs[queueIndex].album = album
+            }
+        }
         PlayerController.shared.setNowPlayingMetadata()
     }
 

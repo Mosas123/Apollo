@@ -677,7 +677,8 @@ extension EpisodeItem {
 extension SongItem {
     init(entity: SongEntity) {
         self.videoId = entity.id
-        self.title = entity.title.isEmpty ? "Unknown" : entity.title
+        let trimmed = entity.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = (trimmed.isEmpty || trimmed == entity.id) ? "Unknown" : entity.title
         self.artists = entity.artistName.map { [YTArtist(name: ArtistCredits.cleanedName($0))] } ?? []
         self.album = entity.albumName
         self.albumId = nil

@@ -18,6 +18,7 @@ actor PlaybackStateService {
     /// songs, so they must never land in play history or "Keep Listening".
     private static let radioPrefix = "radio:"
     private var currentVideoId: String?
+    private var currentTrackSnapshot: SongItem?
     private var listeningClock = ListeningTimeAccumulator()
     private var trackingEpoch: UInt64 = 0
     private var isTracking = false
@@ -49,6 +50,7 @@ actor PlaybackStateService {
         trackingEpoch &+= 1
         let epoch = trackingEpoch
         currentVideoId = videoId
+        currentTrackSnapshot = nil
         listeningClock = ListeningTimeAccumulator()
         listeningClock.observe(
             position: max(0, initialPosition),
@@ -58,6 +60,15 @@ actor PlaybackStateService {
         hasRecordedPlayback = false
         bankedPlayTimeMs = 0
         Log.playbackState.debug("Started tracking videoId=\(videoId)")
+
+        Task {
+            let captured = await MainActor.run {
+                NowPlaying.shared.queueSongs.first(where: { $0.videoId == videoId })
+            }
+            if self.trackingEpoch == epoch, self.currentVideoId == videoId, let captured {
+                self.currentTrackSnapshot = captured
+            }
+        }
 
         periodicCheckTask?.cancel()
         periodicCheckTask = Task { [weak self] in
@@ -170,21 +181,58 @@ actor PlaybackStateService {
     }
 
     /// Inserts the song row when missing (title/artwork from the queue),
-    /// so banking and history never hit a missing row. No-op when present.
+    /// so banking and history never hit a missing row. Repairs poisoned rows
+    /// whose title was previously stored as empty, "Unknown", or the videoId.
     private func ensureSongEntity(videoId: String) async {
-        let queueSong: SongItem? = await MainActor.run {
-            NowPlaying.shared.queueSongs.first(where: { $0.videoId == videoId })
+        let liveSnapshot: (song: SongItem?, meta: PlaybackMetadataSnapshot?) = await MainActor.run {
+            let queueMatch = NowPlaying.shared.queueSongs.first(where: { $0.videoId == videoId })
+            let meta = NowPlaying.shared.metadataSnapshot(for: videoId)
+            return (queueMatch, meta)
         }
+        let song = liveSnapshot.song ?? (currentTrackSnapshot?.videoId == videoId ? currentTrackSnapshot : nil)
+        let candidateTitle = [liveSnapshot.meta?.title, song?.title]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty && $0 != videoId && $0 != "Unknown" }
+        let candidateArtist = [
+            liveSnapshot.meta?.artist,
+            song.flatMap { $0.artists.first?.name ?? $0.artistNamesDisplay }
+        ]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        let candidateAlbum = [liveSnapshot.meta?.album, song?.album]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
         do {
             try await db.write { db in
-                guard try SongEntity.fetchOne(db, key: videoId) == nil else { return }
+                if var existing = try SongEntity.fetchOne(db, key: videoId) {
+                    let currentTitle = existing.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let needsRepair = currentTitle.isEmpty
+                        || currentTitle == videoId
+                        || currentTitle == "Unknown"
+                    if needsRepair, let candidateTitle {
+                        existing.title = candidateTitle
+                        if (existing.artistName ?? "").isEmpty {
+                            existing.artistName = candidateArtist
+                        }
+                        if (existing.albumName ?? "").isEmpty {
+                            existing.albumName = candidateAlbum
+                        }
+                        if existing.duration <= 0, let dur = song?.duration, dur > 0 {
+                            existing.duration = dur
+                        }
+                        existing.modifyDate = Date()
+                        try existing.save(db)
+                        Log.playbackState.debug("Repaired SongEntity metadata for \(videoId)")
+                    }
+                    return
+                }
                 let entity = SongEntity(
                     id: videoId,
-                    title: queueSong?.title ?? videoId,
-                    artistName: queueSong.flatMap { $0.artists.first?.name ?? $0.artistNamesDisplay },
-                    albumName: queueSong?.album,
-                    duration: queueSong?.duration ?? 0,
-                    thumbnailUrl: queueSong?.thumbnailUrl ?? ArtworkURLs.fallback(for: videoId),
+                    title: candidateTitle ?? "",
+                    artistName: candidateArtist,
+                    albumName: candidateAlbum,
+                    duration: song?.duration ?? 0,
+                    thumbnailUrl: song?.thumbnailUrl ?? ArtworkURLs.fallback(for: videoId),
                     liked: false,
                     totalPlayTime: 0,
                     inLibrary: nil,
@@ -195,7 +243,7 @@ actor PlaybackStateService {
                     isVideo: false,
                     createDate: Date(),
                     modifyDate: Date(),
-                    isExplicit: queueSong?.isExplicit ?? false
+                    isExplicit: song?.isExplicit ?? false
                 )
                 try entity.insert(db, onConflict: .ignore)
                 Log.playbackState.debug("Ensured SongEntity for \(videoId)")
@@ -263,6 +311,7 @@ actor PlaybackStateService {
         periodicCheckTask = nil
         trackingEpoch &+= 1
         currentVideoId = nil
+        currentTrackSnapshot = nil
         listeningClock = ListeningTimeAccumulator()
         isTracking = false
         hasRecordedPlayback = false

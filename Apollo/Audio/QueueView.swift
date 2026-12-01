@@ -88,6 +88,11 @@ struct QueueView<ProgressSlider: View>: View {
                 .environment(\.colorScheme, .dark)
                 .scrollIndicators(.hidden)
                 .layoutPriority(1)
+                .onGeometryChange(for: CGRect.self) { geo in
+                    geo.frame(in: .global)
+                } action: { frame in
+                    PlayerSheetState.shared.queueScrollFrame = frame
+                }
                 .onAppear {
                     if np.queueSongs.indices.contains(np.queueIndex) {
                         proxy.scrollTo(np.queueIndex, anchor: .center)
