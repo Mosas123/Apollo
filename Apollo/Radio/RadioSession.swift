@@ -102,13 +102,17 @@ final class RadioSession {
     /// The main seed doesn't sound like its artist (a salsa song by a
     /// reggaeton artist): its own YouTube mix may bring new artists.
     @ObservationIgnored private var seedIsOutlier = false
-    /// The seed's genre came from hearing it (its preview, the whole song
-    /// in an earlier radio, or the song as it plays), not only catalogues.
+    /// The seed's genre is what hearing it says (its preview, the whole
+    /// song in an earlier radio, or the song as it plays), not only what
+    /// catalogues say.
     @ObservationIgnored private var seedGenreHeard = false
     /// MusicBrainz knew the seed artist's genres, so `seedIsOutlier` was
     /// judged against them; otherwise the artist's own songs stand in.
     @ObservationIgnored private var seedArtistKnown = false
     @ObservationIgnored private var artistCheckStarted = false
+    /// The genre the artist's own songs said the seed doesn't fit with:
+    /// hearing it again keeps that verdict.
+    @ObservationIgnored private var outlierByArtistSongs: String?
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
     /// With the audio model on, energies come from each song's sound (its
     /// preview: moods and measures), never from tempo: the two scales differ
@@ -537,7 +541,7 @@ final class RadioSession {
         seedLookupDone = true
         if let main = profiles.first?.genre {
             seedIsOutlier = main.outlier
-            seedGenreHeard = main.sources.contains(RadioGenreSource.audio.rawValue)
+            seedGenreHeard = main.hearingAgrees
             seedArtistKnown = main.artistKnown
             stats.seedGenreVotes = main.summary
                 + (main.outlier ? " (the song doesn't sound like its artist)" : "")
@@ -623,6 +627,7 @@ final class RadioSession {
         seedGenreHeard = false
         seedArtistKnown = false
         artistCheckStarted = false
+        outlierByArtistSongs = nil
         seed = nil
         builder = nil
         candidates.removeAll()
@@ -1614,10 +1619,10 @@ final class RadioSession {
         // Hearing something that clashes with what the station assumed
         // (latin-urban → tropical) means the seed doesn't sound like its
         // artist, even when MusicBrainz had no tags to compare with. The
-        // same genre heard again keeps an earlier verdict (from the
-        // artist's own songs, say).
+        // genre the artist's own songs clashed with, heard again, keeps
+        // that verdict.
         seedIsOutlier = answer.outlier || RadioGenreFamilies.contradicts(previous, answer.family)
-            || (wasOutlier && previous == answer.family)
+            || outlierByArtistSongs == answer.family
         genreByKey[RadioKeys.key(seed)] = answer.family
         stats.seedGenreVotes = answer.summary
             + (seedIsOutlier ? " (the song doesn't sound like its artist)" : "")
@@ -1634,7 +1639,7 @@ final class RadioSession {
             stats.genreOrigin = "seed (" + answer.sources.sorted().joined(separator: "+") + ", heard while playing)"
             rebuildUpcoming(replacingOffNext: true)
         }
-        seedGenreHeard = seedGenreHeard || answer.sources.contains(RadioGenreSource.audio.rawValue)
+        seedGenreHeard = seedGenreHeard || answer.hearingAgrees
         seedArtistKnown = seedArtistKnown || answer.artistKnown
         adoptHeardEnergy(hearing)
         if seedIsOutlier, !wasOutlier {
@@ -1709,6 +1714,7 @@ final class RadioSession {
         )
         guard verdict == true else { return }
         seedIsOutlier = true
+        outlierByArtistSongs = target.id
         let far = families.filter { family in
             RadioGenreFamilies.classify(family).map { RadioGenreFamilies.distance(target, $0) >= 2 } ?? false
         }

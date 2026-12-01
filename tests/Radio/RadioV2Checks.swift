@@ -1048,6 +1048,7 @@ struct RadioV2Checks {
         precondition(RadioGenreFamilies.contradicts("latin-urban", "tropical"))
         precondition(!RadioGenreFamilies.contradicts("latin", "tropical"), "a refinement")
         precondition(!RadioGenreFamilies.contradicts("latin-urban", "hip-hop"), "neighbours")
+        precondition(!RadioGenreFamilies.contradicts("latin-pop", "tropical"), "a bridge")
         precondition(!RadioGenreFamilies.contradicts(nil, "tropical"))
         precondition(!RadioGenreFamilies.contradicts("tropical", "tropical"))
 
@@ -1110,6 +1111,7 @@ struct RadioV2Checks {
         single.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
         precondition(single.overruledHearing == nil && single.verdict?.id == "tropical")
         precondition(single.isOutlierForArtist)
+        precondition(single.hearingAgrees, "the station's genre is the heard one")
 
         // The catalogues overrule a wrong hearing of a typical song: no
         // outlier (it would open new artists for a reggaeton hit).
@@ -1119,6 +1121,18 @@ struct RadioV2Checks {
         misheard.add(RadioGenreFamilies.votes(from: ["Reggaeton"], source: .deezer), from: .deezer)
         misheard.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
         precondition(misheard.verdict?.id == "latin-urban" && !misheard.isOutlierForArtist)
+        precondition(!misheard.hearingAgrees, "catalogues, not hearing")
+
+        // QA, Dec 1: a bachata song by a bachata artist whose recording is
+        // tagged Latin pop is no outlier: a bridge, not a jump (it opened
+        // new artists and a Latin pop playlist for Prince Royce).
+        var bridge = RadioGenreReading()
+        bridge.add(RadioGenreFamilies.votes(from: ["latin pop"], source: .recording), from: .recording)
+        bridge.add(RadioGenreFamilies.votes(from: ["African", "Soukous", "Son"], source: .audio), from: .audio)
+        bridge.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        bridge.add(RadioGenreFamilies.votes(from: ["bachata", "merengue"], source: .musicbrainz), from: .musicbrainz)
+        precondition(bridge.artistFamily?.id == "tropical")
+        precondition(!bridge.isOutlierForArtist, "Latin pop by a bachata artist")
     }
 
     /// QA, Dec 1: salsa, then Latin urban, then salsa again felt awful.

@@ -281,7 +281,7 @@ enum RadioGenreFamilies {
     static func contradicts(_ assumed: String?, _ heard: String?) -> Bool {
         guard let assumed = classify(assumed ?? ""), let heard = classify(heard ?? ""),
               !assumed.isGeneric, !heard.isGeneric else { return false }
-        return relation(assumed, heard) == false && !areNeighbours(assumed, heard)
+        return distance(assumed, heard) >= 2
     }
 
     /// Genres one step apart for a smooth transition between two songs in a
@@ -408,16 +408,17 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
 
     /// The song doesn't sound like its artist: a salsa song by a reggaeton
     /// artist. Its artist's neighbours are then the wrong company. Careful on
-    /// purpose: a neighbouring genre (trap for a reggaeton artist) is no
-    /// surprise, and when any precise per-song answer still fits the artist
-    /// (the model also hears some reggaeton), the song is not an outlier.
+    /// purpose: only a genre jump counts (a neighbour such as trap for a
+    /// reggaeton artist, or a bridge such as Latin pop for a bachata artist,
+    /// is no surprise), and when any precise per-song answer still fits the
+    /// artist (the model also hears some reggaeton), the song is not an
+    /// outlier.
     var isOutlierForArtist: Bool {
         guard let heard = songFamily, let artist = artistFamily else { return false }
         // The song is what the verdict says: when the catalogues overrule
         // the model, or a vague hearing leaves it to every source.
         let song = verdict ?? heard
-        guard RadioGenreFamilies.relation(song, artist) == false,
-              !RadioGenreFamilies.areNeighbours(song, artist) else { return false }
+        guard RadioGenreFamilies.distance(song, artist) >= 2 else { return false }
         let perSong = votes
             .filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
             .compactMap { RadioGenreFamilies.classify($0.family) }
@@ -426,9 +427,18 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         }
     }
 
-    /// Same family, siblings that blend, or neighbours across groups.
+    /// Same family, siblings that blend, neighbours or bridges: one step at
+    /// most.
     private static func fits(_ family: RadioGenreFamily, _ artist: RadioGenreFamily) -> Bool {
-        RadioGenreFamilies.relation(family, artist) != false || RadioGenreFamilies.areNeighbours(family, artist)
+        RadioGenreFamilies.distance(family, artist) <= 1
+    }
+
+    /// What the audio model heard agrees with the verdict (same family, or
+    /// siblings that blend): the station's genre then comes from hearing the
+    /// song, not only from catalogues.
+    var hearingAgrees: Bool {
+        guard let heard = answer(of: .audio), let verdict else { return false }
+        return RadioGenreFamilies.distance(heard, verdict) == 0
     }
 
     /// The song's genre: what the song itself is when a per-song source

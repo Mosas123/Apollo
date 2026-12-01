@@ -11,6 +11,8 @@ struct RadioGenreAnswer: Sendable {
     var outlier = false
     /// MusicBrainz knew the artist's genres, so `outlier` could be judged.
     var artistKnown = false
+    /// What the audio model heard agrees with `family`.
+    var hearingAgrees = false
     /// Every source asked, with its answer (diagnostics).
     var summary = ""
     /// What the audio model heard ("Salsa 0.62 · Son 0.18"), or why it
@@ -117,6 +119,7 @@ actor RadioGenreProvider {
             sources: reading.sources,
             outlier: reading.isOutlierForArtist,
             artistKnown: reading.artistFamily != nil,
+            hearingAgrees: reading.hearingAgrees,
             summary: reading.summary,
             audio: audio,
             audioDetails: audioDetails
@@ -148,6 +151,7 @@ actor RadioGenreProvider {
             sources: reading.sources,
             outlier: reading.isOutlierForArtist,
             artistKnown: reading.artistFamily != nil,
+            hearingAgrees: reading.hearingAgrees,
             summary: reading.summary,
             audio: RadioStylePolicy.describe(hearing.styles),
             audioDetails: RadioStylePolicy.details(hearing)
