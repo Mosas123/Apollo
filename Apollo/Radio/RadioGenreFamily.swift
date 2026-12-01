@@ -96,7 +96,8 @@ enum RadioGenreFamilies {
         Entry(id: "alternative", group: "rock", phrases: ["latin alternative", "rock alternativo"]),
         Entry(id: "latin-urban", group: "latin", phrases: [
             "urbano latino", "latin urban", "latin trap", "trap latino", "latin rap", "rap latino",
-            "latin hip hop", "reggaeton", "regueton", "dembow", "perreo", "urbano"
+            "latin hip hop", "trap en espanol", "rap en espanol", "reggaeton", "regueton", "dembow", "perreo",
+            "neoperreo", "urbano"
         ]),
         Entry(id: "tropical", group: "latin", phrases: [
             "tropical", "salsa", "bachata", "merengue", "cumbia", "vallenato", "son cubano", "timba", "tropicale",
@@ -117,7 +118,7 @@ enum RadioGenreFamilies {
         Entry(id: "brazilian", group: "brazilian", phrases: [
             "brazilian", "brasileira", "brasileiro", "mpb", "sertanejo", "samba", "bossa nova", "bossa",
             "pagode", "forro", "axe", "funk carioca", "funk brasileiro", "baile funk", "brega", "piseiro",
-            "baiao", "batucada", "bossanova"
+            "baiao", "batucada", "bossanova", "funk brasileno"
         ]),
         Entry(id: "african", group: "african", phrases: [
             "african", "afrique", "africaine", "afrobeats", "afrobeat", "afropop", "afro", "amapiano",
@@ -141,13 +142,14 @@ enum RadioGenreFamilies {
             "electronic", "electronica", "electro", "edm", "house", "techno", "trance", "drum and bass",
             "drum n bass", "dnb", "dubstep", "uk garage", "breakbeat", "hardstyle", "ambient", "downtempo",
             "chillout", "trip hop", "idm", "synthwave", "disco", "eurodance", "jungle", "future bass", "lofi",
-            "lo fi", "alternative dance", "dance"
+            "lo fi", "alternative dance", "liquid funk", "brostep", "retrowave", "darksynth", "moombahton", "dance"
         ]),
         Entry(id: "r&b", group: "urban", phrases: [
-            "r b", "rnb", "rhythm and blues", "soul", "neo soul", "funk", "motown", "new jack swing", "quiet storm"
+            // The Discogs style Rhythm & Blues loses its ampersand to tokens.
+            "r b", "rnb", "rhythm and blues", "rhythm blues", "soul", "neo soul", "funk", "motown", "new jack swing", "quiet storm"
         ]),
         Entry(id: "hip-hop", group: "urban", phrases: [
-            "hip hop", "hiphop", "rap", "trap", "drill", "grime", "boom bap"
+            "hip hop", "hiphop", "rap", "trap", "drill", "grime", "boom bap", "phonk"
         ]),
         Entry(id: "urban", group: "urban", phrases: ["urban", "urban contemporary"]),
         Entry(id: "metal", group: "rock", phrases: [

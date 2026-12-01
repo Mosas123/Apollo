@@ -665,6 +665,14 @@ struct RadioV2Checks {
         precondition(RadioGenreFamilies.classify("Reggaeton")?.id != "reggae")
         precondition(RadioGenreFamilies.classify("Dancehall")?.id != "electronic")
         precondition(RadioGenreFamilies.classify("Rocksteady")?.id == "reggae")
+        // QA, Dec 1: the model's "Rhythm & Blues" is R&B, not blues; and
+        // tag names the families missed.
+        func family(_ name: String) -> String? { RadioGenreFamilies.classify(name)?.id }
+        precondition(family("Rhythm & Blues") == "r&b" && family("Delta Blues") == "blues")
+        precondition(family("trap en español") == "latin-urban" && family("Neoperreo") == "latin-urban")
+        precondition(family("trap") == "hip-hop" && family("phonk") == "hip-hop")
+        precondition(family("funk brasileño") == "brazilian" && family("liquid funk") == "electronic")
+        precondition(family("moombahton") == "electronic" && family("funk") == "r&b")
         // Names that say nothing about the music.
         for name in ["Music", "Holiday", "Comedy", "Vocal", "Instrumental", "seen live", "jamaican", "", "  "] {
             precondition(RadioGenreFamilies.classify(name) == nil, "\(name) is not a genre")
