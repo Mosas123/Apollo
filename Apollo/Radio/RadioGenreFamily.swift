@@ -351,8 +351,11 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     /// surprise, and when any precise per-song answer still fits the artist
     /// (the model also hears some reggaeton), the song is not an outlier.
     var isOutlierForArtist: Bool {
-        guard let song = songFamily, let artist = artistFamily,
-              RadioGenreFamilies.relation(song, artist) == false,
+        guard let heard = songFamily, let artist = artistFamily else { return false }
+        // The song is what the verdict says: when the catalogues overrule
+        // the model, or a vague hearing leaves it to every source.
+        let song = verdict ?? heard
+        guard RadioGenreFamilies.relation(song, artist) == false,
               !RadioGenreFamilies.areNeighbours(song, artist) else { return false }
         let perSong = votes
             .filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
@@ -372,7 +375,9 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     /// otherwise every source's vote. When the song only sounds like a
     /// neighbour of what its album and artist say (trap on a reggaeton
     /// album), they are the more precise answer; when they only give an
-    /// umbrella ("Latin Music"), the song's neighbour under it is.
+    /// umbrella ("Latin Music"), the song's neighbour under it is. When only
+    /// the audio model heard the song and Apple and Deezer each name the same
+    /// precise genre, they win (see `overruledHearing`).
     var verdict: RadioGenreFamily? {
         guard let song = songFamily, !song.isGeneric else { return family }
         guard let context = contextFamily else { return song }
@@ -381,7 +386,30 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         if context.isGeneric, let local = RadioGenreFamilies.neighbour(of: song, inGroup: context.group) {
             return local
         }
+        if let catalogues = overruledHearing { return catalogues }
         return song
+    }
+
+    /// The genre Apple and Deezer agree on when it clashes with what only the
+    /// audio model heard. A model mistake (it learned country from older
+    /// records and hears today's country as pop rock) is likelier than both
+    /// catalogues filing the album wrong. Not when the recording's own tags
+    /// answered, nor when a catalogue is missing or only an umbrella
+    /// ("Latin Music", as for BAILE INoLVIDABLE): then the hearing decides.
+    var overruledHearing: RadioGenreFamily? {
+        let perSong = votes.filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
+        guard !perSong.isEmpty, perSong.allSatisfy({ $0.source == RadioGenreSource.audio.rawValue }),
+              let heard = songFamily, !heard.isGeneric,
+              let apple = answer(of: .apple), let deezer = answer(of: .deezer),
+              apple.id == deezer.id, !apple.isCoarse,
+              RadioGenreFamilies.relation(heard, apple) == false,
+              !RadioGenreFamilies.areNeighbours(heard, apple) else { return nil }
+        return apple
+    }
+
+    /// One source's own answer.
+    func answer(of source: RadioGenreSource) -> RadioGenreFamily? {
+        RadioGenreFamilies.resolve(votes.filter { $0.source == source.rawValue })
     }
 
     /// Every source asked, with its answer: "apple latin-urban · recording
@@ -390,9 +418,13 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         let order = RadioGenreSource.allCases.map(\.rawValue)
         let asked = tried.sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
         guard !asked.isEmpty else { return "not asked yet" }
+        let overruled = overruledHearing
         return asked.map { source in
             let answer = RadioGenreFamilies.resolve(votes.filter { $0.source == source })?.id
                 ?? notes?[source] ?? "no answer"
+            if source == RadioGenreSource.audio.rawValue, let overruled {
+                return "\(source) \(answer) (overruled: apple and deezer agree on \(overruled.id))"
+            }
             return "\(source) \(answer)"
         }.joined(separator: " · ")
     }

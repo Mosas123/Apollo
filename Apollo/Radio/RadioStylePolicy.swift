@@ -22,6 +22,8 @@ struct RadioStyleHearing: Codable, Equatable, Sendable {
     /// Danceability and moods (0 to 1) by name, when the model has them.
     /// Optional: hearings cached before the mood heads still decode.
     var moods: [String: Double]?
+    /// The moods of each part in `parts`, same order; nil when unknown.
+    var partMoods: [[String: Double]]?
 }
 
 /// A playlist that might stand for a style (from Deezer's search).
@@ -46,6 +48,14 @@ enum RadioStylePolicy {
 
     /// Discogs style names too short or ambiguous for the shared vocabulary.
     private static let aliases: [String: String] = ["Son": "son cubano"]
+
+    /// What to search Deezer for when a genre's own name isn't a good query.
+    private static let searchNames: [String: String] = [
+        "latin-urban": "reggaeton",
+        "regional-mexican": "regional mexicano",
+        "kpop": "k-pop",
+        "jpop": "j-pop"
+    ]
 
     /// The mean of every style over the patches.
     static func average(_ rows: [[Float]]) -> [Float] {
@@ -85,21 +95,40 @@ enum RadioStylePolicy {
         return lhs.label < rhs.label
     }
 
+    /// The patches of each part, in time order; empty parts are skipped
+    /// (one patch makes one part).
+    static func partRanges(_ total: Int, count: Int = 3) -> [Range<Int>] {
+        guard total > 0, count > 0 else { return [] }
+        var ranges: [Range<Int>] = []
+        for part in 0..<count {
+            let lower = part * total / count
+            let upper = (part + 1) * total / count
+            if lower < upper { ranges.append(lower..<upper) }
+        }
+        return ranges
+    }
+
     /// The strongest style of each part of the preview. `rows` are the
     /// patches' activations, in time order.
     static func parts(_ rows: [[Float]], labels: [String], count: Int = 3) -> [String] {
-        guard !rows.isEmpty, count > 0 else { return [] }
         var names: [String] = []
-        for part in 0..<count {
-            let lower = part * rows.count / count
-            let upper = (part + 1) * rows.count / count
-            guard lower < upper else { continue }
-            let mean = average(Array(rows[lower..<upper]))
+        for range in partRanges(rows.count, count: count) {
+            let mean = average(Array(rows[range]))
             if let best = ranked(mean, labels: labels).first {
                 names.append(style(of: best.label))
             }
         }
         return names
+    }
+
+    /// The moods of each part, as `parts` splits the patches.
+    static func partMoods(_ rows: [[Float]], names: [String], count: Int = 3) -> [[String: Double]]? {
+        var result: [[String: Double]] = []
+        for range in partRanges(rows.count, count: count) {
+            guard let partMood = moods(Array(rows[range]), names: names) else { return nil }
+            result.append(partMood)
+        }
+        return result.isEmpty ? nil : result
     }
 
     /// Everything the report needs from one preview's patches. `moodRows`
@@ -112,12 +141,16 @@ enum RadioStylePolicy {
         moodNames: [String] = []
     ) -> RadioStyleHearing {
         let mean = average(rows)
+        let thirds = parts(rows, labels: labels)
+        // Mood rows come from the same patches; only then do the parts line up.
+        let thirdMoods = moodRows.count == rows.count ? partMoods(moodRows, names: moodNames) : nil
         return RadioStyleHearing(
             styles: confident(mean, labels: labels),
             top: Array(ranked(mean, labels: labels).prefix(5)),
-            parts: parts(rows, labels: labels),
+            parts: thirds,
             source: source,
-            moods: moods(moodRows, names: moodNames)
+            moods: moods(moodRows, names: moodNames),
+            partMoods: thirdMoods?.count == thirds.count ? thirdMoods : nil
         )
     }
 
@@ -145,6 +178,56 @@ enum RadioStylePolicy {
         let lift = 0.4 * danceable + 0.35 * party + 0.25 * aggressive
         let calm = 0.6 * relaxed + 0.4 * sad
         return min(max(0.5 + 0.6 * (lift - calm), 0), 1)
+    }
+
+    /// The moods that set the seed's energy: those of the parts that sound
+    /// like the station's genre when only some do (BAILE INoLVIDABLE's salsa
+    /// after a trap intro), otherwise the whole hearing's. `part` names the
+    /// style of the parts used, nil for the whole.
+    static func energyMoods(
+        of hearing: RadioStyleHearing,
+        family: String?
+    ) -> (moods: [String: Double], part: String?)? {
+        guard let whole = hearing.moods else { return nil }
+        guard let family, let thirds = hearing.partMoods, thirds.count == hearing.parts.count else {
+            return (moods: whole, part: nil)
+        }
+        var chosen: [[String: Double]] = []
+        var names: [String] = []
+        for (name, values) in zip(hearing.parts, thirds) where familyID(ofStyle: name) == family {
+            chosen.append(values)
+            if !names.contains(name) { names.append(name) }
+        }
+        guard !chosen.isEmpty, chosen.count < thirds.count else { return (moods: whole, part: nil) }
+        return (moods: meanMoods(chosen), part: names.joined(separator: " / "))
+    }
+
+    private static func meanMoods(_ list: [[String: Double]]) -> [String: Double] {
+        var sums: [String: Double] = [:]
+        for entry in list {
+            for (name, value) in entry {
+                sums[name, default: 0] += value
+            }
+        }
+        return sums.mapValues { $0 / Double(max(list.count, 1)) }
+    }
+
+    /// The genre of a style name as the report shows it ("Salsa").
+    private static func familyID(ofStyle name: String) -> String? {
+        RadioGenreFamilies.classify(aliases[name] ?? name)?.id
+    }
+
+    /// The style to look for when a seed needs company of its genre: the
+    /// strongest heard style of that genre, or the genre itself when the
+    /// model heard none of it (the catalogues said country, the model pop
+    /// rock: look for "country"). Nil for an umbrella ("latin").
+    static func fillStyle(for hearing: RadioStyleHearing, family: String) -> String? {
+        for heard in hearing.styles + hearing.top
+        where RadioGenreFamilies.classify(genreName(for: heard.label))?.id == family {
+            return style(of: heard.label)
+        }
+        guard let known = RadioGenreFamilies.byID[family], !known.isCoarse else { return nil }
+        return searchNames[family] ?? family.replacingOccurrences(of: "-", with: " ")
     }
 
     /// "danceability 0.82 · party 0.61 · happy 0.40 · relaxed 0.12 · sad

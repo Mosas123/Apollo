@@ -15,7 +15,9 @@ struct RadioStyleChecks {
         confidentStyles()
         hearingByThirds()
         moodsBecomeEnergy()
+        energyFromTheHeardPart()
         stylePlaylists()
+        fillStyles()
         discogsLabelsBecomeGenres()
         print("RadioStyleChecks passed")
     }
@@ -240,6 +242,81 @@ struct RadioStyleChecks {
         let legacy = Data(#"{"styles":[],"top":[],"parts":[],"source":"x"}"#.utf8)
         precondition((try? JSONDecoder().decode(RadioStyleHearing.self, from: legacy))?.moods == nil,
                      "hearings cached before moods still decode")
+    }
+
+    /// When the song changes style, the energy comes from the parts that
+    /// sound like the station's genre (QA, Dec 1: BAILE INoLVIDABLE's salsa
+    /// came after a calm trap intro, and the whole averaged to 0.52).
+    static func energyFromTheHeardPart() {
+        let labels = ["Hip Hop---Cloud Rap", "Latin---Salsa"]
+        let names = ["danceability", "aggressive", "happy", "party", "relaxed", "sad"]
+        let intro: [Float] = [0.8, 0.1]
+        let salsa: [Float] = [0.1, 0.8]
+        let calm: [Float] = [0.3, 0.05, 0.3, 0.2, 0.8, 0.5]
+        let lively: [Float] = [0.9, 0.1, 0.6, 0.7, 0.2, 0.1]
+        let hearing = RadioStylePolicy.hearing(
+            rows: [intro, intro, salsa],
+            labels: labels,
+            source: "test",
+            moodRows: [calm, calm, lively],
+            moodNames: names
+        )
+        precondition(hearing.parts == ["Cloud Rap", "Cloud Rap", "Salsa"], "\(hearing.parts)")
+        precondition(hearing.partMoods?.count == 3)
+        guard let salsaPart = RadioStylePolicy.energyMoods(of: hearing, family: "tropical"),
+              let partEnergy = RadioStylePolicy.energy(fromMoods: salsaPart.moods),
+              let whole = RadioStylePolicy.energyMoods(of: hearing, family: "country"),
+              let wholeEnergy = RadioStylePolicy.energy(fromMoods: whole.moods) else {
+            preconditionFailure("energy moods")
+        }
+        precondition(salsaPart.part == "Salsa")
+        precondition(abs(partEnergy - 0.78) < 0.01, "salsa part \(partEnergy)")
+        precondition(whole.part == nil && wholeEnergy < partEnergy, "no part of that genre: the whole song")
+        precondition(RadioStylePolicy.energyMoods(of: hearing, family: "hip-hop")?.part == "Cloud Rap")
+        precondition(RadioStylePolicy.energyMoods(of: hearing, family: nil)?.part == nil)
+
+        var legacy = hearing
+        legacy.partMoods = nil
+        precondition(RadioStylePolicy.energyMoods(of: legacy, family: "tropical")?.part == nil,
+                     "hearings cached before parts use the whole")
+        let noMoods = RadioStylePolicy.hearing(rows: [intro, salsa], labels: labels, source: "test")
+        precondition(noMoods.partMoods == nil && RadioStylePolicy.energyMoods(of: noMoods, family: "tropical") == nil)
+        precondition(RadioStylePolicy.partRanges(2) == [0..<1, 1..<2], "two patches, two parts")
+        precondition(RadioStylePolicy.partRanges(0).isEmpty)
+    }
+
+    /// Which style a seed's company is looked for as: a heard style of the
+    /// station's genre, or the genre itself.
+    static func fillStyles() {
+        let heardSalsa = RadioStyleHearing(
+            styles: [RadioStyleScore(label: "Latin---Salsa", score: 0.26),
+                     RadioStyleScore(label: "Latin---Cumbia", score: 0.23)],
+            top: [],
+            parts: [],
+            source: ""
+        )
+        precondition(RadioStylePolicy.fillStyle(for: heardSalsa, family: "tropical") == "Salsa")
+        // QA, Dec 1: "I Had Some Help" is country, heard as pop rock; the
+        // catalogues overruled the model, so the company is country.
+        let heardRock = RadioStyleHearing(
+            styles: [RadioStyleScore(label: "Rock---Alternative Rock", score: 0.38),
+                     RadioStyleScore(label: "Rock---Pop Rock", score: 0.33)],
+            top: [],
+            parts: [],
+            source: ""
+        )
+        precondition(RadioStylePolicy.fillStyle(for: heardRock, family: "country") == "country")
+        precondition(RadioStylePolicy.fillStyle(for: heardRock, family: "latin-urban") == "reggaeton")
+        precondition(RadioStylePolicy.fillStyle(for: heardRock, family: "latin") == nil, "an umbrella is no style")
+        precondition(RadioStylePolicy.fillStyle(for: heardRock, family: "alternative") == "Alternative Rock")
+        let unsure = RadioStyleHearing(
+            styles: [],
+            top: [RadioStyleScore(label: "Latin---Salsa", score: 0.05)],
+            parts: [],
+            source: ""
+        )
+        precondition(RadioStylePolicy.fillStyle(for: unsure, family: "tropical") == "Salsa",
+                     "an unsure style of the genre still names it")
     }
 
     /// The Deezer playlist that stands for a style.

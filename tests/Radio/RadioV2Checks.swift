@@ -873,6 +873,50 @@ struct RadioV2Checks {
         vague.add(RadioGenreFamilies.votes(from: ["Latin"], source: .audio), from: .audio)
         vague.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
         precondition(vague.verdict?.id == "latin-urban")
+
+        // QA, Dec 1: "I Had Some Help" (Post Malone) is country, but the
+        // model (it learned country from older records) heard pop rock. Apple
+        // and Deezer agreeing on country overrule the model alone; the song
+        // still doesn't sound like its artist.
+        var country = RadioGenreReading()
+        country.add(RadioGenreFamilies.votes(from: ["Country"], source: .apple), from: .apple)
+        country.add([], from: .recording, note: "not found")
+        country.add(
+            RadioGenreFamilies.votes(from: ["Alternative Rock", "Pop Rock", "Brit Pop"], source: .audio),
+            from: .audio
+        )
+        country.add(RadioGenreFamilies.votes(from: ["Country"], source: .deezer), from: .deezer)
+        country.add(RadioGenreFamilies.votes(from: ["r&b"], source: .musicbrainz), from: .musicbrainz)
+        precondition(country.songFamily?.id == "alternative")
+        precondition(country.overruledHearing?.id == "country")
+        precondition(country.verdict?.id == "country", "two catalogues beat the model alone")
+        precondition(country.isOutlierForArtist, "country by an r&b artist")
+        precondition(country.summary == "apple country · recording not found · "
+            + "audio alternative (overruled: apple and deezer agree on country) · deezer country · musicbrainz r&b")
+
+        // The recording's own tags answered: the song decides again.
+        var tagged = country
+        tagged.add(RadioGenreFamilies.votes(from: ["alternative rock"], source: .recording), from: .recording)
+        precondition(tagged.overruledHearing == nil && tagged.verdict?.id == "alternative")
+
+        // One catalogue precise and the other only "Latin Music" (BAILE
+        // INoLVIDABLE if Apple had found it): the hearing still decides.
+        var single = RadioGenreReading()
+        single.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
+        single.add(RadioGenreFamilies.votes(from: ["Salsa", "Cumbia", "Descarga"], source: .audio), from: .audio)
+        single.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        single.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(single.overruledHearing == nil && single.verdict?.id == "tropical")
+        precondition(single.isOutlierForArtist)
+
+        // The catalogues overrule a wrong hearing of a typical song: no
+        // outlier (it would open new artists for a reggaeton hit).
+        var misheard = RadioGenreReading()
+        misheard.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
+        misheard.add(RadioGenreFamilies.votes(from: ["Pop Rock"], source: .audio), from: .audio)
+        misheard.add(RadioGenreFamilies.votes(from: ["Reggaeton"], source: .deezer), from: .deezer)
+        misheard.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(misheard.verdict?.id == "latin-urban" && !misheard.isOutlierForArtist)
     }
 
     /// Bug 8: the discovery ring was always empty because the seed's own

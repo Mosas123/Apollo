@@ -1323,10 +1323,14 @@ final class RadioSession {
     /// energy when nothing measured it (tags and neighbours are guesses);
     /// next to a measured tempo, the two are averaged.
     private func adoptHeardEnergy(_ hearing: RadioStyleHearing) {
-        guard let moods = hearing.moods, let heard = RadioStylePolicy.energy(fromMoods: moods) else { return }
+        // Only the parts that sound like the station's genre when the song
+        // changes style (BAILE INoLVIDABLE's salsa after a trap intro).
+        guard let chosen = RadioStylePolicy.energyMoods(of: hearing, family: picker.targetGenre),
+              let heard = RadioStylePolicy.energy(fromMoods: chosen.moods) else { return }
         let value = measuredSeedEnergy.map { ($0 + heard) / 2 } ?? heard
         seedEnergy = value
-        stats.energyOrigin = measuredSeedEnergy == nil ? "audio (danceability and moods)" : "measured + audio"
+        let moodsText = chosen.part.map { "danceability and moods of the \($0) part" } ?? "danceability and moods"
+        stats.energyOrigin = measuredSeedEnergy == nil ? "audio (\(moodsText))" : "measured + audio"
         energyStatus = .ready
         applyEnergyTarget()
         trace("RADIO_ENERGY seed=\(String(format: "%.2f", value)) source=audio heard=\(String(format: "%.2f", heard))")
@@ -1336,7 +1340,7 @@ final class RadioSession {
     /// are the wrong company: songs of the heard style join as near, unless
     /// the pool already has enough of that genre.
     private func fillStyle(hearing: RadioStyleHearing, family: String, session: Int) async {
-        guard let builder, let top = hearing.styles.first else { return }
+        guard let builder else { return }
         let have = candidates.filter { candidate in
             RadioGenrePolicy.family(genreByKey[candidate.key])?.id == family
         }.count
@@ -1344,7 +1348,12 @@ final class RadioSession {
             stats.styleFill = "not needed (\(have) \(family) songs already)"
             return
         }
-        let style = RadioStylePolicy.style(of: top.label)
+        // A heard style of the station's genre, or the genre itself when
+        // the catalogues overruled what the model heard.
+        guard let style = RadioStylePolicy.fillStyle(for: hearing, family: family) else {
+            stats.styleFill = "no style to look for (\(family))"
+            return
+        }
         stats.styleFill = "looking for \(style) songs"
         let pool = await builder.styleNeighbours(style: style)
         guard session == generation, isActive else { return }
@@ -1352,8 +1361,9 @@ final class RadioSession {
         for key in pool.songs.keys {
             genreByKey[key] = family
         }
-        stats.styleFill = "\(pool.candidates.count) \(style) songs from a Deezer playlist"
-        trace("RADIO_STYLE_FILL style=\(style) added=\(pool.candidates.count) had=\(have)")
+        let further = pool.candidates.filter { $0.ring == .discovery }.count
+        stats.styleFill = "\(pool.candidates.count) \(style) songs from a Deezer playlist (\(further) as discovery)"
+        trace("RADIO_STYLE_FILL style=\(style) added=\(pool.candidates.count) discovery=\(further) had=\(have)")
         if !pool.candidates.isEmpty {
             rebuildUpcoming()
         }
