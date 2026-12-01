@@ -110,6 +110,7 @@ final class RadioSession {
     /// judged against them; otherwise the artist's own songs stand in.
     @ObservationIgnored private var seedArtistKnown = false
     @ObservationIgnored private var artistCheckStarted = false
+    @ObservationIgnored private var youTubeRun = 0
     /// The genre the artist's own songs said the seed doesn't fit with:
     /// hearing it again keeps that verdict.
     @ObservationIgnored private var outlierByArtistSongs: String?
@@ -1377,29 +1378,45 @@ final class RadioSession {
     /// (a reggaeton filed as "Latin Music" until Apple answered) leave the
     /// queue, and the buffer refills at the end. The next song only with
     /// more than 30 s left of the current one, as when the target changes.
-    /// Songs the listener added always stay.
+    /// Songs the listener added always stay. A radio pick that moves up
+    /// next to a song of its own artist once others leave goes too (a Bad
+    /// Bunny guest one song after the seed): the artist rule still holds.
     private func dropClashingUpcoming() {
         let nowPlaying = NowPlaying.shared
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
         let firstUpcoming = nowPlaying.queueIndex + 1
         let remaining = nowPlaying.duration - nowPlaying.currentTime
         let nextReplaceable = nowPlaying.duration > 0 && remaining > 30
+        let rule = tuning.variety.rule
         var kept = Array(nowPlaying.queueSongs[..<firstUpcoming])
+        var history = kept.map(RadioKeys.artistKeys)
         var dropped: [String] = []
+        var crowded: [String] = []
         for (offset, song) in nowPlaying.queueSongs[firstUpcoming...].enumerated() {
             let key = RadioKeys.key(song)
-            guard let ring = ringByKey[key], offset > 0 || nextReplaceable,
-                  RadioGenreFamilies.step(from: picker.targetGenre, to: genreByKey[key]) >= 2 else {
+            let artists = RadioKeys.artistKeys(song)
+            let replaceable = ringByKey[key] != nil && (offset > 0 || nextReplaceable)
+            let jump = RadioGenreFamilies.step(from: picker.targetGenre, to: genreByKey[key]) >= 2
+            let tooClose = !dropped.isEmpty && !rule.allows(artists, after: history)
+            guard replaceable, jump || tooClose, let ring = ringByKey[key] else {
                 kept.append(song)
+                history.append(artists)
                 continue
             }
             // Its ring slot frees up; the song itself is not picked again.
             picker.release(key, ring: ring)
             picker.used.insert(key)
-            dropped.append(song.title)
+            if jump {
+                dropped.append(song.title)
+            } else {
+                crowded.append(song.title)
+            }
         }
         guard !dropped.isEmpty else { return }
         trace("RADIO_QUEUE dropped once measured: " + dropped.joined(separator: ", "))
+        if !crowded.isEmpty {
+            trace("RADIO_QUEUE dropped to keep artists apart: " + crowded.joined(separator: ", "))
+        }
         stats.droppedOnceMeasured += dropped.count
         nowPlaying.queueSongs = kept
         nowPlaying.queueDidChange()
@@ -1533,6 +1550,10 @@ final class RadioSession {
     /// seed, then re-picks the upcoming songs once with that knowledge.
     private func startYouTubeSignal(seed: SongItem, builder: RadioPoolBuilder) {
         let session = generation
+        // A later run (the seed found to be an outlier, new artists allowed)
+        // replaces an earlier one still waiting for YouTube.
+        youTubeRun += 1
+        let run = youTubeRun
         stats.youTube = .waiting
         Task {
             // A Spotify seed gets its YouTube carrier while it starts playing.
@@ -1566,7 +1587,7 @@ final class RadioSession {
             }
             let opened = seedIsOutlier
             let pool = await builder.youTubeNeighbours(videoID: videoID, allowNewArtists: opened)
-            guard session == generation, isActive else { return }
+            guard session == generation, isActive, run == youTubeRun else { return }
             stats.youTube = .done(
                 matched: pool.coListenedKeys.count,
                 added: pool.candidates.count,
