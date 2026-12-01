@@ -137,12 +137,12 @@ Split in three steps, one push each:
 
 `Brain.recommend(objective:)`: the Radio v2 pool, generalized. `ForYouService`, `LocalDiscoveryService`, `DiscoveryService` and the Spotify Home become **sources** of the engine, not separate recommenders.
 
-**Step 1 — status:** done locally (`Brain`, `BrainObjective`, `BrainRecommendPolicy`), not pushed yet.
+**Step 1 — status:** done (`Brain`, `BrainObjective`, `BrainRecommendPolicy`). In PR #85, CI green; waiting for QA on the iPhone.
 - [x] A screen describes what it wants (`BrainObjective`: shelf, count, minimum, tuning, opening, excluded songs, recent artists). The engine builds a quick radio pool per seed in parallel and merges them: a song several seeds agree on keeps its closest ring and gains 0.05 per extra seed.
 - [x] Same rules for every screen: blocks are law, the memory against repetition (fresh songs first, tired ones only to reach the minimum) and the radio's variety rules.
 - [x] **"Similar to this song"** and **Daily Discover** use it. Daily Discover now picks from the three liked songs' pools together, so songs close to several of them rise and no artist repeats.
 
-**Step 2 — status:** done locally, not pushed yet.
+**Step 2 — status:** done (`BrainSource`). In PR #85; waiting for CI and QA on the iPhone.
 - [x] The engine takes several **sources** (`BrainSource`): radio pools around seed songs, and ready-made lists in one ring with one vibe.
 - [x] **Surprise me** asks the engine with two sources: the AI's picks (near ring, vibe 0.8, when an AI provider is configured) and stations around what's playing (or the listener's top and liked songs). A song both agree on rises. When fewer than 8 songs come out, songs by the listener's learned artists and genres join as a third source (anchor ring). The objective: 30 songs, at least 10.
 - [x] **For you** (songs) asks the engine with the AI's picks: 15 songs, at least 8. Note: Daily Discover and For you are built but no screen shows them yet; B5 brings them to Home.
