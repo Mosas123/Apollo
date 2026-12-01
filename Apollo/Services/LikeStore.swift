@@ -57,11 +57,14 @@ class LikeStore: ObservableObject {
                 try await saveLocal(song: song, liked: target)
             }
             let primaryArtist = song.artists.first?.name ?? song.artistNamesDisplay
-            if target {
-                TasteProfileStore.shared.recordLike(artist: primaryArtist)
-            } else {
-                TasteProfileStore.shared.recordUnlike(artist: primaryArtist)
+            if BrainSignals.shared.learns {
+                if target {
+                    TasteProfileStore.shared.recordLike(artist: primaryArtist)
+                } else {
+                    TasteProfileStore.shared.recordUnlike(artist: primaryArtist)
+                }
             }
+            BrainSignals.shared.record(target ? .like : .unlike, song: song)
             PlaybackEventRecorder.shared.recordSave(song, saved: target)
             if target {
                 RadioSession.shared.noteLike(song)

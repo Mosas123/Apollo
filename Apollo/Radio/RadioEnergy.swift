@@ -117,9 +117,9 @@ enum RadioEnergyPolicy {
     }
 
     /// Fluency between two songs in a row. Unknown energy always passes.
-    static func allowsJump(from previous: Double?, to next: Double?) -> Bool {
+    static func allowsJump(from previous: Double?, to next: Double?, limit: Double = maxJump) -> Bool {
         guard let previous, let next else { return true }
-        return abs(next - previous) <= maxJump + 0.000_001
+        return abs(next - previous) <= limit + 0.000_001
     }
 
     static func clamp(_ value: Double) -> Double {
