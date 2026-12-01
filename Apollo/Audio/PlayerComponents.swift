@@ -36,11 +36,14 @@ struct ProgressBar: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         onEditingChanged(true)
-                        let loc = value.location.x
-                        let percent = max(0, min(1, loc / width))
+                        let safeWidth = max(width, 1)
+                        let percent = max(0, min(1, value.location.x / safeWidth))
                         progress = Float(percent)
                     }
-                    .onEnded { _ in
+                    .onEnded { value in
+                        let safeWidth = max(width, 1)
+                        let percent = max(0, min(1, value.location.x / safeWidth))
+                        progress = Float(percent)
                         onEditingChanged(false)
                     }
             )

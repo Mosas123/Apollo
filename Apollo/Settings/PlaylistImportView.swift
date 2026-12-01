@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct PlaylistImportView: View {
     @State private var isPickingFile = false
@@ -52,50 +51,38 @@ struct PlaylistImportView: View {
         }
         .navigationTitle("Import playlist")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(
+        .documentImporter(
             isPresented: $isPickingFile,
-            allowedContentTypes: csvTypes,
             allowsMultipleSelection: false
-        ) { result in
-            handle(result)
+        ) { urls in
+            handlePickedURLs(urls)
         }
         .miniPlayerTracksScroll()
     }
 
-    private var csvTypes: [UTType] {
-        var types: [UTType] = [.commaSeparatedText, .text, .data]
-        if let csv = UTType(filenameExtension: "csv"), !types.contains(csv) {
-            types.insert(csv, at: 0)
+    private func handlePickedURLs(_ urls: [URL]) {
+        guard let url = urls.first else { return }
+        let ext = url.pathExtension.lowercased()
+        guard ext == "csv" || ext == "txt" || ext == "tsv" || ext.isEmpty else {
+            errorMessage = ext == "zip"
+                ? "Choose a single playlist CSV file. If Exportify downloaded a ZIP, unzip it first."
+                : "Choose a CSV playlist file (.csv or .txt)."
+            return
         }
-        return types
-    }
-
-    private func handle(_ result: Result<[URL], Error>) {
-        switch result {
-        case .failure(let error):
-            errorMessage = error.localizedDescription
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let ext = url.pathExtension.lowercased()
-            guard ext == "csv" || ext == "txt" || ext.isEmpty else {
-                errorMessage = "Elige un archivo CSV de una sola playlist. Si Exportify descargó un ZIP, descomprímelo primero."
-                return
-            }
-            isImporting = true
-            errorMessage = nil
-            summary = nil
-            Task {
-                do {
-                    let imported = try await PlaylistImportService().importFile(at: url)
-                    await MainActor.run {
-                        summary = imported
-                        isImporting = false
-                    }
-                } catch {
-                    await MainActor.run {
-                        errorMessage = error.localizedDescription
-                        isImporting = false
-                    }
+        isImporting = true
+        errorMessage = nil
+        summary = nil
+        Task {
+            do {
+                let imported = try await PlaylistImportService().importFile(at: url)
+                await MainActor.run {
+                    summary = imported
+                    isImporting = false
+                }
+            } catch {
+                await MainActor.run {
+                    errorMessage = error.localizedDescription
+                    isImporting = false
                 }
             }
         }

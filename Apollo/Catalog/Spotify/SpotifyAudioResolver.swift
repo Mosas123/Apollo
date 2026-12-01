@@ -8,7 +8,11 @@ final class SpotifyAudioResolver {
     static let shared = SpotifyAudioResolver()
 
     private var cache: [String: SongItem] = [:]
-    private var tail: Task<Void, Never>?
+    private var inflight: [String: Task<SongItem?, Never>] = [:]
+
+    func cached(_ videoId: String) -> SongItem? {
+        cache[videoId]
+    }
 
     func resolve(_ song: SongItem) async -> SongItem? {
         if song.contentKind != .episode,
@@ -25,19 +29,25 @@ final class SpotifyAudioResolver {
             return await resolvePodcastEpisode(song)
         }
 
-        // Downloads and queue prefetch can ask for several tracks at once.
-        // SearchService cancels its previous query, so resolutions are
-        // serialized instead of racing each other.
-        let previous = tail
+        // Single-flight per Spotify track ID without serializing unrelated songs
+        // behind slow or superseded lookups (SearchService isolates each call).
+        if let existing = inflight[song.videoId] {
+            return await existing.value
+        }
+        let id = song.videoId
         let task = Task { @MainActor [weak self] () -> SongItem? in
-            await previous?.value
             guard let self else { return nil }
-            if let cached = self.cache[song.videoId] { return cached }
+            let resolveStart = PlaybackPerf.now()
             let result = await self.resolveOne(song)
-            if let result { self.cache[song.videoId] = result }
+            let resolveMs = PlaybackPerf.elapsedMs(since: resolveStart)
+            if let result { self.cache[id] = result }
+            self.inflight.removeValue(forKey: id)
+            Log.perf.info(
+                "PERF_SPOTIFY id=\(id) outcome=\(result != nil ? "ok" : "nil") queueWaitMs=0 resolveMs=\(resolveMs) resolvedId=\(result?.videoId ?? "nil")"
+            )
             return result
         }
-        tail = Task { _ = await task.value }
+        inflight[id] = task
         return await task.value
     }
 

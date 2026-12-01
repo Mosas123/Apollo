@@ -1,0 +1,570 @@
+import Foundation
+import Network
+
+/// Local loopback (`127.0.0.1`) HTTP range-caching proxy for chunked remote audio streams
+/// (primarily FLAC / Opus / WebM routed through `ApoloEngine`'s `HTTPStream`).
+///
+/// Pre-fetches the first 1 MB probe chunk (plus 1 chunk lookahead) in the background while the
+/// previous track is playing, then serves FFmpeg's `Range: bytes=0-1048575` startup probe and
+/// sequential playback reads from RAM in <2 ms instead of waiting 1.6-2.0 s per skip.
+actor LocalAudioProxy {
+    static let shared = LocalAudioProxy()
+
+    static let chunkSize: Int64 = 1 << 20 // Matches ApoloEngine HTTPStream chunkSize (1 MiB)
+    private static let maxCachedStreams = 4
+    private static let maxCachedChunksPerStream = 4
+
+    private struct StreamState {
+        let token: String
+        let videoId: String
+        let remoteURL: URL
+        let mimeType: String
+        let ext: String
+        var totalSize: Int64?
+        var chunks: [Int: Data] = [:]
+        var chunkOrder: [Int] = []
+        var inflightChunks: [Int: Task<(Data, Int64?)?, Never>] = [:]
+        var lastTouched: TimeInterval
+    }
+
+    private struct HTTPResponseData: Sendable {
+        let statusLine: String
+        let headers: [(String, String)]
+        let body: Data
+    }
+
+    private let listenerQueue = DispatchQueue(label: "com.pyksel.Apollo.LocalAudioProxy", qos: .userInitiated)
+    private var listener: NWListener?
+    private var listeningPort: UInt16?
+    private var readyWaiters: [CheckedContinuation<UInt16?, Never>] = []
+
+    private var streams: [String: StreamState] = [:]
+    private var tokenByVideoId: [String: String] = [:]
+    private var activeWarmVideoId: String?
+
+    /// True when the stream uses FFmpeg HTTP range fetching (`FLAC`, `Opus`, `WebM`, `Ogg`)
+    /// rather than full-file `AVQueuePlayer` local playback.
+    nonisolated static func shouldProxyChunks(mimeType: String, remoteURL: URL) -> Bool {
+        let mime = mimeType.lowercased()
+        let ext = remoteURL.pathExtension.lowercased()
+        if ["flac", "webm", "opus", "ogg", "vorbis", "matroska"].contains(where: { mime.contains($0) }) {
+            return true
+        }
+        return ["flac", "webm", "opus", "ogg", "mkv", "mka"].contains(ext)
+    }
+
+    /// Pre-warms chunk 0 (0..<1 MiB) and chunk 1 (1..<2 MiB) in the background for `videoId`.
+    func warmPrefix(videoId: String, result: PlaybackResult) async {
+        guard !result.streamUrl.isEmpty,
+              let remoteURL = URL(string: result.streamUrl),
+              let scheme = remoteURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return }
+
+        let pathExt = remoteURL.pathExtension.lowercased()
+        let mime = result.mimeType.lowercased()
+        if pathExt == "m3u8" || mime.contains("mpegurl") { return }
+
+        guard await ensurePort() != nil else { return }
+
+        let token = upsertStream(
+            videoId: videoId,
+            remoteURL: remoteURL,
+            mimeType: result.mimeType
+        )
+        if let prevId = activeWarmVideoId, prevId != videoId,
+           let prevToken = tokenByVideoId[prevId] {
+            cancelWarmTasks(token: prevToken)
+        }
+        activeWarmVideoId = videoId
+
+        let started = PlaybackPerf.now()
+        // Fetch chunk 0 immediately (what FFmpeg `probe.open` reads first), then chunk 1.
+        let chunk0 = await fetchOrJoinChunk(token: token, chunkIndex: 0)
+        if let chunk0 {
+            Log.perf.info(
+                "PERF_PREFIX_READY videoId=\(videoId) client=\(result.clientName) chunk=0 kb=\(chunk0.0.count / 1024) ms=\(PlaybackPerf.elapsedMs(since: started))"
+            )
+            // Warm chunk 1 gently if this track is still relevant and chunk 0 succeeded.
+            if activeWarmVideoId == videoId, !Task.isCancelled {
+                _ = await fetchOrJoinChunk(token: token, chunkIndex: 1)
+            }
+        }
+    }
+
+    /// Returns a `http://127.0.0.1:<port>/stream/<token>.<ext>` URL for `ApoloEngine` / `mpv`,
+    /// registering the stream if needed so playback gets in-flight chunk reuse + 1-chunk lookahead.
+    func playbackURL(
+        for videoId: String,
+        sourceURL: String,
+        mimeType: String
+    ) async -> (url: URL, warmedChunk0: Bool)? {
+        guard let remoteURL = URL(string: sourceURL),
+              let scheme = remoteURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let port = await ensurePort() else {
+            return nil
+        }
+
+        let token = upsertStream(videoId: videoId, remoteURL: remoteURL, mimeType: mimeType)
+        guard let state = streams[token],
+              let url = URL(string: "http://127.0.0.1:\(port)/stream/\(token).\(state.ext)") else {
+            return nil
+        }
+        let hasChunk0 = state.chunks[0] != nil || state.inflightChunks[0] != nil
+        return (url, hasChunk0)
+    }
+
+    // MARK: - Stream Registry & Chunk Cache
+
+    private func upsertStream(videoId: String, remoteURL: URL, mimeType: String) -> String {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let existingToken = tokenByVideoId[videoId],
+           var existing = streams[existingToken] {
+            if existing.remoteURL == remoteURL {
+                existing.lastTouched = now
+                streams[existingToken] = existing
+                return existingToken
+            }
+            cancelWarmTasks(token: existingToken)
+            streams.removeValue(forKey: existingToken)
+            tokenByVideoId.removeValue(forKey: videoId)
+        }
+
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let ext = Self.fileExtension(for: mimeType, remoteURL: remoteURL)
+        streams[token] = StreamState(
+            token: token,
+            videoId: videoId,
+            remoteURL: remoteURL,
+            mimeType: mimeType.isEmpty ? "application/octet-stream" : mimeType,
+            ext: ext,
+            lastTouched: now
+        )
+        tokenByVideoId[videoId] = token
+        evictOldStreamsIfNeeded(keeping: token)
+        return token
+    }
+
+    private func evictOldStreamsIfNeeded(keeping protectedToken: String) {
+        while streams.count > Self.maxCachedStreams {
+            guard let oldest = streams
+                .filter({ $0.key != protectedToken })
+                .min(by: { $0.value.lastTouched < $1.value.lastTouched }) else {
+                break
+            }
+            cancelWarmTasks(token: oldest.key)
+            streams.removeValue(forKey: oldest.key)
+            if tokenByVideoId[oldest.value.videoId] == oldest.key {
+                tokenByVideoId.removeValue(forKey: oldest.value.videoId)
+            }
+        }
+    }
+
+    private func cancelWarmTasks(token: String) {
+        guard var state = streams[token] else { return }
+        for task in state.inflightChunks.values {
+            task.cancel()
+        }
+        state.inflightChunks.removeAll()
+        streams[token] = state
+    }
+
+    private func fetchOrJoinChunk(token: String, chunkIndex: Int) async -> (Data, Int64?)? {
+        guard var state = streams[token] else { return nil }
+        if let cached = state.chunks[chunkIndex] {
+            return (cached, state.totalSize)
+        }
+        if let totalSize = state.totalSize,
+           Int64(chunkIndex) * Self.chunkSize >= totalSize {
+            return nil
+        }
+        if let inflight = state.inflightChunks[chunkIndex] {
+            return await inflight.value
+        }
+
+        let remoteURL = state.remoteURL
+        let start = Int64(chunkIndex) * Self.chunkSize
+        let end = start + Self.chunkSize - 1
+
+        let task = Task.detached(priority: .utility) { [weak self] () -> (Data, Int64?)? in
+            let fetched = await Self.fetchUpstreamRange(url: remoteURL, start: start, end: end)
+            if let fetched, !Task.isCancelled {
+                await self?.storeChunk(
+                    token: token,
+                    chunkIndex: chunkIndex,
+                    data: fetched.data,
+                    totalSize: fetched.totalSize
+                )
+            }
+            await self?.clearInflightChunk(token: token, chunkIndex: chunkIndex)
+            return fetched
+        }
+        state.inflightChunks[chunkIndex] = task
+        streams[token] = state
+        return await task.value
+    }
+
+    private func scheduleChunkLookahead(token: String, nextChunkIndex: Int) {
+        guard let state = streams[token] else { return }
+        if state.chunks[nextChunkIndex] != nil || state.inflightChunks[nextChunkIndex] != nil {
+            return
+        }
+        if let totalSize = state.totalSize,
+           Int64(nextChunkIndex) * Self.chunkSize >= totalSize {
+            return
+        }
+        Task(priority: .utility) { [weak self] in
+            _ = await self?.fetchOrJoinChunk(token: token, chunkIndex: nextChunkIndex)
+        }
+    }
+
+    private func storeChunk(token: String, chunkIndex: Int, data: Data, totalSize: Int64?) {
+        guard var state = streams[token], !data.isEmpty else { return }
+        if let totalSize { state.totalSize = totalSize }
+        state.chunks[chunkIndex] = data
+        state.chunkOrder.removeAll { $0 == chunkIndex }
+        state.chunkOrder.append(chunkIndex)
+        while state.chunkOrder.count > Self.maxCachedChunksPerStream {
+            let evictIdx = state.chunkOrder.removeFirst()
+            state.chunks.removeValue(forKey: evictIdx)
+        }
+        state.lastTouched = ProcessInfo.processInfo.systemUptime
+        streams[token] = state
+    }
+
+    private func clearInflightChunk(token: String, chunkIndex: Int) {
+        guard var state = streams[token] else { return }
+        state.inflightChunks.removeValue(forKey: chunkIndex)
+        streams[token] = state
+    }
+
+    // MARK: - HTTP Request Serving
+
+    private func serveRequest(
+        method: String,
+        token: String,
+        rangeStart: Int64,
+        rangeEnd: Int64?
+    ) async -> HTTPResponseData {
+        guard var state = streams[token] else {
+            return HTTPResponseData(
+                statusLine: "HTTP/1.1 404 Not Found",
+                headers: [("Content-Length", "0"), ("Connection", "close")],
+                body: Data()
+            )
+        }
+        state.lastTouched = ProcessInfo.processInfo.systemUptime
+        streams[token] = state
+
+        if let totalSize = state.totalSize, rangeStart >= totalSize {
+            return HTTPResponseData(
+                statusLine: "HTTP/1.1 416 Range Not Satisfiable",
+                headers: [
+                    ("Content-Range", "bytes */\(totalSize)"),
+                    ("Content-Length", "0"),
+                    ("Connection", "close")
+                ],
+                body: Data()
+            )
+        }
+
+        let chunkIdx = Int(rangeStart / Self.chunkSize)
+        let chunkBase = Int64(chunkIdx) * Self.chunkSize
+        let chunkCeiling = chunkBase + Self.chunkSize - 1
+        let requestedEnd = min(rangeEnd ?? chunkCeiling, state.totalSize.map { $0 - 1 } ?? chunkCeiling)
+
+        // Serve sequential / aligned chunks through the cached + coalesced chunk buffer.
+        // Whenever chunkIdx <= max prebuffered distance OR is already cached/in-flight,
+        // coalesce/cache cleanly and kick off chunkIdx + 1 lookahead so playback stays smooth.
+        let withinChunk = requestedEnd <= chunkCeiling
+        if withinChunk || state.chunks[chunkIdx] != nil || state.inflightChunks[chunkIdx] != nil {
+            if let (chunkData, totalSize) = await fetchOrJoinChunk(token: token, chunkIndex: chunkIdx) {
+                let sliceStart = Int(rangeStart - chunkBase)
+                let sliceEndExclusive = min(chunkData.count, Int(requestedEnd - chunkBase) + 1)
+                if sliceStart >= 0 && sliceStart < sliceEndExclusive {
+                    let slice = chunkData.subdata(in: sliceStart..<sliceEndExclusive)
+                    let actualEnd = rangeStart + Int64(slice.count) - 1
+                    let totalStr = totalSize.map(String.init) ?? "*"
+                    scheduleChunkLookahead(token: token, nextChunkIndex: chunkIdx + 1)
+                    return HTTPResponseData(
+                        statusLine: "HTTP/1.1 206 Partial Content",
+                        headers: [
+                            ("Content-Type", state.mimeType),
+                            ("Accept-Ranges", "bytes"),
+                            ("Content-Range", "bytes \(rangeStart)-\(actualEnd)/\(totalStr)"),
+                            ("Content-Length", "\(slice.count)"),
+                            ("Connection", "close")
+                        ],
+                        body: method == "HEAD" ? Data() : slice
+                    )
+                }
+            }
+        }
+
+        // Unaligned / out-of-window seek fallback: forward exact Range upstream directly.
+        if let direct = await Self.fetchUpstreamRange(
+            url: state.remoteURL,
+            start: rangeStart,
+            end: requestedEnd
+        ) {
+            if let total = direct.totalSize {
+                var latest = streams[token] ?? state
+                latest.totalSize = total
+                streams[token] = latest
+            }
+            guard !direct.data.isEmpty else {
+                let totalStr = (direct.totalSize ?? streams[token]?.totalSize).map(String.init) ?? "*"
+                return HTTPResponseData(
+                    statusLine: "HTTP/1.1 416 Range Not Satisfiable",
+                    headers: [
+                        ("Content-Range", "bytes */\(totalStr)"),
+                        ("Content-Length", "0"),
+                        ("Connection", "close")
+                    ],
+                    body: Data()
+                )
+            }
+            let actualEnd = rangeStart + Int64(direct.data.count) - 1
+            let totalStr = (direct.totalSize ?? streams[token]?.totalSize).map(String.init) ?? "*"
+            scheduleChunkLookahead(token: token, nextChunkIndex: Int((actualEnd + 1) / Self.chunkSize))
+            return HTTPResponseData(
+                statusLine: "HTTP/1.1 206 Partial Content",
+                headers: [
+                    ("Content-Type", state.mimeType),
+                    ("Accept-Ranges", "bytes"),
+                    ("Content-Range", "bytes \(rangeStart)-\(actualEnd)/\(totalStr)"),
+                    ("Content-Length", "\(direct.data.count)"),
+                    ("Connection", "close")
+                ],
+                body: method == "HEAD" ? Data() : direct.data
+            )
+        }
+
+        return HTTPResponseData(
+            statusLine: "HTTP/1.1 502 Bad Gateway",
+            headers: [("Content-Length", "0"), ("Connection", "close")],
+            body: Data()
+        )
+    }
+
+    // MARK: - Loopback NWListener
+
+    private func ensurePort() async -> UInt16? {
+        if let listeningPort, listener?.state == .ready {
+            return listeningPort
+        }
+        startListenerIfNeeded()
+        if let listeningPort, listener?.state == .ready {
+            return listeningPort
+        }
+        return await withCheckedContinuation { continuation in
+            readyWaiters.append(continuation)
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                await self?.flushWaiters(port: nil)
+            }
+        }
+    }
+
+    private func startListenerIfNeeded() {
+        if let listener {
+            switch listener.state {
+            case .ready, .setup, .waiting:
+                return
+            case .failed, .cancelled:
+                self.listener = nil
+                self.listeningPort = nil
+            @unknown default:
+                self.listener = nil
+                self.listeningPort = nil
+            }
+        }
+
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        guard let newListener = try? NWListener(using: params) else {
+            flushWaiters(port: nil)
+            return
+        }
+        newListener.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                let port = newListener.port?.rawValue
+                Task { await self?.onListenerReady(port: port) }
+            case .failed, .cancelled:
+                Task { await self?.onListenerStopped() }
+            default:
+                break
+            }
+        }
+        newListener.newConnectionHandler = { connection in
+            Self.handleConnection(connection, queue: DispatchQueue.global(qos: .userInitiated))
+        }
+        listener = newListener
+        newListener.start(queue: listenerQueue)
+    }
+
+    private func onListenerReady(port: UInt16?) {
+        listeningPort = port
+        flushWaiters(port: port)
+    }
+
+    private func onListenerStopped() {
+        listener = nil
+        listeningPort = nil
+        flushWaiters(port: nil)
+    }
+
+    private func flushWaiters(port: UInt16?) {
+        let waiters = readyWaiters
+        readyWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume(returning: port ?? listeningPort)
+        }
+    }
+
+    private nonisolated static func handleConnection(_ connection: NWConnection, queue: DispatchQueue) {
+        connection.start(queue: queue)
+        receiveHeaders(on: connection, buffer: Data())
+    }
+
+    private nonisolated static func receiveHeaders(on connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { chunk, _, isComplete, error in
+            var accumulated = buffer
+            if let chunk { accumulated.append(chunk) }
+
+            let headerDelimiter = Data([13, 10, 13, 10]) // \r\n\r\n
+            if let delimiterRange = accumulated.range(of: headerDelimiter) {
+                let headerData = accumulated.subdata(in: 0..<delimiterRange.lowerBound)
+                guard let headerText = String(data: headerData, encoding: .utf8) else {
+                    connection.cancel()
+                    return
+                }
+                let parsed = parseRequest(headerText)
+                Task {
+                    let response: HTTPResponseData
+                    if let parsed {
+                        response = await LocalAudioProxy.shared.serveRequest(
+                            method: parsed.method,
+                            token: parsed.token,
+                            rangeStart: parsed.rangeStart,
+                            rangeEnd: parsed.rangeEnd
+                        )
+                    } else {
+                        response = HTTPResponseData(
+                            statusLine: "HTTP/1.1 400 Bad Request",
+                            headers: [("Content-Length", "0"), ("Connection", "close")],
+                            body: Data()
+                        )
+                    }
+                    sendResponse(response, on: connection)
+                }
+                return
+            }
+
+            if isComplete || error != nil || accumulated.count > 65_536 {
+                connection.cancel()
+                return
+            }
+            receiveHeaders(on: connection, buffer: accumulated)
+        }
+    }
+
+    private nonisolated static func sendResponse(_ response: HTTPResponseData, on connection: NWConnection) {
+        var head = "\(response.statusLine)\r\n"
+        for (name, value) in response.headers {
+            head += "\(name): \(value)\r\n"
+        }
+        head += "\r\n"
+        var payload = Data(head.utf8)
+        payload.append(response.body)
+        connection.send(content: payload, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+
+    private nonisolated static func parseRequest(
+        _ raw: String
+    ) -> (method: String, token: String, rangeStart: Int64, rangeEnd: Int64?)? {
+        let lines = raw.components(separatedBy: "\r\n")
+        guard let requestLine = lines.first else { return nil }
+        let parts = requestLine.split(separator: " ")
+        guard parts.count >= 2 else { return nil }
+        let method = String(parts[0]).uppercased()
+        guard method == "GET" || method == "HEAD" else { return nil }
+
+        let target = String(parts[1])
+        let pathOnly = target.split(separator: "?").first.map(String.init) ?? target
+        guard pathOnly.hasPrefix("/stream/") else { return nil }
+        let filename = String(pathOnly.dropFirst("/stream/".count))
+        let token = filename.split(separator: ".").first.map(String.init) ?? filename
+        guard !token.isEmpty else { return nil }
+
+        var rangeStart: Int64 = 0
+        var rangeEnd: Int64?
+        for line in lines.dropFirst() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.lowercased().hasPrefix("range:") {
+                let value = trimmed.dropFirst("range:".count).trimmingCharacters(in: .whitespaces)
+                if value.lowercased().hasPrefix("bytes=") {
+                    let bounds = value.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
+                    if let first = bounds.first, let s = Int64(first), s >= 0 {
+                        rangeStart = s
+                    }
+                    if bounds.count >= 2, let e = Int64(bounds[1]), e >= rangeStart {
+                        rangeEnd = e
+                    }
+                }
+            }
+        }
+        return (method, token, rangeStart, rangeEnd)
+    }
+
+    // MARK: - Upstream Fetch
+
+    private nonisolated static func fetchUpstreamRange(
+        url: URL,
+        start: Int64,
+        end: Int64
+    ) async -> (data: Data, totalSize: Int64?)? {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 20
+        req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse else {
+            return nil
+        }
+        switch http.statusCode {
+        case 206:
+            let contentRange = http.value(forHTTPHeaderField: "Content-Range")
+            let total = parseContentRangeTotal(contentRange)
+            return (data, total)
+        case 200:
+            // Upstream ignored Range and sent full payload from byte 0.
+            let total = Int64(data.count)
+            let startIdx = Int(min(start, total))
+            let endIdx = Int(min(end + 1, total))
+            guard startIdx < endIdx else { return (Data(), total) }
+            return (data.subdata(in: startIdx..<endIdx), total)
+        default:
+            return nil
+        }
+    }
+
+    private nonisolated static func parseContentRangeTotal(_ header: String?) -> Int64? {
+        guard let header else { return nil }
+        let parts = header.split(separator: "/")
+        guard parts.count == 2 else { return nil }
+        return Int64(parts[1])
+    }
+
+    private nonisolated static func fileExtension(for mime: String, remoteURL: URL) -> String {
+        let lower = mime.lowercased()
+        if lower.contains("flac") { return "flac" }
+        if lower.contains("webm") || lower.contains("opus") || lower.contains("vorbis") { return "webm" }
+        if lower.contains("ogg") { return "ogg" }
+        if lower.contains("mpeg") || lower.contains("mp3") { return "mp3" }
+        let ext = remoteURL.pathExtension.lowercased()
+        return ext.isEmpty ? "flac" : ext
+    }
+}

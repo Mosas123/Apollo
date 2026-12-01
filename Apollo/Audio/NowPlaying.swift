@@ -173,6 +173,8 @@ final class NowPlaying {
     @ObservationIgnored private var sleepTimerTask: Task<Void, Never>?
     @ObservationIgnored private var artworkLoadTask: Task<Void, Never>?
     @ObservationIgnored private var enrichTask: Task<Void, Never>?
+    @ObservationIgnored private var preloadTask: Task<Void, Never>?
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
     @ObservationIgnored private var radioMetadataTask: Task<Void, Never>?
     @ObservationIgnored private var radioArtworkTask: Task<Void, Never>?
@@ -296,6 +298,7 @@ final class NowPlaying {
     func persistQueueState() {
         guard SettingsStore.shared.persistQueue else { return }
         if queueSongs.isEmpty {
+            persistTask?.cancel()
             UserDefaults.standard.removeObject(forKey: Self.queueKey)
             UserDefaults.standard.removeObject(forKey: Self.queueIndexKey)
             UserDefaults.standard.removeObject(forKey: Self.shuffleKey)
@@ -303,16 +306,20 @@ final class NowPlaying {
             lastPersistedQueue = []
             return
         }
-        // Only re-encode the (potentially large) array when it actually changed.
-        if queueSongs != lastPersistedQueue {
-            if let data = try? JSONEncoder().encode(queueSongs) {
-                UserDefaults.standard.set(data, forKey: Self.queueKey)
-                lastPersistedQueue = queueSongs
-            }
-        }
         UserDefaults.standard.set(queueIndex, forKey: Self.queueIndexKey)
         UserDefaults.standard.set(isShuffleOn, forKey: Self.shuffleKey)
         UserDefaults.standard.set(isRepeatOn, forKey: Self.repeatKey)
+        if queueSongs != lastPersistedQueue {
+            persistTask?.cancel()
+            let snapshot = queueSongs
+            let queueKey = Self.queueKey
+            lastPersistedQueue = snapshot
+            persistTask = Task.detached(priority: .utility) {
+                guard !Task.isCancelled,
+                      let data = try? JSONEncoder().encode(snapshot) else { return }
+                UserDefaults.standard.set(data, forKey: queueKey)
+            }
+        }
     }
 
     /// `context` is the caller's label (see `PlaybackQueue`); the brain uses
@@ -333,12 +340,16 @@ final class NowPlaying {
         BrainSignals.shared.queueStarted(context: context)
         PlaybackEventRecorder.shared.startSession()
         persistQueueState()
-        queueDidChange()
+        queueDidChange(preload: false)
     }
 
     /// Posted after any queue mutation so playback can warm the new next songs.
-    func queueDidChange() {
+    func queueDidChange(preload: Bool = true) {
         NotificationCenter.default.post(name: .apolloQueueChanged, object: nil)
+        if preload, (isPlaying || isResolvingNext), hasNext {
+            preloadNextTrack()
+            preloadNeighborArtwork()
+        }
     }
 
     /// Ensures `queueIndex` points at a valid entry
@@ -468,37 +479,78 @@ final class NowPlaying {
     func playCurrentSong(
         logContext: String,
         manageResolvingFlag: Bool = true,
-        afterResolve: (() -> Void)? = nil
+        afterResolve: (() -> Void)? = nil,
+        inheritedStart: TimeInterval? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
         RadioSession.shared.noteTrackStarted()
         playbackGeneration += 1
         let intent = playbackGeneration
+        let song = queueSongs[queueIndex]
+        let tapStart = inheritedStart ?? PlaybackPerf.now()
+        PlaybackPerf.begin(
+            generation: intent,
+            trigger: logContext,
+            videoId: song.videoId,
+            startedAt: inheritedStart
+        )
         // A genuine Next/Previous/queue tap should recover a stale session.
         // EOF and repeat-current advances must never do so on their own.
         if logContext != "playNextAutomatic" && logContext != "repeatCurrent" {
             PlayerController.shared.markExplicitSelectionForInterruptionRecovery(
-                videoId: queueSongs[queueIndex].videoId, generation: intent
+                videoId: song.videoId, generation: intent
             )
         }
         if manageResolvingFlag {
             isResolvingNext = true
         }
-        let song = queueSongs[queueIndex]
 
         // Spotify catalogue entries have no YouTube id yet. Resolve the
         // current item on demand and replace it in place, so Next/Previous,
         // play-all and auto-advance all keep working with a catalogue that is
         // not YouTube.
         if SpotifyCatalogID.isSpotify(song.videoId) {
+            if let cached = SpotifyAudioResolver.shared.cached(song.videoId) {
+                PlaybackPerf.step(
+                    generation: intent,
+                    "spotifyCacheHit",
+                    videoId: cached.videoId,
+                    detail: "sourceId=\(song.videoId)"
+                )
+                queueSongs[queueIndex] = cached
+                persistQueueState()
+                playCurrentSong(
+                    logContext: logContext,
+                    manageResolvingFlag: manageResolvingFlag,
+                    afterResolve: afterResolve,
+                    inheritedStart: tapStart
+                )
+                return
+            }
+            currentTime = 0
+            duration = 0
             Task { @MainActor in
+                let spStart = PlaybackPerf.now()
                 guard let resolved = await SpotifyAudioResolver.shared.resolve(song) else {
+                    PlaybackPerf.step(
+                        generation: intent,
+                        "spotifyResolveFailed",
+                        videoId: song.videoId,
+                        stepMs: PlaybackPerf.elapsedMs(since: spStart)
+                    )
                     guard playbackGeneration == intent else { return }
                     isResolvingNext = false
                     isPlaying = false
                     handlePlaybackFailure(failedVideoId: song.videoId)
                     return
                 }
+                PlaybackPerf.step(
+                    generation: intent,
+                    "spotifyResolved",
+                    videoId: resolved.videoId,
+                    stepMs: PlaybackPerf.elapsedMs(since: spStart),
+                    detail: "sourceId=\(song.videoId)"
+                )
                 guard playbackGeneration == intent,
                       queueSongs.indices.contains(queueIndex),
                       queueSongs[queueIndex].videoId == song.videoId else { return }
@@ -507,7 +559,8 @@ final class NowPlaying {
                 playCurrentSong(
                     logContext: logContext,
                     manageResolvingFlag: manageResolvingFlag,
-                    afterResolve: afterResolve
+                    afterResolve: afterResolve,
+                    inheritedStart: tapStart
                 )
             }
             return
@@ -518,11 +571,19 @@ final class NowPlaying {
                 + "videoId=\(song.videoId) previous=\(videoId ?? "nil") "
                 + "gen=\(intent) index=\(queueIndex)"
         )
+        let uiStart = PlaybackPerf.now()
         update(with: song)
         persistQueueState()
+        PlaybackPerf.step(
+            generation: intent,
+            "uiUpdateAndPersist",
+            videoId: song.videoId,
+            stepMs: PlaybackPerf.elapsedMs(since: uiStart)
+        )
         Task {
             var failed: Error?
             var wasCancelled = false
+            let resolveCallStart = PlaybackPerf.now()
             do {
                 try await PlaybackManager.shared.resolveAndPlay(
                     videoId: song.videoId,
@@ -533,6 +594,13 @@ final class NowPlaying {
             } catch {
                 failed = error
             }
+            PlaybackPerf.step(
+                generation: intent,
+                "resolveAndPlayReturned",
+                videoId: song.videoId,
+                stepMs: PlaybackPerf.elapsedMs(since: resolveCallStart),
+                detail: "cancelled=\(wasCancelled) failed=\(failed != nil)"
+            )
             // A superseded resolver can finish after a different song starts.
             // Its result must NEVER clear that song's resolving flag, reset
             // failure counters or auto-advance the now-current queue.
@@ -573,6 +641,14 @@ final class NowPlaying {
         if self.videoId != videoId {
             confirmedMetadata = nil
             publishedArtwork = nil
+            displayedArtworkVideoId = nil
+            thumbnailImage = nil
+            thumbnailUIImage = nil
+            thumbnailVersion &+= 1
+            dominantColors = [
+                Color(red: 0.15, green: 0.15, blue: 0.2),
+                Color(red: 0.05, green: 0.05, blue: 0.08),
+            ]
         }
         // Metadata publication must not turn a paused selection back into
         // an optimistic "playing" UI state while audio is still loading.
@@ -634,6 +710,7 @@ final class NowPlaying {
         liveResolveTask = nil
         lastLoadedVideoId = nil
         resolvedArtworkVideoId = nil
+        displayedArtworkVideoId = nil
         confirmedMetadata = nil
         publishedArtwork = nil
         thumbnailImage = nil
@@ -713,14 +790,24 @@ final class NowPlaying {
     /// Pre-warms artwork for the previous and upcoming songs so swiping the
     /// mini player bar shows their art instantly.
     func preloadNeighborArtwork() {
-        var urls = upcomingSongs(prefixLimit: 3)
-            .compactMap(\.thumbnailUrl)
-            .compactMap { URL(string: ArtworkURLs.highRes($0) ?? $0) }
+        var urls: [URL] = []
+        for song in upcomingSongs(prefixLimit: 3) {
+            if let thumb = song.thumbnailUrl, !thumb.isEmpty {
+                let upgraded = ArtworkURLs.highRes(thumb) ?? thumb
+                if let u = URL(string: upgraded) { urls.append(u) }
+                if upgraded != thumb, let u = URL(string: thumb) { urls.append(u) }
+            }
+        }
         let neighborIds = queueSongs.indices.compactMap { index -> String? in
             guard index == queueIndex - 1 || (index > queueIndex && index <= queueIndex + 3) else { return nil }
             return queueSongs[index].videoId
         }
-        urls.append(contentsOf: neighborIds.compactMap { URL(string: Self.artworkURL(for: $0)) })
+        for id in neighborIds {
+            let fallback = Self.artworkURL(for: id)
+            for candidate in [ArtworkURLs.sdVariant(fallback), fallback].compactMap({ $0 }) {
+                if let u = URL(string: candidate) { urls.append(u) }
+            }
+        }
         guard !urls.isEmpty else { return }
         Task { await ImagePreloader.shared.append(urls) }
     }
@@ -1030,50 +1117,52 @@ final class NowPlaying {
         // catalogue artwork pipeline. Only radio and podcasts are special.
         let isMusic = !isPodcast && playbackKind != .radio
         artworkLoadTask?.cancel()
+        let isDownloaded = !MusicPlaybackIdentity.isExternal(videoId)
+            && DownloadManager.shared.isDownloaded(videoId: videoId)
+
+        // Paint cached artwork synchronously in the same run-loop turn as
+        // `currentTime = 0` so skipping tracks never leaves the previous
+        // song's cover on screen while the progress bar already reset.
+        if !isDownloaded, isMusic, let thumb, !thumb.isEmpty {
+            let needsVerifiedCover = MusicPlaybackIdentity.isExternal(videoId)
+                || MusicArtworkSelectionPolicy.shouldResolveVerifiedCover(
+                    thumbnailURL: thumb,
+                    isVideo: selectedSong?.isVideo,
+                    musicVideoType: selectedSong?.musicVideoType
+                )
+            loadThumbnailFromCDN(
+                videoId: videoId,
+                thumbnailUrl: thumb,
+                preferSourceArtwork: !MusicArtworkSelectionPolicy.isVideoThumbnail(thumb)
+            )
+            if !needsVerifiedCover {
+                artworkLoadTask = nil
+                return
+            }
+            artworkLoadTask = Task {
+                guard !Task.isCancelled, lastLoadedVideoId == videoId else { return }
+                _ = await resolveCanonicalArtwork(videoId: videoId)
+            }
+            return
+        }
+
+        if !isDownloaded, isPodcast, let thumb, !thumb.isEmpty {
+            loadThumbnailFromCDN(
+                videoId: videoId,
+                thumbnailUrl: thumb,
+                preferSourceArtwork: true
+            )
+        }
+
         artworkLoadTask = Task {
             // For downloaded songs, try embedded artwork first.
-            if !MusicPlaybackIdentity.isExternal(videoId),
+            if isDownloaded,
                let localURL = await DownloadManager.shared.localURL(for: videoId) {
                 loadArtworkFromLocalFile(localURL, videoId: videoId)
                 return
             }
             guard !Task.isCancelled, lastLoadedVideoId == videoId else { return }
             if isMusic {
-                // Album art and video frame thumbnails are NOT interchangeable.
-                // A YouTube still (or a video-classified row) is not proof
-                // of an album cover, even if the AUDIO stream is FLAC.
-                if let thumb, !thumb.isEmpty {
-                    let needsVerifiedCover = MusicPlaybackIdentity.isExternal(videoId)
-                        || MusicArtworkSelectionPolicy.shouldResolveVerifiedCover(
-                            thumbnailURL: thumb,
-                            isVideo: selectedSong?.isVideo,
-                            musicVideoType: selectedSong?.musicVideoType
-                        )
-                    if needsVerifiedCover {
-                        // Paint the source immediately, then upgrade in the
-                        // background. A slow Apple/Deezer lookup must never
-                        // strand the player on a 640 px cover.
-                        loadThumbnailFromCDN(
-                            videoId: videoId,
-                            thumbnailUrl: thumb,
-                            preferSourceArtwork: !MusicArtworkSelectionPolicy.isVideoThumbnail(thumb)
-                        )
-                        Task {
-                            guard lastLoadedVideoId == videoId else { return }
-                            _ = await resolveCanonicalArtwork(videoId: videoId)
-                        }
-                        return
-                    }
-                    // Keep verified release art when available. For video
-                    // previews, attempt maxres/sd variants before hqdefault;
-                    // never enlarge a tiny original hq frame as the first pick.
-                    loadThumbnailFromCDN(
-                        videoId: videoId,
-                        thumbnailUrl: thumb,
-                        preferSourceArtwork: !MusicArtworkSelectionPolicy.isVideoThumbnail(thumb)
-                    )
-                    return
-                }
                 // Only an entry with no selected artwork may use a
                 // verified canonical album image or YouTube fallback.
                 let resolved = await resolveCanonicalArtwork(videoId: videoId)
@@ -1087,13 +1176,7 @@ final class NowPlaying {
                 // cover when available (YouTube carriers often only carry a
                 // video frame or no usable artwork).
                 let show = selectedSong?.artists.first?.name ?? selectedSong?.title
-                if let thumb, !thumb.isEmpty {
-                    loadThumbnailFromCDN(
-                        videoId: videoId,
-                        thumbnailUrl: thumb,
-                        preferSourceArtwork: true
-                    )
-                } else {
+                if thumb?.isEmpty != false {
                     // Clear the previous episode's artwork immediately. Its
                     // replacement can take an iTunes/RSS round-trip.
                     loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: nil)
@@ -1347,6 +1430,7 @@ final class NowPlaying {
 
         // Phase 1: instant paint from the best cached candidate. A lesser
         // cached variant must not shadow a better one — Phase 2 upgrades.
+        let artStart = PlaybackPerf.now()
         var paintedIndex: Int?
         for (index, url) in urls.enumerated() {
             if let cached = ArtworkLoader.cachedImage(for: url), Self.isUsableArtwork(cached, for: url),
@@ -1354,6 +1438,9 @@ final class NowPlaying {
                 publishArtwork(cached)
                 publishedArtwork = (videoId, url.absoluteString)
                 paintedIndex = index
+                Log.perf.info(
+                    "PERF_ARTWORK videoId=\(videoId) source=cache tier=\(index)/\(urls.count) ms=\(PlaybackPerf.elapsedMs(since: artStart))"
+                )
                 break
             }
         }
@@ -1378,6 +1465,9 @@ final class NowPlaying {
                         guard self.mayPublishLoadedThumbnail(for: videoId) else { return }
                         self.publishArtwork(platformImage)
                         self.publishedArtwork = (videoId, url.absoluteString)
+                        Log.perf.info(
+                            "PERF_ARTWORK videoId=\(videoId) source=network hadCached=\(paintedIndex != nil) host=\(url.host ?? "?") ms=\(PlaybackPerf.elapsedMs(since: artStart))"
+                        )
                     }
                     return
                 } catch {
@@ -1387,6 +1477,9 @@ final class NowPlaying {
             if paintedIndex == nil {
                 await MainActor.run {
                     guard self.mayPublishLoadedThumbnail(for: videoId) else { return }
+                    Log.perf.info(
+                        "PERF_ARTWORK videoId=\(videoId) source=fallback ms=\(PlaybackPerf.elapsedMs(since: artStart))"
+                    )
                     if let fallbackImage {
                         publishArtwork(fallbackImage)
                     } else {
@@ -1400,14 +1493,63 @@ final class NowPlaying {
     }
 
     private func preloadNextTrack() {
-        guard hasNext else { return }
-        let nextId = queueSongs[queueIndex + 1].videoId
-        if MusicPlaybackIdentity.isYouTube(nextId) {
-            SponsorBlockIntegration.shared.warm(for: nextId)
+        preloadTask?.cancel()
+        guard hasNext else {
+            preloadTask = nil
+            return
         }
-        loggedTask(Log.nowPlaying, "Pre-resolve failed") {
-            _ = try await PlaybackManager.shared.resolve(videoId: nextId)
-            Log.nowPlaying.debug("Pre-resolved next track: \(nextId)")
+        let startIndex = queueIndex
+        let generation = playbackGeneration
+        preloadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for offset in 1...2 {
+                let targetIndex = startIndex + offset
+                guard !Task.isCancelled,
+                      self.playbackGeneration == generation,
+                      self.queueSongs.indices.contains(targetIndex) else { break }
+
+                var targetSong = self.queueSongs[targetIndex]
+                var spotifyMs = 0
+                if SpotifyCatalogID.isSpotify(targetSong.videoId) {
+                    let spStart = PlaybackPerf.now()
+                    guard let resolved = await SpotifyAudioResolver.shared.resolve(targetSong) else {
+                        Log.perf.info(
+                            "PERF_PRELOAD offset=\(offset) videoId=\(targetSong.videoId) outcome=spotifyFailed ms=\(PlaybackPerf.elapsedMs(since: spStart))"
+                        )
+                        continue
+                    }
+                    spotifyMs = PlaybackPerf.elapsedMs(since: spStart)
+                    guard !Task.isCancelled, self.playbackGeneration == generation else { break }
+                    if self.queueSongs.indices.contains(targetIndex),
+                       self.queueSongs[targetIndex].videoId == targetSong.videoId {
+                        self.queueSongs[targetIndex] = resolved
+                        self.persistQueueState()
+                    }
+                    targetSong = resolved
+                }
+
+                let targetId = targetSong.videoId
+                if MusicPlaybackIdentity.isYouTube(targetId) {
+                    SponsorBlockIntegration.shared.warm(for: targetId)
+                }
+                guard !DownloadManager.shared.isDownloaded(videoId: targetId) else { continue }
+                let resolveStart = PlaybackPerf.now()
+                do {
+                    let res = try await PlaybackManager.shared.resolve(videoId: targetId, song: targetSong)
+                    let resMs = PlaybackPerf.elapsedMs(since: resolveStart)
+                    Log.perf.info(
+                        "PERF_PRELOAD offset=\(offset) gen=\(generation) videoId=\(targetId) spotifyMs=\(spotifyMs) resolveMs=\(resMs) client=\(res.clientName) bitrate=\(res.bitrate)"
+                    )
+                    if offset == 1 {
+                        await PlaybackManager.shared.warmPrebufferIfPrimary(videoId: targetId, result: res)
+                    }
+                } catch {
+                    let resMs = PlaybackPerf.elapsedMs(since: resolveStart)
+                    Log.perf.info(
+                        "PERF_PRELOAD offset=\(offset) gen=\(generation) videoId=\(targetId) spotifyMs=\(spotifyMs) resolveMs=\(resMs) outcome=failed err=\(error.localizedDescription)"
+                    )
+                }
+            }
         }
     }
 
@@ -1447,7 +1589,9 @@ final class NowPlaying {
         lastHeartbeatUptime = uptime
         lastHeartbeatWasActive = isForeground
         if playbackKind != .radio {
-            currentTime = PlayerController.shared.currentTime
+            currentTime = (!isResolvingNext && PlayerController.shared.isBackendAlignedWithSelection)
+                ? PlayerController.shared.currentTime
+                : 0
         }
         // `duration` arrives via mpv property events and
         // `updateNowPlayingProgress`; polling it every tick doubled the

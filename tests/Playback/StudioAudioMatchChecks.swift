@@ -328,6 +328,32 @@ struct StudioAudioMatchChecks {
         precondition(MusicRecordingSelectionPolicy.acceptsPrefetchedQuality(
             mode: "lossless", quality: "addon-cd"
         ), "Best FLAC remains eligible for verified lossless")
+        precondition(MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+            url: URL(string: "https://nexus.erth.tb-cdn.earth/dld/3c2db430?token=abc")!,
+            mimeType: "audio/mp4",
+            clientName: "addon"
+        ), "Extensionless TorBox addon M4A must pre-buffer to a local .m4a file")
+        precondition(!MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+            url: URL(string: "https://aac.saavncdn.com/123/track_320.mp4")!,
+            mimeType: "audio/mp4",
+            clientName: "jiosaavn"
+        ), "Extensioned JioSaavn MP4 opens natively without waiting for full download")
+        precondition(!MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+            url: URL(string: "https://rr1.googlevideo.com/videoplayback?mime=audio%2Fmp4")!,
+            mimeType: "audio/mp4",
+            clientName: "VISIONOS"
+        ), "URLs with explicit mime= query hints keep streaming directly")
+        precondition(!MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+            url: URL(string: "https://nexus.erth.tb-cdn.earth/dld/3c2db430?token=abc")!,
+            mimeType: "audio/flac",
+            clientName: "addon"
+        ), "FLAC add-on streams stay on LocalAudioProxy range streaming")
+        precondition(!MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+            url: URL(fileURLWithPath: "/tmp/track.m4a"),
+            mimeType: "audio/mp4",
+            clientName: "addon"
+        ), "Already-local files must not trigger re-download")
+        print("PASS: 5 local M4A prebuffer policy checks")
         print("PASS: 5 quality-tier cache policies")
         print("PASS: 12 source-first and forbidden-video soundtrack policies")
         print("PASS: 31 studio album-audio vs music-video matching assertions")

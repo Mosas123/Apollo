@@ -14,6 +14,30 @@ enum JioSaavnError: Error, Equatable {
 ///
 /// Streams come from `more_info.encrypted_media_url`, DES/ECB decrypted with a
 /// fixed key, then optionally bumped to the 320 kbps variant.
+private final class JioSaavnURLCache: @unchecked Sendable {
+    static let shared = JioSaavnURLCache()
+    private let lock = NSLock()
+    private var entries: [String: (url: URL, at: TimeInterval)] = [:]
+
+    func get(_ id: String) -> URL? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let item = entries[id] else { return nil }
+        if ProcessInfo.processInfo.systemUptime - item.at > 1_800 {
+            entries.removeValue(forKey: id)
+            return nil
+        }
+        return item.url
+    }
+
+    func set(_ url: URL, for id: String) {
+        lock.lock()
+        if entries.count >= 250 { entries.removeAll(keepingCapacity: true) }
+        entries[id] = (url, ProcessInfo.processInfo.systemUptime)
+        lock.unlock()
+    }
+}
+
 struct JioSaavnClient: Sendable {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
@@ -55,6 +79,14 @@ struct JioSaavnClient: Sendable {
             }
             let seconds = Int(more["duration"] as? String ?? "") ?? (more["duration"] as? Int) ?? 0
             let image = Self.hires((item["image"] as? String) ?? "")
+            if let encrypted = more["encrypted_media_url"] as? String,
+               let decrypted = Self.decrypt(encrypted) {
+                let supports320 = (more["320kbps"] as? String)?.lowercased() == "true"
+                    || (more["320kbps"] as? Bool) == true
+                if let streamURL = Self.bestURL(decrypted, supports320: supports320) {
+                    JioSaavnURLCache.shared.set(streamURL, for: id)
+                }
+            }
             return MusicCatalogTrack(
                 id: MusicCatalogID(source: .jiosaavn, rawValue: id),
                 title: title,
@@ -68,6 +100,9 @@ struct JioSaavnClient: Sendable {
     }
 
     func resolveStreamURL(for rawId: String) async throws -> URL {
+        if let cached = JioSaavnURLCache.shared.get(rawId) {
+            return cached
+        }
         guard var comps = URLComponents(string: Self.base) else { throw JioSaavnError.badResponse }
         comps.queryItems = [
             URLQueryItem(name: "__call", value: "song.getDetails"),

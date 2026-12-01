@@ -338,7 +338,10 @@ actor PlaybackManager {
 
     /// Prefetched FLAC resolutions keyed by the YouTube videoId they upgrade.
     private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var upgradePrefetchInFlight: Set<String> = []
+    private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
+    private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var resolvedSourceNames: [String: String] = [:]
     private var queueObserver: NSObjectProtocol?
     private var queueChangeTask: Task<Void, Never>?
@@ -351,12 +354,27 @@ actor PlaybackManager {
         return mode != .cd && mode != .lossless
     }
 
+    /// Instant lossy startup is also permitted in Hi-Res Lossless when mid-track
+    /// upgrades are enabled so taps never stall in silence waiting on FLAC.
+    private var allowsFastLossyStart: Bool {
+        lossySourcesAllowed
+            || (SettingsStore.shared.activeStreamingMode == .lossless
+                && SettingsStore.shared.upgradeDuringPlayback)
+    }
+
     /// Auto/High race YouTube, JioSaavn and add-on AAC 320. Standard/Low stay
     /// on YouTube and only use the others when YouTube has no stream.
     private var prefers320Lossy: Bool {
         guard lossySourcesAllowed else { return false }
         // The music High tier itself selects 320, regardless of the
         // separate YouTube-only audioQuality option.
+        if SettingsStore.shared.activeStreamingMode == .high { return true }
+        let quality = SettingsStore.shared.effectiveAudioQuality
+        return quality == .auto || quality == .high
+    }
+
+    private var prefers320FastStart: Bool {
+        guard allowsFastLossyStart else { return false }
         if SettingsStore.shared.activeStreamingMode == .high { return true }
         let quality = SettingsStore.shared.effectiveAudioQuality
         return quality == .auto || quality == .high
@@ -399,7 +417,10 @@ actor PlaybackManager {
     /// touches the network for lossless. Misses go straight to YouTube.
     private func cachedUpgrade(videoId: String) -> (result: PlaybackResult, age: TimeInterval)? {
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
-        guard let cached = upgradeResultCache[videoId] else { return nil }
+        let lossyWarmAllowed = addonPreference == nil
+            || SettingsStore.shared.activeStreamingMode == .high
+        guard let cached = upgradeResultCache[videoId]
+            ?? (lossyWarmAllowed ? searchWarmLossyCache[videoId] : nil) else { return nil }
         let age = Date().timeIntervalSince(cached.at)
         guard age < upgradeTTL(for: cached.result) else { return nil }
         let acceptable: Bool
@@ -444,20 +465,26 @@ actor PlaybackManager {
     /// Add-on URLs are minted per request and expire quickly.
     private func upgradeTTL(for result: PlaybackResult) -> TimeInterval { 240 }
 
-    /// Dispatches the prefetch by the user's quality mode. Lossless falls back
-    /// to JioSaavn High so an unreachable FLAC origin doesn't leave the user on
-    /// Standard.
+    /// Dispatches resolution by the user's quality mode. Background mid-track
+    /// upgrades wait for the full Lossless add-on lookup before falling back
+    /// to High (Auto mode) so slow FLAC origins are never timed out at 0.42 s.
     private func resolvePreferredUpgrade(
         videoId: String,
         interactive: Bool = false,
         budget: Double? = nil,
-        ignoreCache: Bool = false
+        ignoreCache: Bool = false,
+        preferFullLosslessUpgrade: Bool = false
     ) async -> PlaybackResult? {
         guard let preference = addonPreference else { return nil }
         let cached = ignoreCache ? nil : upgradeResultCache[videoId].flatMap {
             Date().timeIntervalSince($0.at) < upgradeTTL(for: $0.result) ? $0.result : nil
         }
-        if let cached, Self.resultMatches(cached, preference: preference) {
+        if let cached,
+           Self.resultMatches(cached, preference: preference),
+           (!preferFullLosslessUpgrade
+               || SettingsStore.shared.activeStreamingMode == .high
+               || Self.isLosslessResult(cached)
+               || cached.audioQuality.lowercased().contains("atmos")) {
             return cached
         }
         if SettingsStore.shared.activeStreamingMode == .high {
@@ -466,77 +493,149 @@ actor PlaybackManager {
                 seconds: budget ?? (interactive ? 6 : 12)
             )
             if let fallback {
-                if upgradeResultCache.count >= 100 {
-                    upgradeResultCache.removeAll(keepingCapacity: true)
-                }
-                upgradeResultCache[videoId] = (fallback, Date())
+                cacheUpgradeResult(fallback, for: videoId)
             }
             return fallback
         }
-        if let lossless = await losslessWithinBudget(
-            videoId: videoId,
-            seconds: budget ?? (interactive ? 4 : 8),
-            preference: preference
-        ) {
-            return lossless
-        }
-        if prefers320Lossy {
-            // Add-on AAC 320 and JioSaavn 320 cover each other: whichever
-            // answers first wins.
-            let hasAddonAAC = await MainActor.run {
-                MusicAddonsStore.shared.availableAudioCapabilities.aac320
-            }
-            let fallback = await withTaskGroup(of: PlaybackResult?.self) { group in
-                if hasAddonAAC {
-                    group.addTask { await self.resolveAddonAAC(videoId: videoId) }
+
+        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference)
+
+        if preferFullLosslessUpgrade || !lossySourcesAllowed || !prefers320Lossy {
+            let lossless = await awaitWithBudget(
+                losslessTask,
+                seconds: budget ?? (interactive ? 10 : 12)
+            )
+            if let lossless { return lossless }
+            if preferFullLosslessUpgrade, lossySourcesAllowed, prefers320Lossy {
+                let fallback = await resolveLossyBestWithinBudget(videoId: videoId, seconds: 4.0)
+                if let fallback {
+                    cacheUpgradeResult(fallback, for: videoId)
                 }
-                group.addTask { await self.resolveJioSaavnFallback(videoId: videoId) }
-                var first: PlaybackResult?
-                for await candidate in group {
-                    guard let candidate else { continue }
-                    first = candidate
-                    break
-                }
-                group.cancelAll()
-                return first
-            }
-            if let fallback {
-                if upgradeResultCache.count >= 100 {
-                    upgradeResultCache.removeAll(keepingCapacity: true)
-                }
-                upgradeResultCache[videoId] = (fallback, Date())
                 return fallback
             }
+            return nil
+        }
+
+        // In Auto mode with add-ons, start lossless and verified 320 kbps lossy
+        // at the same time so slow lossless add-ons never force long cold waits.
+        let raceStart = PlaybackPerf.now()
+        let lossyTask = sharedLossyTask(videoId: videoId)
+        let losslessGrace = interactive ? min(budget ?? 4.0, 0.42) : min(budget ?? 8.0, 1.2)
+        if let lossless = await awaitWithBudget(losslessTask, seconds: losslessGrace) {
+            return lossless
+        }
+
+        let elapsed = Double(PlaybackPerf.elapsedMs(since: raceStart)) / 1000.0
+        let totalCap = interactive ? 1.20 : 3.0
+        let lossyBudget = max(0.20, totalCap - elapsed)
+        if let fallback = await awaitWithBudget(lossyTask, seconds: lossyBudget) {
+            cacheUpgradeResult(fallback, for: videoId)
+            return fallback
         }
         return nil
     }
 
-    /// The enabled add-ons race for the FLAC; whichever answers first wins.
-    private func losslessWithinBudget(
+    /// Cold-tap fast start for Lossless / Hi-Res when mid-track upgrades are on:
+    /// starts lossless within 0.42 s if ready, else fast JioSaavn 320 within 0.48 s
+    /// without cancelling the background `sharedAddonLosslessTask`.
+    private func resolveFastStartCandidate(videoId: String) async -> PlaybackResult? {
+        guard let preference = addonPreference else { return nil }
+        if let cached = upgradeResultCache[videoId],
+           Date().timeIntervalSince(cached.at) < upgradeTTL(for: cached.result),
+           Self.resultMatches(cached.result, preference: preference) {
+            return cached.result
+        }
+        let raceStart = PlaybackPerf.now()
+        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference)
+        let fastLossyTask = Task { [self] () -> PlaybackResult? in
+            await self.resolveJioSaavnFallback(videoId: videoId)
+        }
+        if let lossless = await awaitWithBudget(losslessTask, seconds: 0.42) {
+            fastLossyTask.cancel()
+            return lossless
+        }
+        let elapsed = Double(PlaybackPerf.elapsedMs(since: raceStart)) / 1000.0
+        let lossyBudget = max(0.06, 0.48 - elapsed)
+        if let fastHigh = await awaitWithBudget(fastLossyTask, seconds: lossyBudget) {
+            return fastHigh
+        }
+        fastLossyTask.cancel()
+        return nil
+    }
+
+    private func sharedAddonLosslessTask(
         videoId: String,
-        seconds: Double,
         preference: AddonQualityPreference
+    ) -> Task<PlaybackResult?, Never> {
+        if let existing = inflightLosslessTasks[videoId] {
+            return existing
+        }
+        let task = Task { [self] () -> PlaybackResult? in
+            let result = await self.resolveAddonLossless(videoId: videoId, preference: preference)
+            self.clearInflightLossless(videoId: videoId)
+            return result
+        }
+        inflightLosslessTasks[videoId] = task
+        return task
+    }
+
+    private func clearInflightLossless(videoId: String) {
+        inflightLosslessTasks.removeValue(forKey: videoId)
+    }
+
+    private func sharedLossyTask(
+        videoId: String,
+        song: SongItem? = nil
+    ) -> Task<PlaybackResult?, Never> {
+        if let existing = inflightLossyTasks[videoId] {
+            return existing
+        }
+        let task = Task { [self] () -> PlaybackResult? in
+            let result = await self.resolveLossyBest(videoId: videoId, song: song)
+            self.clearInflightLossy(videoId: videoId)
+            return result
+        }
+        inflightLossyTasks[videoId] = task
+        return task
+    }
+
+    private func clearInflightLossy(videoId: String) {
+        inflightLossyTasks.removeValue(forKey: videoId)
+    }
+
+    /// Enforces a hard wall-clock budget even if an underlying network provider ignores Task cancellation.
+    private func awaitWithBudget(
+        _ task: Task<PlaybackResult?, Never>,
+        seconds: Double
     ) async -> PlaybackResult? {
-        await withTaskGroup(of: PlaybackResult?.self) { group -> PlaybackResult? in
-            group.addTask {
-                await self.resolveAddonLossless(videoId: videoId, preference: preference)
+        await withCheckedContinuation { continuation in
+            let race = LossyRace(continuation)
+            Task {
+                let result = await task.value
+                await race.finish(result)
             }
-            group.addTask {
+            Task {
                 try? await Task.sleep(for: .seconds(seconds))
-                return nil
+                await race.finish(nil)
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
         }
     }
 
     /// JioSaavn 320 fallback: best match by metadata. Callers decide when the
     /// lossy pool is allowed (everything except CD / Best FLAC).
-    private func resolveJioSaavnFallback(videoId: String) async -> PlaybackResult? {
+    private func resolveJioSaavnFallback(
+        videoId: String,
+        song providedSong: SongItem? = nil
+    ) async -> PlaybackResult? {
         guard !MusicPlaybackIdentity.isExternal(videoId),
               !MusicPlaybackIdentity.isLegacyPencari(videoId) else { return nil }
-        guard let song = await queueSong(for: videoId) else { return nil }
+        if let warmed = searchWarmLossyCache[videoId],
+           Date().timeIntervalSince(warmed.at) < 300 {
+            return warmed.result
+        }
+        guard let song = if let providedSong { providedSong } else { await queueSong(for: videoId) } else {
+            return nil
+        }
         let title = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         let artist = song.artists.first?.name ?? ""
@@ -552,7 +651,7 @@ actor PlaybackManager {
             return nil
         }
         resolvedSourceNames[videoId] = "JioSaavn"
-        return PlaybackResult(
+        let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
             itag: 0,
             mimeType: "audio/mp4",
@@ -569,13 +668,32 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
+        if searchWarmLossyCache.count >= 40 {
+            searchWarmLossyCache.removeAll(keepingCapacity: true)
+        }
+        searchWarmLossyCache[videoId] = (result, Date())
+        return result
     }
 
     /// JioSaavn and the add-on AAC 320 copy race each other.
-    private func resolveLossyBest(videoId: String) async -> PlaybackResult? {
-        await withTaskGroup(of: PlaybackResult?.self) { group in
-            group.addTask { await self.resolveAddonAAC(videoId: videoId) }
-            group.addTask { await self.resolveJioSaavnFallback(videoId: videoId) }
+    private func resolveLossyBest(
+        videoId: String,
+        song providedSong: SongItem? = nil
+    ) async -> PlaybackResult? {
+        if let warmed = searchWarmLossyCache[videoId],
+           Date().timeIntervalSince(warmed.at) < 300 {
+            return warmed.result
+        }
+        let hasAddonAAC = await MainActor.run {
+            SettingsStore.shared.hasMusicAddons
+                && MusicAddonsStore.shared.availableAudioCapabilities.aac320
+        }
+        if !hasAddonAAC {
+            return await resolveJioSaavnFallback(videoId: videoId, song: providedSong)
+        }
+        return await withTaskGroup(of: PlaybackResult?.self) { group in
+            group.addTask { await self.resolveAddonAAC(videoId: videoId, song: providedSong) }
+            group.addTask { await self.resolveJioSaavnFallback(videoId: videoId, song: providedSong) }
             var best: PlaybackResult?
             for await candidate in group {
                 guard let candidate else { continue }
@@ -603,50 +721,48 @@ actor PlaybackManager {
         }
     }
 
-    /// Returns the first add-on/JioSaavn result or nil after the budget. The
-    /// losing Task is intentionally unstructured: waiting for a provider that
-    /// ignores cancellation was the 30+ second cold-start hole.
+    /// Returns the first add-on/JioSaavn result or nil after the budget. Uses
+    /// a shared task so an immediate background upgrade after a fast timeout
+    /// reuses the same in-flight lookup instead of duplicating requests.
     private func resolveLossyBestWithinBudget(
         videoId: String,
         seconds: Double
     ) async -> PlaybackResult? {
-        await withCheckedContinuation { continuation in
-            let race = LossyRace(continuation)
-            Task {
-                let result = await self.resolveLossyBest(videoId: videoId)
-                await race.finish(result)
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(seconds))
-                await race.finish(nil)
-            }
-        }
+        let task = sharedLossyTask(videoId: videoId)
+        return await awaitWithBudget(task, seconds: seconds)
     }
 
     /// AAC 320 fallback from the add-ons.
-    private func resolveAddonAAC(videoId: String) async -> PlaybackResult? {
+    private func resolveAddonAAC(
+        videoId: String,
+        song providedSong: SongItem? = nil
+    ) async -> PlaybackResult? {
         guard SettingsStore.shared.hasMusicAddons, lossySourcesAllowed else { return nil }
         guard !MusicPlaybackIdentity.isExternal(videoId),
               !MusicPlaybackIdentity.isLegacyPencari(videoId) else { return nil }
-        guard let song = await queueSong(for: videoId) else { return nil }
+        guard let song = if let providedSong { providedSong } else { await queueSong(for: videoId) } else {
+            return nil
+        }
         guard let match = await AddonSourceResolver.bestLossyMatch(for: song),
               case .url(let url) = match.stream.kind,
               let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
             return nil
         }
         if let name = await addonName(for: match.track.installationKey) {
+            if resolvedSourceNames.count >= 200 { resolvedSourceNames.removeAll(keepingCapacity: true) }
             resolvedSourceNames[videoId] = name
         }
-        return PlaybackResult(
+        let duration = song.duration > 0 ? song.duration : (match.track.durationSeconds ?? 0)
+        let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
             itag: 0,
-            mimeType: "audio/mp4",
-            bitrate: 320_000,
+            mimeType: match.stream.mimeType,
+            bitrate: match.stream.bitrate > 0 ? match.stream.bitrate : 320_000,
             audioQuality: "addon-aac-320",
             videoId: videoId,
             title: song.title,
             author: song.artistNamesDisplay,
-            duration: song.duration,
+            duration: duration,
             expiresInSeconds: 0,
             clientName: "addon",
             musicVideoType: nil,
@@ -654,6 +770,24 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
+        cacheUpgradeResult(result, for: videoId)
+        if MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+            url: finalURL,
+            mimeType: result.mimeType,
+            clientName: result.clientName
+        ) {
+            Task {
+                await StreamPrebuffer.shared.warmBackground(videoId: videoId, result: result)
+            }
+        }
+        return result
+    }
+
+    private func cacheUpgradeResult(_ result: PlaybackResult, for videoId: String) {
+        if upgradeResultCache.count >= 100 {
+            upgradeResultCache.removeAll(keepingCapacity: true)
+        }
+        upgradeResultCache[videoId] = (result, Date())
     }
 
     /// Same track as a lossless stream on one of the installed add-ons.
@@ -675,6 +809,7 @@ actor PlaybackManager {
               case .url(let url) = match.stream.kind,
               let finalURL = await Self.verifiedStreamURL(url.absoluteString) else { return nil }
         if let name = await addonName(for: match.track.installationKey) {
+            if resolvedSourceNames.count >= 200 { resolvedSourceNames.removeAll(keepingCapacity: true) }
             resolvedSourceNames[videoId] = name
         }
         let result = PlaybackResult(
@@ -696,11 +831,7 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
-        if upgradeResultCache.count >= 100 {
-            upgradeResultCache.removeAll(keepingCapacity: true)
-        }
-        if resolvedSourceNames.count >= 200 { resolvedSourceNames.removeAll(keepingCapacity: true) }
-        upgradeResultCache[videoId] = (result, Date())
+        cacheUpgradeResult(result, for: videoId)
         return result
     }
 
@@ -714,52 +845,185 @@ actor PlaybackManager {
 
     private static func tierRank(_ label: String?) -> Int {
         switch label {
+        case "Dolby Atmos": return 3
         case "Lossless": return 2
         case "High": return 1
         default: return 0
         }
     }
 
-    /// Optional mid-track upgrade (user setting). Fades out, reloads the better
-    /// stream at the same position, fades back in, and updates the badge.
+    private func localM4AURLIfRequired(
+        for videoId: String,
+        result: PlaybackResult,
+        timeoutSeconds: Double,
+        generation: Int? = nil
+    ) async -> (url: URL?, required: Bool) {
+        if let existing = await StreamPrebuffer.shared.localURL(
+            for: videoId,
+            expectedSourceURL: result.streamUrl
+        ) {
+            return (existing, false)
+        }
+        let required = URL(string: result.streamUrl).map {
+            MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+                url: $0, mimeType: result.mimeType, clientName: result.clientName
+            )
+        } ?? false
+        guard required else { return (nil, false) }
+
+        let started = PlaybackPerf.now()
+        let localURL = await StreamPrebuffer.shared.ensureLocalURL(
+            for: videoId,
+            result: result,
+            timeoutSeconds: timeoutSeconds
+        )
+        if let generation {
+            PlaybackPerf.step(
+                generation: generation,
+                "addonLocalM4APrebuffer",
+                videoId: videoId,
+                stepMs: PlaybackPerf.elapsedMs(since: started),
+                detail: "hit=\(localURL != nil)"
+            )
+        }
+        return (localURL, true)
+    }
+
+    /// Optional mid-track upgrade (user setting). Pre-buffers and verifies the
+    /// better stream before fading out, reloads at the live position, and
+    /// fades back in smoothly.
     private func applyUpgradeIfEnabled(_ result: PlaybackResult, videoId: String) async {
         guard SettingsStore.shared.upgradeDuringPlayback else { return }
-        let currentVideoId = await MainActor.run { NowPlaying.shared.videoId }
-        let isPlaying = await MainActor.run { NowPlaying.shared.isPlaying }
-        guard currentVideoId == videoId, isPlaying else { return }
-        let position = await MainActor.run { NowPlaying.shared.currentTime }
-        let oldLabel = await MainActor.run { NowPlaying.shared.qualityBadgeLabel }
-        let oldURL = await MainActor.run { NowPlaying.shared.currentStreamURL }
-        let oldLossless = await MainActor.run { NowPlaying.shared.currentLosslessLabel }
-        let intentGeneration = await MainActor.run {
-            NowPlaying.shared.playbackGeneration
+        let initialState = await MainActor.run {
+            (
+                videoId: NowPlaying.shared.videoId,
+                isPlaying: NowPlaying.shared.isPlaying,
+                label: NowPlaying.shared.qualityBadgeLabel,
+                generation: NowPlaying.shared.playbackGeneration
+            )
         }
+        guard initialState.videoId == videoId, initialState.isPlaying else { return }
 
         let newLabel = Self.qualityLabel(result)
-        guard Self.tierRank(newLabel) > Self.tierRank(oldLabel) else { return }
+        guard Self.tierRank(newLabel) > Self.tierRank(initialState.label) else { return }
 
-        // Never cut the current audio for a stream that can't even serve bytes.
-        guard await Self.verifyStream(result.streamUrl) else {
-            upgradeResultCache[videoId] = nil
+        // Pre-buffer / verify WHILE the active stream continues playing so the
+        // listener never waits in silence during add-on CDN download.
+        let localCheck = await localM4AURLIfRequired(
+            for: videoId,
+            result: result,
+            timeoutSeconds: 8.0,
+            generation: initialState.generation
+        )
+        let playbackURL: String
+        if let localURL = localCheck.url {
+            playbackURL = localURL.absoluteString
+        } else if localCheck.required {
+            return
+        } else if let remoteURL = URL(string: result.streamUrl),
+                  LocalAudioProxy.shouldProxyChunks(mimeType: result.mimeType, remoteURL: remoteURL) {
+            await LocalAudioProxy.shared.warmPrefix(videoId: videoId, result: result)
+            let proxyInfo = await LocalAudioProxy.shared.playbackURL(
+                for: videoId,
+                sourceURL: result.streamUrl,
+                mimeType: result.mimeType
+            )
+            if let proxyInfo, proxyInfo.warmedChunk0 {
+                playbackURL = proxyInfo.url.absoluteString
+            } else {
+                guard await Self.verifyStream(result.streamUrl) else {
+                    upgradeResultCache[videoId] = nil
+                    return
+                }
+                playbackURL = proxyInfo?.url.absoluteString ?? result.streamUrl
+            }
+        } else if let bufferedURL = await StreamPrebuffer.shared.ensureLocalURL(
+            for: videoId,
+            result: result,
+            timeoutSeconds: 8.0
+        ) {
+            playbackURL = bufferedURL.absoluteString
+        } else {
+            // Never cut the current audio for a stream that can't even serve bytes.
+            guard await Self.verifyStream(result.streamUrl) else {
+                upgradeResultCache[videoId] = nil
+                return
+            }
+            playbackURL = result.streamUrl
+        }
+
+        // Snapshot live position AFTER background download/verification completes.
+        let snapshot = await MainActor.run {
+            (
+                videoId: NowPlaying.shared.videoId,
+                isPlaying: NowPlaying.shared.isPlaying,
+                position: NowPlaying.shared.currentTime,
+                label: NowPlaying.shared.qualityBadgeLabel,
+                oldURL: NowPlaying.shared.currentStreamURL,
+                oldLossless: NowPlaying.shared.currentLosslessLabel,
+                generation: NowPlaying.shared.playbackGeneration
+            )
+        }
+        guard snapshot.videoId == videoId,
+              snapshot.isPlaying,
+              snapshot.generation == initialState.generation,
+              Self.tierRank(newLabel) > Self.tierRank(snapshot.label),
+              await isCurrentIntent(snapshot.generation) else {
             return
         }
 
+        let position = snapshot.position
+        let oldLabel = snapshot.label
+        let oldURL = snapshot.oldURL
+        let oldLossless = snapshot.oldLossless
+        let intentGeneration = snapshot.generation
         let song = await queueSong(for: videoId)
+        let resolvedDuration: TimeInterval? = result.duration.flatMap {
+            $0 > 0 ? TimeInterval($0) : nil
+        } ?? song.flatMap { $0.duration > 0 ? TimeInterval($0.duration) : nil }
         let targetVolume = await MainActor.run { SettingsStore.shared.playerVolume }
         guard await isCurrentIntent(intentGeneration) else { return }
+
+        Log.player.info(
+            "MID_TRACK_UPGRADE begin videoId=\(videoId) client=\(result.clientName) from=\(oldLabel ?? "nil") to=\(newLabel ?? "nil") prebuffered=\(localCheck.url != nil) pos=\(String(format: "%.2f", position))"
+        )
+        let upgradeSourceName = sourceName(for: result, videoId: videoId)
+        let apoloActive = await MainActor.run { PlayerController.shared.isApoloActive }
+        if apoloActive {
+            let swapped = await PlayerController.shared.crossfadeToApoloUpgrade(
+                urlString: playbackURL,
+                videoId: videoId,
+                duration: resolvedDuration,
+                losslessLabel: Self.losslessLabel(result),
+                qualityLabel: newLabel,
+                sourceMIMEType: result.mimeType,
+                isAtmos: result.audioQuality.lowercased().contains("atmos"),
+                intentGeneration: intentGeneration
+            )
+            if swapped, await isCurrentIntent(intentGeneration) {
+                await MainActor.run {
+                    NowPlaying.shared.currentResult = result
+                    NowPlaying.shared.currentSourceName = upgradeSourceName
+                }
+            }
+            return
+        }
+
         await PlayerController.shared.fadeVolume(to: 0, duration: 0.12)
         await PlayerController.shared.play(
-            url: result.streamUrl,
+            url: playbackURL,
             title: song?.title,
             artist: song?.artistNamesDisplay,
             videoId: videoId,
-            duration: song.map { TimeInterval($0.duration) },
+            duration: resolvedDuration,
             artists: song?.artists ?? [],
             thumbnailUrl: song?.thumbnailUrl,
             losslessLabel: Self.losslessLabel(result),
             qualityLabel: newLabel,
             startAt: position,
-            intentGeneration: intentGeneration
+            intentGeneration: intentGeneration,
+            sourceMIMEType: result.mimeType,
+            isAtmos: result.audioQuality.lowercased().contains("atmos")
         )
         guard await isCurrentIntent(intentGeneration) else {
             await MainActor.run {
@@ -767,7 +1031,6 @@ actor PlaybackManager {
             }
             return
         }
-        let upgradeSourceName = sourceName(for: result, videoId: videoId)
         if await isCurrentIntent(intentGeneration) {
             await MainActor.run {
                 NowPlaying.shared.currentResult = result
@@ -811,7 +1074,7 @@ actor PlaybackManager {
                 title: song?.title,
                 artist: song?.artistNamesDisplay,
                 videoId: videoId,
-                duration: song.map { TimeInterval($0.duration) },
+                duration: resolvedDuration,
                 artists: song?.artists ?? [],
                 thumbnailUrl: song?.thumbnailUrl,
                 losslessLabel: oldLossless,
@@ -864,7 +1127,7 @@ actor PlaybackManager {
     private func handleQueueChanged() {
         queueChangeTask?.cancel()
         queueChangeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(900))
+            try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             await self?.prefetchForCurrentTrack()
         }
@@ -890,11 +1153,16 @@ actor PlaybackManager {
                 if needsFetch {
                     await MainActor.run { NowPlaying.shared.isUpgradingQuality = true }
                 }
-                let upgraded = await self.resolvePreferredUpgrade(videoId: videoId, interactive: true)
-                await MainActor.run { NowPlaying.shared.isUpgradingQuality = false }
+                let upgraded = await self.resolvePreferredUpgrade(
+                    videoId: videoId,
+                    interactive: false,
+                    budget: 12.0,
+                    preferFullLosslessUpgrade: true
+                )
                 if let upgraded {
                     await self.applyUpgradeIfEnabled(upgraded, videoId: videoId)
                 }
+                await MainActor.run { NowPlaying.shared.isUpgradingQuality = false }
             }
 
             await self.prefetchUpcomingUpgrades(after: videoId, count: 2)
@@ -968,17 +1236,40 @@ actor PlaybackManager {
         guard addonPreference != nil || lossyOnly else { return }
         let queue = await MainActor.run { NowPlaying.shared.queueSongs }
         guard let index = queue.firstIndex(where: { $0.videoId == videoId }) else { return }
-        let upcoming = queue.dropFirst(index + 1).prefix(count).map(\.videoId)
+        let upcomingSongs = Array(queue.dropFirst(index + 1).prefix(count))
 
         var targets: [String] = []
-        for id in upcoming {
-            guard !MusicPlaybackIdentity.isExternal(id) else { continue }
-            if let cached = upgradeResultCache[id] {
-                let maxAge = refreshSoonExpiring ? 90 : upgradeTTL(for: cached.result)
-                if Date().timeIntervalSince(cached.at) < maxAge { continue }
+        var firstUpcomingId: String?
+        for (offsetIndex, song) in upcomingSongs.enumerated() {
+            let resolvedId: String
+            if SpotifyCatalogID.isSpotify(song.videoId) {
+                let cached = await MainActor.run { SpotifyAudioResolver.shared.cached(song.videoId) }
+                if let cached {
+                    resolvedId = cached.videoId
+                } else {
+                    guard let resolved = await SpotifyAudioResolver.shared.resolve(song) else {
+                        continue
+                    }
+                    resolvedId = resolved.videoId
+                }
+            } else {
+                resolvedId = song.videoId
             }
-            guard upgradePrefetchInFlight.insert(id).inserted else { continue }
-            targets.append(id)
+            if offsetIndex == 0 {
+                firstUpcomingId = resolvedId
+            }
+            guard !MusicPlaybackIdentity.isExternal(resolvedId) else { continue }
+            if let cached = upgradeResultCache[resolvedId] {
+                let maxAge = refreshSoonExpiring ? 90 : upgradeTTL(for: cached.result)
+                if Date().timeIntervalSince(cached.at) < maxAge {
+                    if offsetIndex == 0 {
+                        await StreamPrebuffer.shared.warm(videoId: resolvedId, result: cached.result)
+                    }
+                    continue
+                }
+            }
+            guard upgradePrefetchInFlight.insert(resolvedId).inserted else { continue }
+            targets.append(resolvedId)
         }
 
         for id in targets {
@@ -996,8 +1287,9 @@ actor PlaybackManager {
             }
             guard stillUpcoming else { continue }
             await MainActor.run { SponsorBlockIntegration.shared.warm(for: id) }
+            var warmedResult: PlaybackResult?
             if addonPreference != nil {
-                _ = await resolvePreferredUpgrade(
+                warmedResult = await resolvePreferredUpgrade(
                     videoId: id,
                     budget: 30,
                     ignoreCache: refreshSoonExpiring
@@ -1007,6 +1299,14 @@ actor PlaybackManager {
                     upgradeResultCache.removeAll(keepingCapacity: true)
                 }
                 upgradeResultCache[id] = (lossy, Date())
+                warmedResult = lossy
+            }
+            if id == firstUpcomingId {
+                if let warmedResult {
+                    await StreamPrebuffer.shared.warm(videoId: id, result: warmedResult)
+                } else if let ytCached = await StreamCache.shared.get(videoId: id) {
+                    await StreamPrebuffer.shared.warm(videoId: id, result: ytCached)
+                }
             }
         }
         upgradePrefetchInFlight.subtract(targets)
@@ -1123,40 +1423,46 @@ actor PlaybackManager {
         return localResult
     }
 
+    private func pauseOutgoingTrack(for incomingVideoId: String) async {
+        await MainActor.run {
+            guard NowPlaying.shared.isPlaying,
+                  let previous = PlayerController.shared.currentVideoId,
+                  previous != incomingVideoId else { return }
+            // Internal cross-track pause must not impersonate an explicit user Pause.
+            PlayerController.shared.setPaused(true, systemRecovery: true)
+            PlayerController.shared.setVolumeOverride(nil)
+        }
+    }
+
     /// Resolve a video and start playback. Returns the result used, or throws.
     @discardableResult
     func resolveAndPlay(
         videoId: String,
         intent: Int? = nil
     ) async throws -> PlaybackResult {
-        let intentGeneration = await MainActor.run {
-            intent ?? NowPlaying.shared.playbackGeneration
+        let intentGeneration: Int
+        if let intent {
+            intentGeneration = intent
+        } else {
+            intentGeneration = await MainActor.run { NowPlaying.shared.playbackGeneration }
         }
+        PlaybackPerf.ensureStarted(generation: intentGeneration, trigger: "resolveAndPlay", videoId: videoId)
+        PlaybackPerf.step(generation: intentGeneration, "playbackManagerEnter", videoId: videoId)
         Log.player.info(
             "PLAY_INTENT begin gen=\(intentGeneration) videoId=\(videoId)"
         )
-        guard await isCurrentIntent(intentGeneration) else {
-            Log.player.info(
-                "PLAY_INTENT drop gen=\(intentGeneration) videoId=\(videoId)"
-            )
-            throw CancellationError()
-        }
-        // Metadata already switched; stop the previous track so its audio
-        // doesn't keep playing while the new stream resolves.
-        let previous = await MainActor.run { PlayerController.shared.currentVideoId }
-        let isPlaying = await MainActor.run { NowPlaying.shared.isPlaying }
-        if isPlaying, let previous, previous != videoId {
-            await PlayerController.shared.fadeVolume(to: 0, duration: 0.12)
-            // Internal cross-track fade must not impersonate an explicit user Pause.
-            await MainActor.run { PlayerController.shared.setPaused(true, systemRecovery: true) }
-            await MainActor.run { PlayerController.shared.setVolumeOverride(nil) }
-        }
-        // Downloaded files win over every network source, including add-ons:
-        // an add-on track saved for offline use must play without the addon.
+        // Instant local downloads replace outgoing playback directly in `play()`.
+        let localStart = PlaybackPerf.now()
         if let local = await playLocalFile(
             videoId: videoId,
             intentGeneration: intentGeneration
         ) {
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "localHit",
+                videoId: videoId,
+                stepMs: PlaybackPerf.elapsedMs(since: localStart)
+            )
             scheduleUpgradePrefetch(videoId: videoId)
             return local
         }
@@ -1166,11 +1472,13 @@ actor PlaybackManager {
             )
             throw CancellationError()
         }
+
         // Podcasts are finite audio, not music recordings. They must not
         // enter add-on FLAC/Atmos matching, JioSaavn music fallback or album
         // video/audio rematching, even when the music beta is enabled.
         if let episode = await queueSong(for: videoId),
            episode.contentKind == .episode || episode.contentKind == .podcast {
+            await pauseOutgoingTrack(for: videoId)
             // RSS podcasts are already direct audio URLs; only true YouTube
             // episode carriers go through the YouTube stream resolver here.
             if MusicPlaybackIdentity.isPodcast(videoId) {
@@ -1200,12 +1508,14 @@ actor PlaybackManager {
             )
         }
         if MusicPlaybackIdentity.isLegacyPencari(videoId) {
+            await pauseOutgoingTrack(for: videoId)
             let result = try await resolveLegacyPencari(videoId: videoId)
             try await playNetworkResult(result, videoId: videoId, intentGeneration: intentGeneration)
             scheduleUpgradePrefetch(videoId: videoId)
             return result
         }
         if MusicPlaybackIdentity.isExternal(videoId) {
+            await pauseOutgoingTrack(for: videoId)
             let result: PlaybackResult
             if MusicPlaybackIdentity.isQobuz(videoId) {
                 result = try await resolveQobuz(videoId: videoId)
@@ -1253,14 +1563,90 @@ actor PlaybackManager {
             // Prefetch already verified a fresh URL; skipping the extra Range
             // request removes the startup delay on cached lossless.
             var usable = cached.age < 90
-            if !usable { usable = await Self.verifyStream(upgrade.streamUrl) }
+            var verifyMs = 0
+            if !usable {
+                await pauseOutgoingTrack(for: videoId)
+                let verifyStart = PlaybackPerf.now()
+                usable = await Self.verifyStream(upgrade.streamUrl)
+                verifyMs = PlaybackPerf.elapsedMs(since: verifyStart)
+            }
             if usable {
+                PlaybackPerf.step(
+                    generation: intentGeneration,
+                    "cachedUpgradeHit",
+                    videoId: videoId,
+                    stepMs: verifyMs,
+                    detail: "client=\(upgrade.clientName) ageSec=\(Int(cached.age)) verified=\(cached.age >= 90)"
+                )
                 try await playNetworkResult(upgrade, videoId: videoId, intentGeneration: intentGeneration)
                 scheduleUpgradePrefetch(videoId: videoId)
                 return upgrade
             }
             upgradeResultCache[videoId] = nil
         }
+
+        // Fast path: if YouTube's stream is already cached (and either no addon
+        // cold probe is needed or mid-track upgrades can swap seamlessly later),
+        // play immediately without pausing the outgoing track.
+        let fastStartAllowed = addonPreference == nil
+            || (SettingsStore.shared.upgradeDuringPlayback && allowsFastLossyStart)
+        if fastStartAllowed, let cached = await StreamCache.shared.get(videoId: videoId) {
+            if let upgrade = prefetchedUpgrade(videoId: videoId),
+               Self.shouldPreferUpgrade(upgrade, over: cached) {
+                await pauseOutgoingTrack(for: videoId)
+                let verifyStart = PlaybackPerf.now()
+                if await Self.verifyStream(upgrade.streamUrl) {
+                    PlaybackPerf.step(
+                        generation: intentGeneration,
+                        "streamCacheUpgradeVerified",
+                        videoId: videoId,
+                        stepMs: PlaybackPerf.elapsedMs(since: verifyStart),
+                        detail: "client=\(upgrade.clientName)"
+                    )
+                    try await playNetworkResult(upgrade, videoId: videoId, intentGeneration: intentGeneration)
+                    scheduleUpgradePrefetch(videoId: videoId)
+                    return upgrade
+                }
+                upgradeResultCache[videoId] = nil
+            }
+            if allowsFastLossyStart,
+               prefers320FastStart,
+               let warmedHigh = searchWarmLossyCache[videoId],
+               Date().timeIntervalSince(warmedHigh.at) < 90 {
+                await pauseOutgoingTrack(for: videoId)
+                PlaybackPerf.step(
+                    generation: intentGeneration,
+                    "warmLossyFastHit",
+                    videoId: videoId,
+                    detail: "client=\(warmedHigh.result.clientName) bitrate=\(warmedHigh.result.bitrate)"
+                )
+                let played = try await playNetworkResult(
+                    warmedHigh.result, videoId: videoId, intentGeneration: intentGeneration
+                )
+                scheduleUpgradePrefetch(videoId: videoId)
+                return played
+            }
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "streamCacheFastHit",
+                videoId: videoId,
+                detail: "client=\(cached.clientName) bitrate=\(cached.bitrate)"
+            )
+            let played = try await playNetworkResult(
+                cached, videoId: videoId, intentGeneration: intentGeneration
+            )
+            scheduleUpgradePrefetch(videoId: videoId)
+            return played
+        }
+
+        let pauseStart = PlaybackPerf.now()
+        await pauseOutgoingTrack(for: videoId)
+        PlaybackPerf.step(
+            generation: intentGeneration,
+            "pauseOutgoing",
+            videoId: videoId,
+            stepMs: PlaybackPerf.elapsedMs(since: pauseStart)
+        )
 
         // Cold first play must honor the quality tier, not silently use a
         // YouTube music-video soundtrack because nothing was prefetched.
@@ -1274,49 +1660,116 @@ actor PlaybackManager {
             prefers320: prefers320Lossy
         )
         if !explicitlyVideo, probeFirst, addonPreference != nil {
+            let probeStart = PlaybackPerf.now()
+            // Warm YouTube in parallel when fast-start + mid-track upgrade can
+            // promote it later so a probe timeout never adds a second cold wait.
+            var ytWarmTask: Task<Void, Never>?
+            if allowsFastLossyStart, await StreamCache.shared.get(videoId: videoId) == nil {
+                ytWarmTask = Task { [self] in
+                    _ = try? await self.resolve(videoId: videoId)
+                }
+            }
             let preferred: PlaybackResult?
             if qualityMode == .high {
-                // High requests verified AAC/MP3 320, not an unsolicited FLAC.
+                // With mid-track upgrades enabled, only wait briefly for a fast
+                // JioSaavn/cached High hit so cold taps start immediately, while
+                // the shared add-on task keeps resolving in the background.
+                let budget: Double
+                if SettingsStore.shared.upgradeDuringPlayback {
+                    budget = 0.35
+                } else {
+                    let hasAddonAAC = await MainActor.run {
+                        SettingsStore.shared.hasMusicAddons
+                            && MusicAddonsStore.shared.availableAudioCapabilities.aac320
+                    }
+                    budget = hasAddonAAC ? 1.4 : 0.65
+                }
                 preferred = await resolveLossyBestWithinBudget(
-                    videoId: videoId, seconds: 6
+                    videoId: videoId, seconds: budget
                 )
+            } else if SettingsStore.shared.upgradeDuringPlayback,
+                      qualityMode == .auto || qualityMode == .lossless {
+                preferred = await resolveFastStartCandidate(videoId: videoId)
             } else {
                 let waitSeconds = qualityMode.prefersLossless ? 10.0 : 4.0
                 preferred = await resolvePreferredUpgrade(
                     videoId: videoId, interactive: true, budget: waitSeconds
                 )
             }
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "sourceFirstProbe",
+                videoId: videoId,
+                stepMs: PlaybackPerf.elapsedMs(since: probeStart),
+                detail: "tier=\(qualityMode.rawValue) hit=\(preferred?.clientName ?? "none")"
+            )
             guard await isCurrentIntent(intentGeneration) else {
+                ytWarmTask?.cancel()
                 throw CancellationError()
             }
             if let preferred {
+                ytWarmTask?.cancel()
                 Log.player.info(
                     "SOURCE_FIRST accepted videoId=\(videoId) tier=\(qualityMode.rawValue) provider=\(preferred.clientName) quality=\(preferred.audioQuality)"
                 )
-                upgradeResultCache[videoId] = (preferred, Date())
+                if Self.isLosslessResult(preferred)
+                    || preferred.audioQuality.lowercased().contains("atmos")
+                    || qualityMode == .high {
+                    cacheUpgradeResult(preferred, for: videoId)
+                }
                 let played = try await playNetworkResult(
                     preferred, videoId: videoId, intentGeneration: intentGeneration
                 )
                 scheduleUpgradePrefetch(videoId: videoId)
                 return played
             }
+            _ = await ytWarmTask?.value
             Log.player.info(
                 "SOURCE_FIRST unavailable videoId=\(videoId) tier=\(qualityMode.rawValue) tryingVerifiedYouTubeATV"
             )
         }
 
         // No addon preference: Auto/High still search the verified 320 pool
-        // (JioSaavn / AAC 320) before YouTube.
+        // (JioSaavn / AAC 320) before YouTube, warming YouTube in parallel so
+        // a JioSaavn miss doesn't pay a second full cold lookup afterwards.
         if addonPreference == nil, prefers320Lossy,
-           await StreamCache.shared.get(videoId: videoId) == nil,
-           let lossy = await resolveLossyBestWithinBudget(videoId: videoId, seconds: 1.5) {
-            if upgradeResultCache.count >= 100 {
-                upgradeResultCache.removeAll(keepingCapacity: true)
+           await StreamCache.shared.get(videoId: videoId) == nil {
+            let raceStart = PlaybackPerf.now()
+            let warmTask = Task { [self] in
+                _ = try? await self.resolve(videoId: videoId)
             }
-            upgradeResultCache[videoId] = (lossy, Date())
-            try await playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration)
-            scheduleUpgradePrefetch(videoId: videoId)
-            return lossy
+            if let lossy = await resolveLossyBestWithinBudget(videoId: videoId, seconds: 0.65) {
+                warmTask.cancel()
+                PlaybackPerf.step(
+                    generation: intentGeneration,
+                    "lossyRaceWin",
+                    videoId: videoId,
+                    stepMs: PlaybackPerf.elapsedMs(since: raceStart),
+                    detail: "client=\(lossy.clientName) bitrate=\(lossy.bitrate)"
+                )
+                guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+                if upgradeResultCache.count >= 100 {
+                    upgradeResultCache.removeAll(keepingCapacity: true)
+                }
+                upgradeResultCache[videoId] = (lossy, Date())
+                try await playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration)
+                scheduleUpgradePrefetch(videoId: videoId)
+                return lossy
+            }
+            let raceMs = PlaybackPerf.elapsedMs(since: raceStart)
+            guard await isCurrentIntent(intentGeneration) else {
+                warmTask.cancel()
+                throw CancellationError()
+            }
+            let warmWaitStart = PlaybackPerf.now()
+            _ = await warmTask.value
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "lossyMissAndWarmWait",
+                videoId: videoId,
+                stepMs: raceMs + PlaybackPerf.elapsedMs(since: warmWaitStart),
+                detail: "raceMs=\(raceMs) extraWarmMs=\(PlaybackPerf.elapsedMs(since: warmWaitStart))"
+            )
         }
 
         if let cached = await StreamCache.shared.get(videoId: videoId) {
@@ -1332,6 +1785,12 @@ actor PlaybackManager {
             }
             // Cache can hold the video's transport response; still apply
             // album-audio verification when the selected row is a song.
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "streamCacheHitPostWarm",
+                videoId: videoId,
+                detail: "client=\(cached.clientName) bitrate=\(cached.bitrate)"
+            )
             let played = try await playNetworkResult(
                 cached, videoId: videoId, intentGeneration: intentGeneration
             )
@@ -1344,7 +1803,15 @@ actor PlaybackManager {
             intentGeneration: intentGeneration
         )
         if let existing = inflightResolutions[key] {
-            return try await existing.value
+            let waitStart = PlaybackPerf.now()
+            let result = try await existing.value
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "joinedInflightResolve",
+                videoId: videoId,
+                stepMs: PlaybackPerf.elapsedMs(since: waitStart)
+            )
+            return result
         }
 
         let task = Task { [self] in
@@ -1380,12 +1847,20 @@ actor PlaybackManager {
         videoId: String,
         intentGeneration: Int
     ) async throws -> PlaybackResult {
+        let ytStart = PlaybackPerf.now()
         var request = StreamResolveRequest.playback(videoId: videoId)
         request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
         let result = try await StreamFallback.resolveFirstValid(
             request,
             using: InnerTubeClient.apolloShared,
             providers: .apolloLive
+        )
+        PlaybackPerf.step(
+            generation: intentGeneration,
+            "youtubeStreamFallback",
+            videoId: videoId,
+            stepMs: PlaybackPerf.elapsedMs(since: ytStart),
+            detail: "client=\(result.clientName) itag=\(result.itag) bitrate=\(result.bitrate)"
         )
         // If a better source was prefetched, use whichever is higher quality.
         // Lossless always wins; otherwise compare bitrate. The prefetched
@@ -1590,20 +2065,38 @@ actor PlaybackManager {
         videoId: String,
         intentGeneration: Int
     ) async throws -> PlaybackResult {
-        guard await isCurrentIntent(intentGeneration) else {
+        let snapshot: (isCurrent: Bool, song: SongItem?) = await MainActor.run {
+            let np = NowPlaying.shared
+            guard np.playbackGeneration == intentGeneration else {
+                return (false, nil)
+            }
+            return (true, np.queueSongs.first { $0.videoId == videoId })
+        }
+        guard snapshot.isCurrent else {
             Log.player.info(
                 "PLAY_INTENT drop result gen=\(intentGeneration) videoId=\(videoId)"
             )
             return result
         }
-        let queueSong = await queueSong(for: videoId)
+        let queueSong = snapshot.song
+        let matchStart = PlaybackPerf.now()
         let audioResult = await albumAudioVersion(
             of: result,
             for: videoId,
             song: queueSong,
             intentGeneration: intentGeneration
         )
-        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+        let matchMs = PlaybackPerf.elapsedMs(since: matchStart)
+        if matchMs > 5 || audioResult.videoId != result.videoId {
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "albumAudioVersion",
+                videoId: videoId,
+                stepMs: matchMs,
+                detail: "substituted=\(audioResult.videoId != result.videoId) resolvedId=\(audioResult.videoId)"
+            )
+            guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+        }
         // A stream carrying audio may still be the soundtrack of an OMV/UGC.
         // Never disguise it as an album song unless video was requested.
         let externalSource = ["addon", "jiosaavn", "qobuz", "audius", "local"]
@@ -1626,8 +2119,41 @@ actor PlaybackManager {
         let fallbackAuthor = result.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let artistName = !queueArtistName.isEmpty ? queueArtistName : fallbackAuthor
         let rawTitle = queueSong?.title ?? result.title ?? ""
+        let localCheck = await localM4AURLIfRequired(
+            for: videoId,
+            result: audioResult,
+            timeoutSeconds: 5.0,
+            generation: intentGeneration
+        )
+        let prebufferedURL = localCheck.url
+        let needsLocalM4A = localCheck.required
+        if prebufferedURL == nil, needsLocalM4A {
+            guard await isCurrentIntent(intentGeneration) else {
+                throw CancellationError()
+            }
+        }
+        var proxyInfo: (url: URL, warmedChunk0: Bool)?
+        if prebufferedURL == nil,
+           let remoteURL = URL(string: audioResult.streamUrl),
+           LocalAudioProxy.shouldProxyChunks(mimeType: audioResult.mimeType, remoteURL: remoteURL) {
+            proxyInfo = await LocalAudioProxy.shared.playbackURL(
+                for: videoId,
+                sourceURL: audioResult.streamUrl,
+                mimeType: audioResult.mimeType
+            )
+        }
+        let playbackURL = prebufferedURL?.absoluteString
+            ?? proxyInfo?.url.absoluteString
+            ?? audioResult.streamUrl
+        let bypassApoloForExtensionlessM4A = prebufferedURL == nil && needsLocalM4A
+        PlaybackPerf.step(
+            generation: intentGeneration,
+            "dispatchToPlayerController",
+            videoId: videoId,
+            detail: "client=\(audioResult.clientName) quality=\(Self.qualityLabel(audioResult) ?? audioResult.audioQuality) prebuffered=\(prebufferedURL != nil) proxy=\(proxyInfo?.warmedChunk0 == true ? "warm" : (proxyInfo != nil ? "cold" : "off"))"
+        )
         await PlayerController.shared.play(
-            url: audioResult.streamUrl,
+            url: playbackURL,
             title: cleanedTitle(rawTitle, artist: artistName),
             artist: artistName,
             videoId: videoId,
@@ -1641,6 +2167,7 @@ actor PlaybackManager {
             thumbnailUrl: queueSong?.thumbnailUrl,
             losslessLabel: Self.losslessLabel(audioResult),
             qualityLabel: Self.qualityLabel(audioResult),
+            bypassApolo: bypassApoloForExtensionlessM4A,
             intentGeneration: intentGeneration,
             sourceMIMEType: audioResult.mimeType,
             isAtmos: audioResult.audioQuality.lowercased().contains("atmos"),
@@ -1651,21 +2178,156 @@ actor PlaybackManager {
                 || queueSong?.contentKind == .podcast
         )
         let sourceName = sourceName(for: audioResult, videoId: videoId)
-        if await isCurrentIntent(intentGeneration) {
-            await MainActor.run {
-                NowPlaying.shared.currentSourceName = sourceName
-                NowPlaying.shared.currentResult = audioResult
+        await MainActor.run {
+            let np = NowPlaying.shared
+            guard np.playbackGeneration == intentGeneration else { return }
+            np.currentSourceName = sourceName
+            np.currentResult = audioResult
+        }
+        let rowType = queueSong?.musicVideoType
+        Task {
+            await publishVideoAvailability(
+                // Video mode still belongs to the user's original YouTube ID.
+                // Only the audio stream is substituted with its album recording.
+                result: result,
+                videoId: videoId,
+                rowType: rowType,
+                intentGeneration: intentGeneration
+            )
+        }
+        return audioResult
+    }
+
+    /// Lightly warms top visible Search songs without hitting lossless add-on `/stream`
+    /// endpoints (preserves TorBox/addon cache politeness while eliminating cold Spotify/YouTube/JioSaavn delays on tap).
+    func warmSearchCandidates(_ songs: [SongItem]) async {
+        await warmCandidateList(songs, includeAddonAAC: false, warmAllStreams: false, maxStreamWarms: 3)
+    }
+
+    /// Warms top visible Home screen songs: resolves Spotify IDs for the first
+    /// 8 tracks and pre-warms 320 kbps sources (plus local `.m4a` pre-buffers)
+    /// when High mode is active so first cold Home taps start directly in High.
+    func warmHomeCandidates(_ songs: [SongItem]) async {
+        let mode = SettingsStore.shared.activeStreamingMode
+        let warmAddonAAC = mode == .high && lossySourcesAllowed
+        let warmFastStart = mode != .off && (warmAddonAAC || (allowsFastLossyStart && SettingsStore.shared.upgradeDuringPlayback))
+        await warmCandidateList(songs, includeAddonAAC: warmAddonAAC, warmAllStreams: warmFastStart, maxStreamWarms: 8)
+    }
+
+    private func warmCandidateList(
+        _ songs: [SongItem],
+        includeAddonAAC: Bool,
+        warmAllStreams: Bool,
+        maxStreamWarms: Int
+    ) async {
+        let topSongs = Array(songs.prefix(8))
+        guard !topSongs.isEmpty else { return }
+
+        let headSongs = Array(topSongs.prefix(4))
+        let tailSongs = Array(topSongs.dropFirst(4))
+
+        // Always warm #1-#4 first so top visible cards never wait behind #5-#8;
+        // #5-#8 run Spotify ID lookup only (Search) or full stream warm (Home High).
+        let tailTask = Task<[(String, PlaybackResult)?], Never> { [self] in
+            guard !tailSongs.isEmpty else { return [] }
+            if !warmAllStreams {
+                await self.warmSpotifyOnly(tailSongs)
+                return []
+            }
+            return await self.warmStreamSlice(tailSongs, includeAddonAAC: includeAddonAAC)
+        }
+
+        let headResults = await warmStreamSlice(headSongs, includeAddonAAC: includeAddonAAC)
+        let tailResults = await tailTask.value
+
+        let orderedTargets = (headResults + tailResults).compactMap { $0 }
+        for target in orderedTargets.prefix(maxStreamWarms) {
+            guard !Task.isCancelled else { break }
+            await StreamPrebuffer.shared.warmAndWait(videoId: target.0, result: target.1)
+        }
+    }
+
+    private func warmStreamSlice(
+        _ songs: [SongItem],
+        includeAddonAAC: Bool
+    ) async -> [(String, PlaybackResult)?] {
+        var results = Array<(String, PlaybackResult)?>(repeating: nil, count: songs.count)
+        let allowLossyWarm = allowsFastLossyStart
+        await withTaskGroup(of: (Int, (String, PlaybackResult)?).self) { group in
+            for (index, song) in songs.enumerated() {
+                group.addTask {
+                    guard let resolved = await Self.resolveSpotifyCandidate(song),
+                          !Task.isCancelled,
+                          allowLossyWarm else { return (index, nil) }
+                    guard let lossy = await self.warmHeadStreams(
+                        for: resolved,
+                        includeAddonAAC: includeAddonAAC
+                    ) else { return (index, nil) }
+                    await StreamPrebuffer.shared.warmBackground(videoId: resolved.videoId, result: lossy)
+                    return (index, (resolved.videoId, lossy))
+                }
+            }
+            for await (index, entry) in group where index < results.count {
+                results[index] = entry
             }
         }
-        await publishVideoAvailability(
-            // Video mode still belongs to the user's original YouTube ID.
-            // Only the audio stream is substituted with its album recording.
-            result: result,
-            videoId: videoId,
-            rowType: queueSong?.musicVideoType,
-            intentGeneration: intentGeneration
-        )
-        return audioResult
+        return results
+    }
+
+    private func warmSpotifyOnly(_ songs: [SongItem]) async {
+        guard !songs.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for song in songs {
+                group.addTask {
+                    _ = await Self.resolveSpotifyCandidate(song)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func resolveSpotifyCandidate(_ song: SongItem) async -> SongItem? {
+        guard SpotifyCatalogID.isSpotify(song.videoId) else { return song }
+        if let cached = await MainActor.run(body: {
+            SpotifyAudioResolver.shared.cached(song.videoId)
+        }) {
+            return cached
+        }
+        return await SpotifyAudioResolver.shared.resolve(song)
+    }
+
+    private func warmHeadStreams(
+        for song: SongItem,
+        includeAddonAAC: Bool
+    ) async -> PlaybackResult? {
+        guard !Task.isCancelled else { return nil }
+        let id = song.videoId
+        guard !MusicPlaybackIdentity.isExternal(id) else { return nil }
+        if let cached = cachedUpgrade(videoId: id), cached.age < 90 {
+            return cached.result
+        }
+        async let _: () = warmSearchYouTube(for: song, videoId: id)
+        if includeAddonAAC {
+            return await resolveLossyBest(videoId: id, song: song)
+        }
+        return await warmSearchJioSaavn(for: song, videoId: id)
+    }
+
+    private func warmSearchJioSaavn(for song: SongItem, videoId: String) async -> PlaybackResult? {
+        guard prefers320FastStart else { return nil }
+        return await resolveJioSaavnFallback(videoId: videoId, song: song)
+    }
+
+    private func warmSearchYouTube(for song: SongItem, videoId: String) async {
+        guard await StreamCache.shared.get(videoId: videoId) == nil else { return }
+        _ = try? await resolve(videoId: videoId, song: song)
+    }
+
+    /// Pre-buffers a resolved upcoming track into local temp cache when
+    /// higher-tier upgrades aren't active (Standard / Low mode).
+    func warmPrebufferIfPrimary(videoId: String, result: PlaybackResult) async {
+        guard addonPreference == nil && !prefers320Lossy,
+              upgradeResultCache[videoId] == nil else { return }
+        await StreamPrebuffer.shared.warm(videoId: videoId, result: result)
     }
 
     private func clearInflight(key: String) {
@@ -1798,6 +2460,19 @@ actor PlaybackManager {
                 return try await resolveAddon(videoId: videoId, song: song)
             }
             return try await resolveAudius(videoId: videoId, song: song)
+        }
+        if SpotifyCatalogID.isSpotify(videoId) {
+            guard let sourceSong = await songForResolve(videoId, fallback: song),
+                  let resolved = await SpotifyAudioResolver.shared.resolve(sourceSong) else {
+                throw MusicCatalogError.unavailableTrack
+            }
+            return try await resolve(
+                videoId: resolved.videoId,
+                preferredFormat: preferredFormat,
+                forDownload: forDownload,
+                downloadQuality: downloadQuality,
+                song: resolved
+            )
         }
         if !forDownload, let cached = await StreamCache.shared.get(videoId: videoId) {
             return cached

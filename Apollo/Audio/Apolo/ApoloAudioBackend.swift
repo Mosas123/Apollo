@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ApoloEngine
 
 /// First-stage audio backend for the Apollo music-only beta.
@@ -8,25 +9,66 @@ import ApoloEngine
 /// to it in a separate PR after the mixed FFmpeg/MPVKit build is validated.
 @MainActor
 final class ApoloAudioBackend {
+    private struct SeekSignalState: Sendable {
+        var armed = false
+        var sawSeek = false
+        var firstPCMPTS: Double?
+    }
+
     private let engine = ApoloEngine(
         managesSystemMediaControls: false,
         managesAudioSession: false
     )
+    private let seekSignal = OSAllocatedUnfairLock(initialState: SeekSignalState())
 
     init() {
         // Apolo emits numeric telemetry only: no source URL or HTTP headers.
         // The existing serialized file logger makes these metrics available
         // in the iPhone Files app without any Mac/Xcode connection.
-        engine.setDiagnosticHandler { event in
+        engine.setDiagnosticHandler { [weak self] event in
             Log.player.info("APOLO_DIAG \(event)")
+            self?.recordSeekDiagnostic(event)
         }
     }
 
     var state: PlaybackState { engine.state }
     var currentTime: TimeInterval { engine.currentTime }
     var duration: TimeInterval { engine.duration }
+    var usesLibavcodecRoute: Bool { engine.diagnostics.route == .libavcodec }
     /// Live ID3/ICY station song title from Apolo; the app owns enrichment.
     var liveTitle: String? { engine.liveTitle }
+
+    func preparePostSeekSignal() {
+        seekSignal.withLock {
+            $0 = SeekSignalState(armed: true, sawSeek: false, firstPCMPTS: nil)
+        }
+    }
+
+    func postSeekFirstPCMPTS() -> Double? {
+        seekSignal.withLock { $0.firstPCMPTS }
+    }
+
+    private nonisolated func recordSeekDiagnostic(_ event: String) {
+        if event.hasPrefix("renderer.seek ") {
+            seekSignal.withLock { state in
+                guard state.armed else { return }
+                state.sawSeek = true
+            }
+        } else if event.hasPrefix("renderer.firstPCM "),
+                  let pts = Self.parseDiagnosticDouble(key: "pts=", in: event) {
+            seekSignal.withLock { state in
+                guard state.armed, state.sawSeek, state.firstPCMPTS == nil else { return }
+                state.firstPCMPTS = pts
+            }
+        }
+    }
+
+    private nonisolated static func parseDiagnosticDouble(key: String, in event: String) -> Double? {
+        guard let keyRange = event.range(of: key) else { return nil }
+        let suffix = event[keyRange.upperBound...]
+        let token = suffix.prefix { !$0.isWhitespace }
+        return Double(token)
+    }
 
     var volume: Float {
         get { engine.volume }

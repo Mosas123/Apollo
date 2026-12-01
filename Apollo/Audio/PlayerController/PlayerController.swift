@@ -40,6 +40,7 @@ private struct MPVSharedState: Sendable {
     var isRunning = false
     var currentVideoId: String?
     var pendingVideoId: String?
+    var pendingGeneration: Int?
     var desiredPlaying = false
     var videoFlipAwaitingRestart = false
 }
@@ -220,18 +221,47 @@ final class PlayerController {
     private var playRequestSerial: UInt64 = 0
     private var apoloMonitorTask: Task<Void, Never>?
     private var apoloTrackingTask: Task<Void, Never>?
+    private var mpvTrackingTask: Task<Void, Never>?
     var isApoloActive: Bool { apoloIsActive }
 
+    /// True only when the active backend (`mpv` or `Apolo`) is loaded with
+    /// the track currently selected in `NowPlaying`, no skip/resolve is in
+    /// flight, and no file load is pending. While a skip is resolving or
+    /// loading, the backend still holds the previous song's `time-pos` and
+    /// `duration`.
+    var isBackendAlignedWithSelection: Bool {
+        guard !NowPlaying.shared.isResolvingNext,
+              let selected = NowPlaying.shared.videoId else { return false }
+        let (active, pending) = sharedState.withLock {
+            ($0.currentVideoId, $0.pendingVideoId)
+        }
+        guard pending == nil else { return false }
+        return active == selected
+    }
+
     var currentTime: TimeInterval {
-        if apoloIsActive { return apoloBackend?.currentTime ?? 0 }
-        return withMpv { mpv in
-            var val = Double(0)
-            mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
-            return val
-        } ?? 0
+        guard isBackendAlignedWithSelection else { return 0 }
+        let rawPos: TimeInterval
+        if apoloIsActive {
+            rawPos = apoloBackend?.currentTime ?? 0
+        } else {
+            rawPos = withMpv { mpv in
+                var val = Double(0)
+                mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
+                return val
+            } ?? 0
+        }
+        if let seek = pendingSeek {
+            if Date() < seek.deadline, abs(rawPos - seek.target) > 0.5 {
+                return seek.target
+            }
+            pendingSeek = nil
+        }
+        return rawPos
     }
 
     var duration: TimeInterval {
+        guard isBackendAlignedWithSelection else { return NowPlaying.shared.duration }
         if apoloIsActive { return max(apoloBackend?.duration ?? 0, NowPlaying.shared.duration) }
         return withMpv { mpv in
             var val = Double(0)
@@ -404,6 +434,13 @@ extension PlayerController {
             return
         }
         let currentSelectionGeneration = NowPlaying.shared.playbackGeneration
+        let traceGeneration = intentGeneration ?? currentSelectionGeneration
+        PlaybackPerf.step(
+            generation: traceGeneration,
+            "playerControllerPlay",
+            videoId: videoId,
+            detail: "bypassApolo=\(bypassApolo)"
+        )
         if !bypassApolo {
             let isNewSelection = lastStartedSelectionGeneration != currentSelectionGeneration
                 || lastStartedSelectionVideoId != videoId
@@ -433,7 +470,15 @@ extension PlayerController {
         if !bypassSponsorBlock,
            SponsorBlock.skipsIntroAtStart,
            MusicPlaybackIdentity.isYouTube(videoId) {
+            let sbStart = PlaybackPerf.now()
             skipStart = await SponsorBlockIntegration.shared.preloadedStartOffset(for: videoId)
+            PlaybackPerf.step(
+                generation: traceGeneration,
+                "sponsorBlockOffset",
+                videoId: videoId,
+                stepMs: PlaybackPerf.elapsedMs(since: sbStart),
+                detail: "skipStart=\(String(format: "%.2f", skipStart))"
+            )
         }
         if let intentGeneration,
            intentGeneration != NowPlaying.shared.playbackGeneration {
@@ -536,7 +581,8 @@ extension PlayerController {
                 startAt: playbackStart,
                 sourceMIMEType: sourceMIMEType,
                 isAtmos: isAtmos,
-                isLiveRadio: isLiveRadio
+                isLiveRadio: isLiveRadio,
+                selectionGeneration: traceGeneration
             )
             return
         }
@@ -572,7 +618,10 @@ extension PlayerController {
         applyPlaybackSettings()
         setVideoCrop(.none)
 
-        sharedState.withLock { $0.pendingVideoId = videoId }
+        sharedState.withLock {
+            $0.pendingVideoId = videoId
+            $0.pendingGeneration = traceGeneration
+        }
         // `startAt` lets an in-place quality upgrade resume at the same
         // position instead of restarting the track.
         var playbackStart = startAt > 0 ? startAt : skipStart
@@ -591,12 +640,20 @@ extension PlayerController {
                 + "source=\(Self.apoloSource(url))"
         )
         let holdForPauseOrInterruption = apoloAudioInterruptionActive || !wantsPlayback
+        let cmdStart = PlaybackPerf.now()
         let cmdResult = withMpv { mpv -> Int32 in
             mpv_set_property_string(
                 mpv, "pause", holdForPauseOrInterruption ? "yes" : "no"
             )
             return loadArguments.withUnsafeCArg { mpv_command(mpv, $0) }
         } ?? -1
+        PlaybackPerf.step(
+            generation: traceGeneration,
+            "mpvLoadfileSent",
+            videoId: videoId,
+            stepMs: PlaybackPerf.elapsedMs(since: cmdStart),
+            detail: "result=\(cmdResult) startAt=\(loadStart)"
+        )
         if cmdResult != 0 {
             Log.player.error("mpv_command loadfile failed result=\(cmdResult)")
             sharedState.withLock { $0.pendingVideoId = nil }
@@ -608,20 +665,6 @@ extension PlayerController {
             }
             return
         }
-        if isNewSong {
-            await PlaybackStateService.shared.stopTracking()
-        }
-        guard PlaybackIntentGuard.isLatest(
-            serial: requestSerial, latestSerial: playRequestSerial
-        ) else { return }
-        if let videoId {
-            await PlaybackStateService.shared.startTracking(
-                videoId: videoId, initialPosition: playbackStart
-            )
-        }
-        guard PlaybackIntentGuard.isLatest(
-            serial: requestSerial, latestSerial: playRequestSerial
-        ) else { return }
         let canStartAudio = !apoloAudioInterruptionActive
             && sharedState.withLock { $0.desiredPlaying }
         if apoloAudioInterruptionActive {
@@ -631,20 +674,30 @@ extension PlayerController {
         }
         playState.send(canStartAudio ? .playing : .paused)
         NowPlaying.shared.isPlaying = canStartAudio
+        pendingSeek = (playbackStart, Date().addingTimeInterval(1.0))
         NowPlaying.shared.currentTime = playbackStart
         NowPlaying.shared.duration = max(0, duration ?? 0)
         setNowPlayingMetadata()
-        if startAt == 0, losslessLabel == nil {
-            volumeOverride = 0
-            applyPlayerVolume()
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(120))
-                guard let self,
-                      self.playRequestSerial == requestSerial else { return }
-                await self.fadeVolume(to: SettingsStore.shared.playerVolume, duration: 0.3)
-                guard self.playRequestSerial == requestSerial else { return }
-                self.setVolumeOverride(nil)
+        if startAt == 0, volumeOverride != nil {
+            setVolumeOverride(nil)
+        }
+        let previousTracking = mpvTrackingTask
+        mpvTrackingTask = Task { @MainActor [weak self] in
+            await previousTracking?.value
+            guard let self,
+                  PlaybackIntentGuard.isLatest(
+                      serial: requestSerial, latestSerial: self.playRequestSerial
+                  ) else { return }
+            if isNewSong {
+                await PlaybackStateService.shared.stopTracking()
             }
+            guard PlaybackIntentGuard.isLatest(
+                      serial: requestSerial, latestSerial: self.playRequestSerial
+                  ),
+                  let videoId else { return }
+            await PlaybackStateService.shared.startTracking(
+                videoId: videoId, initialPosition: playbackStart
+            )
         }
     }
 
@@ -1030,7 +1083,15 @@ extension PlayerController {
             mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &pauseFlag)
         }
         let actuallyPlaying = pauseFlag == 0
-        let pendingVideoId = self.sharedState.withLock { $0.pendingVideoId }
+        let (pendingVideoId, pendingGeneration) = self.sharedState.withLock {
+            ($0.pendingVideoId, $0.pendingGeneration)
+        }
+        PlaybackPerf.firstAudio(
+            generation: pendingGeneration,
+            backend: "mpv",
+            videoId: pendingVideoId,
+            detail: "playing=\(actuallyPlaying)"
+        )
         Task { @MainActor [weak self] in
             guard let self, !self.apoloIsActive else { return }
             if let meta = self.pendingMetadata {
@@ -1052,6 +1113,10 @@ extension PlayerController {
             }
             self.sharedState.withLock { $0.currentVideoId = pendingVideoId }
             self.sharedState.withLock { $0.pendingVideoId = nil }
+            if self.pendingSeek == nil {
+                let expectedStart = self.pendingResumeAt > 0 ? self.pendingResumeAt : 0
+                self.pendingSeek = (expectedStart, Date().addingTimeInterval(1.0))
+            }
             self.assertAudioSession()
             self.setNowPlayingMetadata()
             self.applyPendingResumeIfNeeded()
@@ -1074,7 +1139,7 @@ extension PlayerController {
             let newDur: Double = prop.data?.load(as: Double.self) ?? 0
             if newDur > 0 {
                 Task { @MainActor in
-                    guard !self.apoloIsActive else { return }
+                    guard !self.apoloIsActive, self.isBackendAlignedWithSelection else { return }
                     NowPlaying.shared.duration = newDur
                     // mpv can emit several duration updates as a stream
                     // settles; coalesce the (expensive) metadata rebuild.
@@ -1864,24 +1929,31 @@ extension PlayerController {
         let isLiveRadio = np.playbackKind == .radio
         nowPlayingInfo.removeAll()
 
-        let liveDur: Double = apoloIsActive
+        let aligned = isBackendAlignedWithSelection
+        let liveDur: Double = !aligned ? 0 : (apoloIsActive
             ? (apoloBackend?.duration ?? 0)
             : (withMpv { mpv in
                 var val = Double(0)
                 mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &val)
                 return val
-            } ?? 0)
+            } ?? 0))
         let duration = liveDur > 0 ? liveDur : np.duration
-        if !isLiveRadio, duration > 0 { np.duration = duration }
+        if !isLiveRadio, aligned, duration > 0 { np.duration = duration }
 
-        let livePos: Double = apoloIsActive
+        let livePos: Double = !aligned ? 0 : (apoloIsActive
             ? (apoloBackend?.currentTime ?? 0)
             : (withMpv { mpv in
                 var val = Double(0)
                 mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
                 return val
-            } ?? 0)
-        let elapsed = livePos > 0 ? livePos : np.currentTime
+            } ?? 0))
+        let effectiveLivePos: Double
+        if aligned, let seek = pendingSeek, Date() < seek.deadline, abs(livePos - seek.target) > 0.5 {
+            effectiveLivePos = seek.target
+        } else {
+            effectiveLivePos = livePos
+        }
+        let elapsed = effectiveLivePos > 0 ? effectiveLivePos : np.currentTime
 
         if isLiveRadio {
             let fields = radioLockScreenFields(for: np)
@@ -1984,6 +2056,17 @@ extension PlayerController {
                 np.isPlaying ? .playing : .paused
             return
         }
+        guard isBackendAlignedWithSelection else {
+            var info = nowPlayingInfo
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = 0
+            info[MPNowPlayingInfoPropertyPlaybackRate] = 0
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = np.queueIndex
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = np.queueSongs.count
+            nowPlayingInfo = info
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            MPNowPlayingInfoCenter.default().playbackState = np.isPlaying ? .playing : .paused
+            return
+        }
         let props: (dur: Double, pos: Double)? = apoloIsActive
             ? (max(apoloBackend?.duration ?? 0, np.duration),
                apoloBackend?.currentTime ?? 0)
@@ -1998,7 +2081,7 @@ extension PlayerController {
         guard props.dur > 0 else { return }
 
         if let seek = pendingSeek {
-            if abs(props.pos - seek.target) > 1, Date() < seek.deadline {
+            if Date() < seek.deadline, abs(props.pos - seek.target) > 0.5 {
                 props.pos = seek.target
             } else {
                 pendingSeek = nil
@@ -2187,6 +2270,308 @@ extension PlayerController {
         Int(Date().timeIntervalSince(date) * 1000)
     }
 
+    private func apoloFailedMessage(from state: PlaybackState) -> String? {
+        guard case .failed(let message) = state else { return nil }
+        return message
+    }
+
+    /// Constant-sum raised-cosine crossfade gains so a mid-track swap avoids
+    /// both step-cut clicks and coherent +3 dB midpoint bumps.
+    private static func upgradeCrossfadeGains(progress: Double) -> (fadeIn: Float, fadeOut: Float) {
+        let clamped = max(0.0, min(1.0, progress))
+        let fadeIn = Float(0.5 * (1.0 - cos(Double.pi * clamped)))
+        return (fadeIn, Float(1.0) - fadeIn)
+    }
+
+    /// Prerolls a `LibavcodecAudioHost` (FLAC/Opus) stream ahead of `outgoing` while paused so
+    /// network seek + FLAC keyframe decode finish silently before `staged.play()` is timed to
+    /// meet the actual decoded `firstPCM` presentation timestamp (`anchorPTS`).
+    @MainActor
+    private func prepareLibavcodecUpgrade(
+        _ staged: ApoloAudioBackend,
+        videoId: String,
+        initialPos: TimeInterval,
+        canProceed: () -> Bool
+    ) async -> TimeInterval? {
+        if staged.duration > 0, staged.duration - initialPos < 2.2 {
+            return nil
+        }
+
+        func seekAndAwaitPreroll(_ target: TimeInterval, timeoutSeconds: TimeInterval) async -> Double? {
+            staged.preparePostSeekSignal()
+            await staged.seek(to: target)
+            let deadline = Date().addingTimeInterval(timeoutSeconds)
+            while Date() < deadline {
+                if let pts = staged.postSeekFirstPCMPTS() {
+                    return pts
+                }
+                if apoloFailedMessage(from: staged.state) != nil || !canProceed() {
+                    return nil
+                }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            return nil
+        }
+
+        let seekStarted = Date()
+        let firstTarget = initialPos + 1.25
+        guard let firstPTS = await seekAndAwaitPreroll(firstTarget, timeoutSeconds: 3.5) else {
+            return nil
+        }
+        var anchorPTS = firstPTS
+        var outNow = currentTime
+        Log.player.info(
+            "UPGRADE_TRACE step=stagedSeeked videoId=\(videoId) route=libavcodec seekMs=\(Self.msSince(seekStarted)) target=\(String(format: "%.3f", firstTarget)) pcmPTS=\(String(format: "%.3f", anchorPTS)) outPos=\(String(format: "%.3f", outNow)) stagedPos=\(String(format: "%.3f", staged.currentTime))"
+        )
+
+        if outNow >= anchorPTS - 0.06 {
+            let retryTarget = outNow + 0.65
+            if staged.duration > 0, retryTarget >= staged.duration - 1.0 {
+                return nil
+            }
+            let retryStarted = Date()
+            guard let retryPTS = await seekAndAwaitPreroll(retryTarget, timeoutSeconds: 2.5) else {
+                return nil
+            }
+            anchorPTS = retryPTS
+            outNow = currentTime
+            Log.player.info(
+                "UPGRADE_TRACE step=stagedReseeked videoId=\(videoId) route=libavcodec seekMs=\(Self.msSince(retryStarted)) target=\(String(format: "%.3f", retryTarget)) pcmPTS=\(String(format: "%.3f", anchorPTS)) outPos=\(String(format: "%.3f", outNow))"
+            )
+            guard outNow < anchorPTS - 0.05 else { return nil }
+        }
+
+        let libavStartLead: TimeInterval = 0.115
+        let catchupDeadline = Date().addingTimeInterval(3.0)
+        let outAtWaitStart = outNow
+        while Date() < catchupDeadline {
+            guard canProceed(), apoloFailedMessage(from: staged.state) == nil else {
+                return nil
+            }
+            let pos = currentTime
+            if pos < outAtWaitStart - 0.25 || pos > anchorPTS + 0.50 {
+                return nil
+            }
+            if pos >= anchorPTS - libavStartLead {
+                return anchorPTS
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return nil
+    }
+
+    /// Stages and pre-seeks an upgraded Apolo stream while the outgoing
+    /// `apoloBackend` keeps playing at full volume, then cross-fades cleanly
+    /// once both renderers are playing at aligned timestamps.
+    @MainActor
+    func crossfadeToApoloUpgrade(
+        urlString: String,
+        videoId: String,
+        duration: TimeInterval?,
+        losslessLabel: String?,
+        qualityLabel: String?,
+        sourceMIMEType: String?,
+        isAtmos: Bool,
+        intentGeneration: Int
+    ) async -> Bool {
+        guard apoloIsActive,
+              NowPlaying.shared.playbackKind == .music,
+              SettingsStore.shared.apoloBetaEnabled,
+              !apoloAudioInterruptionActive,
+              let url = URL(string: urlString),
+              ["file", "http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            return false
+        }
+
+        let expectedSerial = playRequestSerial
+        let expectedApoloGen = apoloGeneration
+        func canProceed() -> Bool {
+            apoloIsActive
+                && apoloGeneration == expectedApoloGen
+                && playRequestSerial == expectedSerial
+                && NowPlaying.shared.videoId == videoId
+                && NowPlaying.shared.playbackGeneration == intentGeneration
+                && !apoloAudioInterruptionActive
+                && sharedState.withLock { $0.desiredPlaying }
+        }
+        guard canProceed(), let outgoing = apoloBackend else { return false }
+
+        let traceStart = Date()
+        let outStartPos = currentTime
+        let staged = ApoloAudioBackend()
+        staged.volume = 0
+        do {
+            try await staged.load(
+                audioURL: url,
+                title: NowPlaying.shared.displayTitle,
+                artist: NowPlaying.shared.displayArtist,
+                sourceMIMEType: sourceMIMEType,
+                isAtmos: isAtmos
+            )
+        } catch {
+            staged.stop()
+            return false
+        }
+        if let failedMessage = apoloFailedMessage(from: staged.state) {
+            Log.player.error("APOLO_BETA staged upgrade failed: \(failedMessage)")
+            staged.stop()
+            return false
+        }
+        // Keep staged paused at volume 0 while pre-seeking so it starts on beat.
+        staged.pause()
+        let loadMs = Self.msSince(traceStart)
+        let outAfterLoad = currentTime
+        let usesLibavcodec = staged.usesLibavcodecRoute
+        let routeLabel = usesLibavcodec ? "libavcodec" : "avplayer"
+        Log.player.info(
+            "UPGRADE_TRACE step=stagedLoaded videoId=\(videoId) route=\(routeLabel) loadMs=\(loadMs) outPos=\(String(format: "%.3f", outAfterLoad)) outDeltaMs=\(Int((outAfterLoad - outStartPos) * 1000)) stagedDur=\(String(format: "%.3f", staged.duration)) source=\(Self.apoloSource(url))"
+        )
+        guard canProceed() else {
+            staged.stop()
+            return false
+        }
+
+        let seekStarted = Date()
+        let seekTarget: TimeInterval
+        if usesLibavcodec {
+            guard let alignedTarget = await prepareLibavcodecUpgrade(
+                staged,
+                videoId: videoId,
+                initialPos: outAfterLoad,
+                canProceed: canProceed
+            ) else {
+                staged.stop()
+                return false
+            }
+            seekTarget = alignedTarget
+        } else {
+            // Pre-seek ahead of outgoing by AVQueuePlayer's seek + AudioTap startup
+            // latency (~300 ms) and wait until `staged.currentTime` actually
+            // advances (confirming PCM frames are flowing, not just `.playing` state).
+            let leadSeconds: TimeInterval = 0.30
+            seekTarget = max(0, outAfterLoad + leadSeconds)
+            if seekTarget > 0 {
+                await staged.seek(to: seekTarget)
+                guard canProceed(), apoloFailedMessage(from: staged.state) == nil else {
+                    staged.stop()
+                    return false
+                }
+            }
+            Log.player.info(
+                "UPGRADE_TRACE step=stagedSeeked videoId=\(videoId) route=\(routeLabel) seekMs=\(Self.msSince(seekStarted)) target=\(String(format: "%.3f", seekTarget)) outPos=\(String(format: "%.3f", currentTime)) stagedPos=\(String(format: "%.3f", staged.currentTime))"
+            )
+        }
+        let seekElapsedMs = Self.msSince(seekStarted)
+
+        staged.play()
+        let playCmdAt = Date()
+        var firstStatePlayingMs: Int?
+        var ready = false
+        for _ in 0..<240 {
+            if firstStatePlayingMs == nil, case .playing = staged.state {
+                firstStatePlayingMs = Self.msSince(playCmdAt)
+            }
+            if case .playing = staged.state, staged.currentTime > seekTarget + 0.015 {
+                ready = true
+                break
+            }
+            if apoloFailedMessage(from: staged.state) != nil || !canProceed() {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let waitReadyMs = Self.msSince(playCmdAt)
+        let outAtReady = currentTime
+        let stagedAtReady = staged.currentTime
+        Log.player.info(
+            "UPGRADE_TRACE step=stagedReady videoId=\(videoId) route=\(routeLabel) ready=\(ready) waitMs=\(waitReadyMs) playingStateMs=\(firstStatePlayingMs ?? -1) totalMs=\(Self.msSince(traceStart)) outPos=\(String(format: "%.3f", outAtReady)) stagedPos=\(String(format: "%.3f", stagedAtReady)) driftMs=\(Int((stagedAtReady - outAtReady) * 1000))"
+        )
+        guard ready, canProceed() else {
+            staged.stop()
+            return false
+        }
+
+        func abortUpgradeFade() -> Bool {
+            staged.volume = 0
+            staged.stop()
+            let sameTrackActive = apoloIsActive
+                && apoloGeneration == expectedApoloGen
+                && playRequestSerial == expectedSerial
+                && NowPlaying.shared.videoId == videoId
+                && NowPlaying.shared.playbackGeneration == intentGeneration
+            if sameTrackActive {
+                outgoing.volume = Float(max(0, min(1, volumeOverride ?? SettingsStore.shared.playerVolume)))
+            } else {
+                outgoing.volume = 0
+                outgoing.stop()
+            }
+            return false
+        }
+
+        let fadeStarted = Date()
+        let fadeSteps = 8
+        let fadeStepMs = 6
+        for step in 1...fadeSteps {
+            guard canProceed() else { return abortUpgradeFade() }
+            let currentTarget = Float(max(0, min(1, volumeOverride ?? SettingsStore.shared.playerVolume)))
+            let gains = Self.upgradeCrossfadeGains(progress: Double(step) / Double(fadeSteps))
+            // Raise incoming before attenuating outgoing so independent CoreAudio render cycles never dip or click.
+            staged.volume = currentTarget * gains.fadeIn
+            outgoing.volume = currentTarget * gains.fadeOut
+            if step < fadeSteps {
+                try? await Task.sleep(for: .milliseconds(fadeStepMs))
+            }
+        }
+        let fadeMs = Self.msSince(fadeStarted)
+        let totalLeadMs = Int(Date().timeIntervalSince(seekStarted) * 1000)
+
+        apoloGeneration &+= 1
+        let newGeneration = apoloGeneration
+        apoloMonitorTask?.cancel()
+        apoloBackend = staged
+        outgoing.stop()
+        let stagedAtSwap = staged.currentTime
+        Log.player.info(
+            "UPGRADE_TRACE step=handoffSwapped videoId=\(videoId) fadeMs=\(fadeMs) totalMs=\(Self.msSince(traceStart)) outPos=\(String(format: "%.3f", outAtReady)) stagedPos=\(String(format: "%.3f", stagedAtSwap))"
+        )
+
+        let resolvedDuration = max(
+            0,
+            staged.duration > 0 ? staged.duration : (duration ?? NowPlaying.shared.duration)
+        )
+        let swapPos = stagedAtSwap > 0 ? stagedAtSwap : seekTarget
+        pendingSeek = (swapPos, Date().addingTimeInterval(1.0))
+        NowPlaying.shared.losslessFormatLabel = losslessLabel
+        NowPlaying.shared.isLosslessStream = losslessLabel != nil
+        NowPlaying.shared.qualityBadgeLabel = qualityLabel ?? losslessLabel
+        NowPlaying.shared.currentStreamURL = url.absoluteString
+        NowPlaying.shared.currentLosslessLabel = losslessLabel
+        NowPlaying.shared.duration = resolvedDuration
+        NowPlaying.shared.currentTime = swapPos
+        NowPlaying.shared.isPlaying = true
+        playState.send(.playing)
+        setNowPlayingMetadata()
+        monitorApolo(
+            url: url,
+            videoId: videoId,
+            generation: newGeneration,
+            isLiveRadio: false,
+            selectionGeneration: intentGeneration
+        )
+        // Sample staged clock right after handoff so any render stall shows in the log.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self, self.apoloGeneration == newGeneration, let backend = self.apoloBackend else { return }
+            Log.player.info(
+                "UPGRADE_TRACE step=postHandoff120ms videoId=\(videoId) stagedPos=\(String(format: "%.3f", backend.currentTime)) deltaFromSwapMs=\(Int((backend.currentTime - stagedAtSwap) * 1000)) state=\(String(describing: backend.state))"
+            )
+        }
+        Log.player.info(
+            "MID_TRACK_UPGRADE crossfaded videoId=\(videoId) seekMs=\(seekElapsedMs) leadMs=\(totalLeadMs) pos=\(String(format: "%.2f", swapPos)) quality=\(qualityLabel ?? "nil")"
+        )
+        return true
+    }
+
     private func playWithApolo(
         url: URL,
         videoId: String?,
@@ -2196,11 +2581,13 @@ extension PlayerController {
         startAt: TimeInterval,
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false,
-        isLiveRadio: Bool = false
+        isLiveRadio: Bool = false,
+        selectionGeneration: Int? = nil
     ) async {
         let oldId = sharedState.withLock { $0.currentVideoId }
         let isNewSong = oldId != nil && oldId != videoId
         let pending = pendingMetadata
+        let wasApoloActive = apoloIsActive
         deactivateApoloPlayback()
         apoloIsActive = true
         switch NowPlaying.shared.playbackKind {
@@ -2220,14 +2607,16 @@ extension PlayerController {
         NowPlaying.shared.isVideoReady = false
         sharedState.withLock {
             $0.currentVideoId = videoId
-            $0.pendingVideoId = nil
+            $0.pendingVideoId = videoId
             // Do not overwrite a user Pause received while the stream
             // was resolving or during AVFoundation load.
         }
-        // Stop mpv before Apolo starts; an EOF emitted by the old mpv item
-        // must never advance Apollo's queue while Apolo owns playback.
-        _ = withMpv { mpv in
-            ["stop"].withUnsafeCArg { mpv_command(mpv, $0) }
+        // Stop mpv when transitioning into Apolo; an EOF emitted by an old
+        // mpv item must never advance Apollo's queue while Apolo owns playback.
+        if !wasApoloActive {
+            _ = withMpv { mpv in
+                ["stop"].withUnsafeCArg { mpv_command(mpv, $0) }
+            }
         }
         assertAudioSession()
         guard apoloIsActive, apoloGeneration == generation,
@@ -2279,10 +2668,17 @@ extension PlayerController {
         // must be able to fall back instead of waiting forever.
         monitorApolo(
             url: url, videoId: videoId,
-            generation: generation, isLiveRadio: isLiveRadio
+            generation: generation, isLiveRadio: isLiveRadio,
+            selectionGeneration: selectionGeneration
         )
         Log.player.info(
             "APOLO_BETA begin videoId=\(videoId ?? "nil") kind=\(NowPlaying.shared.playbackKind) source=\(Self.apoloSource(url))"
+        )
+        PlaybackPerf.step(
+            generation: selectionGeneration,
+            "apoloBeginLoad",
+            videoId: videoId,
+            detail: "apoloGen=\(generation) source=\(Self.apoloSource(url))"
         )
         do {
             if isLiveRadio {
@@ -2301,20 +2697,54 @@ extension PlayerController {
                     isAtmos: isAtmos
                 )
             }
+            let loadMs = Self.msSince(apoloBegan)
             Log.player.info(
-                "APOLO_BETA loadReturned videoId=\(videoId ?? "nil") ms=\(Self.msSince(apoloBegan))"
+                "APOLO_BETA loadReturned videoId=\(videoId ?? "nil") ms=\(loadMs)"
+            )
+            PlaybackPerf.step(
+                generation: selectionGeneration,
+                "apoloLoadReturned",
+                videoId: videoId,
+                stepMs: loadMs
             )
             guard apoloIsActive, apoloGeneration == generation,
                   NowPlaying.shared.videoId == videoId else { return }
+            if let failedMessage = apoloFailedMessage(from: backend.state) {
+                Log.player.error("APOLO_BETA load ended in failed state: \(failedMessage)")
+                fallbackFromApolo(url: url, videoId: videoId, generation: generation)
+                return
+            }
             // Live streams have no seekable timeline or resume position.
             if !isLiveRadio, startAt > 0 {
+                let seekStart = PlaybackPerf.now()
                 await backend.seek(to: startAt)
+                PlaybackPerf.step(
+                    generation: selectionGeneration,
+                    "apoloInitialSeek",
+                    videoId: videoId,
+                    stepMs: PlaybackPerf.elapsedMs(since: seekStart),
+                    detail: "startAt=\(String(format: "%.2f", startAt))"
+                )
+                guard apoloIsActive, apoloGeneration == generation,
+                      NowPlaying.shared.videoId == videoId else { return }
+                if let failedMessage = apoloFailedMessage(from: backend.state) {
+                    Log.player.error("APOLO_BETA seek ended in failed state: \(failedMessage)")
+                    fallbackFromApolo(url: url, videoId: videoId, generation: generation)
+                    return
+                }
             }
-            guard apoloIsActive, apoloGeneration == generation else { return }
+            sharedState.withLock {
+                if $0.pendingVideoId == videoId { $0.pendingVideoId = nil }
+            }
             let canStartAudio = !apoloAudioInterruptionActive
                 && sharedState.withLock { $0.desiredPlaying }
             if canStartAudio {
                 backend.play()
+                PlaybackPerf.step(
+                    generation: selectionGeneration,
+                    "apoloPlayCommandSent",
+                    videoId: videoId
+                )
             } else {
                 // The new recording may finish loading while iOS is still
                 // interrupted. Keep it paused for the guarded resume event.
@@ -2327,6 +2757,9 @@ extension PlayerController {
             }
             playState.send(canStartAudio ? .playing : .paused)
             NowPlaying.shared.isPlaying = canStartAudio
+            if !isLiveRadio {
+                pendingSeek = (startAt, Date().addingTimeInterval(1.0))
+            }
             NowPlaying.shared.currentTime = isLiveRadio ? 0 : startAt
             NowPlaying.shared.duration = isLiveRadio ? 0 : max(0, duration ?? 0)
             setNowPlayingMetadata()
@@ -2382,7 +2815,8 @@ extension PlayerController {
         url: URL,
         videoId: String?,
         generation: UInt64,
-        isLiveRadio: Bool
+        isLiveRadio: Bool,
+        selectionGeneration: Int? = nil
     ) {
         apoloMonitorTask?.cancel()
         apoloMonitorTask = Task { @MainActor [weak self] in
@@ -2393,7 +2827,8 @@ extension PlayerController {
             var liveRadioWatchdog = ApoloLiveRadioWatchdog()
             var finiteAudioWatchdog = ApoloFiniteAudioWatchdog()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(300))
+                let pollMs = loggedPlaying ? 300 : 60
+                try? await Task.sleep(for: .milliseconds(pollMs))
                 guard !Task.isCancelled, self.apoloIsActive,
                       self.apoloGeneration == generation,
                       NowPlaying.shared.videoId == videoId,
@@ -2514,11 +2949,18 @@ extension PlayerController {
                         loggedPlaying = true
                         firstObservedPlayingAt = Date()
                         self.traceRecovery("apoloPlaying")
+                        let monitorMs = Self.msSince(begun)
                         Log.player.info(
                             "APOLO_BETA firstPlaying videoId=\(videoId ?? "nil") "
-                                + "ms=\(Self.msSince(begun)) "
+                                + "ms=\(monitorMs) "
                                 + "decoderPosition=\(String(format: "%.3f", backend.currentTime)) "
                                 + "mediaDuration=\(String(format: "%.3f", backend.duration))"
+                        )
+                        PlaybackPerf.firstAudio(
+                            generation: selectionGeneration,
+                            backend: "apolo",
+                            videoId: videoId,
+                            detail: "monitorMs=\(monitorMs) decoderPos=\(String(format: "%.3f", backend.currentTime))"
                         )
                     }
                     if self.playState.value != .playing,
