@@ -6,6 +6,8 @@ struct RadioPool: Sendable {
     var songs: [String: SongItem] = [:]
     /// Keys already in the session's pool that a co-listening source confirmed.
     var coListenedKeys: Set<String> = []
+    /// Co-listened songs left out because no other source links their artist.
+    var heldBackCoListened = 0
 
     var isEmpty: Bool { candidates.isEmpty }
 }
@@ -169,7 +171,10 @@ actor RadioPoolBuilder {
         let missingSimilar = similarNames
             .filter { !inPool.contains(TextMatch.normalizeArtist($0)) }
             .prefix(4)
-        let secondDegree = takeFrontier(4)
+        // Discovery: true second-degree artists, the ones no source links to
+        // the seed. (The seed's own related artists also sit in the frontier
+        // with a head start, but they are near, not discovery.)
+        let secondDegree = takeFrontier(4, preferUnlinked: true)
 
         async let deezerSongs = resolveTracks(Array(deezerPairs))
         async let similarSongs = topSongs(for: Array(missingSimilar))
@@ -264,7 +269,10 @@ actor RadioPoolBuilder {
 
     /// Songs YouTube Music listeners play together with the seed. Names are
     /// matched exactly in Spotify; songs already pooled are only marked.
-    func youTubeNeighbours(videoID: String) async -> RadioPool {
+    /// `allowNewArtists`: the seed doesn't sound like its artist (a salsa
+    /// song by a reggaeton artist), so its artist's neighbours are the wrong
+    /// company and this song's own mix may bring new artists.
+    func youTubeNeighbours(videoID: String, allowNewArtists: Bool = false) async -> RadioPool {
         let neighbours = await RadioYouTubeSignal.shared.neighbours(ofVideoID: videoID, limit: 20)
         var pool = RadioPool()
         var missing: [(title: String, artist: String)] = []
@@ -282,12 +290,12 @@ actor RadioPoolBuilder {
             let titleKey = "\(TextMatch.normalizeTitle(neighbour.title))|\(artistKey)"
             if let key = keyByTitle[titleKey] {
                 pool.coListenedKeys.insert(key)
-            } else if linked {
+            } else if linked || allowNewArtists {
                 missing.append((neighbour.title, neighbour.artist))
             } else {
                 unlinked += 1
             }
-            if linked {
+            if linked || allowNewArtists {
                 addSource(Source.youTube, to: neighbour.artist)
             }
         }
@@ -304,6 +312,7 @@ actor RadioPoolBuilder {
                 to: &pool
             )
         }
+        pool.heldBackCoListened = unlinked
         Log.player.info(
             "RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count) unlinked=\(unlinked)"
         )
@@ -443,16 +452,21 @@ actor RadioPoolBuilder {
     }
 
     /// The most-referenced artists not fetched yet, removed from the frontier.
-    private func takeFrontier(_ count: Int) -> [CatalogArtist] {
-        let best = frontier
-            .sorted { lhs, rhs in
-                lhs.value.count == rhs.value.count ? lhs.key < rhs.key : lhs.value.count > rhs.value.count
-            }
-            .prefix(count)
-        for entry in best {
-            frontier[entry.key] = nil
+    /// `preferUnlinked` puts artists no source links to the seed first.
+    private func takeFrontier(_ count: Int, preferUnlinked: Bool = false) -> [CatalogArtist] {
+        let entries = frontier.map { element in
+            RadioFrontierEntry(
+                id: element.key,
+                weight: element.value.count,
+                linked: artistSources[TextMatch.normalizeArtist(element.value.artist.name)] != nil
+            )
         }
-        return best.map(\.value.artist)
+        let picked = RadioFrontierPolicy.pick(entries, count: count, preferUnlinked: preferUnlinked)
+        let artists = picked.compactMap { frontier[$0]?.artist }
+        for id in picked {
+            frontier[id] = nil
+        }
+        return artists
     }
 
     private func resolveArtistID(for song: SongItem) async -> String? {

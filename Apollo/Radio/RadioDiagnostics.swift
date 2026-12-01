@@ -13,8 +13,11 @@ enum RadioYouTubeState: Equatable, Sendable {
     case waiting
     /// The seed has no playable YouTube version (e.g. it plays from an add-on).
     case noVideo
-    /// `matched` songs were marked "listened together"; `added` were new.
-    case done(matched: Int, added: Int)
+    /// `matched` songs were marked "listened together"; `added` were new;
+    /// `heldBack` were left out because no other source links their artist;
+    /// `opened`: the seed doesn't sound like its artist, so new artists could
+    /// come in.
+    case done(matched: Int, added: Int, heldBack: Int = 0, opened: Bool = false)
 }
 
 /// Raw numbers of a radio session, collected by `RadioSession`.
@@ -64,6 +67,9 @@ struct RadioDiagnosticsInput: Sendable {
     var targetGenre: String?
     /// "seed (apple+deezer)", "seed artist's songs"…
     var genreOrigin: String?
+    /// What every genre source said about the seed (and whether the song
+    /// sounds like its artist).
+    var seedGenreVotes: String?
     /// Songs each genre source helped to classify.
     var genreSources: [String: Int] = [:]
     var targetLanguage: String?
@@ -188,6 +194,7 @@ struct RadioDiagnostics: Equatable, Sendable {
         genre += " (known for \(input.genresKnown) songs)"
         sections.append(Section(title: "Genre & language", lines: [
             genre,
+            "Seed genre votes: \(input.seedGenreVotes ?? "not asked yet")",
             "Genre sources: \(Self.counts(input.genreSources))",
             "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)",
             "Artists remembered from earlier radios: \(input.rememberedArtists)"
@@ -246,7 +253,14 @@ struct RadioDiagnostics: Equatable, Sendable {
         case .off: return "off"
         case .waiting: return "waiting for the seed's YouTube version"
         case .noVideo: return "skipped (the seed has no YouTube version)"
-        case let .done(matched, added): return "\(matched) songs listened together (\(added) new)"
+        case let .done(matched, added, heldBack, opened):
+            var text = "\(matched) songs listened together (\(added) new"
+            if opened {
+                text += ", new artists allowed: the seed doesn't sound like its artist"
+            } else if heldBack > 0 {
+                text += ", \(heldBack) held back: artists no other source links"
+            }
+            return text + ")"
         }
     }
 

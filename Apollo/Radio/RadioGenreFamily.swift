@@ -28,22 +28,30 @@ struct RadioGenreVote: Codable, Hashable, Sendable {
 
 /// Where a genre vote comes from, most precise first.
 enum RadioGenreSource: String, Codable, CaseIterable, Sendable {
-    /// Apple's per-track genre.
+    /// Apple's per-track genre (often the album's in practice).
     case apple
+    /// MusicBrainz genres and tags of the recording itself: what the
+    /// community says this one song is.
+    case recording
     /// Deezer's album genres.
     case deezer
     /// MusicBrainz artist genres and tags.
     case musicbrainz
 
-    /// How much one answer counts in the vote: per-track beats per-album
+    /// How much one answer counts in the vote: per-song beats per-album
     /// beats per-artist.
     var weight: Double {
         switch self {
+        case .recording: return 1.2
         case .apple: return 1.0
         case .deezer: return 0.8
         case .musicbrainz: return 0.6
         }
     }
+
+    /// Sources that describe the song itself, not its album or artist.
+    /// Apple's track genre is left out: in practice it is the album's.
+    var isPerSong: Bool { self == .recording }
 }
 
 enum RadioGenreFamilies {
@@ -273,6 +281,42 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
 
     var family: RadioGenreFamily? { RadioGenreFamilies.resolve(votes) }
 
+    /// What the song itself is, from per-song sources only.
+    var songFamily: RadioGenreFamily? {
+        RadioGenreFamilies.resolve(votes.filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true })
+    }
+
+    /// What its artist usually is (MusicBrainz artist genres and tags).
+    var artistFamily: RadioGenreFamily? {
+        RadioGenreFamilies.resolve(votes.filter { $0.source == RadioGenreSource.musicbrainz.rawValue })
+    }
+
+    /// The song doesn't sound like its artist: a salsa song by a reggaeton
+    /// artist. Its artist's neighbours are then the wrong company.
+    var isOutlierForArtist: Bool {
+        guard let song = songFamily, let artist = artistFamily else { return false }
+        return RadioGenreFamilies.relation(song, artist) == false
+    }
+
+    /// The song's genre: what the song itself is when it doesn't sound like
+    /// its artist (the artist's many tags must not outvote it), otherwise
+    /// every source's vote.
+    var verdict: RadioGenreFamily? {
+        isOutlierForArtist ? songFamily : family
+    }
+
+    /// Every source asked, with its answer: "apple latin-urban · recording
+    /// tropical · deezer no answer · musicbrainz latin-urban".
+    var summary: String {
+        let order = RadioGenreSource.allCases.map(\.rawValue)
+        let asked = tried.sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
+        guard !asked.isEmpty else { return "not asked yet" }
+        return asked.map { source in
+            let answer = RadioGenreFamilies.resolve(votes.filter { $0.source == source })?.id ?? "no answer"
+            return "\(source) \(answer)"
+        }.joined(separator: " · ")
+    }
+
     /// Sources whose votes count in the verdict, in order of first vote.
     var sources: [String] {
         var seen: [String] = []
@@ -300,36 +344,43 @@ struct RadioGenreLookup: Equatable, Sendable {
     var apple: Bool
     var deezer: Bool
     var musicBrainz: Bool
-    /// Ask Apple and Deezer together instead of Deezer first. For seeds,
+    /// Ask Apple, Deezer and the MusicBrainz recording together, then always
+    /// the MusicBrainz artist too (to compare song and artist). For seeds,
     /// whose genre steers the whole station.
     var thorough: Bool
+    /// MusicBrainz genres of the recording itself (two requests at one per
+    /// second, so only for seeds).
+    var recording = false
 
     static let cacheOnly = RadioGenreLookup(apple: false, deezer: false, musicBrainz: false, thorough: false)
     /// Deezer only: cheap, for every song of a measurement run.
     static let light = RadioGenreLookup(apple: false, deezer: true, musicBrainz: false, thorough: false)
     /// Deezer, then Apple when Deezer is unsure. Apple is rate limited.
     static let standard = RadioGenreLookup(apple: true, deezer: true, musicBrainz: false, thorough: false)
-    /// Apple and Deezer together, then MusicBrainz when they are unsure.
-    static let seed = RadioGenreLookup(apple: true, deezer: true, musicBrainz: true, thorough: true)
+    /// Apple, Deezer and the recording together, then the artist.
+    static let seed = RadioGenreLookup(apple: true, deezer: true, musicBrainz: true, thorough: true, recording: true)
 
     func allows(_ source: RadioGenreSource) -> Bool {
         switch source {
         case .apple: return apple
+        case .recording: return recording
         case .deezer: return deezer
         case .musicbrainz: return musicBrainz
         }
     }
 
-    /// The sources to ask, in rounds. Each round runs only while the answer
-    /// is still missing or an umbrella: Deezer first (cheap), then Apple
-    /// (rate limited), then MusicBrainz (one request per second and the
-    /// slowest). A thorough lookup asks Apple together with Deezer.
+    /// The sources to ask, in rounds. A normal lookup runs each round only
+    /// while the answer is still missing or an umbrella: Deezer first
+    /// (cheap), then Apple (rate limited), then MusicBrainz (one request per
+    /// second and the slowest). A thorough lookup asks Apple, Deezer and the
+    /// recording together, then always the artist.
     func rounds(for reading: RadioGenreReading) -> [[RadioGenreSource]] {
         let untried = RadioGenreSource.allCases.filter { allows($0) && !reading.hasTried($0) }
         let deezer = untried.filter { $0 == .deezer }
         let apple = untried.filter { $0 == .apple }
+        let recording = untried.filter { $0 == .recording }
         let musicBrainz = untried.filter { $0 == .musicbrainz }
-        let rounds = thorough ? [apple + deezer, musicBrainz] : [deezer, apple, musicBrainz]
+        let rounds = thorough ? [apple + deezer + recording, musicBrainz] : [deezer, apple, recording, musicBrainz]
         return rounds.filter { !$0.isEmpty }
     }
 }
