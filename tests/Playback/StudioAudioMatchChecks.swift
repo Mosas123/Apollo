@@ -251,9 +251,11 @@ struct StudioAudioMatchChecks {
         precondition(!MusicArtworkSelectionPolicy.matchesRequestedRelease(
             requested: "DeBÍ TiRAR MáS FOToS", candidate: "Un Verano Sin Ti"
         ), "A wrong album must never supply player artwork")
-        precondition(!MusicArtworkSelectionPolicy.matchesRequestedRelease(
+        // Since Nov 28 the cover belongs to the recording, not the edition: a
+        // deluxe/edition name must not throw away the 1200 px image.
+        precondition(MusicArtworkSelectionPolicy.matchesRequestedRelease(
             requested: "Un Verano Sin Ti", candidate: "Un Verano Sin Ti (Deluxe)"
-        ), "Alternate release editions may have different artwork")
+        ), "A deluxe edition of the same album may supply the artwork")
         precondition(!MusicArtworkSelectionPolicy.matchesRequestedRelease(
             requested: "DeBÍ TiRAR MáS FOToS", candidate: nil
         ), "An unknown release cannot overwrite a known album")

@@ -155,7 +155,7 @@ enum TextMatch {
             "karaoke", "remix", "mix", "live", "acoustic", "demo", "cover",
             "slowed", "nightcore", "clean", "explicit", "extended", "bootleg",
             "mashup", "medley", "rework", "edit", "remaster", "remastered",
-            "reverb", "tribute"
+            "reverb", "tribute", "rkt", "megamix", "enganchado", "enganchados", "turreo"
         ] where words.contains(marker) {
             markers.insert(marker)
         }
@@ -177,6 +177,40 @@ enum TextMatch {
 
     static func versionsCompatible(_ lhs: String, _ rhs: String) -> Bool {
         versionMarkers(lhs) == versionMarkers(rhs)
+    }
+
+    /// Markers that mean another recording, not just another label. Explicit
+    /// and clean are decided by `MusicVersionPolicy`; remasters, edits and
+    /// album/single labels are the same performance.
+    static let recordingMarkers: Set<String> = [
+        "instrumental", "karaoke", "remix", "live", "acoustic", "demo", "cover",
+        "slowed", "nightcore", "sped-up", "reverb", "acappella", "mashup",
+        "medley", "rework", "bootleg", "extended", "tribute",
+        // DJ edits and mixes common in Latin uploads.
+        "rkt", "megamix", "enganchado", "enganchados", "turreo"
+    ]
+
+    /// Music videos often add intros, skits or longer endings: a video upload
+    /// may differ from the track by a few seconds only; an audio upload by up
+    /// to 45 s (lead-ins, slightly different masters). Unknown durations pass.
+    static func carrierDurationFits(wanted: Int, candidate: Int, isVideo: Bool) -> Bool {
+        guard wanted > 0, candidate > 0 else { return true }
+        return abs(candidate - wanted) <= (isVideo ? 10 : 45)
+    }
+
+    /// A carrier whose title only contains the track's (or the reverse): a
+    /// DJ mix, a medley, a long upload name. It must prove itself with a
+    /// duration known on both sides that fits; a long mix has none to offer.
+    static func partialTitleDurationFits(wanted: Int, candidate: Int, isVideo: Bool) -> Bool {
+        guard wanted > 0, candidate > 0 else { return false }
+        return carrierDurationFits(wanted: wanted, candidate: candidate, isVideo: isVideo)
+    }
+
+    /// A playable carrier must be the same recording: "7 Lágrimas" must not
+    /// play "7 Lágrimas (Remix)", and a studio track must not play a live one.
+    static func sameRecordingVersion(_ wanted: String, _ candidate: String) -> Bool {
+        versionMarkers(wanted).intersection(recordingMarkers)
+            == versionMarkers(candidate).intersection(recordingMarkers)
     }
 
     static func titlesMatch(_ lhs: String, _ rhs: String) -> Bool {
@@ -321,6 +355,41 @@ extension TextMatch {
             return abs(candidateDuration - wantedDuration) <= max(8, wantedDuration / 30)
         }
         return releaseVerified
+    }
+
+    /// A carrier (a YouTube upload, say) may only stand in for a catalogue
+    /// track when they share a performer. Every credited act counts on both
+    /// sides ("Quevedo, Linton" vs "Quevedo - Topic"); the same title by
+    /// someone else ("Ahora y Siempre" by Rolando Laserie) never does, and a
+    /// candidate without credits fails closed.
+    static func sharePerformer(_ wanted: [String], _ candidate: [String]) -> Bool {
+        let wantedActs = performerActs(wanted)
+        let candidateActs = performerActs(candidate)
+        guard !wantedActs.isEmpty, !candidateActs.isEmpty else { return false }
+        for lhs in wantedActs {
+            for rhs in candidateActs where lhs == rhs || artistsMatch(lhs, rhs) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Normalised acts of artist fields that may list several performers.
+    static func performerActs(_ names: [String]) -> [String] {
+        var acts: [String] = []
+        for name in names {
+            var parts = [name]
+            for separator in [" featuring ", " feat. ", " feat ", " ft. ", " ft ", " & ", " x ", ","] {
+                parts = parts.flatMap { $0.components(separatedBy: separator) }
+            }
+            for part in parts {
+                let act = normalizeArtist(part)
+                if !act.isEmpty, !acts.contains(act) {
+                    acts.append(act)
+                }
+            }
+        }
+        return acts
     }
 
     /// Catalogue text searches can return no hits when a video's comma-separated

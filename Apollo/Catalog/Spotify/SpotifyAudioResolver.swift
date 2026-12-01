@@ -176,6 +176,9 @@ final class SpotifyAudioResolver {
         resolved.year = song.year
         resolved.recordingPreference = .albumAudio
         resolved.contentKind = .music
+        // Keep the radio's reason ("Similar to…", "Listened together") on
+        // the playable copy, or the queue can't say where a song came from.
+        resolved.stationReason = song.stationReason
 
         return resolved
     }
@@ -217,6 +220,8 @@ final class SpotifyAudioResolver {
     private func bestCandidate(for song: SongItem, in candidates: [SongItem]) -> SongItem? {
         let wantedTitle = TextMatch.normalizeTitle(song.title)
         let wantedArtist = song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
+        let wantedArtists = song.artists.map(\.name)
+        var otherPerformers = 0
 
         let scored = candidates.compactMap { candidate -> (SongItem, Int)? in
             // Never let a labelled clean carrier satisfy an explicit track (or
@@ -227,29 +232,49 @@ final class SpotifyAudioResolver {
                 requestedExplicit: song.isExplicit
             ) else { return nil }
 
+            // normalizeTitle drops "(Remix)", "(Live)"…: check the version on
+            // the full titles first, or a remix stands in for the original.
+            guard TextMatch.sameRecordingVersion(song.title, candidate.title) else { return nil }
+
             let title = TextMatch.normalizeTitle(candidate.title)
             let artist = candidate.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
 
             var score = 0
             if title == wantedTitle {
                 score += 100
-            } else if !wantedTitle.isEmpty, title.contains(wantedTitle) || wantedTitle.contains(title) {
+            } else if !wantedTitle.isEmpty, !title.isEmpty,
+                      title.contains(wantedTitle) || wantedTitle.contains(title) {
+                // Only part of the title matches (a DJ mix, a medley, a long
+                // upload name): it needs a known duration that fits.
+                guard TextMatch.partialTitleDurationFits(
+                    wanted: song.duration,
+                    candidate: candidate.duration,
+                    isVideo: candidate.isVideo == true
+                ) else { return nil }
                 score += 45
             } else {
                 return nil
             }
 
             if !wantedArtist.isEmpty {
-                if artist == wantedArtist {
-                    score += 40
-                } else if artist.contains(wantedArtist) || wantedArtist.contains(artist) {
-                    score += 20
+                // The same title by another performer is another song: it must
+                // never play in its place, whatever its duration.
+                guard TextMatch.sharePerformer(wantedArtists, candidate.artists.map(\.name)) else {
+                    otherPerformers += 1
+                    return nil
                 }
+                score += artist == wantedArtist ? 40 : 20
             }
 
             if song.duration > 0, candidate.duration > 0 {
+                // A music video with an intro or a skit is not the track.
+                guard TextMatch.carrierDurationFits(
+                    wanted: song.duration,
+                    candidate: candidate.duration,
+                    isVideo: candidate.isVideo == true
+                ) else { return nil }
                 let delta = abs(candidate.duration - song.duration)
-                if delta <= 5 { score += 30 } else if delta <= 15 { score += 10 } else if delta > 45 { return nil }
+                if delta <= 5 { score += 30 } else if delta <= 15 { score += 10 }
             }
 
             if candidate.isVideo == true { score -= 5 }
@@ -260,6 +285,11 @@ final class SpotifyAudioResolver {
             return (candidate, score)
         }
 
+        if scored.isEmpty, otherPerformers > 0 {
+            Log.searchView.info(
+                "Spotify audio: rejected \(otherPerformers) same-title uploads by other performers for \(song.videoId)"
+            )
+        }
         return scored.max { $0.1 < $1.1 }?.0
     }
 }

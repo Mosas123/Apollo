@@ -1,261 +1,279 @@
 # Radio v2: roadmap
 
-Rama: `feat/radio-v2` · base: `main` (0.15.1) · reemplaza a `feat/radio-mood-controls`.
+Branch: `feat/radio-v2` · base: `main` (0.15.1) · replaces `feat/radio-mood-controls`. **Merged to `main` on Nov 30, 2026 (squash d57b904, PR #84).**
 
-## Principio
+## Principle
 
-Cuando alguien toca **Iniciar radio** desde una canción, está pidiendo:
+When someone taps **Start radio** on a song, they are asking:
 
-> "Quiero quedarme en este vibe. Dame más música que se sienta parecida, que fluya bien, y si puedes sorpréndeme con cosas buenas que no conozco… pero sin sacarme del mood ni cansarme con los mismos artistas."
+> "I want to stay in this vibe. Give me more music that feels similar and flows well, and if you can, surprise me with good things I don't know… but without breaking the mood or wearing me out with the same artists."
 
-La radio es **un buen DJ que entendió la canción** y sabe acompañar sin aburrir ni sacar del mood.
+The radio is **a good DJ who understood the song** and knows how to keep you company without boring you or breaking the mood.
 
-### Las 7 expectativas y dónde se cumplen
+### The 7 expectations and where they are met
 
-| # | Expectativa | Fase |
+| # | Expectation | Phase |
 |---|---|---|
-| 1 | Fidelidad al vibe (mood, energía, sensación) | 1 (anillos + vibe), 4 (energía y género por canción), 6 (co-escucha) |
-| 2 | Continuidad, nunca se detiene | 1 (pool + buffer local) |
-| 3 | Descubrimiento con criterio | 1 (anillo de descubrimiento), 6 (co-escucha) |
-| 4 | No ciclar los mismos artistas | 1 (regla única de artistas) |
-| 5 | Reacciona a likes y skips | 2 |
-| 6 | Control sutil | 3 |
-| 7 | Funciona bien durante horas | 5 (correa, descanso de artistas, escucha pasiva) |
+| 1 | Faithful to the vibe (mood, energy, feel) | 1 (rings + vibe), 4 (per-song energy and genre), 6 (co-listening) |
+| 2 | Continuity, it never stops | 1 (pool + local buffer) |
+| 3 | Discovery with judgement | 1 (discovery ring), 6 (co-listening) |
+| 4 | Doesn't cycle the same artists | 1 (single artist rule) |
+| 5 | Reacts to likes and skips | 2 |
+| 6 | Subtle control | 3 |
+| 7 | Works well for hours | 5 (leash, artist rest, passive listening) |
 
-## Lecciones de `feat/radio-mood-controls`
+## Lessons from `feat/radio-mood-controls`
 
-**Lo que rescatamos:** `DeezerRadioClient`, `ListenBrainzClient` con verificación del artista en Spotify, `RadioDiscoveryCache` en disco, `MusicBrainzClient.artistMBID` con caché de tags en disco, el patrón de generación y cancelación, y el aviso de ajuste con **Deshacer**.
+**What we kept:** `DeezerRadioClient`, `ListenBrainzClient` with artist verification on Spotify, the on-disk `RadioDiscoveryCache`, `MusicBrainzClient.artistMBID` with an on-disk tag cache, the generation/cancellation pattern, and the adjustment notice with **Undo**.
 
-**Lo que no repetimos:**
-- Filtros apilados que se contradicen (arco → diversidad → secuencia → gap).
-- Una caché cuya clave cambia en cada refill y nunca acierta.
-- Peticiones de red en cada refill (antes eran de 12 a 20 en serie por cada 6 canciones).
-- 500 líneas y 28 variables de radio dentro de `NowPlaying`.
-- Dos sistemas de mood distintos.
-- Textos mezclados en español e inglés.
-- Likes contados como skips.
+**What we don't repeat:**
+- Stacked filters that contradict each other (arc → diversity → sequence → gap).
+- A cache whose key changes on every refill and never hits.
+- Network requests on every refill (12 to 20 serial requests for every 6 songs).
+- 500 lines and 28 radio variables inside `NowPlaying`.
+- Two different mood systems.
+- Strings mixing Spanish and English.
+- Likes counted as skips.
 
-## Arquitectura
+## Architecture
 
 ```
-NowPlaying ──(5 eventos)──▶ RadioSession (@MainActor, @Observable)
-                               │  estado: seed, ajustes, historial, feedback
-                               ├─▶ RadioPicker        (puro, sin red, con tests)
-                               ├─▶ RadioFeedbackPolicy (puro, con tests)
-                               └─▶ RadioPoolBuilder   (actor, toda la red)
-                                      Spotify · Deezer · ListenBrainz · [YouTube como señal]
+NowPlaying ──(5 events)──▶ RadioSession (@MainActor, @Observable)
+                              │  state: seed, settings, history, feedback
+                              ├─▶ RadioPicker         (pure, no network, tested)
+                              ├─▶ RadioFeedbackPolicy (pure, tested)
+                              └─▶ RadioPoolBuilder    (actor, all networking)
+                                     Spotify · Deezer · ListenBrainz · [YouTube as a signal]
 ```
 
-- **`RadioSession`**: dueña de toda la sesión. `NowPlaying` solo avisa: `start`, `trackStarted`, `skipped`, `liked` y `queueNeedsMore`.
-- **`RadioPoolBuilder`**: arma el pool **una vez** al iniciar (unas 150 canciones, fuentes en paralelo). Solo vuelve a la red para rellenarlo en segundo plano.
-- **`RadioPicker`**: elige las siguientes canciones desde el pool **sin red** y en el acto. Es donde viven las reglas.
+- **`RadioSession`**: owns the whole session. `NowPlaying` only reports: `start`, `trackStarted`, `skipped`, `liked` and `queueNeedsMore`.
+- **`RadioPoolBuilder`**: builds the pool **once** at start (about 150 songs, sources in parallel). It only goes back to the network to refill in the background.
+- **`RadioPicker`**: picks the next songs from the pool **without network**, instantly. The rules live here.
 
 ---
 
-## Fase 0: base y CI
+## Phase 0: base and CI
 
-- [x] Rama `feat/radio-v2` desde `main`.
-- [x] PR en borrador (#84): el workflow *Nightly Build* compila y sube la IPA en cada push.
-- [x] `scripts/test-radio-v2.sh` con las políticas puras, conectado a *Nightly Build* y a *Station Policy Checks*.
+- [x] `feat/radio-v2` branch from `main`.
+- [x] Draft PR (#84): the *Nightly Build* workflow builds and uploads the IPA on every push.
+- [x] `scripts/test-radio-v2.sh` with the pure policies, wired into *Nightly Build* and *Station Policy Checks*.
 
-**Aceptación:** el PR genera la IPA en verde.
+**Acceptance:** the PR produces a green IPA.
 
-## Limpieza del motor anterior
+## Old engine cleanup
 
-- [x] Eliminado el motor viejo: `StationService`, `StationIntentMix`, `StationDiversityPolicy`, `RadioLearningStore`, `RadioBanditStore`, `RadioTasteStore`, `CatalogEmbeddingStore`, `RadioMetrics`, el diagnóstico viejo, la hoja "Customize Radio" (`RadioOptions`/`RadioStyle`) y la radio de YouTube (`fetchRadio`, RDAMVM).
-- [x] "Similar a esta canción", Sorpréndeme y Daily Discover usan `RadioSuggestions` (motor v2).
-- [x] "Autoplay similar" al final de una cola normal inicia una radio v2 desde la última canción.
-- [x] La radio en vivo (emisoras) no se toca: es otra función.
+- [x] Removed the old engine: `StationService`, `StationIntentMix`, `StationDiversityPolicy`, `RadioLearningStore`, `RadioBanditStore`, `RadioTasteStore`, `CatalogEmbeddingStore`, `RadioMetrics`, the old diagnostics, the "Customize Radio" sheet (`RadioOptions`/`RadioStyle`) and the YouTube radio (`fetchRadio`, RDAMVM).
+- [x] "Similar to this song", Surprise me and Daily Discover use `RadioSuggestions` (v2 engine).
+- [x] "Autoplay similar" at the end of a regular queue starts a v2 radio from the last song.
+- [x] Live radio (stations) is untouched: it is a different feature.
 
-## Fase 1: núcleo (sesión, pool y cola infinita)
+## Phase 1: core (session, pool and infinite queue)
 
-**Estado:** implementada; IPA compilada en el PR #84. Falta QA en el iPhone.
+**Status:** done.
 
-**Pool en anillos**, cada candidata con `ring`, `vibe` (0–1), `artistKey` y `source`:
+**Ring pool**, each candidate with `ring`, `vibe` (0–1), `artistKey` and `source`:
 
-| Anillo | Qué es | Fuentes |
+| Ring | What it is | Sources |
 |---|---|---|
-| 0 · Ancla | Artista del seed, su álbum y sus éxitos | Spotify artist overview + álbum |
-| 1 · Cercano | Artistas relacionados, mismo género | Spotify related + Deezer `/artist/radio` |
-| 2 · Descubrimiento | Vecinos de los vecinos, co-escucha | ListenBrainz (verificado) + Deezer related |
+| 0 · Anchor | The seed's artist, their album and hits | Spotify artist overview + album |
+| 1 · Near | Related artists, same genre | Spotify related + Deezer `/artist/radio` |
+| 2 · Discovery | Neighbours of neighbours, co-listening | ListenBrainz (verified) + Deezer related |
 
-**Vibe:** base del anillo, más un bono por **consenso** (si la canción o el artista aparece en varias fuentes), más los tags de MusicBrainz compartidos con el seed.
+**Vibe:** the ring's base, plus a **consensus** bonus (when the song or artist appears in several sources), plus MusicBrainz tags shared with the seed.
 
-**Mezcla según Descubrimiento** (anillo 0 / 1 / 2):
+**Mix by Discovery** (ring 0 / 1 / 2):
 - Familiar: 50 / 40 / 10
-- Equilibrado: 25 / 50 / 25
-- Explorar: 10 / 40 / 50
+- Balanced: 25 / 50 / 25
+- Explore: 10 / 40 / 50
 
-**Regla única de artistas.** No hay otro filtro.
-- Distancia mínima entre canciones del mismo artista: Enfocada 3, Equilibrada 5, Variada 8.
-- Máximo por cada 20 canciones: 4 / 3 / 2.
-- Ninguna canción se repite en la sesión.
-- Cuenta **todos los artistas acreditados**: si el artista semilla sale como invitado (feat., «A, B», «A & B», «A x B» o «(feat. B)» en el título), esa canción cuenta como suya para la distancia y el tope. Lo mismo vale para sacar a un artista de la sesión y para el descanso de las sesiones largas.
+**Single artist rule.** There is no other filter.
+- Minimum gap between songs by the same artist: Focused 3, Balanced 5, Varied 8.
+- Maximum per 20 songs: 4 / 3 / 2.
+- No song repeats within a session.
+- **Every credited artist counts**: if the seed artist appears as a guest (feat., "A, B", "A & B", "A x B" or "(feat. B)" in the title), that song counts as theirs for the gap and the cap. The same applies to removing an artist from the session and to long-session rest.
 
-**Cola infinita:**
-- Siempre hay **5 o más** canciones por delante, elegidas del pool en el acto.
-- Cuando quedan menos de 40 candidatas sin usar, se rellena el pool en segundo plano, expandiendo desde las canciones que funcionaron.
-- Si no queda nada, se reconstruye desde la canción actual. Si eso falla, se usa `StationService` como último recurso. **Nunca silencio.**
+**Infinite queue:**
+- There are always **5 or more** songs ahead, picked from the pool instantly.
+- Below 40 unused candidates, the pool is refilled in the background, expanding from the songs that worked.
+- If nothing is left, the pool is rebuilt from the current song. **Never silence.**
 
-**Aceptación (tests puros):**
-- En 300 selecciones, ninguna violación de la distancia ni del tope.
-- La mezcla por anillo se cumple con un margen de ±10 %.
-- Cero repeticiones.
-- El picker no hace ninguna llamada de red.
+**Acceptance (pure tests):**
+- In 300 picks, no violation of the gap or the cap.
+- The ring mix holds within ±10 %.
+- Zero repeats.
+- The picker makes no network calls.
 
-## Fase 2: feedback simple y predecible
+## Phase 2: simple, predictable feedback
 
-**Estado:** implementada (`RadioFeedbackPolicy`, foco del picker, aviso con Deshacer en la Queue). Falta QA en el iPhone.
+**Status:** done (`RadioFeedbackPolicy`, picker focus, notice with Undo in the Queue).
 
-| Evento | Efecto |
+| Event | Effect |
 |---|---|
-| Like | Artista ×1.3 en la sesión; la canción pasa a ser semilla secundaria del pool |
-| Skip antes de 30 s | Artista ×0.6 |
-| 2 skips tempranos del mismo artista | Artista fuera de la sesión |
-| Skip después de 30 s | Señal débil, artista ×0.85 |
-| 3 skips tempranos seguidos | Re-centrar en la última canción con like o escuchada completa; aviso con **Deshacer** |
+| Like | Artist ×1.3 for the session; the song becomes a secondary seed of the pool |
+| Skip before 30 s | Artist ×0.6 |
+| 2 early skips of the same artist | Artist removed from the session |
+| Skip after 30 s | Weak signal, artist ×0.85 |
+| 3 early skips in a row | Re-centre on the last liked or completed song; notice with **Undo** |
 
-- Solo se reconstruye lo que viene: la canción actual, la siguiente (que puede estar precargada) y las canciones que agregaste tú no se tocan.
-- El re-centrado prefiere durante 8 canciones al artista de la canción ancla y a sus relacionados, sin romper la regla de variedad.
+- Only what comes next is rebuilt: the current song, the next one (it may be preloaded) and the songs you added yourself are left alone.
+- For 8 songs the re-centre prefers the anchor song's artist and their related artists, without breaking the variety rule.
 
-**Aceptación:** tests puros de `RadioFeedbackPolicy` para cada fila de la tabla.
+**Acceptance:** pure tests of `RadioFeedbackPolicy` for every row of the table.
 
-## Fase 3: controles en la Queue (fila compacta)
+## Phase 3: controls in the Queue (compact row)
 
-**Estado:** implementada (encabezado, fila de controles, lead-in seguro). Falta QA en el iPhone.
+**Status:** done (header, control row, safe lead-in).
 
-- Encabezado: **Radio · basada en «canción»**.
-- Fila compacta siempre visible con 3 menús:
-  - **Descubrimiento**: Familiar / Mezcla / Explorar
-  - **Variedad**: Enfocada / Equilibrada / Variada
-  - **Energía**: Más calmada / Igual / Más energía (activa desde la fase 4)
-- Cada cambio vuelve a elegir **solo** las próximas canciones de la radio, al instante y sin red (la actual, la siguiente y las que agregaste tú no se tocan).
-- Todos los textos van en `Localizable.strings` (en, es, fr, pt-BR, zh).
-- **Lead-in seguro** (del análisis de psicología del streaming): las primeras 5 canciones de cada radio salen solo de los anillos ancla y cercano, ordenadas por vibe. El descubrimiento entra después: ahí se decide el "esta app me entiende".
-- Los controles son de la sesión: cada radio nueva empieza en Mezcla / Equilibrada.
+- Header: **Radio · Based on "song"**.
+- Compact, always-visible row with 3 menus:
+  - **Discovery**: Familiar / Mixed / Explore
+  - **Variety**: Focused / Balanced / Varied
+  - **Energy**: Calmer / Same energy / More energy (active since phase 4)
+- Every change re-picks **only** the upcoming radio songs, instantly and without network (the current song, the next one and the ones you added stay).
+- All strings live in `Localizable.strings` (en, es, fr, pt-BR, zh).
+- **Safe lead-in** (from the streaming psychology analysis): the first 5 songs of every radio come only from the anchor and near rings, sorted by vibe. Discovery comes after: that is where "this app gets me" is decided.
+- Controls belong to the session: every new radio starts at Mixed / Balanced.
 
-**Aceptación:** cambiar un control actualiza la cola en menos de 100 ms y no hace peticiones de red.
+**Acceptance:** changing a control updates the queue in under 100 ms with no network requests.
 
-## Fase 4: energía por capas, abierta a providers y add-ons
+## Phase 4: layered energy, open to providers and add-ons
 
-**Estado:** implementada la cadena base (`RadioEnergyProvider`): caché → descargas + Music Understanding (iOS 27) → Deezer por ISRC o título/artista → tags del seed. Energía por artista como estimación, objetivo según el control de Energía, penalización fuera de tolerancia y regla de fluidez suave. Pendiente: add-ons con `metadata` (falta definir el protocolo con un add-on real para probar), el análisis opcional de previews y el volumen de `FormatEntity`. Falta QA en el iPhone.
+**Status:** base chain done (`RadioEnergyProvider`): cache → downloads + Music Understanding (iOS 27) → Deezer by ISRC or title/artist → seed tags. Per-artist energy as an estimate, target from the Energy control, penalty outside the tolerance and a soft fluency rule. Pending: add-ons with `metadata` (the protocol needs a real add-on to test against), the optional preview analysis and `FormatEntity` loudness.
 
-No hay datos de energía gratis y completos desde que Spotify cerró `audio-features` (nov. 2024). La energía **no depende de un solo servicio**: es una cadena de fuentes (`RadioEnergySource`) que se consulta en orden, y cada fuente nueva (un provider, un add-on) se enchufa sin tocar la radio.
+There has been no free, complete energy data since Spotify closed `audio-features` (Nov 2024). Energy **does not depend on a single service**: it is a chain of sources (`RadioEnergySource`) queried in order, and each new source (a provider, an add-on) plugs in without touching the radio.
 
-**Regla:** esta fase **no toca los motores de reproducción**. ApoloEngine está en desarrollo y será el motor único; mpv se va a retirar. Todo lo de abajo funciona sin depender de ninguno de los dos.
+**Rule:** this phase **does not touch the playback engines**. ApoloEngine is in development and will be the only engine; mpv will be retired. Everything below works without either of them.
 
-### Cadena actual (sin motores)
+### Current chain (no engines)
 
-| Orden | Fuente | Qué da | Datos que gasta |
+| Order | Source | What it gives | Data it uses |
 |---|---|---|---|
-| 1 | Caché en disco (por canción, 30 días) | Lo que ya se midió antes | Nada |
-| 2 | **Add-ons del usuario** con la capacidad `metadata` | `bpm`, `energy` (0–1), `loudness`: campos opcionales en la respuesta de metadata | Lo que decida el add-on |
-| 3 | **Archivos descargados** + Music Understanding (iOS 27+, en el dispositivo) | BPM (Rhythm), energía y empuje (Pace), volumen (Loudness) | Nada, el audio ya está en el iPhone |
-| 4 | Deezer `/track/isrc:{isrc}` (coincidencia exacta por ISRC) | `bpm` + `gain` | Un JSON pequeño por canción |
-| 5 | Volumen ya guardado de los formatos reproducidos (`FormatEntity.loudnessDb`) | Volumen | Nada |
-| 6 | Tags de MusicBrainz | Energía aproximada | Ya en caché |
-| Opcional | Preview de 30 s de Deezer + Music Understanding (iOS 27) | Análisis completo | ~0,5 MB por canción; apagado por defecto, con un ajuste "Mejor precisión de energía (usa más datos)" |
+| 1 | On-disk cache (per song, 30 days) | What was already measured | None |
+| 2 | **The user's add-ons** with the `metadata` capability | `bpm`, `energy` (0–1), `loudness`: optional fields in the metadata response | Up to the add-on |
+| 3 | **Downloaded files** + Music Understanding (iOS 27+, on device) | BPM (Rhythm), energy and drive (Pace), loudness | None, the audio is already on the iPhone |
+| 4 | Deezer `/track/isrc:{isrc}` (exact ISRC match) | `bpm` + `gain` | One small JSON per song |
+| 5 | Stored loudness of played formats (`FormatEntity.loudnessDb`) | Loudness | None |
+| 6 | MusicBrainz tags | Rough energy | Already cached |
+| Optional | Deezer's 30 s preview + Music Understanding (iOS 27) | Full analysis | ~0.5 MB per song; off by default, behind a "Better energy accuracy (uses more data)" setting |
 
-- Solo se mide el seed y las **próximas ~10** canciones.
-- El BPM puede venir a la mitad o al doble: se normaliza contra el seed.
-- La energía medida de una canción mejora la estimación de las siguientes del mismo artista.
-- Energía "Igual" = la del seed ±0.15; "Más calmada" la baja 0.25; "Más energía" la sube 0.25.
-- **Fluidez:** salto máximo de 0.25 en energía entre dos canciones seguidas.
-- **Semilla sin datos:** si ninguna fuente conoce la energía de la semilla, la reemplaza la mediana de sus vecinos ya medidos (anillos ancla y cercano, mínimo 3). Mientras tanto el control de Energía se puede tocar y explica su estado («Midiendo la energía…» o «Aún no hay datos de energía para esta radio»). Deezer acepta cualquiera de los artistas acreditados y prueba una búsqueda más simple si la estricta no encuentra nada.
-- La capacidad `metadata` de los add-ons ya está reservada en el manifiesto pero no tiene endpoint: esta fase define su respuesta (campos opcionales) y documenta cómo un add-on puede aportar características de audio.
-- Descartadas por ahora: ReccoBeats (poco confiable según los foros), GetSongBPM (solo da BPM y exige un enlace de vuelta), y las de pago (FreqBlog, Soundcharts, Cyanite). Un add-on del usuario puede envolver cualquiera de ellas si quiere.
+- Only the seed and the **next ~10** songs are measured.
+- BPM may come at half or double: it is normalised against the seed.
+- A song's measured energy improves the estimate for the next songs by the same artist.
+- "Same energy" = the seed's ±0.15; "Calmer" lowers it by 0.25; "More energy" raises it by 0.25.
+- **Fluency:** at most a 0.25 energy jump between two consecutive songs.
+- **Seed without data:** if no source knows the seed's energy, the median of its already measured neighbours (anchor and near rings, at least 3) stands in. Meanwhile the Energy control stays tappable and explains its state ("Measuring energy…" or "No energy data for this station yet"). Deezer accepts any of the credited artists and tries a plain search when the strict one finds nothing.
+- The add-on `metadata` capability is already reserved in the manifest but has no endpoint: this phase defines its response (optional fields) and documents how an add-on can provide audio features.
+- Ruled out for now: ReccoBeats (unreliable according to forums), GetSongBPM (BPM only and requires a backlink), and the paid ones (FreqBlog, Soundcharts, Cyanite). A user add-on can wrap any of them.
 
-### Artistas y álbumes que mezclan géneros
+### Artists and albums that mix genres
 
-Un álbum puede juntar salsa con reggaeton (y un artista también). "Mismo álbum" o "mismo artista" no significa "mismo sonido":
+An album can mix salsa with reggaeton (and so can an artist). "Same album" or "same artist" doesn't mean "same sound":
 
-- [x] Las canciones del álbum del seed entran como **cercanas, a un salto**, con el motivo "Del álbum…", y ya no como ancla.
-- [x] El **lead-in** prefiere canciones cuya **energía propia** coincide con la del seed.
-- [x] La energía promedio de un artista solo se usa para estimar sus otras canciones si sus mediciones **coinciden** (diferencia ≤ 0.2); si el artista es variado, cada canción necesita su propia medición.
-- [x] Se miden primero las canciones del artista y del álbum del seed, y con esas mediciones la apertura de la cola **se refina una sola vez**.
-- [x] **Género por canción:** el mismo dato que ya usa el enriquecimiento del catálogo (`primaryGenreName` de Apple por track, vía la búsqueda de iTunes, en caché 30 días). Mismo género que el seed suma, distinto resta, desconocido es neutro. Una canción solo "confirma" en el lead-in si ninguna señal conocida (energía o género) la contradice. Presupuesto de 3 consultas a Apple por ronda porque ese servicio tiene límite.
-- Nota: para comparar se usa **solo** la fuente de Apple; el género de la base de datos puede venir de MusicBrainz por artista y daría falsos "no coincide".
-- [ ] Si Apple le pone a todo un álbum el mismo género, la energía es la única que separa. Señales extra posibles más adelante: YouTube Music como señal de nombres (Fase 6) y la actividad de instrumentos de Music Understanding (descargas hoy, audio en vivo con ApoloEngine).
+- [x] Songs from the seed's album enter as **near, one hop away**, with the reason "From the album…", no longer as anchor.
+- [x] The **lead-in** prefers songs whose **own energy** matches the seed's.
+- [x] An artist's average energy only stands in for their other songs when their measurements **agree** (spread ≤ 0.2); if the artist is varied, each song needs its own measurement.
+- [x] The seed's artist and album songs are measured first, and with those measurements the opening of the queue is **refined once**.
+- [x] **Per-song genre:** the same data the catalogue enrichment already uses (Apple's per-track `primaryGenreName`, via the iTunes search, cached 30 days). Same genre as the seed adds, a different one subtracts, unknown is neutral. A song only "confirms" in the lead-in if no known signal (energy or genre) contradicts it. Budget of 3 Apple lookups per round because that service is rate-limited.
+- When the seed's own genre can't be found, the genre its artist's songs share (at least 2, a 60 % majority) becomes the target. A different known genre costs 0.3 (it used to be 0.12, too weak to stop a co-listened pop hit).
+- [ ] If Apple gives a whole album the same genre, energy is the only thing that separates songs. Possible extra signals later: YouTube Music as a names-only signal (Phase 6) and Music Understanding's instrument activity (downloads today, live audio with ApoloEngine).
 
-### Cuando ApoloEngine sea el motor único (más adelante)
+### Genre chain
 
-Se suman dos fuentes al inicio de la cadena, sin gastar datos extra:
-- **El audio que ya suena:** las dos rutas de ApoloEngine (AVPlayer con `MTAudioProcessingTap` y libavcodec con PCM Float32) exponen los buffers a un observador. iOS 27: Music Understanding en modo stream. iOS 26: analizador propio (volumen con `LoudnessAnalyzer` + densidad de ataques).
-- **Prefetch de la siguiente:** cuando Apollo pre-resuelve la siguiente canción, el motor baja su primera ventana de 1 MB, la analiza y la reutiliza al reproducir.
+Apple alone left too many songs (and seeds) without a genre: a Bob Marley station had "Target genre: unknown" and drifted into Jennifer Lopez, Rihanna and the Black Eyed Peas. The genre now comes from a chain of sources, like the energy chain (`RadioGenreProvider`, `RadioGenreFamily.swift`):
 
-Esto requiere un PR en ApoloEngine y se hace **solo cuando Nelson lo indique**.
+- [x] **One vocabulary.** Every source's names become a family of one shared list: Apple's "Hip-Hop/Rap", Deezer's "Rap/Hip Hop" and MusicBrainz's "hip hop" are all `hip-hop`. Families sit in groups ("tropical", "latin-urban" and "regional-mexican" are in `latin`). Names that say nothing about the music ("Music", "Holiday", "jamaican") are ignored. Matching uses whole words, so "reggae" never matches "reggaeton".
+- [x] **Sources, cheapest first:**
+  1. Disk cache: every source's earlier answer for the song (30 days). Apple genres cached before the chain still count.
+  2. **Deezer album genres** (no key). The track match is shared with the energy lookup, and album genres are cached per album (90 days).
+  3. **Apple per-track genre**, only when Deezer is missing or only says "Latin Music", within the existing budget of 3 per round.
+  4. **MusicBrainz artist genres and tags**, only for seeds that are still unknown (1 request per second). Tags already fetched in this app run are free for any song of that artist.
+  Seeds ask Apple and Deezer together.
+- [x] **Voting.** Apple counts 1.0, Deezer 0.8, MusicBrainz 0.6 (later tags of one source count less). The heaviest group wins, then its most voted family; an umbrella answer ("Latin Music", "Asian Music") only stands when no source was more precise.
+- [x] **Matching.** Same family: match. Different groups: clash (−0.3). Same group: members of `rock`, `urban` (hip-hop and R&B), `reggae` and `electronic` blend (neutral); in `latin` and `asian` each member is its own world (salsa still clashes with reggaeton). An umbrella next to a precise family is neutral.
+- [x] **Seed artist's songs.** Their consensus works on groups first, then on one family when the songs agree; it also narrows an umbrella target ("latin" becomes "tropical"). A late, vaguer seed answer never undoes a precise target.
+- [x] **Diagnostics** show where the target genre came from and how many songs each source classified.
+- Considered and left out: Spotify artist genres (being removed, often empty), Music Understanding (no genre), Discogs (genre and style, but 25–60 requests per minute), Last.fm tags (needs an API key and is non-commercial only; a good fit for a user add-on through the `metadata` capability).
+- [ ] Later, with ApoloEngine audio: an on-device style classifier. Essentia's Discogs-EffNet (400 styles) is the reference, but its AGPL licence rules out bundling it as is.
 
-**Aceptación:** QA en iPhone con iOS 27 y con iOS 26; cobertura de energía y fuente usada visibles en el diagnóstico.
+### When ApoloEngine is the only engine (later)
 
-**Por investigar:** la API privada de Qobuz tendría recomendaciones a partir de canciones semilla. Podría ser una fuente de descubrimiento para quien tenga Qobuz configurado (Fase 5/6).
+Two sources are added at the start of the chain, with no extra data:
+- **The audio already playing:** both ApoloEngine paths (AVPlayer with `MTAudioProcessingTap` and libavcodec with Float32 PCM) expose buffers to an observer. iOS 27: Music Understanding in stream mode. iOS 26: our own analyser (loudness with `LoudnessAnalyzer` + onset density).
+- **Prefetch of the next song:** when Apollo pre-resolves the next song, the engine fetches its first 1 MB window, analyses it and reuses it for playback.
 
-## Fase 5: sesiones largas (horas)
+This requires a PR in ApoloEngine and happens **only when Nelson says so**.
 
-**Estado:** implementada (`RadioLongSessionPolicy` + sesión). Falta QA en el iPhone.
+**Acceptance:** QA on an iPhone with iOS 27 and with iOS 26; energy coverage and the source used visible in the diagnostics.
 
-- **Correa:** cada 25 canciones la radio se re-ancla en la canción más reciente que funcionó (like o escuchada completa), siempre que esté a 3 saltos o menos del seed; si no, en el seed. Cada salto desde el seed baja el vibe de lo que trae, y nada por debajo de 0.35 entra a la cola.
-- **Descanso de artistas:** después de 2 horas, un artista descansa 30 minutos entre reproducciones (además de la regla de variedad).
-- **Escucha pasiva** (del análisis de psicología): si nadie toca la radio en 20 minutos (sin skips, likes ni controles), el descubrimiento se limita a Mezcla. Así nada suena demasiado raro mientras nadie está mirando. Al volver a tocar algo, todo vuelve a como lo dejaste.
-- Ninguna canción se repite en la sesión.
-- Todas estas reglas son **suaves**: si alguna dejara la cola sin canciones, se ignora antes que quedarse en silencio.
+**To investigate:** Qobuz's private API reportedly has recommendations from seed songs. It could be a discovery source for users with Qobuz set up.
 
-**Aceptación:** simulación pura de 6 horas (unas 100 canciones) sin repeticiones, con la regla de artistas y el descanso respetados. ✅ en tests.
+## Phase 5: long sessions (hours)
 
-## Fase 6: YouTube Music como señal de co-escucha (solo nombres)
+**Status:** done (`RadioLongSessionPolicy` + session).
 
-**Estado:** implementada (`RadioYouTubeSignal`). Ajuste "Co-escucha de YouTube Music" en Ajustes → Reproductor → Radio, **encendido** para poder compararlo en QA. Falta QA en el iPhone.
+- **Leash:** every 25 songs the radio re-anchors on the most recent song that worked (liked or completed), as long as it is 3 hops or fewer from the seed; otherwise on the seed. Every hop from the seed lowers the vibe of what it brings, and nothing below 0.35 enters the queue.
+- **Artist rest:** after 2 hours, an artist rests 30 minutes between plays (on top of the variety rule).
+- **Passive listening** (from the psychology analysis): if nobody touches the radio for 20 minutes (no skips, likes or controls), discovery is capped at Mixed, so nothing sounds too strange while nobody is watching. Touching anything restores the settings.
+- No song repeats within a session.
+- All these rules are **soft**: if one would leave the queue empty, it is ignored rather than going silent.
 
-- Al iniciar la radio se lee la radio `RDAMVM` de la canción en YouTube Music, una sola petición con caché de 7 días.
-- Solo se toman **título y artista**, y solo de pistas de audio oficiales o videos oficiales; covers, lyric videos y subidas de usuarios se descartan.
-- Cada nombre se busca en Spotify con **coincidencia exacta**. Lo que no aparece se descarta. **Nada se reproduce desde YouTube.**
-- Las canciones que ya estaban en el pool solo se **marcan** como "se escuchan juntas"; las nuevas entran como cercanas con ese motivo.
-- "Se escuchan juntas" da un bono pequeño y cuenta como señal que **confirma** en el lead-in, pero **nunca pasa por encima** de una energía o un género conocidos que contradigan al seed.
-- Con un seed de Spotify, se espera hasta 12 s a que su versión reproducible de YouTube esté resuelta. Si no la hay (por ejemplo, suena por un add-on), la radio sigue sin esta señal.
-- Si YouTube cambia o falla, la radio sigue con el resto de fuentes.
+**Acceptance:** a pure 6-hour simulation (about 100 songs) with no repeats, with the artist rule and rest respected. ✅ in tests.
 
-## Fase 8: coherencia de idioma
+## Phase 6: YouTube Music as a co-listening signal (names only)
 
-**Estado:** implementada (PR #84). Falta QA en el iPhone.
+**Status:** done (`RadioYouTubeSignal`). "YouTube Music co-listening" setting in Settings → Player → Radio, **on** so it can be compared in QA.
 
-- El idioma de cada canción sale de su letra en LRCLIB (el proveedor que ya usa la pantalla de letras), reconocido en el iPhone con NaturalLanguage. El título solo se usa si es largo y claro. Caché de 90 días.
-- El objetivo es el idioma de la semilla (o el que comparten las semillas). Mismo idioma suma un poco; distinto resta.
-- El idioma **solo objeta**: una canción en otro idioma no puede abrir la radio, pero compartir idioma no confirma nada por sí solo.
+- When the radio starts, the song's `RDAMVM` radio on YouTube Music is read: one request, cached for 7 days.
+- Only **title and artist** are taken, and only from official audio tracks or official videos; covers, lyric videos and user uploads are discarded.
+- Each name is looked up on Spotify with an **exact match**. Anything not found is discarded. **Nothing plays from YouTube.**
+- Songs already in the pool are only **marked** as "listened together". A new song only enters (as near, with that reason) when its artist is the seed's or one another source already links to the seed: **YouTube only confirms, it never brings new artists**. Its mixes of very famous songs drift into party hits (a Bob Marley radio got Rihanna, J.Lo and Black Eyed Peas, Nov 30, 2026).
+- "Listened together" gives a small bonus and counts as a **confirming** signal in the lead-in, but it **never overrides** a known energy or genre that contradicts the seed.
+- With a Spotify seed, the radio waits up to 12 s for its playable YouTube version to resolve. If there is none (e.g. it plays through an add-on), the radio continues without this signal.
+- If YouTube changes or fails, the radio continues with the other sources.
 
-## Fase 9: memoria entre sesiones
+## Phase 8: language coherence
 
-**Estado:** implementada (PR #84). Falta QA en el iPhone.
+**Status:** done.
 
-- Likes, skips y canciones completas se recuerdan **por artista** entre sesiones y se desvanecen (vida media de un mes). En una radio nueva son un empujón suave (×0.55 a ×1.6), nunca un bloqueo.
-- Las canciones que una radio ya puso esta semana bajan: ×0.9 después de una vez, ×0.8 después de dos y ×0.7 desde tres.
-- **Apertura rotativa:** se recuerdan las canciones con las que abrió cada radio (por canción semilla). Si inicias otra vez la radio de la misma canción, esas canciones se quedan atrás (×0.7 los primeros 3 días, ×0.85 hasta una semana) y la apertura sale de otras igual de seguras. Pueden sonar más adelante en la sesión. El diagnóstico muestra cuántas se quedaron atrás.
-- Todo vive en el dispositivo (Application Support). Botón "Borrar la memoria de la radio" en Ajustes → Reproductor → Radio.
+- Each song's language comes from its lyrics on LRCLIB (the provider the lyrics screen already uses), recognised on the iPhone with NaturalLanguage. The title is only used if it is long and clear. Cached for 90 days.
+- The target is the seed's language (or the one the seeds share). Same language adds a little; a different one subtracts.
+- Language **only objects**: a song in another language can't open the radio, but sharing a language confirms nothing on its own.
 
-## Fase 10: radio desde varias canciones
+## Phase 9: memory across sessions
 
-**Estado:** implementada (PR #84). Falta QA en el iPhone.
+**Status:** done.
 
-- "Iniciar radio" en el menú de una playlist: hasta 5 semillas repartidas por la lista y por artistas distintos. Empieza a sonar la primera.
-- Los pools de todas las semillas se juntan; los artistas en los que coinciden varias semillas suben. Las demás semillas nunca se eligen como canciones y sirven de anclas.
-- Los objetivos son lo que comparten las semillas: energía promedio, y el género y el idioma más comunes.
-- El encabezado dice "Basada en «nombre de la playlist»".
+- Likes, skips and completed songs are remembered **per artist** across sessions and fade (half-life of one month). In a new radio they are a gentle nudge (×0.55 to ×1.6), never a block.
+- Songs a radio already played this week step back: ×0.9 after one play, ×0.8 after two and ×0.7 from three.
+- **Rotating opening:** the songs each radio opened with are remembered (per seed song). Starting the same song's radio again holds those songs back (×0.7 for the first 3 days, ×0.85 up to a week) and the opening comes from other equally safe songs. This only applies to the first 5 songs: later in the session those songs are as welcome as any other, so restarting a radio a few times doesn't push its best songs away. The diagnostics show how many were held back.
+- Everything lives on the device (Application Support). "Forget radio memory" button in Settings → Player → Radio.
 
-## Fase 7: diagnóstico, QA y merge
+## Phase 10: radio from several songs
 
-**Estado:** diagnóstico implementado (`RadioDiagnostics` + `RadioDiagnosticsView`). Falta el QA y el merge.
+**Status:** done.
 
-- [x] Diagnóstico en Ajustes → Reproductor → Radio → **Diagnóstico de la radio**, en vivo mientras está abierto (se actualiza cada 2 s, solo números locales):
-  - Sesión: semilla, estado (activa, escucha pasiva o terminada hace X min) y controles.
-  - Pool: candidatas por anillo, sin usar, rellenos en segundo plano y qué hizo YouTube.
-  - Cola: elegidas por anillo, mezcla real frente a la objetivo, la **menor distancia observada** entre canciones que comparten artista (contando invitados) frente a la regla, y cuántas traen invitados.
-  - Feedback: likes, skips tempranos y tardíos, completas, re-centrados, re-anclajes y artistas sacados.
-  - Energía: estado, referencia y **de dónde salió** (deezer, tags, análisis o vecinos), objetivo, canciones medidas y cobertura de las próximas.
-  - Género, idioma y artistas recordados de radios anteriores.
-  - Los últimos 40 eventos con el minuto en que pasaron.
-- [x] Botón **Copiar reporte**: texto plano en inglés para pegarlo en un reporte de error.
-- [x] Al terminar una radio, la pantalla muestra la última sesión.
-- Checklist de QA en dispositivo: inicio, 1 h, 3 h, cambios de controles, likes y skips, modo avión.
-- Merge a `main` solo con QA y un build estable.
+- "Start Radio" in a playlist's menu: up to 5 seeds spread across the list and across different artists. The first one starts playing.
+- The pools of all seeds are merged; artists several seeds agree on rise. The other seeds are never picked as songs and act as anchors.
+- The targets are what the seeds share: average energy, and the most common genre and language.
+- The header says "Based on "playlist name"".
 
-## Regla de cierre de cada fase
+## Phase 7: diagnostics, QA and merge
 
-Cambio pequeño → tests puros → push → IPA de CI → QA en iPhone → marcar la fase.
+**Status:** ✅ done. Diagnostics implemented (`RadioDiagnostics` + `RadioDiagnosticsView`), QA on the iPhone and **merged to `main` on Nov 30, 2026 (squash d57b904, PR #84)**.
+
+- [x] Diagnostics in Settings → Player → Radio → **Radio diagnostics**, live while open (refreshes every 2 s, local numbers only):
+  - Session: seed, state (active, passive listening, or ended X min ago) and controls.
+  - Pool: candidates per ring, unused, background refills and what YouTube did.
+  - Queue: picks per ring, real vs target mix, the **smallest observed gap** between songs sharing an artist (guests included) vs the rule, and how many carry guests.
+  - Feedback: likes, early and late skips, completed, re-centres, re-anchors and removed artists.
+  - Energy: status, reference and **where it came from** (deezer, tags, analysis or neighbours), target, measured songs and coverage of the upcoming ones.
+  - Genre, language and artists remembered from earlier radios.
+  - The last 40 events with the minute they happened.
+- [x] **Copy report** button: plain English text to paste into a bug report.
+- [x] When a radio ends, the screen shows the last session.
+- [x] On-device QA: start, long sessions, control changes, likes and skips.
+- [x] Merge to `main` with QA and a stable build.
+
+## Closing rule for every phase
+
+Small change → pure tests → push → CI IPA → QA on the iPhone → tick the phase.

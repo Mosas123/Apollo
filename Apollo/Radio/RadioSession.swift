@@ -41,6 +41,7 @@ final class RadioSession {
         let artist: String
         let value: Double?
         var genre: String?
+        var genreSources: [String] = []
         var language: String?
     }
 
@@ -127,6 +128,11 @@ final class RadioSession {
         var played = 0
         var youTube = RadioYouTubeState.off
         var energyOrigin: String?
+        /// Where the target genre came from: the seed's sources or its
+        /// artist's songs.
+        var genreOrigin: String?
+        /// Songs each genre source helped to classify.
+        var genreSources: [String: Int] = [:]
         var events: [RadioDiagnosticEvent] = []
     }
 
@@ -209,6 +215,8 @@ final class RadioSession {
         }
 
         input.targetGenre = picker.targetGenre
+        input.genreOrigin = stats.genreOrigin
+        input.genreSources = stats.genreSources
         input.targetLanguage = picker.targetLanguage
         input.genresKnown = genreByKey.count
         input.languagesKnown = languageByKey.count
@@ -310,7 +318,7 @@ final class RadioSession {
         let key: String
         let artist: String
         let energy: RadioEnergyReading?
-        let genre: String?
+        let genre: RadioGenreAnswer?
         let language: String?
     }
 
@@ -319,7 +327,7 @@ final class RadioSession {
             for (index, seed) in seeds.enumerated() {
                 group.addTask {
                     async let energy = RadioEnergyProvider.shared.seedReading(for: seed)
-                    async let genre = RadioGenreProvider.shared.genre(for: seed, allowNetwork: true)
+                    async let genre = RadioGenreProvider.shared.genre(for: seed, lookup: .seed)
                     async let language = RadioLanguageProvider.shared.language(for: seed, allowNetwork: true)
                     let profile = SeedProfile(
                         key: RadioKeys.key(seed),
@@ -356,7 +364,10 @@ final class RadioSession {
 
     private func applySeedProfiles(_ profiles: [SeedProfile]) {
         for profile in profiles {
-            if let genre = profile.genre { genreByKey[profile.key] = genre }
+            if let genre = profile.genre {
+                genreByKey[profile.key] = genre.family
+                countGenreSources(genre.sources)
+            }
             if let language = profile.language { languageByKey[profile.key] = language }
             if let reading = profile.energy {
                 record(EnergyMeasurement(key: profile.key, artist: profile.artist, value: reading.value))
@@ -377,7 +388,19 @@ final class RadioSession {
             energyStatus = .ready
             applyEnergyTarget()
         }
-        picker.targetGenre = RadioSeedSelection.consensus(profiles.map(\.genre), normalize: RadioGenrePolicy.normalize)
+        let seedGenre = RadioSeedSelection.consensus(
+            profiles.map { $0.genre?.family },
+            normalize: RadioGenrePolicy.normalize
+        )
+        // A late, vaguer seed answer never undoes a precise target the seed
+        // artist's songs already gave.
+        if let seedGenre, picker.targetGenre == nil || RadioGenrePolicy.family(seedGenre)?.isCoarse == false {
+            picker.targetGenre = seedGenre
+            let sources = profiles
+                .filter { $0.genre?.family == seedGenre }
+                .flatMap { $0.genre?.sources ?? [] }
+            stats.genreOrigin = "seed (" + Array(Set(sources)).sorted().joined(separator: "+") + ")"
+        }
         picker.targetLanguage = RadioSeedSelection.consensus(
             profiles.map(\.language),
             normalize: RadioLanguagePolicy.normalize
@@ -781,11 +804,13 @@ final class RadioSession {
     /// The pool as feedback sees it: removed artists are gone, liked and
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
+        let inOpening = picker.ringCounts.reduce(0, +) < RadioPicker.leadInCount
         let all = candidates.compactMap { candidate -> RadioCandidate? in
             // An artist taken out of the session doesn't sneak back as a guest.
             guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }
             var weighted = candidate
-            weighted.weight = feedback.weight(for: candidate.artistKey) * longTermWeight(for: candidate)
+            weighted.weight = feedback.weight(for: candidate.artistKey)
+                * longTermWeight(for: candidate, opening: inOpening)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.genre = genreByKey[candidate.key]
             weighted.language = languageByKey[candidate.key]
@@ -806,12 +831,15 @@ final class RadioSession {
 
     /// Earlier sessions (faded), songs already played this week, and for a
     /// playlist radio how many seeds agree on the artist.
-    private func longTermWeight(for candidate: RadioCandidate) -> Double {
+    /// `opening`: the rotating-opening memory only reshuffles the first
+    /// songs; later in the session those songs are as welcome as any other,
+    /// or restarting a radio a few times would push its best songs away.
+    private func longTermWeight(for candidate: RadioCandidate, opening: Bool) -> Double {
         let now = Date()
         let artist = RadioMemoryPolicy.artistWeight(longTermMemory.artists[candidate.artistKey], now: now)
         let overplay = RadioMemoryPolicy.overplayFactor(plays: longTermMemory.plays[candidate.key], now: now)
         let opened = seed.flatMap { longTermMemory.openings[RadioKeys.key($0)]?[candidate.key] }
-        let rotation = RadioMemoryPolicy.openingFactor(openedAt: opened, now: now)
+        let rotation = opening ? RadioMemoryPolicy.openingFactor(openedAt: opened, now: now) : 1
         let consensus = 1 + 0.08 * Double(max((seedArtistHits[candidate.artistKey] ?? 1) - 1, 0))
         return artist * overplay * rotation * consensus
     }
@@ -836,6 +864,7 @@ final class RadioSession {
         measuredKeys.insert(measurement.key)
         if let genre = measurement.genre {
             genreByKey[measurement.key] = genre
+            countGenreSources(measurement.genreSources)
         }
         if let language = measurement.language {
             languageByKey[measurement.key] = language
@@ -870,7 +899,11 @@ final class RadioSession {
                     for song in chunk {
                         group.addTask {
                             let reading = await RadioEnergyProvider.shared.reading(for: song)
-                            let genre = await RadioGenreProvider.shared.genre(for: song, allowNetwork: genreLookups)
+                            // Deezer for every song; Apple only within the budget.
+                            let genre = await RadioGenreProvider.shared.genre(
+                                for: song,
+                                lookup: genreLookups ? .standard : .light
+                            )
                             let language = await RadioLanguageProvider.shared.language(
                                 for: song,
                                 allowNetwork: genreLookups
@@ -879,7 +912,8 @@ final class RadioSession {
                                 key: RadioKeys.key(song),
                                 artist: RadioKeys.artistKey(song),
                                 value: reading?.value,
-                                genre: genre,
+                                genre: genre?.family,
+                                genreSources: genre?.sources ?? [],
                                 language: language
                             )
                         }
@@ -901,7 +935,35 @@ final class RadioSession {
             if seedLookupDone, seedEnergy == nil {
                 energyStatus = .unavailable
             }
+            adoptNeighbourGenreIfNeeded()
             refineOpeningIfNeeded()
+        }
+    }
+
+    /// When the seed's own genre is unknown or only an umbrella ("latin"),
+    /// the genre its artist's songs share becomes the target, so other
+    /// genres don't slip in unchecked.
+    private func adoptNeighbourGenreIfNeeded() {
+        guard isActive, let seed else { return }
+        let current = picker.targetGenre
+        guard current == nil || RadioGenrePolicy.family(current)?.isCoarse == true else { return }
+        let seedArtist = RadioKeys.artistKey(seed)
+        let genres = candidates
+            .filter { $0.ring == .anchor || $0.artistKey == seedArtist }
+            .map { genreByKey[$0.key] }
+        guard let genre = RadioGenrePolicy.adoptedTarget(
+            current: current,
+            neighbours: RadioGenrePolicy.consensus(genres)
+        ) else { return }
+        picker.targetGenre = genre
+        stats.genreOrigin = "seed artist's songs"
+        trace("RADIO_GENRE target=\(genre) source=seed artist's songs")
+        rebuildUpcoming()
+    }
+
+    private func countGenreSources(_ sources: [String]) {
+        for source in sources {
+            stats.genreSources[source, default: 0] += 1
         }
     }
 
