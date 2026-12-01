@@ -106,6 +106,10 @@ final class RadioSession {
     /// song in an earlier radio, or the song as it plays), not only what
     /// catalogues say.
     @ObservationIgnored private var seedGenreHeard = false
+    /// The seed's energy came from hearing it (its preview, or the whole
+    /// song in an earlier radio). A partial hearing of an intro then never
+    /// replaces it.
+    @ObservationIgnored private var seedEnergyHeard = false
     /// MusicBrainz knew the seed artist's genres, so `seedIsOutlier` was
     /// judged against them; otherwise the artist's own songs stand in.
     @ObservationIgnored private var seedArtistKnown = false
@@ -644,6 +648,7 @@ final class RadioSession {
         seedLookupDone = false
         seedIsOutlier = false
         seedGenreHeard = false
+        seedEnergyHeard = false
         seedArtistKnown = false
         artistCheckStarted = false
         outlierByArtistSongs = nil
@@ -1197,6 +1202,8 @@ final class RadioSession {
     private static let genreLookupsPerRun = 3
     /// Upcoming songs that always get Apple's genre (rate limited).
     private static let appleQueueSongs = 5
+    /// Songs dropped for energy in one measuring round, at most.
+    private static let energyDropsPerRound = 3
 
     private func measureEnergyIfNeeded() {
         guard isActive, !isPreparing, energyTask == nil,
@@ -1360,11 +1367,8 @@ final class RadioSession {
         // A song of the station's own genre only counts as off when its
         // energy is far from the target: energy readings are the noisier
         // signal (a slower bachata on a bachata station stays).
-        let limit = genreMatch == true
-            ? max(RadioEnergyPolicy.tolerance * 2, picker.genreEnergyTolerance)
-            : RadioEnergyPolicy.tolerance
         let gap = value.flatMap { measured in picker.targetEnergy.map { abs(measured - $0) } }
-        let energyOff = (gap ?? 0) > limit
+        let energyOff = energyLimit(inGenre: genreMatch == true).map { (gap ?? 0) > $0 } ?? false
         let genreOff = genreMatch == false
         let languageOff = RadioLanguagePolicy.matches(languageByKey[key], picker.targetLanguage) == false
         return energyOff || genreOff || languageOff
@@ -1376,9 +1380,24 @@ final class RadioSession {
     private func isFarInEnergy(_ key: String) -> Bool {
         guard let measured = energyByKey[key], let target = picker.targetEnergy else { return false }
         let inGenre = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == true
-        let wide = RadioEnergyPolicy.tolerance * 2
-        let limit = inGenre ? max(wide, picker.genreEnergyTolerance) : wide
-        return abs(measured - target) > limit + 0.000_001
+        guard let limit = energyLimit(inGenre: inGenre) else { return false }
+        return abs(measured - target) > max(limit, RadioEnergyPolicy.tolerance * 2) + 0.000_001
+    }
+
+    /// How far a song's energy may be from the target before it counts as
+    /// off: 0.15, or for the station's own genre at least 0.30 (the widened
+    /// tolerance when larger). Nil when even the widest tolerance leaves
+    /// the station's genre outside: then the target doesn't fit the genre
+    /// (an extreme seed, or a misreading), and its songs are never dropped
+    /// or re-picked for energy (Tesoro Perdido: 16 bachatas dropped against
+    /// a target of 0.16).
+    private func energyLimit(inGenre: Bool) -> Double? {
+        guard inGenre else { return RadioEnergyPolicy.tolerance }
+        let ceiling = RadioEnergyPolicy.genreToleranceCeiling - 0.000_001
+        if picker.genreEnergyTolerance >= ceiling, (picker.genreOutsideShare ?? 0) > RadioEnergyPolicy.genreOutsideShare {
+            return nil
+        }
+        return max(RadioEnergyPolicy.tolerance * 2, picker.genreEnergyTolerance)
     }
 
     /// Keys of the next `count` songs after the one playing.
@@ -1413,7 +1432,9 @@ final class RadioSession {
             let artists = RadioKeys.artistKeys(song)
             let replaceable = ringByKey[key] != nil && (offset > 0 || nextReplaceable)
             let jump = RadioGenreFamilies.step(from: picker.targetGenre, to: genreByKey[key]) >= 2
-            let energyOff = !jump && isFarInEnergy(key)
+            // A few per round: many songs far off at once say more about the
+            // target than about the songs.
+            let energyOff = !jump && farOff.count < Self.energyDropsPerRound && isFarInEnergy(key)
             let tooClose = !(dropped.isEmpty && farOff.isEmpty) && !rule.allows(artists, after: history)
             guard replaceable, jump || energyOff || tooClose, let ring = ringByKey[key] else {
                 kept.append(song)
@@ -1760,7 +1781,12 @@ final class RadioSession {
         }
         seedGenreHeard = seedGenreHeard || answer.hearingAgrees
         seedArtistKnown = seedArtistKnown || answer.artistKnown
-        adoptHeardEnergy(hearing)
+        // An intro is no measure of the song (Tesoro Perdido's soft guitar
+        // intro read 0.16 against 0.56 for its preview): the first ~35 s only
+        // set the energy when nothing heard the seed yet.
+        if !partial || !seedEnergyHeard {
+            adoptHeardEnergy(hearing)
+        }
         if seedIsOutlier, !wasOutlier {
             if SettingsStore.shared.radioYouTubeSignal, let builder {
                 startYouTubeSignal(seed: seed, builder: builder)
@@ -1868,6 +1894,7 @@ final class RadioSession {
         // song changes style (BAILE INoLVIDABLE's salsa after a trap intro),
         // plus the sound measures (tempo, hits, loudness, brightness).
         guard let heard = RadioStylePolicy.songEnergy(of: hearing, family: picker.targetGenre) else { return }
+        seedEnergyHeard = true
         // A tempo measurement is on another scale: only averaged in when the
         // station isn't on the sound scale.
         let measured = soundScale ? nil : measuredSeedEnergy
