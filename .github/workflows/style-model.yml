@@ -60,12 +60,12 @@ jobs:
       - name: Download the model
         run: |
           mkdir -p build/download
-          curl -fsSL -o build/download/model.onnx "$MODELS/discogs-effnet-bsdynamic-1.onnx"
-          curl -fsSL -o build/download/model.json "$MODELS/discogs-effnet-bs64-1.json"
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors --connect-timeout 30 -o build/download/model.onnx "$MODELS/discogs-effnet-bsdynamic-1.onnx"
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors --connect-timeout 30 -o build/download/model.json "$MODELS/discogs-effnet-bs64-1.json"
           mkdir -p build/download/heads
           for head in danceability mood_aggressive mood_happy mood_party mood_relaxed mood_sad; do
             for extension in pb json; do
-              curl -fsSL -o "build/download/heads/$head-discogs-effnet-1.$extension" \
+              curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors --connect-timeout 30 -o "build/download/heads/$head-discogs-effnet-1.$extension" \
                 "$HEADS/$head/$head-discogs-effnet-1.$extension"
             done
           done
