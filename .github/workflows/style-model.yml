@@ -1,15 +1,22 @@
 name: Style Model
 
-# Converts Essentia's Discogs-EffNet (MTG, Universitat Pompeu Fabra,
-# CC BY-NC-SA 4.0) to Core ML and publishes it as a separate prerelease,
-# `style-model-v1`. Apollo downloads it on demand when the user turns on
-# "Song style from audio"; it never goes into the app bundle or the repo.
+# Converts Essentia's Discogs-EffNet and its danceability and mood heads
+# (MTG, Universitat Pompeu Fabra, CC BY-NC-SA 4.0) to one Core ML model and
+# publishes it as a separate prerelease, `style-model-v2`. Apollo downloads
+# it on demand when the user turns on "Song style from audio"; it never goes
+# into the app bundle or the repo. A release that exists is left alone
+# unless the run is started by hand with "replace".
 on:
   push:
     paths:
       - "tools/style-model/**"
       - ".github/workflows/style-model.yml"
   workflow_dispatch:
+    inputs:
+      replace:
+        description: "Replace the files of an existing release"
+        type: boolean
+        default: false
 
 concurrency:
   group: style-model
@@ -17,7 +24,8 @@ concurrency:
 
 env:
   MODELS: https://essentia.upf.edu/models/feature-extractors/discogs-effnet
-  TAG: style-model-v1
+  HEADS: https://essentia.upf.edu/models/classification-heads
+  TAG: style-model-v2
 
 jobs:
   frontend:
@@ -48,33 +56,46 @@ jobs:
         run: >
           pip install "numpy==1.26.4" "torch==2.4.1" "coremltools==8.1"
           "onnx==1.16.2" "onnxruntime==1.19.2" "onnx2torch==1.5.15"
+          "tensorflow==2.16.2"
       - name: Download the model
         run: |
           mkdir -p build/download
-          curl -fsSL -o build/download/model.onnx "$MODELS/discogs-effnet-bsdynamic-1.onnx"
-          curl -fsSL -o build/download/model.json "$MODELS/discogs-effnet-bs64-1.json"
-          shasum -a 256 build/download/*
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors --connect-timeout 30 -o build/download/model.onnx "$MODELS/discogs-effnet-bsdynamic-1.onnx"
+          curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors --connect-timeout 30 -o build/download/model.json "$MODELS/discogs-effnet-bs64-1.json"
+          mkdir -p build/download/heads
+          for head in danceability mood_aggressive mood_happy mood_party mood_relaxed mood_sad; do
+            for extension in pb json; do
+              curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors --connect-timeout 30 -o "build/download/heads/$head-discogs-effnet-1.$extension" \
+                "$HEADS/$head/$head-discogs-effnet-1.$extension"
+            done
+          done
+          shasum -a 256 build/download/model.* build/download/heads/*
       - name: Convert to Core ML and check against ONNX Runtime
         run: >
           python tools/style-model/convert.py
           --onnx build/download/model.onnx
           --metadata build/download/model.json
+          --heads build/download/heads
           --out build/style-model
-          --onnx-url "$MODELS/discogs-effnet-bsdynamic-1.onnx"
-          --metadata-url "$MODELS/discogs-effnet-bs64-1.json"
+          --source "$MODELS/discogs-effnet-bsdynamic-1.onnx"
+          --source "$MODELS/discogs-effnet-bs64-1.json"
+          --source "$HEADS"
       - name: Write the licence notes
         run: |
           cat > build/style-model/assets/ATTRIBUTION.md <<'EOF'
           # Discogs-EffNet for Apollo (Core ML)
 
-          Discogs-EffNet (`discogs-effnet-bsdynamic-1`) by Pablo Alonso-Jiménez,
-          Xavier Serra and Dmitry Bogdanov, Music Technology Group, Universitat
-          Pompeu Fabra: https://essentia.upf.edu/models.html
+          Discogs-EffNet (`discogs-effnet-bsdynamic-1`) and its classification
+          heads (danceability, mood_aggressive, mood_happy, mood_party,
+          mood_relaxed, mood_sad; `*-discogs-effnet-1`) by Pablo Alonso-Jiménez,
+          Xavier Serra, Dmitry Bogdanov and the Music Technology Group,
+          Universitat Pompeu Fabra: https://essentia.upf.edu/models.html
 
           Licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0
           International: https://creativecommons.org/licenses/by-nc-sa/4.0/
 
-          The Apollo project only converted the model's format (ONNX to Core ML).
+          The Apollo project only converted the models' format (ONNX and
+          TensorFlow to one Core ML model).
           These converted files keep the same licence: non-commercial use only,
           with attribution, shared alike. They are not part of Apollo's GPL-3.0
           source code and are not bundled in the app; Apollo downloads them only
@@ -89,11 +110,15 @@ jobs:
         run: |
           cd build/style-model/assets
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ./* --clobber
+            if [ "${{ inputs.replace }}" = "true" ]; then
+              gh release upload "$TAG" ./* --clobber
+            else
+              echo "$TAG already exists; left alone (start the workflow by hand with replace to update it)."
+            fi
           else
             gh release create "$TAG" ./* \
               --prerelease --latest=false \
               --target "$GITHUB_SHA" \
-              --title "Style model v1 (Discogs-EffNet, CC BY-NC-SA 4.0)" \
+              --title "Style model v2 (Discogs-EffNet + mood heads, CC BY-NC-SA 4.0)" \
               --notes-file ATTRIBUTION.md
           fi
