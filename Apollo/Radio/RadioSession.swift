@@ -45,6 +45,7 @@ final class RadioSession {
         var bpm: Double?
         var source: RadioEnergySource?
         var detail: String?
+        var sound: [String: Double]?
         /// Its sound was asked for (a preview), heard or not.
         var triedSound = false
         var genre: String?
@@ -111,6 +112,8 @@ final class RadioSession {
     @ObservationIgnored private var bpmByKey: [String: Double] = [:]
     @ObservationIgnored private var energySourceByKey: [String: RadioEnergySource] = [:]
     @ObservationIgnored private var energyDetailByKey: [String: String] = [:]
+    /// What each heard song sounded like (its strongest styles).
+    @ObservationIgnored private var soundByKey: [String: [String: Double]] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
     @ObservationIgnored private var languageByKey: [String: String] = [:]
     @ObservationIgnored private var longTermMemory = RadioMemorySnapshot()
@@ -280,6 +283,9 @@ final class RadioSession {
                 energy(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song)) != nil
             }.count
             input.upcomingSound = upcoming.prefix(8).map { soundLine($0) }
+            let shown = nowPlaying.queueSongs[nowPlaying.queueIndex...].prefix(9).map(RadioKeys.key)
+            input.queueGenres = shown.map { genreByKey[$0] }
+            input.queueSoundProfiles = shown.filter { soundByKey[$0] != nil }.count
         }
         input.energyScale = soundScale
             ? "sound (moods + measures; queue previews always, the rest of the pool off cellular)"
@@ -632,6 +638,7 @@ final class RadioSession {
         bpmByKey.removeAll()
         energySourceByKey.removeAll()
         energyDetailByKey.removeAll()
+        soundByKey.removeAll()
         energyTask?.cancel()
         energyTask = nil
         lastEnergyRunAt = .distantPast
@@ -894,6 +901,8 @@ final class RadioSession {
         picker.artistHistory = [RadioKeys.artistKeys(current)]
         picker.used = extraSeedKeys.union([RadioKeys.key(current)])
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
+        picker.lastGenre = genreByKey[RadioKeys.key(current)]
+        picker.lastSound = soundByKey[RadioKeys.key(current)]
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
         openingKeys = Set(picks.prefix(picker.opening.songs).map(RadioKeys.key))
@@ -987,6 +996,10 @@ final class RadioSession {
         picker.artistHistory = queue.map(RadioKeys.artistKeys)
         picker.used.formUnion(queue.map(RadioKeys.key))
         picker.lastEnergy = queue.last.flatMap { energy(key: RadioKeys.key($0), artist: RadioKeys.artistKey($0)) }
+        // The next pick follows on from the last queued song's genre and sound.
+        let lastKey = queue.last.map(RadioKeys.key)
+        picker.lastGenre = lastKey.flatMap { genreByKey[$0] }
+        picker.lastSound = lastKey.flatMap { soundByKey[$0] }
     }
 
     private func pickSongs(_ count: Int) -> [SongItem] {
@@ -1052,6 +1065,7 @@ final class RadioSession {
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.genre = genreByKey[candidate.key]
             weighted.language = languageByKey[candidate.key]
+            weighted.sound = soundByKey[candidate.key]
             return weighted
         }
         // A seed that doesn't sound like its artist: songs of a clashing
@@ -1122,6 +1136,9 @@ final class RadioSession {
         if let detail = measurement.detail {
             energyDetailByKey[measurement.key] = detail
         }
+        if let sound = measurement.sound {
+            soundByKey[measurement.key] = sound
+        }
         if let genre = measurement.genre {
             genreByKey[measurement.key] = genre
             countGenreSources(measurement.genreSources)
@@ -1173,6 +1190,10 @@ final class RadioSession {
                             } else if hearSound {
                                 reading = await RadioEnergyProvider.shared.soundReading(for: song)
                             }
+                            var heard: RadioStyleHearing?
+                            if hearSound {
+                                heard = await RadioAudioStyle.shared.cached(song)
+                            }
                             // Deezer for every song; Apple only within the budget.
                             let genre = await RadioGenreProvider.shared.genre(
                                 for: song,
@@ -1189,6 +1210,7 @@ final class RadioSession {
                                 bpm: reading?.bpm,
                                 source: reading?.source,
                                 detail: reading?.detail,
+                                sound: heard.flatMap { RadioStylePolicy.soundProfile(of: $0) },
                                 triedSound: hearSound,
                                 genre: genre?.family,
                                 genreSources: genre?.sources ?? [],
@@ -1612,6 +1634,7 @@ final class RadioSession {
             energyByKey[key] = heard.value
             energySourceByKey[key] = .audio
             if let bpm = hearing.sound?.bpm { bpmByKey[key] = bpm }
+            if let profile = RadioStylePolicy.soundProfile(of: hearing) { soundByKey[key] = profile }
         }
         var what = hearing.sound == nil ? "moods" : "moods and sound"
         if let part = heard.part { what += ", the \(part) part" }

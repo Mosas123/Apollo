@@ -86,6 +86,16 @@ struct RadioPicker: Sendable {
     var targetEnergy: Double?
     /// Energy of the last queued song, for the fluency rule.
     var lastEnergy: Double?
+    /// Genre of the last queued song: the next one stays within
+    /// `maxGenreStep` of it while something else is left (no salsa straight
+    /// to reggaeton).
+    var lastGenre: String?
+    /// What the last queued song sounded like (its styles), for the
+    /// sound-match bonus.
+    var lastSound: [String: Double]?
+    static let maxGenreStep = 1
+    /// Score for sounding like the previous song: ± half of this.
+    static let soundMatchWeight = 0.16
     /// The seed song's own genre.
     var targetGenre: String?
     /// The seed song's sung language.
@@ -146,11 +156,18 @@ struct RadioPicker: Sendable {
             let allowed = pool.filter {
                 !used.contains($0.key) && rule.allows($0.artistKeys, after: artistHistory)
             }
-            // Fluency is soft: it only applies while something smooth is left.
-            let smooth = allowed.filter {
+            // Fluency is soft: it only applies while something smooth is
+            // left. A genre jump weighs more than an energy jump.
+            let gentle = allowed.filter {
+                RadioGenreFamilies.step(from: lastGenre, to: $0.genre) <= Self.maxGenreStep
+            }
+            let smooth = gentle.filter {
                 RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy, limit: maxJump)
             }
-            let eligible = smooth.isEmpty ? allowed : smooth
+            let even = allowed.filter {
+                RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy, limit: maxJump)
+            }
+            let eligible = [smooth, gentle, even].first { !$0.isEmpty } ?? allowed
             if leadIn {
                 // Safest first: no discovery yet, and no ring quota. Songs whose
                 // own energy is known to match the target come first: an
@@ -203,7 +220,8 @@ struct RadioPicker: Sendable {
         let genre = RadioGenrePolicy.adjustment(genre: candidate.genre, target: targetGenre)
         let together = candidate.coListened ? Self.coListenedBonus : 0
         let language = RadioLanguagePolicy.adjustment(language: candidate.language, target: targetLanguage)
-        return candidate.vibe * candidate.weight + popularity - energy + genre + together + language
+        let sound = RadioSoundMatch.bonus(previous: lastSound, next: candidate.sound, weight: Self.soundMatchWeight)
+        return candidate.vibe * candidate.weight + popularity - energy + genre + together + language + sound
     }
 
     /// The ring furthest behind its target share among rings that still have
@@ -228,6 +246,34 @@ struct RadioPicker: Sendable {
         if let energy = candidate.energy {
             lastEnergy = energy
         }
+        if let genre = candidate.genre {
+            lastGenre = genre
+        }
+        lastSound = candidate.sound
+    }
+}
+
+/// How much two songs sound alike from what the audio model heard: the
+/// cosine of their style scores (salsa and son montuno close, salsa and
+/// reggaeton far). Pure.
+enum RadioSoundMatch {
+    static func similarity(_ lhs: [String: Double], _ rhs: [String: Double]) -> Double? {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return nil }
+        var dot: Double = 0
+        for (style, score) in lhs {
+            dot += score * (rhs[style] ?? 0)
+        }
+        let left = lhs.values.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        let right = rhs.values.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        guard left > 0, right > 0 else { return nil }
+        return dot / (left * right)
+    }
+
+    /// Up to `weight / 2` for sounding alike, as much against for sounding
+    /// apart; 0 when either song wasn't heard.
+    static func bonus(previous: [String: Double]?, next: [String: Double]?, weight: Double) -> Double {
+        guard let previous, let next, let match = similarity(previous, next) else { return 0 }
+        return weight * (match - 0.5)
     }
 }
 

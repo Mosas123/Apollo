@@ -26,6 +26,9 @@ struct RadioStyleHearing: Codable, Equatable, Sendable {
     var partMoods: [[String: Double]]?
     /// Tempo, hits per second, loudness and brightness of the same audio.
     var sound: RadioSoundReading?
+    /// The strongest styles (up to 12), confident or not: the song's sound
+    /// profile, to tell subgenres apart between songs in a row.
+    var profile: [RadioStyleScore]?
 }
 
 /// A playlist that might stand for a style (from Deezer's search).
@@ -146,14 +149,30 @@ enum RadioStylePolicy {
         let thirds = parts(rows, labels: labels)
         // Mood rows come from the same patches; only then do the parts line up.
         let thirdMoods = moodRows.count == rows.count ? partMoods(moodRows, names: moodNames) : nil
+        let ordered = ranked(mean, labels: labels)
         return RadioStyleHearing(
             styles: confident(mean, labels: labels),
-            top: Array(ranked(mean, labels: labels).prefix(5)),
+            top: Array(ordered.prefix(5)),
             parts: thirds,
             source: source,
             moods: moods(moodRows, names: moodNames),
-            partMoods: thirdMoods?.count == thirds.count ? thirdMoods : nil
+            partMoods: thirdMoods?.count == thirds.count ? thirdMoods : nil,
+            profile: Array(ordered.prefix(profileSize))
         )
+    }
+
+    static let profileSize = 12
+
+    /// The song's sound profile by style label, for `RadioSoundMatch`; the
+    /// top 5 for hearings cached before the profile.
+    static func soundProfile(of hearing: RadioStyleHearing) -> [String: Double]? {
+        let styles = hearing.profile ?? hearing.top
+        guard !styles.isEmpty else { return nil }
+        var result: [String: Double] = [:]
+        for style in styles {
+            result[style.label] = Double(style.score)
+        }
+        return result
     }
 
     /// The mean probability of each mood over the patches; nil when there

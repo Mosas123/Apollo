@@ -267,6 +267,50 @@ enum RadioGenreFamilies {
         return relation(assumed, heard) == false && !areNeighbours(assumed, heard)
     }
 
+    /// Genres one step apart for a smooth transition between two songs in a
+    /// row, beyond neighbours and blending siblings: tropical pop and
+    /// romantic salsa sit next to Latin pop, Latin pop next to romantic
+    /// reggaeton. Only for transitions: they never change a verdict.
+    private static let bridgePairs: [Set<String>] = [
+        ["tropical", "latin-pop"],
+        ["latin-pop", "latin-urban"],
+        ["tropical", "regional-mexican"],
+        ["latin-pop", "regional-mexican"],
+        ["pop", "r&b"],
+        ["pop", "electronic"],
+        ["pop", "rock"],
+        ["pop", "alternative"],
+        ["pop", "kpop"],
+        ["pop", "jpop"],
+        ["pop", "country"],
+        ["country", "folk"],
+        ["country", "rock"],
+        ["folk", "alternative"],
+        ["rock", "blues"],
+        ["jazz", "blues"],
+        ["r&b", "jazz"],
+        ["african", "dancehall"],
+        ["african", "r&b"]
+    ]
+
+    /// Steps between two genres for songs in a row: 0 the same, 1 close
+    /// (blending siblings like rock and metal, a coarse answer, neighbours
+    /// or bridges), 2 a jump (salsa to reggaeton, salsa to rock).
+    static func distance(_ lhs: RadioGenreFamily, _ rhs: RadioGenreFamily) -> Int {
+        guard let related = relation(lhs, rhs) else { return 1 }
+        if related { return 0 }
+        let pair: Set<String> = [lhs.id, rhs.id]
+        if areNeighbours(lhs, rhs) || bridgePairs.contains(pair) { return 1 }
+        return 2
+    }
+
+    /// `distance` from one song's genre to the next's; 0 when either is
+    /// unknown (unknown never blocks).
+    static func step(from previous: String?, to next: String?) -> Int {
+        guard let previous = classify(previous), let next = classify(next) else { return 0 }
+        return distance(previous, next)
+    }
+
     /// The neighbour of `family` inside `group`: hip-hop's in `latin` is
     /// latin-urban (a Latin album that sounds like trap is Latin trap).
     static func neighbour(of family: RadioGenreFamily, inGroup group: String) -> RadioGenreFamily? {

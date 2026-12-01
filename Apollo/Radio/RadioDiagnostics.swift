@@ -65,6 +65,10 @@ struct RadioDiagnosticsInput: Sendable {
     var measured = 0
     var upcomingWithEnergy = 0
     var upcoming = 0
+    /// The genre of the song playing and of each upcoming one, in order
+    /// (nil when unknown), and how many of them have a heard sound profile.
+    var queueGenres: [String?] = []
+    var queueSoundProfiles = 0
     /// Which scale the station's energies are on ("sound (…)", "tempo (Deezer)").
     var energyScale: String?
     /// The next songs with their energy, tempo and source.
@@ -180,6 +184,7 @@ struct RadioDiagnostics: Equatable, Sendable {
             "Mix: \(mix) · target: \(target)",
             "Smallest gap between songs sharing an artist: \(gap) (\(ruleText))",
             "Songs with guest artists: \(guests)",
+            Self.transitions(input),
             "Held back (opened a recent radio from this seed): \(input.heldBack)"
         ]))
 
@@ -262,6 +267,22 @@ struct RadioDiagnostics: Equatable, Sendable {
 
     /// Fewest songs between two queue songs that share a credited artist.
     /// Nil when no artist has come back yet.
+    /// "Genre jumps between songs in a row: 0 of 6 known pairs · sound
+    /// profiles: 7/9": a jump is two steps (salsa straight to reggaeton).
+    static func transitions(_ input: RadioDiagnosticsInput) -> String {
+        var known = 0
+        var jumps = 0
+        for (previous, next) in zip(input.queueGenres, input.queueGenres.dropFirst()) {
+            guard let previous, let next,
+                  RadioGenreFamilies.classify(previous) != nil,
+                  RadioGenreFamilies.classify(next) != nil else { continue }
+            known += 1
+            if RadioGenreFamilies.step(from: previous, to: next) > 1 { jumps += 1 }
+        }
+        return "Genre jumps between songs in a row: \(jumps) of \(known) known pairs"
+            + " · sound profiles: \(input.queueSoundProfiles)/\(input.queueGenres.count)"
+    }
+
     static func smallestArtistGap(_ queue: [[String]]) -> Int? {
         var lastSeen: [String: Int] = [:]
         var smallest: Int?

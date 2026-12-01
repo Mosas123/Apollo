@@ -33,6 +33,9 @@ struct RadioCandidate: Equatable, Sendable {
     var coListened = false
     /// The song's sung language ("es", "en"…) when known.
     var language: String?
+    /// What the audio model heard (its strongest Discogs styles and their
+    /// scores) when the song was heard: subgenres for smooth transitions.
+    var sound: [String: Double]?
     /// Normalised keys of the song's other credited acts ("feat." guests…).
     var otherArtistKeys: [String] = []
 

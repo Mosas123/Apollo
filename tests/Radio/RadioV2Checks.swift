@@ -47,6 +47,8 @@ struct RadioV2Checks {
         genreLookupRounds()
         songGenreBeatsItsArtist()
         frontierFillsDiscovery()
+        genreSteps()
+        smoothTransitions()
         leadInPrefersTheSeedGenre()
         coListenedConfirmsButNeverOverrides()
         longSessionRules()
@@ -1116,6 +1118,78 @@ struct RadioV2Checks {
         misheard.add(RadioGenreFamilies.votes(from: ["Reggaeton"], source: .deezer), from: .deezer)
         misheard.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
         precondition(misheard.verdict?.id == "latin-urban" && !misheard.isOutlierForArtist)
+    }
+
+    /// QA, Dec 1: salsa, then Latin urban, then salsa again felt awful.
+    /// Genres in a row are 0 (same), 1 (close) or 2 (a jump) steps apart.
+    static func genreSteps() {
+        func steps(_ lhs: String, _ rhs: String) -> Int { RadioGenreFamilies.step(from: lhs, to: rhs) }
+        precondition(steps("salsa", "bachata") == 0, "both tropical")
+        precondition(steps("salsa", "reggaeton") == 2, "a jump")
+        precondition(steps("reggaeton", "salsa") == 2)
+        precondition(steps("salsa", "latin pop") == 1, "tropical pop bridges them")
+        precondition(steps("latin pop", "reggaeton") == 1)
+        precondition(steps("reggaeton", "trap") == 1, "neighbours")
+        precondition(steps("rock", "metal") == 1, "blending siblings")
+        precondition(steps("Latin Music", "salsa") == 1, "an umbrella can't tell")
+        precondition(steps("salsa", "rock") == 2)
+        precondition(steps("country", "folk") == 1 && steps("country", "hip hop") == 2)
+        precondition(RadioGenreFamilies.step(from: nil, to: "salsa") == 0, "unknown never blocks")
+        precondition(RadioGenreFamilies.step(from: "salsa", to: "nonsense words") == 0)
+
+        var input = RadioDiagnosticsInput()
+        input.queueGenres = ["tropical", "latin-urban", "tropical", nil, "tropical"]
+        input.queueSoundProfiles = 3
+        precondition(RadioDiagnostics.transitions(input)
+            == "Genre jumps between songs in a row: 2 of 2 known pairs · sound profiles: 3/5")
+    }
+
+    /// The next song stays within one genre step of the last one while
+    /// something else is left, and prefers one that sounds like it.
+    static func smoothTransitions() {
+        var pool: [RadioCandidate] = []
+        for index in 0..<4 {
+            pool.append(RadioCandidate(
+                key: "perreo\(index)", artistKey: "p\(index)", ring: .near, vibe: 0.95, popularity: 0.5,
+                genre: "reggaeton"
+            ))
+            pool.append(RadioCandidate(
+                key: "salsa\(index)", artistKey: "s\(index)", ring: .near, vibe: 0.6, popularity: 0.5,
+                genre: "salsa"
+            ))
+        }
+        var picker = RadioPicker()
+        picker.lastGenre = "tropical"
+        var generator = SplitMix64(state: 3)
+        let next = picker.pick(4, from: pool, using: &generator)
+        precondition(next.allSatisfy { $0.genre == "salsa" }, "no salsa straight to reggaeton")
+
+        // Soft: with nothing close left, the radio still plays.
+        var only = RadioPicker()
+        only.lastGenre = "tropical"
+        let jump = only.pick(1, from: pool.filter { $0.genre == "reggaeton" }, using: &generator)
+        precondition(jump.count == 1, "a jump beats silence")
+
+        // Sounding alike: same genre and vibe, the one closer to the last song wins.
+        let salsaDura: [String: Double] = ["Latin---Salsa": 0.6, "Latin---Descarga": 0.3, "Latin---Guaracha": 0.2]
+        let bachata: [String: Double] = ["Latin---Bachata": 0.6, "Latin---Bolero": 0.3]
+        precondition(RadioSoundMatch.similarity(salsaDura, salsaDura).map { abs($0 - 1) < 1e-9 } == true)
+        precondition(RadioSoundMatch.similarity(salsaDura, bachata) == 0)
+        precondition(RadioSoundMatch.similarity([:], bachata) == nil)
+        precondition(RadioSoundMatch.bonus(previous: nil, next: bachata, weight: 0.16) == 0, "not heard: neutral")
+        var alike = RadioCandidate(
+            key: "alike", artistKey: "x", ring: .near, vibe: 0.7, popularity: 0.5, genre: "salsa"
+        )
+        alike.sound = ["Latin---Salsa": 0.5, "Latin---Descarga": 0.35]
+        var apart = RadioCandidate(
+            key: "apart", artistKey: "y", ring: .near, vibe: 0.7, popularity: 0.5, genre: "salsa"
+        )
+        apart.sound = bachata
+        var listener = RadioPicker()
+        listener.lastSound = salsaDura
+        precondition(listener.score(alike) > listener.score(apart), "sounding alike scores higher")
+        precondition(listener.score(alike) - listener.score(apart) <= RadioPicker.soundMatchWeight + 1e-9,
+                     "a nudge, never more than the weight")
     }
 
     /// Bug 8: the discovery ring was always empty because the seed's own
