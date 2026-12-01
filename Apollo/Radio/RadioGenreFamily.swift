@@ -257,6 +257,17 @@ enum RadioGenreFamilies {
         return lhs.id != rhs.id && neighbourPairs.contains(pair)
     }
 
+    /// The neighbour of `family` inside `group`: hip-hop's in `latin` is
+    /// latin-urban (a Latin album that sounds like trap is Latin trap).
+    static func neighbour(of family: RadioGenreFamily, inGroup group: String) -> RadioGenreFamily? {
+        for pair in neighbourPairs where pair.contains(family.id) {
+            for id in pair where id != family.id {
+                if let other = byID[id], other.group == group { return other }
+            }
+        }
+        return nil
+    }
+
     /// Whether two genres fit together: true when they are the same family,
     /// nil when one is too coarse to tell or both blend (rock and metal),
     /// false when they clash.
@@ -350,10 +361,16 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     /// knows it precisely (an album or artist must not outvote the song),
     /// otherwise every source's vote. When the song only sounds like a
     /// neighbour of what its album and artist say (trap on a reggaeton
-    /// album), they are the more precise answer.
+    /// album), they are the more precise answer; when they only give an
+    /// umbrella ("Latin Music"), the song's neighbour under it is.
     var verdict: RadioGenreFamily? {
         guard let song = songFamily, !song.isGeneric else { return family }
-        if let context = contextFamily, RadioGenreFamilies.areNeighbours(song, context) { return context }
+        guard let context = contextFamily else { return song }
+        if RadioGenreFamilies.areNeighbours(song, context) { return context }
+        // Only an umbrella known ("Latin Music"): the song's neighbour in it.
+        if context.isGeneric, let local = RadioGenreFamilies.neighbour(of: song, inGroup: context.group) {
+            return local
+        }
         return song
     }
 

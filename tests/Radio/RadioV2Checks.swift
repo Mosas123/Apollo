@@ -837,6 +837,16 @@ struct RadioV2Checks {
         precondition(RadioGenreFamilies.areNeighbours(urbano, hipHop))
         precondition(!RadioGenreFamilies.areNeighbours(salsaFamily, urbano), "salsa is not reggaeton")
         precondition(!RadioGenreFamilies.areNeighbours(urbano, urbano), "a family is not its own neighbour")
+        precondition(RadioGenreFamilies.neighbour(of: hipHop, inGroup: "latin")?.id == "latin-urban")
+        precondition(RadioGenreFamilies.neighbour(of: salsaFamily, inGroup: "urban") == nil)
+
+        // QA, Nov 30: before the artist's tags arrived, only Deezer's "Latin
+        // Music" was known and the seed started as hip-hop. Trap under a
+        // Latin umbrella is Latin trap.
+        var umbrella = RadioGenreReading()
+        umbrella.add(RadioGenreFamilies.votes(from: ["Cloud Rap", "Trap"], source: .audio), from: .audio)
+        umbrella.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        precondition(umbrella.verdict?.id == "latin-urban")
 
         // QA, Nov 30: "El Cantante" (Héctor Lavoe), heard as salsa.
         var lavoe = RadioGenreReading()

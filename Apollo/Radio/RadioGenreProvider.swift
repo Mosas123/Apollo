@@ -80,7 +80,7 @@ actor RadioGenreProvider {
                 sources.removeAll { $0 == .audio }
                 audio = reason
             }
-            for (source, answer) in await ask(sources, about: song) {
+            for (source, answer) in await ask(sources, about: song, thorough: lookup.thorough) {
                 if source == .audio {
                     audio = answer.note
                     audioDetails = answer.details
@@ -168,11 +168,12 @@ actor RadioGenreProvider {
     /// always break the same way.
     private func ask(
         _ sources: [RadioGenreSource],
-        about song: SongItem
+        about song: SongItem,
+        thorough: Bool
     ) async -> [(RadioGenreSource, RadioGenreSourceAnswer)] {
         let answers = await withTaskGroup(of: (RadioGenreSource, RadioGenreSourceAnswer).self) { group in
             for source in sources {
-                group.addTask { (source, await self.answer(from: source, for: song)) }
+                group.addTask { (source, await self.answer(from: source, for: song, thorough: thorough)) }
             }
             var collected: [(RadioGenreSource, RadioGenreSourceAnswer)] = []
             for await answer in group {
@@ -186,11 +187,15 @@ actor RadioGenreProvider {
         }
     }
 
-    private func answer(from source: RadioGenreSource, for song: SongItem) async -> RadioGenreSourceAnswer {
+    private func answer(
+        from source: RadioGenreSource,
+        for song: SongItem,
+        thorough: Bool
+    ) async -> RadioGenreSourceAnswer {
         let artists = song.artists.map(\.name)
         switch source {
         case .apple:
-            return await appleAnswer(for: song)
+            return await appleAnswer(for: song, thorough: thorough)
         case .deezer:
             guard let names = await DeezerRadioClient.shared.albumGenres(
                 isrc: song.isrc,
@@ -236,13 +241,18 @@ actor RadioGenreProvider {
 
     /// Apple's per-track genre, through the same iTunes search the catalogue
     /// enrichment uses. The note says why there is none, so a seed Apple
-    /// can't match shows the reason in the radio report.
-    private func appleAnswer(for song: SongItem) async -> RadioGenreSourceAnswer {
+    /// can't match shows the reason in the radio report. A thorough lookup
+    /// (seeds) that finds nothing by the artist tries once more with the
+    /// title alone and more results: iTunes ranks covers first at times.
+    private func appleAnswer(for song: SongItem, thorough: Bool) async -> RadioGenreSourceAnswer {
         let artist = song.artists.first?.name ?? ""
         let term = [song.title, artist].filter { !$0.isEmpty }.joined(separator: " ")
-        let items: [AppleCatalogItem]
+        var items: [AppleCatalogItem]
         do {
             items = try await apple.search(term: term, entity: .song, limit: 10)
+            if thorough, Self.bestMatch(for: song, artist: artist, in: items) == nil {
+                items += try await apple.search(term: song.title, entity: .song, limit: 25)
+            }
         } catch AppleCatalogError.http(let code) {
             return RadioGenreSourceAnswer(note: "HTTP \(code)")
         } catch {
@@ -250,22 +260,30 @@ actor RadioGenreProvider {
         }
         guard !items.isEmpty else { return RadioGenreSourceAnswer(note: "no results") }
         guard let match = Self.bestMatch(for: song, artist: artist, in: items) else {
-            return RadioGenreSourceAnswer(note: Self.missNote(for: song, in: items))
+            return RadioGenreSourceAnswer(note: Self.missNote(for: song, artist: artist, in: items))
         }
         guard let genre = match.genre, !genre.isEmpty else { return RadioGenreSourceAnswer(note: "no genre") }
         return Self.sourceAnswer(RadioGenreFamilies.votes(from: [genre], source: .apple), names: [genre])
     }
 
-    /// "10 results, none matched; closest "BAILE INoLVIDABLE" — Bad Bunny,
-    /// 367 s; ours 412 s": enough to see which check refused it.
-    private static func missNote(for song: SongItem, in items: [AppleCatalogItem]) -> String {
-        let wanted = TextMatch.normalizeTitle(song.title)
-        let closest = items.first { TextMatch.normalizeTitle($0.title) == wanted } ?? items.first
-        var note = "\(items.count) results, none matched"
+    /// "35 results (0 by Bad Bunny), none matched; closest "BAILE
+    /// INoLVIDABLE" — Bad Bunny, 367 s; ours 367 s": enough to see which
+    /// check refused it.
+    private static func missNote(for song: SongItem, artist: String, in items: [AppleCatalogItem]) -> String {
+        let wantedTitle = TextMatch.normalizeTitle(song.title)
+        let wantedArtist = TextMatch.normalizeArtist(artist)
+        let byArtist = items.filter { item in
+            TextMatch.normalizeArtist(item.artistName ?? "").contains(wantedArtist)
+        }
+        let closest = byArtist.first { TextMatch.normalizeTitle($0.title) == wantedTitle }
+            ?? byArtist.first
+            ?? items.first { TextMatch.normalizeTitle($0.title) == wantedTitle }
+            ?? items.first
+        var note = "\(items.count) results (\(byArtist.count) by \(artist)), none matched"
         if let closest {
             let seconds = closest.durationMS.map { "\($0 / 1000) s" } ?? "? s"
-            let artist = closest.artistName ?? "?"
-            note += "; closest \"\(closest.title)\" — \(artist), \(seconds); ours \(song.duration) s"
+            let name = closest.artistName ?? "?"
+            note += "; closest \"\(closest.title)\" — \(name), \(seconds); ours \(song.duration) s"
         }
         return note
     }

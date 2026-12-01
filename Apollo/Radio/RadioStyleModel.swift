@@ -61,6 +61,10 @@ actor RadioStyleModel {
     private static let compiledName = "DiscogsEffnet.mlmodelc"
 
     private var model: MLModel?
+    /// Never the GPU: iOS refuses GPU work in the background, and the radio
+    /// hears its seed while the screen may be locked (QA, Nov 30, 2026:
+    /// 36 s worked, 95 s failed for every patch). The CPU is the fallback.
+    private var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
     private var manifest: RadioStyleManifest?
     private var installing = false
 
@@ -119,8 +123,21 @@ actor RadioStyleModel {
 
     /// Every patch's style activations, in label order and patch order. A
     /// batch that fails is retried one patch at a time; a patch that still
-    /// fails is skipped (and logged).
+    /// fails is skipped (and logged); if every patch fails, everything is
+    /// tried once more on the CPU only.
     func activations(patches: [[Float]]) throws -> [[Float]] {
+        do {
+            return try activationsOnce(patches: patches)
+        } catch {
+            guard computeUnits != .cpuOnly else { throw error }
+            Log.player.error("RADIO_STYLE prediction failed, retrying on the CPU only: \(String(describing: error))")
+            computeUnits = .cpuOnly
+            model = nil
+            return try activationsOnce(patches: patches)
+        }
+    }
+
+    private func activationsOnce(patches: [[Float]]) throws -> [[Float]] {
         let (loaded, manifest) = try loadModel()
         let batch = min(max(1, manifest.maxBatch), Self.preferredBatch)
         var rows: [[Float]] = []
@@ -205,7 +222,7 @@ actor RadioStyleModel {
         guard let manifest = loadManifest() else { throw RadioStyleModelError.notInstalled }
         if let model { return (model, manifest) }
         let configuration = MLModelConfiguration()
-        configuration.computeUnits = .all
+        configuration.computeUnits = computeUnits
         let loaded = try MLModel(contentsOf: compiledURL, configuration: configuration)
         model = loaded
         return (loaded, manifest)
