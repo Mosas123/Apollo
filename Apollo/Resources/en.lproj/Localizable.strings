@@ -10,10 +10,14 @@
 "2010s" = "2010s";
 "30 minutes" = "30 minutes";
 "45 minutes" = "45 minutes";
+"A book you haven't met yet." = "A book you haven't met yet.";
+"A fresh song, chosen for right now." = "A fresh song, chosen for right now.";
+"A new episode from somewhere unexpected." = "A new episode from somewhere unexpected.";
 "A radio from the songs of this playlist" = "A radio from the songs of this playlist";
 "AI Provider" = "AI Provider";
 "API Key" = "API Key";
 "API Secret" = "API Secret";
+"APOLLO'S PICK" = "APOLLO'S PICK";
 "About" = "About";
 "Accent Color" = "Accent Color";
 "Account" = "Account";
@@ -87,6 +91,7 @@
 "Best FLAC" = "Best FLAC";
 "Bitrate" = "Bitrate";
 "Blue" = "Blue";
+"Brain diagnostics" = "Brain diagnostics";
 "Brown" = "Brown";
 "Button 1" = "Button 1";
 "Button 2" = "Button 2";
@@ -198,6 +203,7 @@
 "Deselect All" = "Deselect All";
 "Details" = "Details";
 "Details Template" = "Details Template";
+"Developer mode is on" = "Developer mode is on";
 "Diagnostics" = "Diagnostics";
 "Disabled" = "Disabled";
 "Disabled providers are skipped when fetching lyrics." = "Disabled providers are skipped when fetching lyrics.";
@@ -208,6 +214,9 @@
 "Discovery" = "Discovery";
 "Dislike" = "Dislike";
 "Dismiss" = "Dismiss";
+"Don't learn from this session" = "Don't learn from this session";
+"Don't recommend %@" = "Don't recommend %@";
+"Don't recommend this song" = "Don't recommend this song";
 "Done" = "Done";
 "Download" = "Download";
 "Download Quality" = "Download Quality";
@@ -259,6 +268,7 @@
 "Featured playlists for you" = "Featured playlists for you";
 "February" = "February";
 "Feel Good" = "Feel Good";
+"Find your next listen" = "Find your next listen";
 "Finding album…" = "Finding album…";
 "Finding artist…" = "Finding artist…";
 "Finding similar tracks…" = "Finding similar tracks…";
@@ -268,6 +278,7 @@
 "Follow artist" = "Follow artist";
 "For You" = "For You";
 "For You (AI)" = "For You (AI)";
+"For sleep, kids or a party" = "For sleep, kids or a party";
 "Forget radio memory" = "Forget radio memory";
 "Forgotten Favorites" = "Forgotten Favorites";
 "From %@" = "From %@";
@@ -309,6 +320,7 @@
 "Installed" = "Installed";
 "Installed Addons" = "Installed Addons";
 "Integrations" = "Integrations";
+"It can come back in radios and recommendations" = "It can come back in radios and recommendations";
 "Its saved manifest and enabled status will be removed from this device." = "Its saved manifest and enabled status will be removed from this device.";
 "January" = "January";
 "Jazz" = "Jazz";
@@ -317,8 +329,10 @@
 "Keep Listening" = "Keep Listening";
 "Label" = "Label";
 "Last week" = "Last week";
+"Learning paused for this session" = "Learning paused for this session";
 "Left" = "Left";
 "Lesser-known related tracks" = "Lesser-known related tracks";
+"Let the sky decide" = "Let the sky decide";
 "Library" = "Library";
 "Library Sync" = "Library Sync";
 "Licence: CC BY-NC-SA 4.0 (non-commercial)" = "Licence: CC BY-NC-SA 4.0 (non-commercial)";
@@ -433,6 +447,8 @@
 "No stations found." = "No stations found.";
 "Not configured" = "Not configured";
 "Not downloaded" = "Not downloaded";
+"Not even as a guest" = "Not even as a guest";
+"Not in radios or recommendations" = "Not in radios or recommendations";
 "Not logged in" = "Not logged in";
 "Not resolved yet" = "Not resolved yet";
 "Not sure what to play? Discover a podcast." = "Not sure what to play? Discover a podcast.";
@@ -456,6 +472,7 @@
 "Opaque" = "Opaque";
 "Open Playlist" = "Open Playlist";
 "Open Podcast" = "Open Podcast";
+"Open a new world" = "Open a new world";
 "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key." = "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key.";
 "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search." = "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search.";
 "Options" = "Options";
@@ -526,6 +543,8 @@
 "Recently Added" = "Recently Added";
 "Recently Played" = "Recently Played";
 "Recently searched" = "Recently searched";
+"Recommend %@ again" = "Recommend %@ again";
+"Recommend this song again" = "Recommend this song again";
 "Red" = "Red";
 "Refetch" = "Refetch";
 "Region" = "Region";
@@ -673,6 +692,7 @@
 "Syncs with your YouTube Music account. This cannot be changed later." = "Syncs with your YouTube Music account. This cannot be changed later.";
 "System" = "System";
 "Tab Bar" = "Tab Bar";
+"Tap to learn from it again" = "Tap to learn from it again";
 "Teal" = "Teal";
 "Template" = "Template";
 "Test key" = "Test key";
@@ -752,6 +772,7 @@
 "Vocal" = "Vocal";
 "Waiting for login…" = "Waiting for login…";
 "Watching" = "Watching";
+"What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes." = "What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes.";
 "What's going on?" = "What's going on?";
 "When off, lyrics are not fetched or shown in the player." = "When off, lyrics are not fetched or shown in the player.";
 "When off, searches and playback are not recorded locally." = "When off, searches and playback are not recorded locally.";

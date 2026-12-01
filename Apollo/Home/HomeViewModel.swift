@@ -400,7 +400,13 @@ final class HomeViewModel {
     }
 
     private func applyFilters(_ section: HomeSection) -> HomeSection {
+        let blocks = BrainBlockStore.shared
+        // The listener's own playlists are theirs; everything else is a
+        // recommendation, and blocked artists and songs never show up there.
+        let ownPlaylists: Bool
+        if case .accountPlaylists = section { ownPlaylists = true } else { ownPlaylists = false }
         let filteredItems = section.items.filter { item in
+            if !ownPlaylists, !blocks.allows(item) { return false }
             if hideExplicit {
                 switch item {
                 case .song(let s) where s.isExplicit: return false
@@ -417,6 +423,7 @@ final class HomeViewModel {
         case .forgottenFavorites: return .forgottenFavorites(items: filteredItems)
         case .homePageSection(let sectionData, let index):
             let filteredSectionItems = sectionData.items.filter { item in
+                if !blocks.allows(item) { return false }
                 if hideExplicit {
                     switch item {
                     case .song(let s) where s.isExplicit: return false

@@ -10,10 +10,14 @@
 "2010s" = "2010 年代";
 "30 minutes" = "30 分钟";
 "45 minutes" = "45 分钟";
+"A book you haven't met yet." = "一本你还没读过的书。";
+"A fresh song, chosen for right now." = "一首新歌，为此刻而选。";
+"A new episode from somewhere unexpected." = "一集来自意想不到之处的新节目。";
 "A radio from the songs of this playlist" = "用这个歌单里的歌曲生成电台";
 "AI Provider" = "AI 服务";
 "API Key" = "API 密钥";
 "API Secret" = "API 私钥";
+"APOLLO'S PICK" = "APOLLO 精选";
 "About" = "关于";
 "Accent Color" = "强调色";
 "Account" = "账户";
@@ -87,6 +91,7 @@
 "Best FLAC" = "最佳 FLAC 音质";
 "Bitrate" = "比特率";
 "Blue" = "蓝色";
+"Brain diagnostics" = "大脑诊断";
 "Brown" = "棕色";
 "Button 1" = "按钮 1";
 "Button 2" = "按钮 2";
@@ -198,6 +203,7 @@
 "Deselect All" = "取消全选";
 "Details" = "详情";
 "Details Template" = "详情模板";
+"Developer mode is on" = "开发者模式已开启";
 "Diagnostics" = "诊断数据";
 "Disabled" = "已停用";
 "Disabled providers are skipped when fetching lyrics." = "获取歌词时会跳过已停用的提供方。";
@@ -208,6 +214,9 @@
 "Discovery" = "发现";
 "Dislike" = "讨厌";
 "Dismiss" = "忽略";
+"Don't learn from this session" = "不从本次播放中学习";
+"Don't recommend %@" = "不再推荐 %@";
+"Don't recommend this song" = "不再推荐这首歌曲";
 "Done" = "完成";
 "Download" = "下载";
 "Download Quality" = "下载质量";
@@ -259,6 +268,7 @@
 "Featured playlists for you" = "为你推荐的精选歌单";
 "February" = "二月";
 "Feel Good" = "愉悦";
+"Find your next listen" = "发现下一个想听的";
 "Finding album…" = "正在查找专辑…";
 "Finding artist…" = "正在查找艺人…";
 "Finding similar tracks…" = "正在查找相似歌曲…";
@@ -268,6 +278,7 @@
 "Follow artist" = "关注艺人";
 "For You" = "为你推荐";
 "For You (AI)" = "为你推荐（AI）";
+"For sleep, kids or a party" = "适用于睡眠、孩子或派对";
 "Forget radio memory" = "清除电台记忆";
 "Forgotten Favorites" = "遗忘的收藏";
 "From %@" = "来自专辑《%@》";
@@ -309,6 +320,7 @@
 "Installed" = "已安装";
 "Installed Addons" = "已安装的扩展";
 "Integrations" = "集成";
+"It can come back in radios and recommendations" = "可以重新出现在电台和推荐中";
 "Its saved manifest and enabled status will be removed from this device." = "此设备上保存的扩展清单及启用状态将被移除。";
 "January" = "一月";
 "Jazz" = "爵士";
@@ -317,8 +329,10 @@
 "Keep Listening" = "继续聆听";
 "Label" = "标签";
 "Last week" = "上周";
+"Learning paused for this session" = "本次播放已暂停学习";
 "Left" = "左对齐";
 "Lesser-known related tracks" = "较少人知的相关歌曲";
+"Let the sky decide" = "让天空来决定";
 "Library" = "资料库";
 "Library Sync" = "资料库同步";
 "Licence: CC BY-NC-SA 4.0 (non-commercial)" = "许可：CC BY-NC-SA 4.0（非商业）";
@@ -433,6 +447,8 @@
 "No stations found." = "未找到电台。";
 "Not configured" = "未配置";
 "Not downloaded" = "未下载";
+"Not even as a guest" = "即使作为合作嘉宾也不推荐";
+"Not in radios or recommendations" = "不会出现在电台和推荐中";
 "Not logged in" = "未登录";
 "Not resolved yet" = "尚未获取";
 "Not sure what to play? Discover a podcast." = "不知道听什么？发现一期播客。";
@@ -456,6 +472,7 @@
 "Opaque" = "不透明";
 "Open Playlist" = "打开播放列表";
 "Open Podcast" = "打开播客";
+"Open a new world" = "打开一个新世界";
 "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key." = "可选功能：AI 根据收听记录推荐歌曲，每首推荐都会先在 YouTube Music 中验证。需要使用你自己的 API 密钥。";
 "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search." = "可选功能：在 podcastindex.org 申请免费密钥，以补充播客封面和信息。未配置时使用 iTunes 播客搜索。";
 "Options" = "选项";
@@ -526,6 +543,8 @@
 "Recently Added" = "最近添加";
 "Recently Played" = "最近播放";
 "Recently searched" = "最近搜索";
+"Recommend %@ again" = "重新推荐 %@";
+"Recommend this song again" = "重新推荐这首歌曲";
 "Red" = "红色";
 "Refetch" = "重新获取";
 "Region" = "地区";
@@ -673,6 +692,7 @@
 "Syncs with your YouTube Music account. This cannot be changed later." = "与 YouTube Music 账户同步。此设置之后无法更改。";
 "System" = "系统默认";
 "Tab Bar" = "标签栏";
+"Tap to learn from it again" = "轻点以重新开始学习";
 "Teal" = "蓝绿色";
 "Template" = "模板";
 "Test key" = "测试密钥";
@@ -752,6 +772,7 @@
 "Vocal" = "人声";
 "Waiting for login…" = "等待登录…";
 "Watching" = "观看中";
+"What Apollo has learned on this iPhone. Conclusions need several sessions and fade if your listening changes." = "Apollo 在这台 iPhone 上学到的内容。结论需要多次收听才会出现，如果你的收听习惯改变，它们会逐渐淡化。";
 "What's going on?" = "发生了什么？";
 "When off, lyrics are not fetched or shown in the player." = "关闭后，播放器不再获取或显示歌词。";
 "When off, searches and playback are not recorded locally." = "关闭后，搜索和播放记录不会保存在本地。";

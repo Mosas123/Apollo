@@ -8,6 +8,9 @@
 import SwiftUI
 
 struct AboutSettingsView: View {
+    @Environment(\.settingsStore) private var settings
+    @State private var secretTaps = SecretTapCounter()
+
     var body: some View {
         List {
             Section {
@@ -18,6 +21,18 @@ struct AboutSettingsView: View {
                         Text(version)
                             .foregroundStyle(.secondary)
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        // Seven quick taps flip the hidden developer mode.
+                        if secretTaps.tap(at: Date()) {
+                            settings.developerMode.toggle()
+                        }
+                    }
+                    .sensoryFeedback(.success, trigger: settings.developerMode)
+                }
+            } footer: {
+                if settings.developerMode {
+                    Text("Developer mode is on")
                 }
             }
         }

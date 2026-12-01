@@ -16,8 +16,8 @@ enum DiscoveryService {
         }
         let ai = await ForYouService.musicSongs()
         let items = ai.isEmpty
-            ? await SurpriseMeService.musicQueue(seedVideoId: NowPlaying.shared.videoId)
-            : ai
+            ? await SurpriseMeService.musicQueue(seedVideoId: NowPlaying.shared.videoId, shelf: .forYou)
+            : await Brain.recommend(.forYou, sources: [.songs(ai, ring: .near, vibe: 0.8)])
         if !items.isEmpty { cachedSongs = (Date(), items) }
         return items
     }
@@ -27,7 +27,9 @@ enum DiscoveryService {
             return cached.items
         }
         let ai = await ForYouService.artists()
-        let items = ai.isEmpty ? await LocalDiscoveryService.artists() : ai
+        let found = ai.isEmpty ? await LocalDiscoveryService.artists() : ai
+        // Blocked artists are never recommended.
+        let items = found.filter { !BrainBlockStore.shared.blocksArtist(named: $0.name) }
         if !items.isEmpty { cachedArtists = (Date(), items) }
         return items
     }

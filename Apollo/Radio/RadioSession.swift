@@ -29,6 +29,8 @@ final class RadioSession {
     /// Whether the Energy control has a reference to work from: the seed's
     /// own energy, or its measured neighbours when no source knows the seed.
     private(set) var energyStatus: RadioEnergyStatus = .measuring
+    /// Started by "Autoplay similar" at the end of a regular queue.
+    private(set) var isAutoplay = false
     var hasEnergy: Bool { energyStatus == .ready }
 
     private struct UndoSnapshot {
@@ -145,7 +147,17 @@ final class RadioSession {
     }
 
     @ObservationIgnored private var stats = Stats()
+    /// What the brain suggested for this radio (B3).
+    @ObservationIgnored private var brainPlan = RadioBrainPlan.neutral
+    /// The listener changed a control: their choice wins over the brain's.
+    @ObservationIgnored private var tunedByListener = false
+    /// Songs other shelves offered today or that played today (B4a): they
+    /// can still play, but later.
+    @ObservationIgnored private var tiredKeys = Set<String>()
+    @ObservationIgnored private var tiredByKey: [String: Bool] = [:]
     @ObservationIgnored private var lastSession: RadioDiagnosticsInput?
+    /// The songs this radio opened with (the lead-in), for the brain.
+    @ObservationIgnored private var openingKeys = Set<String>()
 
     private init() {}
 
@@ -157,6 +169,31 @@ final class RadioSession {
         if stats.events.count > RadioDiagnostics.eventLimit {
             stats.events.removeFirst(stats.events.count - RadioDiagnostics.eventLimit)
         }
+    }
+
+    // MARK: - Brain
+
+    /// What the radio knows about `song` when the brain records a signal:
+    /// its ring, whether it opened the radio, and the energy jump from the
+    /// song before it in the queue (when both are known).
+    struct SignalContext {
+        var ring: Int?
+        var inOpening = false
+        var energyJump: Double?
+    }
+
+    func signalContext(for song: SongItem) -> SignalContext {
+        let key = RadioKeys.key(song)
+        var context = SignalContext(ring: ringByKey[key]?.rawValue, inOpening: openingKeys.contains(key))
+        let queue = NowPlaying.shared.queueSongs
+        if let index = queue.firstIndex(where: { RadioKeys.key($0) == key }), index > 0 {
+            let previous = queue[index - 1]
+            if let before = energy(key: RadioKeys.key(previous), artist: RadioKeys.artistKey(previous)),
+               let now = energy(key: key, artist: RadioKeys.artistKey(song)) {
+                context.energyJump = abs(now - before)
+            }
+        }
+        return context
     }
 
     // MARK: - Diagnostics
@@ -181,6 +218,7 @@ final class RadioSession {
         input.now = now
         input.passive = RadioLongSessionPolicy.isPassive(lastInteraction: lastInteractionAt, now: now)
         input.tuning = tuning
+        input.brainPlan = brainPlan.summary
 
         var byRing = [0, 0, 0]
         for candidate in candidates {
@@ -256,9 +294,15 @@ final class RadioSession {
         isPreparing = true
         seedTitle = title ?? seed.title
         self.seed = seed
+        isAutoplay = advanceWhenReady
         extraSeedKeys = Set(extraSeeds.map(RadioKeys.key))
         tuning = RadioTuning()
         picker = RadioPicker(tuning: tuning)
+        brainPlan = .neutral
+        tunedByListener = false
+        tiredKeys = []
+        tiredByKey = [:]
+        let shelf: BrainShelf = advanceWhenReady ? .autoplay : .radio
         sessionStartedAt = Date()
         lastInteractionAt = Date()
         let allowExplicit = !ExplicitContentPolicy.hidesExplicit
@@ -287,8 +331,14 @@ final class RadioSession {
 
         Task {
             async let primaryPool = builder.build()
+            // What the brain learned about this listener at this moment; it
+            // is ready long before the pool.
+            async let plan = Self.brainPlan()
+            async let tired = BrainFatigueStore.shared.tiredKeys(for: shelf)
             let extraPools = await Self.quickPools(for: extraSeeds, allowExplicit: allowExplicit)
             let pool = await primaryPool
+            let brain = await plan
+            let tiredToday = await tired
             guard session == generation, isActive else { return }
             isPreparing = false
             // The listener moved on while the station was being built.
@@ -297,6 +347,8 @@ final class RadioSession {
                 stop()
                 return
             }
+            applyBrainPlan(brain)
+            tiredKeys = tiredToday
             absorb(pool)
             for extra in extraPools {
                 absorb(extra)
@@ -321,6 +373,29 @@ final class RadioSession {
                 }
             }
         }
+    }
+
+    // MARK: - Brain
+
+    /// The brain's plan for a radio starting now.
+    private static func brainPlan(at date: Date = Date()) async -> RadioBrainPlan {
+        let model = await BrainModelStore.shared.model(now: date)
+        let moment = BrainSignalPolicy.moment(of: date, calendar: .current)
+        return RadioBrainPlan(profile: model.profile(slot: moment.slot, weekend: moment.weekend))
+    }
+
+    /// Applies the brain's plan before the first songs are picked. Never
+    /// recorded as a control change: the brain must not teach itself.
+    private func applyBrainPlan(_ plan: RadioBrainPlan) {
+        brainPlan = plan
+        if !tunedByListener {
+            tuning = plan.tuning
+            picker.tuning = plan.tuning
+            applyEnergyTarget()
+        }
+        picker.opening = plan.opening
+        picker.maxJump = plan.maxJump
+        trace("RADIO_BRAIN \(plan.summary)")
     }
 
     // MARK: - Seeds
@@ -451,6 +526,8 @@ final class RadioSession {
         adjustmentID &+= 1
         isActive = false
         isPreparing = false
+        isAutoplay = false
+        openingKeys.removeAll()
         seedTitle = nil
         notice = nil
         energyStatus = .measuring
@@ -517,7 +594,9 @@ final class RadioSession {
             artistPlays.append(RadioArtistPlay(artist: artist, at: now))
         }
         artistPlays.removeAll { now.timeIntervalSince($0.at) > RadioLongSessionPolicy.artistCooldown }
-        Task { await RadioMemoryStore.shared.recordPlay(key: key) }
+        if BrainSignals.shared.learns {
+            Task { await RadioMemoryStore.shared.recordPlay(key: key) }
+        }
         tracksSinceAnchor += 1
         if RadioLongSessionPolicy.shouldReanchor(tracksSinceAnchor: tracksSinceAnchor) {
             reanchor()
@@ -642,6 +721,16 @@ final class RadioSession {
         change(&next)
         guard next != tuning else { return }
         lastInteractionAt = Date()
+        tunedByListener = true
+        if next.discovery != tuning.discovery {
+            BrainSignals.shared.recordControl("discovery=\(next.discovery.rawValue)")
+        }
+        if next.variety != tuning.variety {
+            BrainSignals.shared.recordControl("variety=\(next.variety.rawValue)")
+        }
+        if next.energy != tuning.energy {
+            BrainSignals.shared.recordControl("energy=\(next.energy.rawValue)")
+        }
         tuning = next
         picker.tuning = next
         applyEnergyTarget()
@@ -732,8 +821,9 @@ final class RadioSession {
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
+        openingKeys = Set(picks.prefix(picker.opening.songs).map(RadioKeys.key))
         // The next radio from this seed opens with other safe picks.
-        if let seed {
+        if let seed, BrainSignals.shared.learns {
             let opening = picks.map(RadioKeys.key)
             let seedKey = RadioKeys.key(seed)
             Task { await RadioMemoryStore.shared.recordOpening(opening, seed: seedKey) }
@@ -817,19 +907,58 @@ final class RadioSession {
         let chosen = tuning.discovery
         picker.tuning.discovery = RadioLongSessionPolicy.effectiveDiscovery(chosen, passive: passive)
         defer { picker.tuning.discovery = chosen }
-        return picker.pick(count, from: weightedPool(), using: &generator).compactMap { songs[$0.key] }
+        let picked = picker.pick(count, from: weightedPool(), using: &generator).compactMap { songs[$0.key] }
+        // Other shelves don't offer these again today.
+        let shelf: BrainShelf = isAutoplay ? .autoplay : .radio
+        Task { await BrainFatigueStore.shared.record(picked, shelf: shelf) }
+        return picked
+    }
+
+    /// The listener asked never to be recommended this artist or song.
+    private func isBlocked(_ candidate: RadioCandidate) -> Bool {
+        let blocks = BrainBlockStore.shared.blocks
+        guard !blocks.isEmpty else { return false }
+        if candidate.artistKeys.contains(where: { blocks.isArtistBlocked($0) }) { return true }
+        guard !blocks.songs.isEmpty else { return false }
+        let keys = songs[candidate.key].map(BrainFatigueStore.keys(for:)) ?? [candidate.key]
+        return blocks.isSongBlocked(keys)
+    }
+
+    /// The listener blocked or unblocked something: re-pick the upcoming
+    /// radio songs so nothing blocked waits in the queue.
+    func blocksChanged() {
+        guard isActive, !isPreparing else { return }
+        trace("RADIO_BLOCKS \(BrainBlockStore.shared.blocks.summary)")
+        rebuildUpcoming()
+    }
+
+    /// Songs another shelf offered today, or that played today, step back.
+    private func fatigueWeight(for candidate: RadioCandidate) -> Double {
+        guard !tiredKeys.isEmpty else { return 1 }
+        let tired: Bool
+        if let known = tiredByKey[candidate.key] {
+            tired = known
+        } else {
+            let keys = songs[candidate.key].map(BrainFatigueStore.keys(for:)) ?? [candidate.key]
+            tired = keys.contains { tiredKeys.contains($0) }
+            tiredByKey[candidate.key] = tired
+        }
+        return tired ? BrainFatigueMemory.radioWeight : 1
     }
 
     /// The pool as feedback sees it: removed artists are gone, liked and
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
-        let inOpening = picker.ringCounts.reduce(0, +) < RadioPicker.leadInCount
+        let inOpening = picker.isOpening
         let all = candidates.compactMap { candidate -> RadioCandidate? in
             // An artist taken out of the session doesn't sneak back as a guest.
             guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }
+            // Blocks are law: never, not even as a guest.
+            guard !isBlocked(candidate) else { return nil }
             var weighted = candidate
             weighted.weight = feedback.weight(for: candidate.artistKey)
                 * longTermWeight(for: candidate, opening: inOpening)
+                * fatigueWeight(for: candidate)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.genre = genreByKey[candidate.key]
             weighted.language = languageByKey[candidate.key]
@@ -864,6 +993,7 @@ final class RadioSession {
     }
 
     private func remember(artist: String, delta: Double) {
+        guard BrainSignals.shared.learns else { return }
         Task { await RadioMemoryStore.shared.record(artist: artist, delta: delta) }
     }
 

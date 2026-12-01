@@ -275,7 +275,7 @@ This requires a PR in ApoloEngine and happens **only when Nelson says so**.
 
 ## Phase 7: diagnostics, QA and merge
 
-**Status:** ✅ done. Diagnostics implemented (`RadioDiagnostics` + `RadioDiagnosticsView`), QA on the iPhone and **merged to `main` on Nov 30, 2026 (squash d57b904, PR #84)**.
+**Status:** ✅ done. Diagnostics implemented (`RadioDiagnostics` + `RadioDiagnosticsView`, hidden behind developer mode since Apollo Brain B0), QA on the iPhone and **merged to `main` on Nov 30, 2026 (squash d57b904, PR #84)**.
 
 - [x] Diagnostics in Settings → Player → Radio → **Radio diagnostics**, live while open (refreshes every 2 s, local numbers only):
   - Session: seed, state (active, passive listening, or ended X min ago) and controls.

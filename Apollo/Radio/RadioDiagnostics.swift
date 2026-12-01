@@ -31,6 +31,8 @@ struct RadioDiagnosticsInput: Sendable {
     var now = Date()
     var passive = false
     var tuning = RadioTuning()
+    /// What the brain suggested for this radio, in plain English.
+    var brainPlan: String?
 
     /// Candidates per ring (anchor, near, discovery) and how many are unused.
     var poolByRing = [0, 0, 0]
@@ -134,7 +136,11 @@ struct RadioDiagnostics: Equatable, Sendable {
         let tuning = input.tuning
         let controls = "Controls: discovery=\(tuning.discovery.rawValue) variety=\(tuning.variety.rawValue) "
             + "energy=\(tuning.energy.rawValue)"
-        sections.append(Section(title: "Session", lines: ["Seed: \(seed)", "State: \(state)", controls]))
+        var session = ["Seed: \(seed)", "State: \(state)", controls]
+        if let plan = input.brainPlan {
+            session.append("Brain: \(plan)")
+        }
+        sections.append(Section(title: "Session", lines: session))
 
         let poolTotal = input.poolByRing.reduce(0, +)
         let poolRings = Self.perRing(input.poolByRing, names: ringNames)
