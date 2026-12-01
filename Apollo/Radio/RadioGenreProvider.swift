@@ -6,6 +6,11 @@ struct RadioGenreAnswer: Sendable {
     let family: String
     /// The sources that voted, e.g. ["deezer", "apple"].
     let sources: [String]
+    /// The song doesn't sound like its artist (a salsa song by a reggaeton
+    /// artist), so its artist's neighbours are the wrong company.
+    var outlier = false
+    /// Every source asked, with its answer (diagnostics).
+    var summary = ""
 }
 
 /// A song's genre from a chain of sources, like the energy chain:
@@ -45,7 +50,8 @@ actor RadioGenreProvider {
         }
 
         for round in lookup.rounds(for: reading) {
-            guard reading.needsMore else { break }
+            // A thorough lookup asks every round, to compare song and artist.
+            guard lookup.thorough || reading.needsMore else { break }
             for (source, votes) in await ask(round, about: song) {
                 reading.add(votes, from: source)
             }
@@ -62,8 +68,13 @@ actor RadioGenreProvider {
                 await RadioDiscoveryCache.shared.store(reading, for: Self.cacheKey(songKey), ttl: Self.ttl)
             }
         }
-        guard let family = reading.family else { return nil }
-        return RadioGenreAnswer(family: family.id, sources: reading.sources)
+        guard let family = reading.verdict else { return nil }
+        return RadioGenreAnswer(
+            family: family.id,
+            sources: reading.sources,
+            outlier: reading.isOutlierForArtist,
+            summary: reading.summary
+        )
     }
 
     // MARK: - Cache
@@ -119,6 +130,14 @@ actor RadioGenreProvider {
                 artists: artists
             ) ?? []
             return RadioGenreFamilies.votes(from: names, source: .deezer)
+        case .recording:
+            let durationMS = song.duration > 0 ? song.duration * 1000 : nil
+            let genres = await musicBrainz.recordingGenres(
+                title: song.title,
+                artist: artists.first ?? "",
+                durationMS: durationMS
+            )
+            return RadioGenreFamilies.votes(from: genres, source: .recording)
         case .musicbrainz:
             guard let artist = artists.first, !artist.isEmpty else { return [] }
             let tags = await musicBrainz.artistTags(name: artist, limit: 8)
