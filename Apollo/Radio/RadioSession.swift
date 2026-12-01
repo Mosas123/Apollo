@@ -282,6 +282,16 @@ final class RadioSession {
         input.recenters = stats.recenters
         input.reanchors = stats.reanchors
         input.removedArtists = Array(feedback.removedArtists)
+        input.artistWeights = feedback.artistWeights
+        input.lastAllowed = picker.lastAllowed
+        input.lastKeptOutByGenre = picker.lastKeptOutByGenre
+        for candidate in candidates {
+            switch RadioGenreFamilies.classify(genreByKey[candidate.key]) {
+            case nil: input.poolUnknownGenres += 1
+            case let family? where family.isCoarse: input.poolUmbrellaGenres += 1
+            default: input.poolPreciseGenres += 1
+            }
+        }
 
         input.energyStatus = energyStatus
         input.energyOrigin = stats.energyOrigin

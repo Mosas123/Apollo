@@ -236,6 +236,7 @@ Apple alone left too many songs (and seeds) without a genre: a Bob Marley statio
   - The next 5 queue songs always get Apple's genre.
   - Radio picks found to be a genre jump from the station's once measured leave the queue, and the buffer refills at the end (the next song only with more than 30 s left). Songs the listener added stay. Report: `Dropped once measured (a genre jump from the station's): N`; trace `RADIO_QUEUE dropped once measured: …`.
   - A song of the station's own genre only counts as off for energy beyond twice the tolerance (0.30 instead of 0.15): energy is the noisier signal.
+- [x] **Report: why a song got through.** `Genre jumps kept out at the last pick: N of M songs` (Queue: how many songs the artist rule allowed and how many the genre-step rule kept out; 0 when it had to relax), `Pool genres: X precise · Y umbrella only ("Latin Music") · Z unknown` (Genre: an off song with many umbrella or unknown genres in the pool slipped through for lack of data, not because of the rules), and `Artist weights: … ×0.60 · … ×1.30` (Feedback: the four artists likes and skips moved most).
 - [ ] Step 2: hear every song as it plays (the ApoloEngine tap already used for the seed); a full-song reading replaces the preview's, and previews get a wider tolerance in the picker.
 - [ ] Step 3: the next song from the prefetch (`StreamPrebuffer`, needs a read-only "file ready" hook), before it plays.
 - [ ] Later: without the model, the sound measures alone, once calibrated.

@@ -56,6 +56,16 @@ struct RadioDiagnosticsInput: Sendable {
     var recenters = 0
     var reanchors = 0
     var removedArtists: [String] = []
+    /// Artists whose weight likes and skips moved away from 1 (×0.6, ×1.3).
+    var artistWeights: [String: Double] = [:]
+    /// The last pick: songs the artist rule allowed, and how many genre
+    /// jumps the step rule kept out of them.
+    var lastAllowed = 0
+    var lastKeptOutByGenre = 0
+    /// Pool songs by what is known of their genre.
+    var poolPreciseGenres = 0
+    var poolUmbrellaGenres = 0
+    var poolUnknownGenres = 0
 
     var energyStatus = RadioEnergyStatus.measuring
     /// Where the reference energy came from: a source name, "neighbours"…
@@ -188,7 +198,8 @@ struct RadioDiagnostics: Equatable, Sendable {
             "Songs with guest artists: \(guests)",
             Self.transitions(input),
             "Held back (opened a recent radio from this seed): \(input.heldBack)",
-            "Dropped once measured (a genre jump from the station's): \(input.droppedOnceMeasured)"
+            "Dropped once measured (a genre jump from the station's): \(input.droppedOnceMeasured)",
+            "Genre jumps kept out at the last pick: \(input.lastKeptOutByGenre) of \(input.lastAllowed) songs"
         ]))
 
         var feedback = [
@@ -197,6 +208,9 @@ struct RadioDiagnostics: Equatable, Sendable {
         ]
         if !input.removedArtists.isEmpty {
             feedback.append("Removed artists: " + input.removedArtists.sorted().joined(separator: ", "))
+        }
+        if let weights = Self.artistWeights(input.artistWeights) {
+            feedback.append("Artist weights: " + weights)
         }
         sections.append(Section(title: "Feedback", lines: feedback))
 
@@ -244,6 +258,10 @@ struct RadioDiagnostics: Equatable, Sendable {
         }
         genreLines.append("Genre sources: \(Self.counts(input.genreSources))")
         genreLines.append(
+            "Pool genres: \(input.poolPreciseGenres) precise · \(input.poolUmbrellaGenres) umbrella only "
+                + "(\"Latin Music\") · \(input.poolUnknownGenres) unknown"
+        )
+        genreLines.append(
             "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)"
         )
         genreLines.append("Artists remembered from earlier radios: \(input.rememberedArtists)")
@@ -256,6 +274,18 @@ struct RadioDiagnostics: Equatable, Sendable {
         sections.append(Section(title: "Recent events", lines: events.isEmpty ? ["none"] : events))
 
         self.sections = sections
+    }
+
+    /// "bad bunny ×0.36 · aventura ×1.30": the four weights furthest from 1;
+    /// nil when every artist is still at 1.
+    static func artistWeights(_ weights: [String: Double]) -> String? {
+        let moved = weights.filter { abs($0.value - 1) >= 0.01 }
+        guard !moved.isEmpty else { return nil }
+        return moved
+            .sorted { abs(log($0.value)) > abs(log($1.value)) || ($0.value == $1.value && $0.key < $1.key) }
+            .prefix(4)
+            .map { "\($0.key) ×" + String(format: "%.2f", $0.value) }
+            .joined(separator: " · ")
     }
 
     /// "deezer 12 · apple 3", most used first; "none" when empty.

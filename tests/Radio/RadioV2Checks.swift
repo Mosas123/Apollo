@@ -154,6 +154,8 @@ struct RadioV2Checks {
             "7 songs listened together (3 new)",
             "Held back (opened a recent radio from this seed): 6",
             "Dropped once measured (a genre jump from the station's): 0",
+            "Genre jumps kept out at the last pick: 0 of 0 songs",
+            "Pool genres: 0 precise · 0 umbrella only (\"Latin Music\") · 0 unknown",
             "Target genre: latin-urban from seed (apple+deezer)",
             "Genre sources: deezer 4 · apple 1",
             "+01:15 RADIO_START seed=NÁUFRAGOS"
@@ -161,6 +163,8 @@ struct RadioV2Checks {
             precondition(report.contains(expected), "report misses: \(expected)")
         }
         precondition(RadioDiagnostics(RadioDiagnosticsInput()).report.contains("State: not started"))
+        precondition(RadioDiagnostics.artistWeights([:]) == nil && RadioDiagnostics.artistWeights(["a": 1]) == nil)
+        precondition(RadioDiagnostics.artistWeights(["a": 1.3, "b": 0.36, "c": 1]) == "b ×0.36 · a ×1.30")
         precondition(report.contains("Seed genre votes: not asked yet"))
         precondition(report.contains("Seed sound (audio model): not asked yet"))
         input.seedSound = "off"

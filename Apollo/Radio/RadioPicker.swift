@@ -94,6 +94,10 @@ struct RadioPicker: Sendable {
     /// sound-match bonus.
     var lastSound: [String: Double]?
     static let maxGenreStep = 1
+    /// At the last pick: songs the artist rule allowed, and how many of
+    /// them the genre-step rule kept out (0 when it had to relax). Report.
+    private(set) var lastAllowed = 0
+    private(set) var lastKeptOutByGenre = 0
     /// Score for sounding like the previous song: ± half of this.
     static let soundMatchWeight = 0.16
     /// The seed song's own genre.
@@ -161,6 +165,8 @@ struct RadioPicker: Sendable {
             let gentle = allowed.filter {
                 RadioGenreFamilies.step(from: lastGenre, to: $0.genre) <= Self.maxGenreStep
             }
+            lastAllowed = allowed.count
+            lastKeptOutByGenre = gentle.isEmpty ? 0 : allowed.count - gentle.count
             let smooth = gentle.filter {
                 RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy, limit: maxJump)
             }
