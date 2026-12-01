@@ -69,7 +69,7 @@ jobs:
                 "$HEADS/$head/$head-discogs-effnet-1.$extension"
             done
           done
-          shasum -a 256 build/download/* build/download/heads/*
+          shasum -a 256 build/download/model.* build/download/heads/*
       - name: Convert to Core ML and check against ONNX Runtime
         run: >
           python tools/style-model/convert.py
