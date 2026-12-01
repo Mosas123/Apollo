@@ -10,6 +10,14 @@ enum RadioEnergySource: String, Codable, Sendable {
     case tags
     /// Danceability and moods the audio model heard in the song.
     case audio
+    /// The song's 30 s Deezer preview, heard by the audio model (moods) and
+    /// measured (tempo, hits, loudness, brightness).
+    case preview
+
+    /// Values on the sound scale (moods and measures). The tempo scale
+    /// (Deezer, tags, tempo analysis) reads a 95 BPM reggaeton as calm, so
+    /// the two are never mixed in one station.
+    var isSound: Bool { self == .audio || self == .preview }
 }
 
 /// The energy of one song: 0 = calm, 1 = intense.

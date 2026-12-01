@@ -65,6 +65,10 @@ struct RadioDiagnosticsInput: Sendable {
     var measured = 0
     var upcomingWithEnergy = 0
     var upcoming = 0
+    /// Which scale the station's energies are on ("sound (…)", "tempo (Deezer)").
+    var energyScale: String?
+    /// The next songs with their energy, tempo and source.
+    var upcomingSound: [String] = []
 
     var targetGenre: String?
     /// "seed (apple+deezer)", "seed artist's songs"…
@@ -202,10 +206,17 @@ struct RadioDiagnostics: Equatable, Sendable {
         if let energyTarget = input.targetEnergy {
             reference += " · target \(Self.format(energyTarget))"
         }
-        sections.append(Section(title: "Energy", lines: [
+        var energyLines = [
             reference,
             "Measured songs: \(input.measured) · upcoming with energy: \(input.upcomingWithEnergy)/\(input.upcoming)"
-        ]))
+        ]
+        if let scale = input.energyScale {
+            energyLines.append("Scale: \(scale)")
+        }
+        for (index, line) in input.upcomingSound.enumerated() {
+            energyLines.append("\(index + 1). \(line)")
+        }
+        sections.append(Section(title: "Energy", lines: energyLines))
 
         var genre = "Target genre: \(input.targetGenre ?? "unknown")"
         if input.targetGenre != nil, let origin = input.genreOrigin {

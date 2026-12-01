@@ -10,10 +10,12 @@ enum RadioAudioStyleOutcome: Sendable {
     case failed(String)
 }
 
-/// The genre chain's ears: downloads the seed's 30 s Deezer preview (about
-/// 0.5 MB), turns it into the model's mel patches and asks the style model.
-/// Only for seeds, only when the user turned it on and the model is
-/// installed. Results are cached on disk for 90 days, so a seed is heard once.
+/// The radio's ears: downloads a song's 30 s Deezer preview (about 0.5 MB),
+/// turns it into the model's mel patches and asks the style model, and
+/// measures tempo, hits, loudness and brightness on the same frames. For
+/// seeds (genre and energy) and the songs of the queue (energy), only when
+/// the user turned it on and the model is installed. Results are cached on
+/// disk for 90 days, so a song is heard once.
 actor RadioAudioStyle {
     static let shared = RadioAudioStyle()
 
@@ -69,20 +71,24 @@ actor RadioAudioStyle {
     func analyze(signal: [Float], source: String) async throws -> RadioStyleHearing? {
         guard signal.count >= RadioStyleFrontEnd.sampleRate * 3 else { return nil }
         let started = Date()
-        let patches = RadioStyleFrontEnd.patches(RadioStyleFrontEnd.melFrames(signal))
+        let mel = RadioStyleFrontEnd.melFrames(signal)
+        let patches = RadioStyleFrontEnd.patches(mel)
         guard !patches.isEmpty else { return nil }
         let output = try await RadioStyleModel.shared.output(patches: patches)
         let labels = await RadioStyleModel.shared.labels
         let moodNames = await RadioStyleModel.shared.moodNames
-        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-        Log.player.info("RADIO_STYLE analyzed patches=\(patches.count) ms=\(elapsed)")
-        return RadioStylePolicy.hearing(
+        var hearing = RadioStylePolicy.hearing(
             rows: output.activations,
             labels: labels,
             source: source,
             moodRows: output.moods,
             moodNames: moodNames
         )
+        // Tempo, hits, loudness and brightness come from the same frames.
+        hearing.sound = RadioSoundPolicy.reading(mel: mel, signal: signal)
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+        Log.player.info("RADIO_STYLE analyzed patches=\(patches.count) ms=\(elapsed)")
+        return hearing
     }
 
     /// Keeps what was heard for this song (90 days); a later, fuller
@@ -97,7 +103,8 @@ actor RadioAudioStyle {
 
     private static func cacheKey(_ song: SongItem) -> String {
         let key = RadioKeys.key(song)
-        return key.isEmpty ? "" : "style.v3.\(key)"
+        // v4: hearings carry the sound measures (tempo, hits, loudness).
+        return key.isEmpty ? "" : "style.v4.\(key)"
     }
 
     private func download(_ url: URL) async throws -> URL {

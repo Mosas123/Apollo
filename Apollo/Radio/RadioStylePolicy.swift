@@ -24,6 +24,8 @@ struct RadioStyleHearing: Codable, Equatable, Sendable {
     var moods: [String: Double]?
     /// The moods of each part in `parts`, same order; nil when unknown.
     var partMoods: [[String: Double]]?
+    /// Tempo, hits per second, loudness and brightness of the same audio.
+    var sound: RadioSoundReading?
 }
 
 /// A playlist that might stand for a style (from Deezer's search).
@@ -251,10 +253,25 @@ enum RadioStylePolicy {
                 text += " → energy " + String(format: "%.2f", heardEnergy)
             }
         }
+        if let sound = hearing.sound {
+            text += " · sound: " + RadioSoundPolicy.describe(sound)
+        }
         if !hearing.source.isEmpty {
             text += " · from: " + hearing.source
         }
         return text
+    }
+
+    /// A song's energy from what was heard: the moods (of the parts that
+    /// sound like `family`, when only some do) and the sound measures.
+    /// `part` names the parts used, nil for the whole.
+    static func songEnergy(of hearing: RadioStyleHearing, family: String?) -> (value: Double, part: String?)? {
+        let chosen = energyMoods(of: hearing, family: family)
+        let moodEnergy = chosen.flatMap { energy(fromMoods: $0.moods) }
+        guard let value = RadioSoundPolicy.combined(moods: moodEnergy, sound: hearing.sound?.energy) else {
+            return nil
+        }
+        return (value: value, part: moodEnergy == nil ? nil : chosen?.part)
     }
 
     /// Which playlist stands for a style: editorial ones first (their owner

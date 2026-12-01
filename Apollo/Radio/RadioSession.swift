@@ -42,6 +42,10 @@ final class RadioSession {
         let key: String
         let artist: String
         let value: Double?
+        var bpm: Double?
+        var source: RadioEnergySource?
+        /// Its sound was asked for (a preview), heard or not.
+        var triedSound = false
         var genre: String?
         var genreSources: [String] = []
         var language: String?
@@ -97,6 +101,14 @@ final class RadioSession {
     /// reggaeton artist): its own YouTube mix may bring new artists.
     @ObservationIgnored private var seedIsOutlier = false
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
+    /// With the audio model on, energies come from each song's sound (its
+    /// preview: moods and measures), never from tempo: the two scales differ
+    /// (a 95 BPM reggaeton reads as calm by tempo).
+    @ObservationIgnored private var soundScale = false
+    /// Songs whose sound was asked for (heard or not), and what each gave.
+    @ObservationIgnored private var soundTriedKeys = Set<String>()
+    @ObservationIgnored private var bpmByKey: [String: Double] = [:]
+    @ObservationIgnored private var energySourceByKey: [String: RadioEnergySource] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
     @ObservationIgnored private var languageByKey: [String: String] = [:]
     @ObservationIgnored private var longTermMemory = RadioMemorySnapshot()
@@ -265,7 +277,11 @@ final class RadioSession {
             input.upcomingWithEnergy = upcoming.filter { song in
                 energy(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song)) != nil
             }.count
+            input.upcomingSound = upcoming.prefix(8).map { soundLine($0) }
         }
+        input.energyScale = soundScale
+            ? "sound (moods + measures; queue previews always, the rest of the pool off cellular)"
+            : "tempo (Deezer)"
 
         input.targetGenre = picker.targetGenre
         input.genreOrigin = stats.genreOrigin
@@ -281,6 +297,24 @@ final class RadioSession {
         input.rememberedArtists = longTermMemory.artists.count
         input.events = stats.events
         return input
+    }
+
+    /// "Caile — Bryant Myers: 0.82 · 96 BPM (preview)", or how its energy
+    /// is only estimated.
+    private func soundLine(_ song: SongItem) -> String {
+        let key = RadioKeys.key(song)
+        let name = song.title + " — " + (song.artists.first?.name ?? "?")
+        guard let value = energyByKey[key] else {
+            if let estimate = artistEnergy[RadioKeys.artistKey(song)]?.estimate {
+                return name + ": ~" + String(format: "%.2f", estimate) + " (artist estimate)"
+            }
+            let pending = soundScale && !soundTriedKeys.contains(key)
+            return name + (pending ? ": not heard yet" : ": no energy")
+        }
+        var line = name + ": " + String(format: "%.2f", value)
+        if let bpm = bpmByKey[key] { line += " · \(Int(bpm.rounded())) BPM" }
+        if let source = energySourceByKey[key] { line += " (\(source.rawValue))" }
+        return line
     }
 
     // MARK: - Lifecycle
@@ -300,6 +334,8 @@ final class RadioSession {
         generation &+= 1
         let session = generation
         isActive = true
+        // Decided once per station, so one scale holds for all its songs.
+        soundScale = SettingsStore.shared.radioAudioStyle
         isPreparing = true
         seedTitle = title ?? seed.title
         self.seed = seed
@@ -466,8 +502,14 @@ final class RadioSession {
                 countGenreSources(genre.sources)
             }
             if let language = profile.language { languageByKey[profile.key] = language }
-            if let reading = profile.energy {
-                record(EnergyMeasurement(key: profile.key, artist: profile.artist, value: reading.value))
+            if let reading = profile.energy, reading.source.isSound == soundScale {
+                record(EnergyMeasurement(
+                    key: profile.key,
+                    artist: profile.artist,
+                    value: reading.value,
+                    bpm: reading.bpm,
+                    source: reading.source
+                ))
             }
         }
         seedLookupDone = true
@@ -478,7 +520,12 @@ final class RadioSession {
             stats.seedSound = main.audio
             stats.seedSoundDetails = main.audioDetails
         }
-        let energies = profiles.compactMap { $0.energy?.value }
+        // On the sound scale the seed's energy comes from hearing it (the
+        // preview, then the song as it plays), never from its tempo.
+        let energies = profiles.compactMap { profile -> Double? in
+            guard let reading = profile.energy, reading.source.isSound == soundScale else { return nil }
+            return reading.value
+        }
         if energies.isEmpty {
             // No source knows the seeds: their measured neighbours stand in.
             adoptNeighbourEnergyIfNeeded()
@@ -488,7 +535,9 @@ final class RadioSession {
             }
         } else {
             seedEnergy = energies.reduce(0, +) / Double(energies.count)
-            let measured = profiles.compactMap(\.energy).filter { $0.source != .tags }.map(\.value)
+            let measured = profiles.compactMap(\.energy)
+                .filter { $0.source != .tags && $0.source.isSound == soundScale }
+                .map(\.value)
             measuredSeedEnergy = measured.isEmpty ? nil : measured.reduce(0, +) / Double(measured.count)
             stats.energyOrigin = Set(profiles.compactMap { $0.energy?.source.rawValue }).sorted().joined(separator: "+")
             energyStatus = .ready
@@ -572,6 +621,9 @@ final class RadioSession {
         seedArtistHits.removeAll()
         artistEnergy.removeAll()
         measuredKeys.removeAll()
+        soundTriedKeys.removeAll()
+        bpmByKey.removeAll()
+        energySourceByKey.removeAll()
         energyTask?.cancel()
         energyTask = nil
         lastEnergyRunAt = .distantPast
@@ -1026,6 +1078,15 @@ final class RadioSession {
 
     private func record(_ measurement: EnergyMeasurement) {
         measuredKeys.insert(measurement.key)
+        if measurement.triedSound {
+            soundTriedKeys.insert(measurement.key)
+        }
+        if let bpm = measurement.bpm {
+            bpmByKey[measurement.key] = bpm
+        }
+        if measurement.value != nil, let source = measurement.source {
+            energySourceByKey[measurement.key] = source
+        }
         if let genre = measurement.genre {
             genreByKey[measurement.key] = genre
             countGenreSources(measurement.genreSources)
@@ -1047,10 +1108,13 @@ final class RadioSession {
     private func measureEnergyIfNeeded() {
         guard isActive, !isPreparing, energyTask == nil,
               Date().timeIntervalSince(lastEnergyRunAt) >= 15 else { return }
-        let backlog = energyBacklog(limit: 18)
+        let onCellular = NetworkStatus.shared.isCellular
+        let queueKeys = soundQueueKeys()
+        let backlog = energyBacklog(limit: 18, queueKeys: queueKeys, onCellular: onCellular)
         guard !backlog.isEmpty else { return }
         lastEnergyRunAt = Date()
         let session = generation
+        let onSoundScale = soundScale
         energyTask = Task {
             var start = 0
             while start < backlog.count {
@@ -1061,8 +1125,19 @@ final class RadioSession {
                 start += 3
                 let results = await withTaskGroup(of: EnergyMeasurement.self) { group in
                     for song in chunk {
+                        // The queue's previews always; the rest of the pool
+                        // only off cellular data (about 0.5 MB each).
+                        let hearSound = onSoundScale && (queueKeys.contains(RadioKeys.key(song)) || !onCellular)
                         group.addTask {
-                            let reading = await RadioEnergyProvider.shared.reading(for: song)
+                            var reading: RadioEnergyReading?
+                            if !onSoundScale {
+                                // A preview reading cached by an earlier station
+                                // is on the other scale.
+                                let tempo = await RadioEnergyProvider.shared.reading(for: song)
+                                reading = tempo?.source.isSound == true ? nil : tempo
+                            } else if hearSound {
+                                reading = await RadioEnergyProvider.shared.soundReading(for: song)
+                            }
                             // Deezer for every song; Apple only within the budget.
                             let genre = await RadioGenreProvider.shared.genre(
                                 for: song,
@@ -1076,6 +1151,9 @@ final class RadioSession {
                                 key: RadioKeys.key(song),
                                 artist: RadioKeys.artistKey(song),
                                 value: reading?.value,
+                                bpm: reading?.bpm,
+                                source: reading?.source,
+                                triedSound: hearSound,
                                 genre: genre?.family,
                                 genreSources: genre?.sources ?? [],
                                 language: language
@@ -1169,9 +1247,22 @@ final class RadioSession {
         rebuildUpcoming()
     }
 
-    private func energyBacklog(limit: Int) -> [SongItem] {
+    /// The song playing and the next 8: on the sound scale their previews
+    /// are heard even on cellular data.
+    private func soundQueueKeys() -> Set<String> {
+        let nowPlaying = NowPlaying.shared
+        guard soundScale, nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return [] }
+        return Set(nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(9).map(RadioKeys.key))
+    }
+
+    private func energyBacklog(limit: Int, queueKeys: Set<String> = [], onCellular: Bool = false) -> [SongItem] {
         var result: [SongItem] = []
-        var seen = measuredKeys
+        // A song is done once measured; on the sound scale, once its sound
+        // was asked for, or measured without it while it can't be (cellular,
+        // outside the queue). It comes back when it enters the queue.
+        var seen = measuredKeys.filter { key in
+            !soundScale || soundTriedKeys.contains(key) || (onCellular && !queueKeys.contains(key))
+        }
         let nowPlaying = NowPlaying.shared
         if nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) {
             for song in nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(11) {
@@ -1453,17 +1544,28 @@ final class RadioSession {
     /// energy when nothing measured it (tags and neighbours are guesses);
     /// next to a measured tempo, the two are averaged.
     private func adoptHeardEnergy(_ hearing: RadioStyleHearing) {
-        // Only the parts that sound like the station's genre when the song
-        // changes style (BAILE INoLVIDABLE's salsa after a trap intro).
-        guard let chosen = RadioStylePolicy.energyMoods(of: hearing, family: picker.targetGenre),
-              let heard = RadioStylePolicy.energy(fromMoods: chosen.moods) else { return }
-        let value = measuredSeedEnergy.map { ($0 + heard) / 2 } ?? heard
+        // Moods of the parts that sound like the station's genre when the
+        // song changes style (BAILE INoLVIDABLE's salsa after a trap intro),
+        // plus the sound measures (tempo, hits, loudness, brightness).
+        guard let heard = RadioStylePolicy.songEnergy(of: hearing, family: picker.targetGenre) else { return }
+        // A tempo measurement is on another scale: only averaged in when the
+        // station isn't on the sound scale.
+        let measured = soundScale ? nil : measuredSeedEnergy
+        let value = measured.map { ($0 + heard.value) / 2 } ?? heard.value
         seedEnergy = value
-        let moodsText = chosen.part.map { "danceability and moods of the \($0) part" } ?? "danceability and moods"
-        stats.energyOrigin = measuredSeedEnergy == nil ? "audio (\(moodsText))" : "measured + audio"
+        if let seed {
+            let key = RadioKeys.key(seed)
+            energyByKey[key] = heard.value
+            energySourceByKey[key] = .audio
+            if let bpm = hearing.sound?.bpm { bpmByKey[key] = bpm }
+        }
+        var what = hearing.sound == nil ? "moods" : "moods and sound"
+        if let part = heard.part { what += ", the \(part) part" }
+        stats.energyOrigin = measured == nil ? "audio (\(what))" : "measured + audio"
         energyStatus = .ready
         applyEnergyTarget()
-        trace("RADIO_ENERGY seed=\(String(format: "%.2f", value)) source=audio heard=\(String(format: "%.2f", heard))")
+        let text = String(format: "%.2f", value)
+        trace("RADIO_ENERGY seed=\(text) source=audio heard=\(String(format: "%.2f", heard.value))")
     }
 
     /// When the seed doesn't sound like its artist, its artist's neighbours

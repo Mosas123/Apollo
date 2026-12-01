@@ -18,6 +18,7 @@ struct RadioStyleChecks {
         energyFromTheHeardPart()
         stylePlaylists()
         fillStyles()
+        soundMeasures()
         discogsLabelsBecomeGenres()
         print("RadioStyleChecks passed")
     }
@@ -317,6 +318,94 @@ struct RadioStyleChecks {
         )
         precondition(RadioStylePolicy.fillStyle(for: unsure, family: "tropical") == "Salsa",
                      "an unsure style of the genre still names it")
+    }
+
+    /// A click every `period` samples: a decaying 3 kHz burst on silence.
+    static func clickTrack(bpm: Double, seconds: Int) -> [Float] {
+        let rate = RadioStyleFrontEnd.sampleRate
+        var signal = [Float](repeating: 0, count: rate * seconds)
+        let period = 60 * Double(rate) / bpm
+        var start: Double = 0
+        while Int(start) + 400 < signal.count {
+            for offset in 0..<400 {
+                let time = Double(offset) / Double(rate)
+                let value = 0.8 * exp(-Double(offset) / 80) * sin(2 * Double.pi * 3000 * time)
+                signal[Int(start) + offset] = Float(value)
+            }
+            start += period
+        }
+        return signal
+    }
+
+    /// Tempo, hits per second, loudness and brightness, measured on the
+    /// same mel frames as the model (no model needed).
+    static func soundMeasures() {
+        for bpm in [90.0, 120, 128] {
+            let mel = RadioStyleFrontEnd.melFrames(clickTrack(bpm: bpm, seconds: 20))
+            let envelope = RadioSoundPolicy.onsetEnvelope(mel)
+            guard let found = RadioSoundPolicy.tempo(envelope) else { preconditionFailure("no beat at \(bpm)") }
+            precondition(abs(found - bpm) < 3, "tempo \(found) for \(bpm)")
+            let hits = RadioSoundPolicy.onsetRate(envelope)
+            precondition(abs(hits - bpm / 60) < 0.5, "hits \(hits) for \(bpm)")
+        }
+        let silence = [Float](repeating: 0, count: RadioStyleFrontEnd.sampleRate * 10)
+        let quietMel = RadioStyleFrontEnd.melFrames(silence)
+        precondition(RadioSoundPolicy.tempo(RadioSoundPolicy.onsetEnvelope(quietMel)) == nil, "no beat in silence")
+        precondition(RadioSoundPolicy.loudness(silence) == -90)
+        precondition(RadioSoundPolicy.tempo([]) == nil && RadioSoundPolicy.onsetRate([]) == 0)
+
+        let rate = Double(RadioStyleFrontEnd.sampleRate)
+        func tone(_ hertz: Double, amplitude: Double = 0.5) -> [Float] {
+            (0..<(RadioStyleFrontEnd.sampleRate * 5)).map { index in
+                Float(amplitude * sin(2 * Double.pi * hertz * Double(index) / rate))
+            }
+        }
+        let low = tone(220)
+        let level = RadioSoundPolicy.loudness(low)
+        precondition(abs(level + 9.03) < 0.1, "a 0.5 sine is about -9 dB, got \(level)")
+        let dark = RadioSoundPolicy.brightness(RadioStyleFrontEnd.melFrames(low))
+        let bright = RadioSoundPolicy.brightness(RadioStyleFrontEnd.melFrames(tone(5000)))
+        precondition(dark < 0.01 && bright > 0.9, "brightness \(dark) / \(bright)")
+        precondition(RadioSoundPolicy.brightBand > 40 && RadioSoundPolicy.brightBand < 70)
+
+        let lively = RadioSoundPolicy.energy(bpm: 128, onsetRate: 6, loudness: -8, brightness: 0.25)
+        let calm = RadioSoundPolicy.energy(bpm: nil, onsetRate: 0.5, loudness: -26, brightness: 0.01)
+        precondition(lively > 0.9 && calm < 0.05, "energy \(lively) / \(calm)")
+        precondition(RadioSoundPolicy.combined(moods: 0.8, sound: 0.5).map { abs($0 - 0.71) < 1e-9 } == true)
+        precondition(RadioSoundPolicy.combined(moods: nil, sound: 0.4) == 0.4)
+        precondition(RadioSoundPolicy.combined(moods: 0.6, sound: nil) == 0.6)
+        precondition(RadioSoundPolicy.combined(moods: nil, sound: nil) == nil)
+        precondition(RadioSoundPolicy.folded(45) == 90 && RadioSoundPolicy.folded(240) == 120)
+
+        guard let reading = RadioSoundPolicy.reading(
+            mel: RadioStyleFrontEnd.melFrames(clickTrack(bpm: 120, seconds: 20)),
+            signal: clickTrack(bpm: 120, seconds: 20)
+        ) else { preconditionFailure("reading") }
+        precondition(reading.bpm.map { abs($0 - 120) < 3 } == true)
+        precondition(abs(reading.onsetRate - 2) < 0.5 && reading.loudness < -20, RadioSoundPolicy.describe(reading))
+        precondition(RadioSoundPolicy.reading(mel: [], signal: []) == nil, "too short")
+
+        // The hearing carries the measures; the song's energy blends them
+        // with the moods, and the report shows them.
+        var hearing = RadioStylePolicy.hearing(
+            rows: [[0.6, 0.1]],
+            labels: ["Latin---Salsa", "Hip Hop---Trap"],
+            source: "test",
+            moodRows: [[0.9, 0.1, 0.6, 0.7, 0.2, 0.1]],
+            moodNames: ["danceability", "aggressive", "happy", "party", "relaxed", "sad"]
+        )
+        hearing.sound = RadioSoundReading(bpm: 96, onsetRate: 4, loudness: -10, brightness: 0.1, energy: 0.5)
+        guard let song = RadioStylePolicy.songEnergy(of: hearing, family: nil) else { preconditionFailure("song") }
+        precondition(abs(song.value - (0.7 * 0.78 + 0.3 * 0.5)) < 0.01, "song energy \(song.value)")
+        let details = RadioStylePolicy.details(hearing)
+        let expected = "sound: 96 BPM · 4.0 hits/s · -10 dB · bright 0.10 → 0.50 · from: test"
+        precondition(details.contains(expected), details)
+        var soundOnly = hearing
+        soundOnly.moods = nil
+        precondition(RadioStylePolicy.songEnergy(of: soundOnly, family: nil)?.value == 0.5)
+        let legacy = Data(#"{"styles":[],"top":[],"parts":[],"source":"x"}"#.utf8)
+        precondition((try? JSONDecoder().decode(RadioStyleHearing.self, from: legacy))?.sound == nil,
+                     "hearings cached before the measures still decode")
     }
 
     /// The Deezer playlist that stands for a style.
