@@ -9,6 +9,8 @@ struct RadioGenreAnswer: Sendable {
     /// The song doesn't sound like its artist (a salsa song by a reggaeton
     /// artist), so its artist's neighbours are the wrong company.
     var outlier = false
+    /// MusicBrainz knew the artist's genres, so `outlier` could be judged.
+    var artistKnown = false
     /// Every source asked, with its answer (diagnostics).
     var summary = ""
     /// What the audio model heard ("Salsa 0.62 · Son 0.18"), or why it
@@ -114,6 +116,7 @@ actor RadioGenreProvider {
             family: family.id,
             sources: reading.sources,
             outlier: reading.isOutlierForArtist,
+            artistKnown: reading.artistFamily != nil,
             summary: reading.summary,
             audio: audio,
             audioDetails: audioDetails
@@ -122,8 +125,9 @@ actor RadioGenreProvider {
 
     /// The seed as it really played (ApoloEngine's audio): its hearing
     /// replaces the preview's audio votes, and the verdict is worked out
-    /// again.
-    func hear(_ song: SongItem, hearing: RadioStyleHearing) async -> RadioGenreAnswer? {
+    /// again. `remember: false` only asks what the verdict would be (a
+    /// partial hearing of an intro) and keeps the stored reading as it is.
+    func hear(_ song: SongItem, hearing: RadioStyleHearing, remember: Bool = true) async -> RadioGenreAnswer? {
         let songKey = RadioKeys.key(song)
         guard !songKey.isEmpty else { return nil }
         var reading = await storedReading(for: songKey)
@@ -132,15 +136,18 @@ actor RadioGenreProvider {
             from: .audio,
             note: RadioStylePolicy.describe(hearing.styles)
         )
-        memory[songKey] = reading
-        if !reading.votes.isEmpty {
-            await RadioDiscoveryCache.shared.store(reading, for: Self.cacheKey(songKey), ttl: Self.ttl)
+        if remember {
+            memory[songKey] = reading
+            if !reading.votes.isEmpty {
+                await RadioDiscoveryCache.shared.store(reading, for: Self.cacheKey(songKey), ttl: Self.ttl)
+            }
         }
         guard let family = reading.verdict else { return nil }
         return RadioGenreAnswer(
             family: family.id,
             sources: reading.sources,
             outlier: reading.isOutlierForArtist,
+            artistKnown: reading.artistFamily != nil,
             summary: reading.summary,
             audio: RadioStylePolicy.describe(hearing.styles),
             audioDetails: RadioStylePolicy.details(hearing)

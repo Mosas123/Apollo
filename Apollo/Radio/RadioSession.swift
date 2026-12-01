@@ -102,6 +102,13 @@ final class RadioSession {
     /// The main seed doesn't sound like its artist (a salsa song by a
     /// reggaeton artist): its own YouTube mix may bring new artists.
     @ObservationIgnored private var seedIsOutlier = false
+    /// The seed's genre came from hearing it (its preview, the whole song
+    /// in an earlier radio, or the song as it plays), not only catalogues.
+    @ObservationIgnored private var seedGenreHeard = false
+    /// MusicBrainz knew the seed artist's genres, so `seedIsOutlier` was
+    /// judged against them; otherwise the artist's own songs stand in.
+    @ObservationIgnored private var seedArtistKnown = false
+    @ObservationIgnored private var artistCheckStarted = false
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
     /// With the audio model on, energies come from each song's sound (its
     /// preview: moods and measures), never from tempo: the two scales differ
@@ -386,6 +393,7 @@ final class RadioSession {
             guard session == generation, isActive else { return }
             applySeedProfiles(profiles)
             await adoptPreviewHearing(of: seed, session: session)
+            await checkSeedAgainstArtist(session: session)
         }
 
         Task {
@@ -423,6 +431,7 @@ final class RadioSession {
             if useYouTube {
                 startYouTubeSignal(seed: seed, builder: builder)
             }
+            Task { await checkSeedAgainstArtist(session: session) }
             startListening(to: seed)
             if advanceWhenReady {
                 let nowPlaying = NowPlaying.shared
@@ -528,6 +537,8 @@ final class RadioSession {
         seedLookupDone = true
         if let main = profiles.first?.genre {
             seedIsOutlier = main.outlier
+            seedGenreHeard = main.sources.contains(RadioGenreSource.audio.rawValue)
+            seedArtistKnown = main.artistKnown
             stats.seedGenreVotes = main.summary
                 + (main.outlier ? " (the song doesn't sound like its artist)" : "")
             stats.seedSound = main.audio
@@ -609,6 +620,9 @@ final class RadioSession {
         energyStatus = .measuring
         seedLookupDone = false
         seedIsOutlier = false
+        seedGenreHeard = false
+        seedArtistKnown = false
+        artistCheckStarted = false
         seed = nil
         builder = nil
         candidates.removeAll()
@@ -1548,7 +1562,13 @@ final class RadioSession {
             let last = finished && progress.seconds >= max(RadioStyleFrontEnd.minimumSeconds, heard + 20)
             if first || last {
                 heard = progress.seconds
-                await heardWhilePlaying(seed: seed, signal: listener.snapshot(), seconds: heard, session: session)
+                await heardWhilePlaying(
+                    seed: seed,
+                    signal: listener.snapshot(),
+                    seconds: heard,
+                    partial: !finished,
+                    session: session
+                )
             }
             if finished {
                 if heard == 0 {
@@ -1559,7 +1579,13 @@ final class RadioSession {
         }
     }
 
-    private func heardWhilePlaying(seed: SongItem, signal: [Float], seconds: Int, session: Int) async {
+    private func heardWhilePlaying(
+        seed: SongItem,
+        signal: [Float],
+        seconds: Int,
+        partial: Bool,
+        session: Int
+    ) async {
         guard session == generation, isActive else { return }
         let source = "the song as it played, \(seconds) s"
         let hearing: RadioStyleHearing?
@@ -1570,6 +1596,15 @@ final class RadioSession {
             return
         }
         guard let hearing else { return }
+        // The first ~35 s may be an intro in another style (BAILE
+        // INoLVIDABLE's trap intro before its salsa). When the station
+        // already heard the seed (its preview, or the whole song in an
+        // earlier radio), a partial hearing changes nothing and is not
+        // remembered: the rest of the song decides.
+        if partial, seedGenreHeard {
+            await peekWhilePlaying(seed: seed, hearing: hearing, seconds: seconds, session: session)
+            return
+        }
         await RadioAudioStyle.shared.remember(hearing, for: seed)
         guard let answer = await RadioGenreProvider.shared.hear(seed, hearing: hearing),
               session == generation, isActive else { return }
@@ -1578,8 +1613,11 @@ final class RadioSession {
         let wasOutlier = seedIsOutlier
         // Hearing something that clashes with what the station assumed
         // (latin-urban → tropical) means the seed doesn't sound like its
-        // artist, even when MusicBrainz had no tags to compare with.
+        // artist, even when MusicBrainz had no tags to compare with. The
+        // same genre heard again keeps an earlier verdict (from the
+        // artist's own songs, say).
         seedIsOutlier = answer.outlier || RadioGenreFamilies.contradicts(previous, answer.family)
+            || (wasOutlier && previous == answer.family)
         genreByKey[RadioKeys.key(seed)] = answer.family
         stats.seedGenreVotes = answer.summary
             + (seedIsOutlier ? " (the song doesn't sound like its artist)" : "")
@@ -1596,12 +1634,93 @@ final class RadioSession {
             stats.genreOrigin = "seed (" + answer.sources.sorted().joined(separator: "+") + ", heard while playing)"
             rebuildUpcoming(replacingOffNext: true)
         }
+        seedGenreHeard = seedGenreHeard || answer.sources.contains(RadioGenreSource.audio.rawValue)
+        seedArtistKnown = seedArtistKnown || answer.artistKnown
         adoptHeardEnergy(hearing)
         if seedIsOutlier, !wasOutlier {
             if SettingsStore.shared.radioYouTubeSignal, let builder {
                 startYouTubeSignal(seed: seed, builder: builder)
             }
             await fillStyle(hearing: hearing, family: answer.family, session: session)
+        } else if seedIsOutlier, previous != answer.family {
+            // Already an outlier, now heard as another genre: that genre's
+            // songs join, or the rebuilt queue has nothing of it to pick.
+            await fillStyle(hearing: hearing, family: answer.family, session: session)
+        } else if !seedIsOutlier {
+            await checkSeedAgainstArtist(session: session)
+        }
+    }
+
+    /// A partial hearing of a seed the station already heard: reported, and
+    /// only that.
+    private func peekWhilePlaying(seed: SongItem, hearing: RadioStyleHearing, seconds: Int, session: Int) async {
+        guard let peek = await RadioGenreProvider.shared.hear(seed, hearing: hearing, remember: false),
+              session == generation, isActive else { return }
+        let target = picker.targetGenre ?? "?"
+        let units = await RadioStyleModel.shared.lastUnits
+        stats.liveListening = peek.family == target
+            ? "heard \(seconds) s so far, agrees (\(target)) (\(units))"
+            : "heard \(seconds) s so far, sounds like \(peek.family): keeping \(target) "
+                + "until more of the song is heard (\(units))"
+        trace(
+            "RADIO_STYLE_LIVE seconds=\(seconds) heard=\(peek.audio ?? "?") "
+                + "genre=\(peek.family) kept=\(target) partial=true"
+        )
+    }
+
+    /// When MusicBrainz knows nothing about the seed's artist, the artist's
+    /// own songs in the pool stand in: a salsa seed by an artist whose songs
+    /// here are reggaeton doesn't sound like its artist either, so songs of
+    /// its style join and its YouTube mix may bring new artists. Asked once
+    /// both the seed's genre and the pool are known.
+    private func checkSeedAgainstArtist(session: Int) async {
+        guard session == generation, isActive, seedLookupDone, !seedIsOutlier, !seedArtistKnown,
+              !artistCheckStarted, let seed, !candidates.isEmpty,
+              let target = RadioGenreFamilies.classify(picker.targetGenre), !target.isCoarse else { return }
+        artistCheckStarted = true
+        let seedKey = RadioKeys.key(seed)
+        let artist = RadioKeys.artistKey(seed)
+        let theirs = candidates
+            .filter { $0.artistKey == artist && $0.key != seedKey }
+            .sorted { $0.vibe > $1.vibe }
+            .prefix(6)
+        var families: [String] = []
+        for candidate in theirs {
+            if let known = RadioGenreFamilies.classify(genreByKey[candidate.key]), !known.isCoarse {
+                families.append(known.id)
+                continue
+            }
+            guard let song = songs[candidate.key] else { continue }
+            let genre = await RadioGenreProvider.shared.genre(for: song, lookup: .standard)
+            guard session == generation, isActive else { return }
+            guard let genre else { continue }
+            genreByKey[candidate.key] = genre.family
+            countGenreSources(genre.sources)
+            if let found = RadioGenreFamilies.classify(genre.family), !found.isCoarse {
+                families.append(found.id)
+            }
+        }
+        guard !seedIsOutlier else { return }
+        let verdict = RadioGenreFamilies.soundsUnlikeArtist(target.id, artistSongs: families)
+        let answer = verdict.map { $0 ? "yes" : "no" } ?? "too few known"
+        trace(
+            "RADIO_GENRE artist check: seed=\(target.id) theirs=\(families.joined(separator: ",")) "
+                + "unlike=\(answer)"
+        )
+        guard verdict == true else { return }
+        seedIsOutlier = true
+        let far = families.filter { family in
+            RadioGenreFamilies.classify(family).map { RadioGenreFamilies.distance(target, $0) >= 2 } ?? false
+        }
+        stats.seedGenreVotes = (stats.seedGenreVotes ?? "")
+            + " (the song doesn't sound like its artist: \(far.count) of \(families.count) "
+            + "of their songs here are \(far.first ?? "another genre"))"
+        if SettingsStore.shared.radioYouTubeSignal, let builder {
+            startYouTubeSignal(seed: seed, builder: builder)
+        }
+        if let hearing = await RadioAudioStyle.shared.cached(seed) {
+            guard session == generation, isActive else { return }
+            await fillStyle(hearing: hearing, family: target.id, session: session)
         }
     }
 

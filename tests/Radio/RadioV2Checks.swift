@@ -48,6 +48,7 @@ struct RadioV2Checks {
         songGenreBeatsItsArtist()
         frontierFillsDiscovery()
         genreSteps()
+        seedAgainstArtistSongs()
         smoothTransitions()
         leadInPrefersTheSeedGenre()
         coListenedConfirmsButNeverOverrides()
@@ -1142,6 +1143,23 @@ struct RadioV2Checks {
         input.queueSoundProfiles = 3
         precondition(RadioDiagnostics.transitions(input)
             == "Genre jumps between songs in a row: 2 of 2 known pairs · sound profiles: 3/5")
+    }
+
+    /// Without MusicBrainz tags, the artist's own songs tell whether the
+    /// seed sounds like its artist.
+    static func seedAgainstArtistSongs() {
+        func unlike(_ seed: String, _ theirs: [String?]) -> Bool? {
+            RadioGenreFamilies.soundsUnlikeArtist(seed, artistSongs: theirs)
+        }
+        precondition(unlike("salsa", ["reggaeton", "Urbano latino", "latin trap", nil, "Latin Music"]) == true,
+                     "salsa among reggaeton")
+        precondition(unlike("reggaeton", ["reggaeton", "Urbano latino", "latin trap"]) == false)
+        precondition(unlike("salsa", ["reggaeton", "reggaeton", "Latin Music", nil]) == nil,
+                     "umbrellas and unknowns don't count")
+        precondition(unlike("salsa", ["salsa", "reggaeton", "reggaeton", "latin pop"]) == false,
+                     "an artist who mixes genres")
+        precondition(unlike("Latin Music", ["reggaeton", "reggaeton", "reggaeton"]) == nil,
+                     "a vague seed can't be judged")
     }
 
     /// The next song stays within one genre step of the last one while

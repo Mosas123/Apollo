@@ -261,6 +261,23 @@ enum RadioGenreFamilies {
     /// tropical): both precise, different groups or siblings that don't
     /// blend, and not neighbours. A hearing that only refines (latin →
     /// tropical) or names a neighbour (latin-urban → hip-hop) doesn't.
+    /// How many of the seed artist's other songs need a precise genre
+    /// before they can tell whether the seed sounds like its artist.
+    static let artistSongsToJudge = 3
+
+    /// When MusicBrainz knows nothing about the artist, the artist's own
+    /// songs stand in: the seed doesn't sound like its artist when at least
+    /// two thirds of them with a precise genre are a jump away (a salsa
+    /// song among reggaeton). An artist who mixes genres is not judged
+    /// against. Nil when too few are known to tell.
+    static func soundsUnlikeArtist(_ seed: String?, artistSongs: [String?]) -> Bool? {
+        guard let seed = classify(seed), !seed.isCoarse else { return nil }
+        let known = artistSongs.compactMap { classify($0) }.filter { !$0.isCoarse }
+        guard known.count >= artistSongsToJudge else { return nil }
+        let far = known.filter { distance(seed, $0) >= 2 }.count
+        return far * 3 >= known.count * 2
+    }
+
     static func contradicts(_ assumed: String?, _ heard: String?) -> Bool {
         guard let assumed = classify(assumed ?? ""), let heard = classify(heard ?? ""),
               !assumed.isGeneric, !heard.isGeneric else { return false }
