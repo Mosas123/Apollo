@@ -14,6 +14,8 @@ struct RadioGenreAnswer: Sendable {
     /// What the audio model heard ("Salsa 0.62 · Son 0.18"), or why it
     /// didn't listen ("off", "model not downloaded"). Nil when not asked.
     var audio: String?
+    /// Top 5 styles, the strongest per third and which preview (report).
+    var audioDetails: String?
 }
 
 /// One source's answer: its votes, or why it has none.
@@ -23,6 +25,8 @@ private struct RadioGenreSourceAnswer: Sendable {
     /// A passing failure (a download that broke): ask again next time
     /// instead of remembering "no answer".
     var retry = false
+    /// The audio model's full hearing, for the report.
+    var details: String?
 }
 
 /// A song's genre from a chain of sources, like the energy chain:
@@ -65,6 +69,7 @@ actor RadioGenreProvider {
         }
 
         var audio: String?
+        var audioDetails: String?
         for round in lookup.rounds(for: reading) {
             // A thorough lookup asks every round, to compare song and artist.
             guard lookup.thorough || reading.needsMore else { break }
@@ -76,14 +81,18 @@ actor RadioGenreProvider {
                 audio = reason
             }
             for (source, answer) in await ask(sources, about: song) {
-                if source == .audio { audio = answer.note }
+                if source == .audio {
+                    audio = answer.note
+                    audioDetails = answer.details
+                }
                 guard !answer.retry else { continue }
                 reading.add(answer.votes, from: source, note: answer.note)
             }
         }
         if lookup.audio, audio == nil, reading.hasTried(.audio),
-           let styles = await RadioAudioStyle.shared.cached(song) {
-            audio = RadioStylePolicy.describe(styles)
+           let hearing = await RadioAudioStyle.shared.cached(song) {
+            audio = RadioStylePolicy.describe(hearing.styles)
+            audioDetails = RadioStylePolicy.details(hearing)
         }
 
         if reading != initial {
@@ -103,13 +112,16 @@ actor RadioGenreProvider {
             sources: reading.sources,
             outlier: reading.isOutlierForArtist,
             summary: reading.summary,
-            audio: audio
+            audio: audio,
+            audioDetails: audioDetails
         )
     }
 
     // MARK: - Cache
 
-    private static func cacheKey(_ songKey: String) -> String { "genre.v2.\(songKey)" }
+    /// v3: the audio source and the notes (Nov 30, 2026); older readings
+    /// are asked again so seeds get heard and the report shows reasons.
+    private static func cacheKey(_ songKey: String) -> String { "genre.v3.\(songKey)" }
 
     private func storedReading(for songKey: String) async -> RadioGenreReading {
         if let known = memory[songKey] { return known }
@@ -169,9 +181,12 @@ actor RadioGenreProvider {
             return Self.sourceAnswer(RadioGenreFamilies.votes(from: genres, source: .recording), names: genres)
         case .audio:
             switch await RadioAudioStyle.shared.listen(to: song) {
-            case let .styles(styles):
-                let votes = RadioStylePolicy.votes(styles)
-                return RadioGenreSourceAnswer(votes: votes, note: RadioStylePolicy.describe(styles))
+            case let .heard(hearing):
+                return RadioGenreSourceAnswer(
+                    votes: RadioStylePolicy.votes(hearing.styles),
+                    note: RadioStylePolicy.describe(hearing.styles),
+                    details: RadioStylePolicy.details(hearing)
+                )
             case let .unavailable(reason):
                 return RadioGenreSourceAnswer(note: reason)
             case let .failed(reason):

@@ -140,6 +140,7 @@ final class RadioSession {
         var seedGenreVotes: String?
         /// What the audio model heard in the main seed, or why it didn't listen.
         var seedSound: String?
+        var seedSoundDetails: String?
         var events: [RadioDiagnosticEvent] = []
     }
 
@@ -225,6 +226,7 @@ final class RadioSession {
         input.genreOrigin = stats.genreOrigin
         input.seedGenreVotes = stats.seedGenreVotes
         input.seedSound = stats.seedSound
+        input.seedSoundDetails = stats.seedSoundDetails
         input.genreSources = stats.genreSources
         input.targetLanguage = picker.targetLanguage
         input.genresKnown = genreByKey.count
@@ -388,6 +390,7 @@ final class RadioSession {
             stats.seedGenreVotes = main.summary
                 + (main.outlier ? " (the song doesn't sound like its artist)" : "")
             stats.seedSound = main.audio
+            stats.seedSoundDetails = main.audioDetails
         }
         let energies = profiles.compactMap { $0.energy?.value }
         if energies.isEmpty {

@@ -12,6 +12,7 @@ struct RadioStyleChecks {
         framingAndPatches()
         resampling()
         confidentStyles()
+        hearingByThirds()
         discogsLabelsBecomeGenres()
         print("RadioStyleChecks passed")
     }
@@ -122,6 +123,26 @@ struct RadioStyleChecks {
         precondition(abs(first - 0.3) < 1e-6)
         precondition(abs(second - 0.2) < 1e-6)
         precondition(RadioStylePolicy.average([]).isEmpty)
+    }
+
+    /// The report shows the top 5 and the strongest style in each third, so
+    /// a preview that starts with an intro can be told from a wrong guess.
+    static func hearingByThirds() {
+        let labels = ["Hip Hop---Cloud Rap", "Latin---Salsa", "Hip Hop---Trap"]
+        let intro: [Float] = [0.7, 0.1, 0.3]
+        let salsa: [Float] = [0.1, 0.8, 0.1]
+        let rows = [intro, intro, salsa, salsa, salsa, salsa]
+        precondition(RadioStylePolicy.parts(rows, labels: labels) == ["Cloud Rap", "Salsa", "Salsa"])
+        precondition(RadioStylePolicy.parts([intro], labels: labels) == ["Cloud Rap"], "one patch, one part")
+        precondition(RadioStylePolicy.parts([], labels: labels).isEmpty)
+
+        let source = "BAILE INoLVIDABLE — Bad Bunny, Deezer 1"
+        let hearing = RadioStylePolicy.hearing(rows: rows, labels: labels, source: source)
+        precondition(hearing.styles.first?.label == "Latin---Salsa", "salsa wins on average")
+        precondition(hearing.top.count == 3)
+        let details = RadioStylePolicy.details(hearing)
+        precondition(details.hasPrefix("top 5: Salsa 0.57"), details)
+        precondition(details.hasSuffix("by third: Cloud Rap / Salsa / Salsa · preview: " + source), details)
     }
 
     /// Discogs styles map onto the shared vocabulary; unknown styles fall

@@ -113,8 +113,8 @@ actor RadioStyleModel {
 
     // MARK: - Prediction
 
-    /// Average activation of every style over the patches, in label order.
-    func predict(patches: [[Float]]) throws -> [Float] {
+    /// Every patch's style activations, in label order and patch order.
+    func activations(patches: [[Float]]) throws -> [[Float]] {
         let (loaded, manifest) = try loadModel()
         let frames = manifest.patchFrames
         let bands = manifest.bands
@@ -148,7 +148,7 @@ actor RadioStyleModel {
                 rows.append(Array(values[(index * width)..<((index + 1) * width)]))
             }
         }
-        return RadioStylePolicy.average(rows)
+        return rows
     }
 
     // MARK: - Files

@@ -162,6 +162,11 @@ struct RadioV2Checks {
         ))
         input.seedSound = "Salsa 0.62 · Son Montuno 0.18"
         precondition(RadioDiagnostics(input).report.contains("Seed sound (audio model): Salsa 0.62 · Son Montuno 0.18"))
+        precondition(!RadioDiagnostics(input).report.contains("Seed sound details"), "no details, no line")
+        input.seedSoundDetails = "top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
+        precondition(RadioDiagnostics(input).report.contains(
+            "Seed sound details: top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
+        ))
 
         // Bug 7: the report shows what every source said about the seed.
         input.seedGenreVotes = "apple no answer · recording tropical · musicbrainz latin-urban"
@@ -807,6 +812,39 @@ struct RadioV2Checks {
         heard.add(RadioGenreFamilies.votes(from: ["Salsa", "Son Montuno"], source: .audio), from: .audio)
         heard.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
         precondition(heard.isOutlierForArtist && heard.verdict?.id == "tropical")
+
+        // QA, Nov 30: the model hears Bad Bunny's salsa as trap (Discogs
+        // files his music under hip hop). A neighbour of the artist's genre
+        // confirms the artist: no outlier, and the album and artist decide.
+        var trap = RadioGenreReading()
+        trap.add([], from: .apple)
+        trap.add([], from: .recording)
+        trap.add(RadioGenreFamilies.votes(from: ["Cloud Rap", "Trap", "Pop Rap"], source: .audio), from: .audio)
+        trap.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        trap.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(trap.songFamily?.id == "hip-hop")
+        precondition(!trap.isOutlierForArtist, "trap next to reggaeton is no surprise")
+        precondition(trap.verdict?.id == "latin-urban", "the album and artist are the more precise answer")
+        guard let hipHop = RadioGenreFamilies.classify("hip-hop"),
+              let urbano = RadioGenreFamilies.classify("reggaeton"),
+              let salsaFamily = RadioGenreFamilies.classify("salsa") else {
+            preconditionFailure("families")
+        }
+        precondition(RadioGenreFamilies.areNeighbours(hipHop, urbano))
+        precondition(RadioGenreFamilies.areNeighbours(urbano, hipHop))
+        precondition(!RadioGenreFamilies.areNeighbours(salsaFamily, urbano), "salsa is not reggaeton")
+        precondition(!RadioGenreFamilies.areNeighbours(urbano, urbano), "a family is not its own neighbour")
+
+        // QA, Nov 30: "El Cantante" (Héctor Lavoe), heard as salsa.
+        var lavoe = RadioGenreReading()
+        lavoe.add(RadioGenreFamilies.votes(from: ["Salsa y Tropical"], source: .apple), from: .apple)
+        lavoe.add([], from: .recording, note: "no genres")
+        lavoe.add(RadioGenreFamilies.votes(from: ["Salsa", "Guaguancó", "Afro-Cuban"], source: .audio), from: .audio)
+        lavoe.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        lavoe.add([], from: .musicbrainz, note: "no genres")
+        precondition(lavoe.verdict?.id == "tropical" && !lavoe.isOutlierForArtist)
+        precondition(lavoe.summary
+            == "apple tropical · recording no genres · audio tropical · deezer latin · musicbrainz no genres")
 
         // An umbrella per-song answer doesn't override the album and artist.
         var vague = RadioGenreReading()

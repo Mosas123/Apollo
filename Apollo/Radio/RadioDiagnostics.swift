@@ -73,6 +73,8 @@ struct RadioDiagnosticsInput: Sendable {
     /// What the audio model heard in the seed ("Salsa 0.62 · Son 0.18"), or
     /// why it didn't listen ("off", "model not downloaded", "no preview").
     var seedSound: String?
+    /// Its top 5 styles, the strongest per third and which preview.
+    var seedSoundDetails: String?
     /// Songs each genre source helped to classify.
     var genreSources: [String: Int] = [:]
     var targetLanguage: String?
@@ -195,14 +197,20 @@ struct RadioDiagnostics: Equatable, Sendable {
             genre += " from \(origin)"
         }
         genre += " (known for \(input.genresKnown) songs)"
-        sections.append(Section(title: "Genre & language", lines: [
+        var genreLines = [
             genre,
             "Seed genre votes: \(input.seedGenreVotes ?? "not asked yet")",
-            "Seed sound (audio model): \(Self.describeSound(input.seedSound))",
-            "Genre sources: \(Self.counts(input.genreSources))",
-            "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)",
-            "Artists remembered from earlier radios: \(input.rememberedArtists)"
-        ]))
+            "Seed sound (audio model): \(Self.describeSound(input.seedSound))"
+        ]
+        if let details = input.seedSoundDetails {
+            genreLines.append("Seed sound details: \(details)")
+        }
+        genreLines.append("Genre sources: \(Self.counts(input.genreSources))")
+        genreLines.append(
+            "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)"
+        )
+        genreLines.append("Artists remembered from earlier radios: \(input.rememberedArtists)")
+        sections.append(Section(title: "Genre & language", lines: genreLines))
 
         let events: [String] = input.events.suffix(Self.eventLimit).map { event in
             let time = String(format: "+%02ld:%02ld", event.second / 60, event.second % 60)

@@ -26,6 +26,16 @@ struct DeezerTrackFeatures: Sendable, Decodable {
     /// A 30 s MP3 preview (a signed, expiring address; empty when Deezer
     /// has none).
     let preview: String?
+    let title: String?
+    let artist: DeezerRadioArtist?
+}
+
+/// A track's 30 s preview, and which track it is (for the radio report).
+struct DeezerPreview: Sendable {
+    let url: URL
+    let trackID: Int
+    let title: String
+    let artist: String
 }
 
 struct DeezerAlbumReference: Sendable, Decodable {
@@ -135,10 +145,11 @@ actor DeezerRadioClient {
 
     /// The 30 s preview of a song, via the same track match as
     /// `trackFeatures`.
-    func previewURL(isrc: String?, title: String, artists: [String]) async -> URL? {
-        guard let preview = await trackFeatures(isrc: isrc, title: title, artists: artists)?.preview,
-              !preview.isEmpty else { return nil }
-        return URL(string: preview)
+    func preview(isrc: String?, title: String, artists: [String]) async -> DeezerPreview? {
+        guard let track = await trackFeatures(isrc: isrc, title: title, artists: artists),
+              let address = track.preview, !address.isEmpty,
+              let url = URL(string: address) else { return nil }
+        return DeezerPreview(url: url, trackID: track.id, title: track.title ?? "", artist: track.artist?.name ?? "")
     }
 
     private func matchTrack(isrc: String?, title: String, artists: [String]) async -> DeezerTrackFeatures? {

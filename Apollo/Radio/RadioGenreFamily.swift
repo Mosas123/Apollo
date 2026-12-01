@@ -241,6 +241,22 @@ enum RadioGenreFamilies {
         return members.first
     }
 
+    /// Families of different groups that sound alike: Latin trap is trap,
+    /// reggaeton grew out of dancehall, Latin pop is pop. An audio model
+    /// trained on one often names the other (it hears Bad Bunny as trap).
+    private static let neighbourPairs: [Set<String>] = [
+        ["latin-urban", "hip-hop"],
+        ["latin-urban", "dancehall"],
+        ["latin-urban", "r&b"],
+        ["latin-pop", "pop"]
+    ]
+
+    /// Two different families of different groups that still sound alike.
+    static func areNeighbours(_ lhs: RadioGenreFamily, _ rhs: RadioGenreFamily) -> Bool {
+        let pair: Set<String> = [lhs.id, rhs.id]
+        return lhs.id != rhs.id && neighbourPairs.contains(pair)
+    }
+
     /// Whether two genres fit together: true when they are the same family,
     /// nil when one is too coarse to tell or both blend (rock and metal),
     /// false when they clash.
@@ -303,25 +319,42 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         RadioGenreFamilies.resolve(votes.filter { $0.source == RadioGenreSource.musicbrainz.rawValue })
     }
 
+    /// What its album and artist say: every source but the per-song ones.
+    var contextFamily: RadioGenreFamily? {
+        RadioGenreFamilies.resolve(votes.filter { RadioGenreSource(rawValue: $0.source)?.isPerSong != true })
+    }
+
     /// The song doesn't sound like its artist: a salsa song by a reggaeton
     /// artist. Its artist's neighbours are then the wrong company. Careful on
-    /// purpose: when any precise per-song answer still fits the artist (the
-    /// model also hears some reggaeton), the song is not an outlier.
+    /// purpose: a neighbouring genre (trap for a reggaeton artist) is no
+    /// surprise, and when any precise per-song answer still fits the artist
+    /// (the model also hears some reggaeton), the song is not an outlier.
     var isOutlierForArtist: Bool {
         guard let song = songFamily, let artist = artistFamily,
-              RadioGenreFamilies.relation(song, artist) == false else { return false }
+              RadioGenreFamilies.relation(song, artist) == false,
+              !RadioGenreFamilies.areNeighbours(song, artist) else { return false }
         let perSong = votes
             .filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
             .compactMap { RadioGenreFamilies.classify($0.family) }
-        return !perSong.contains { !$0.isGeneric && RadioGenreFamilies.relation($0, artist) != false }
+        return !perSong.contains { family in
+            !family.isGeneric && Self.fits(family, artist)
+        }
+    }
+
+    /// Same family, siblings that blend, or neighbours across groups.
+    private static func fits(_ family: RadioGenreFamily, _ artist: RadioGenreFamily) -> Bool {
+        RadioGenreFamilies.relation(family, artist) != false || RadioGenreFamilies.areNeighbours(family, artist)
     }
 
     /// The song's genre: what the song itself is when a per-song source
     /// knows it precisely (an album or artist must not outvote the song),
-    /// otherwise every source's vote.
+    /// otherwise every source's vote. When the song only sounds like a
+    /// neighbour of what its album and artist say (trap on a reggaeton
+    /// album), they are the more precise answer.
     var verdict: RadioGenreFamily? {
-        if let song = songFamily, !song.isGeneric { return song }
-        return family
+        guard let song = songFamily, !song.isGeneric else { return family }
+        if let context = contextFamily, RadioGenreFamilies.areNeighbours(song, context) { return context }
+        return song
     }
 
     /// Every source asked, with its answer: "apple latin-urban · recording

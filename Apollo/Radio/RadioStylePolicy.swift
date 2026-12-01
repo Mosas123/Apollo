@@ -7,6 +7,19 @@ struct RadioStyleScore: Codable, Equatable, Sendable {
     let score: Float
 }
 
+/// What the model heard in one preview: the votes, and what the report
+/// shows to judge them.
+struct RadioStyleHearing: Codable, Equatable, Sendable {
+    /// The styles it is confident about (these vote).
+    var styles: [RadioStyleScore]
+    /// The five strongest styles, confident or not.
+    var top: [RadioStyleScore]
+    /// The strongest style in each third of the preview, in time order.
+    var parts: [String]
+    /// Which preview was heard ("BAILE INoLVIDABLE — Bad Bunny, Deezer 3117395011").
+    var source: String
+}
+
 /// From the model's 400 activations to the few styles it is sure about, and
 /// from Discogs style names to the radio's genre vocabulary. Pure.
 enum RadioStylePolicy {
@@ -32,17 +45,22 @@ enum RadioStylePolicy {
         return sums.map { $0 / max(count, 1) }
     }
 
-    /// The styles the model is confident about, strongest first: the top one
-    /// when it reaches `minimumTop`, and up to two more that reach 30 % of it.
-    static func confident(_ scores: [Float], labels: [String]) -> [RadioStyleScore] {
+    /// Every style, strongest first.
+    static func ranked(_ scores: [Float], labels: [String]) -> [RadioStyleScore] {
         var styles: [RadioStyleScore] = []
         for (label, score) in zip(labels, scores) {
             styles.append(RadioStyleScore(label: label, score: score))
         }
-        let ranked = styles.sorted(by: ranksBefore)
-        guard let top = ranked.first, top.score >= minimumTop else { return [] }
+        return styles.sorted(by: ranksBefore)
+    }
+
+    /// The styles the model is confident about, strongest first: the top one
+    /// when it reaches `minimumTop`, and up to two more that reach 30 % of it.
+    static func confident(_ scores: [Float], labels: [String]) -> [RadioStyleScore] {
+        let ordered = ranked(scores, labels: labels)
+        guard let top = ordered.first, top.score >= minimumTop else { return [] }
         let threshold: Float = max(minimumTop, top.score * relativeFloor)
-        let strong = ranked.filter { (style: RadioStyleScore) -> Bool in style.score >= threshold }
+        let strong = ordered.filter { (style: RadioStyleScore) -> Bool in style.score >= threshold }
         return Array(strong.prefix(maximumStyles))
     }
 
@@ -50,6 +68,47 @@ enum RadioStylePolicy {
     private static func ranksBefore(_ lhs: RadioStyleScore, _ rhs: RadioStyleScore) -> Bool {
         if lhs.score != rhs.score { return lhs.score > rhs.score }
         return lhs.label < rhs.label
+    }
+
+    /// The strongest style of each part of the preview. `rows` are the
+    /// patches' activations, in time order.
+    static func parts(_ rows: [[Float]], labels: [String], count: Int = 3) -> [String] {
+        guard !rows.isEmpty, count > 0 else { return [] }
+        var names: [String] = []
+        for part in 0..<count {
+            let lower = part * rows.count / count
+            let upper = (part + 1) * rows.count / count
+            guard lower < upper else { continue }
+            let mean = average(Array(rows[lower..<upper]))
+            if let best = ranked(mean, labels: labels).first {
+                names.append(style(of: best.label))
+            }
+        }
+        return names
+    }
+
+    /// Everything the report needs from one preview's patches.
+    static func hearing(rows: [[Float]], labels: [String], source: String) -> RadioStyleHearing {
+        let mean = average(rows)
+        return RadioStyleHearing(
+            styles: confident(mean, labels: labels),
+            top: Array(ranked(mean, labels: labels).prefix(5)),
+            parts: parts(rows, labels: labels),
+            source: source
+        )
+    }
+
+    /// "top 5: Cloud Rap 0.42 · Trap 0.35 · … · by third: Cloud Rap / Trap /
+    /// Salsa · preview: BAILE INoLVIDABLE — Bad Bunny, Deezer 3117395011".
+    static func details(_ hearing: RadioStyleHearing) -> String {
+        var text = "top 5: \(describe(hearing.top))"
+        if !hearing.parts.isEmpty {
+            text += " · by third: " + hearing.parts.joined(separator: " / ")
+        }
+        if !hearing.source.isEmpty {
+            text += " · preview: " + hearing.source
+        }
+        return text
     }
 
     /// "Latin---Salsa" → "Salsa".
