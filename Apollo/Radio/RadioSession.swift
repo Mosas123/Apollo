@@ -284,6 +284,8 @@ final class RadioSession {
         input.removedArtists = Array(feedback.removedArtists)
         input.artistWeights = feedback.artistWeights
         input.lastAllowed = picker.lastAllowed
+        input.genreEnergyTolerance = picker.genreEnergyTolerance
+        input.genreOutsideShare = picker.genreOutsideShare
         input.lastKeptOutByGenre = picker.lastKeptOutByGenre
         for candidate in candidates {
             switch RadioGenreFamilies.classify(genreByKey[candidate.key]) {
@@ -1095,6 +1097,7 @@ final class RadioSession {
                 * longTermWeight(for: candidate, opening: inOpening)
                 * fatigueWeight(for: candidate)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
+            weighted.energyMeasured = energyByKey[candidate.key] != nil
             weighted.genre = genreByKey[candidate.key]
             weighted.language = languageByKey[candidate.key]
             weighted.sound = soundByKey[candidate.key]
@@ -1353,9 +1356,11 @@ final class RadioSession {
         // A song of the station's own genre only counts as off when its
         // energy is far from the target: energy readings are the noisier
         // signal (a slower bachata on a bachata station stays).
-        let slack = genreMatch == true ? RadioEnergyPolicy.tolerance : 0
+        let limit = genreMatch == true
+            ? max(RadioEnergyPolicy.tolerance * 2, picker.genreEnergyTolerance)
+            : RadioEnergyPolicy.tolerance
         let gap = value.flatMap { measured in picker.targetEnergy.map { abs(measured - $0) } }
-        let energyOff = (gap ?? 0) > RadioEnergyPolicy.tolerance + slack
+        let energyOff = (gap ?? 0) > limit
         let genreOff = genreMatch == false
         let languageOff = RadioLanguagePolicy.matches(languageByKey[key], picker.targetLanguage) == false
         return energyOff || genreOff || languageOff

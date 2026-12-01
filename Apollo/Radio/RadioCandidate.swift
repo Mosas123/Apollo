@@ -26,6 +26,8 @@ struct RadioCandidate: Equatable, Sendable {
     var weight: Double = 1
     /// 0…1 when known (measured, or estimated from the artist's other songs).
     var energy: Double?
+    /// `energy` was measured on this song, not estimated from its artist.
+    var energyMeasured = false
     /// The song's own genre when known (never the artist's or the album's).
     var genre: String?
     /// Listeners of the seed song also play this one (YouTube Music's song

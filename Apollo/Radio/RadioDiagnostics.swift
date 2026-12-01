@@ -56,6 +56,10 @@ struct RadioDiagnosticsInput: Sendable {
     var recenters = 0
     var reanchors = 0
     var removedArtists: [String] = []
+    /// Energy tolerance for songs of the station's genre at the last batch
+    /// of picks, and the share of its measured songs outside the normal one.
+    var genreEnergyTolerance = RadioEnergyPolicy.tolerance
+    var genreOutsideShare: Double?
     /// Artists whose weight likes and skips moved away from 1 (×0.6, ×1.3).
     var artistWeights: [String: Double] = [:]
     /// The last pick: songs the artist rule allowed, and how many genre
@@ -235,6 +239,9 @@ struct RadioDiagnostics: Equatable, Sendable {
         if let scale = input.energyScale {
             energyLines.append("Scale: \(scale)")
         }
+        if let line = Self.genreToleranceLine(input) {
+            energyLines.append(line)
+        }
         for (index, line) in input.upcomingSound.enumerated() {
             energyLines.append("\(index + 1). \(line)")
         }
@@ -274,6 +281,18 @@ struct RadioDiagnostics: Equatable, Sendable {
         sections.append(Section(title: "Recent events", lines: events.isEmpty ? ["none"] : events))
 
         self.sections = sections
+    }
+
+    /// "Tolerance for the station's genre: 0.15 → 0.27 (56% of its measured
+    /// songs outside 0.15)", only when it was widened.
+    static func genreToleranceLine(_ input: RadioDiagnosticsInput) -> String? {
+        let base = RadioEnergyPolicy.tolerance
+        guard input.genreEnergyTolerance > base + 0.000_001 else { return nil }
+        let share = input.genreOutsideShare.map { value in
+            " (\(Int((value * 100).rounded()))% of its measured songs outside \(format(base)))"
+        }
+        let widened = "\(format(base)) → \(format(input.genreEnergyTolerance))"
+        return "Tolerance for the station's genre: " + widened + (share ?? "")
     }
 
     /// "bad bunny ×0.36 · aventura ×1.30": the four weights furthest from 1;

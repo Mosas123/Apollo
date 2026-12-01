@@ -94,6 +94,11 @@ struct RadioPicker: Sendable {
     /// sound-match bonus.
     var lastSound: [String: Double]?
     static let maxGenreStep = 1
+    /// Energy tolerance for songs of the station's own genre, worked out per
+    /// batch of picks (`RadioEnergyPolicy.genreTolerance`), and the share of
+    /// its measured songs that were outside the normal tolerance (report).
+    private(set) var genreEnergyTolerance = RadioEnergyPolicy.tolerance
+    private(set) var genreOutsideShare: Double?
     /// At the last pick: songs the artist rule allowed, and how many of
     /// them the genre-step rule kept out (0 when it had to relax). Report.
     private(set) var lastAllowed = 0
@@ -133,11 +138,12 @@ struct RadioPicker: Sendable {
     /// The song's own data agrees with the seed: at least one known signal
     /// (energy within tolerance, same genre) and none against it.
     func isConfirmed(_ candidate: RadioCandidate) -> Bool {
+        let genreAgrees = RadioGenrePolicy.matches(candidate.genre, targetGenre)
         var energyAgrees: Bool?
         if let energy = candidate.energy, let targetEnergy {
-            energyAgrees = abs(energy - targetEnergy) <= RadioEnergyPolicy.tolerance
+            let limit = genreAgrees == true ? genreEnergyTolerance : RadioEnergyPolicy.tolerance
+            energyAgrees = abs(energy - targetEnergy) <= limit + 0.000_001
         }
-        let genreAgrees = RadioGenrePolicy.matches(candidate.genre, targetGenre)
         // Language never confirms (too many songs share it), it only objects.
         let languageAgrees = RadioLanguagePolicy.matches(candidate.language, targetLanguage)
         if energyAgrees == false || genreAgrees == false || languageAgrees == false { return false }
@@ -204,6 +210,7 @@ struct RadioPicker: Sendable {
         from pool: [RadioCandidate],
         using generator: inout R
     ) -> [RadioCandidate] {
+        resolveGenreTolerance(in: pool)
         var result: [RadioCandidate] = []
         while result.count < count, let candidate = next(from: pool, using: &generator) {
             result.append(candidate)
@@ -220,9 +227,31 @@ struct RadioPicker: Sendable {
         return count
     }
 
+    /// The station's genre among the songs still to pick, measured energies
+    /// only (an artist's estimate is an average and hides the spread).
+    mutating func resolveGenreTolerance(in pool: [RadioCandidate]) {
+        let energies = pool.compactMap { candidate -> Double? in
+            guard !used.contains(candidate.key), candidate.energyMeasured,
+                  RadioGenrePolicy.matches(candidate.genre, targetGenre) == true else { return nil }
+            return candidate.energy
+        }
+        genreEnergyTolerance = RadioEnergyPolicy.genreTolerance(energies: energies, target: targetEnergy)
+        guard let targetEnergy, energies.count >= RadioEnergyPolicy.genreToleranceSample else {
+            genreOutsideShare = nil
+            return
+        }
+        let outside = energies.filter { abs($0 - targetEnergy) > RadioEnergyPolicy.tolerance + 0.000_001 }.count
+        genreOutsideShare = Double(outside) / Double(energies.count)
+    }
+
     func score(_ candidate: RadioCandidate) -> Double {
         let popularity = (candidate.popularity - 0.5) * 2 * tuning.discovery.popularityBias
-        let energy = RadioEnergyPolicy.penalty(energy: candidate.energy, target: targetEnergy)
+        let inGenre = RadioGenrePolicy.matches(candidate.genre, targetGenre) == true
+        let energy = RadioEnergyPolicy.penalty(
+            energy: candidate.energy,
+            target: targetEnergy,
+            tolerance: inGenre ? genreEnergyTolerance : RadioEnergyPolicy.tolerance
+        )
         let genre = RadioGenrePolicy.adjustment(genre: candidate.genre, target: targetGenre)
         let together = candidate.coListened ? Self.coListenedBonus : 0
         let language = RadioLanguagePolicy.adjustment(language: candidate.language, target: targetLanguage)

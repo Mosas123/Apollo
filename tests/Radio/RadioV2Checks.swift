@@ -49,6 +49,7 @@ struct RadioV2Checks {
         frontierFillsDiscovery()
         genreSteps()
         seedAgainstArtistSongs()
+        genreEnergyTolerance()
         smoothTransitions()
         leadInPrefersTheSeedGenre()
         coListenedConfirmsButNeverOverrides()
@@ -1206,6 +1207,57 @@ struct RadioV2Checks {
                      "an artist who mixes genres")
         precondition(unlike("Latin Music", ["reggaeton", "reggaeton", "reggaeton"]) == nil,
                      "a vague seed can't be judged")
+    }
+
+    /// QA, Dec 1 (Rechazame): a seed whose energy is extreme for its genre
+    /// (a bachata heard at 0.83) doesn't push its own genre out in favour of
+    /// another genre at that energy.
+    static func genreEnergyTolerance() {
+        func widened(_ energies: [Double], _ target: Double?) -> Double {
+            RadioEnergyPolicy.genreTolerance(energies: energies, target: target)
+        }
+        let base = RadioEnergyPolicy.tolerance
+        let bachatas = [0.6, 0.62, 0.65, 0.66, 0.7, 0.72, 0.75, 0.8, 0.85]
+        precondition(abs(widened(bachatas, 0.83) - 0.23) < 1e-6, "widened until enough of the genre fits")
+        precondition(widened([0.8, 0.82, 0.85], 0.83) == base, "too few to tell")
+        precondition(widened(Array(repeating: 0.8, count: 10), 0.83) == base, "all inside: unchanged")
+        precondition(abs(widened(Array(repeating: 0.3, count: 10), 0.83) - 0.35) < 1e-6, "never past the ceiling")
+        precondition(widened(bachatas, nil) == base)
+
+        var pool: [RadioCandidate] = []
+        for (index, value) in [0.6, 0.62, 0.64, 0.65, 0.66, 0.68].enumerated() {
+            var song = RadioCandidate(
+                key: "bachata\(index)", artistKey: "b\(index)", ring: .near, vibe: 0.7, popularity: 0.5,
+                genre: "bachata"
+            )
+            song.energy = value
+            song.energyMeasured = true
+            pool.append(song)
+        }
+        for index in 0..<6 {
+            var song = RadioCandidate(
+                key: "perreo\(index)", artistKey: "p\(index)", ring: .near, vibe: 0.7, popularity: 0.5,
+                genre: "Latin Music"
+            )
+            song.energy = 0.8
+            song.energyMeasured = true
+            pool.append(song)
+        }
+        var picker = RadioPicker()
+        picker.targetGenre = "tropical"
+        picker.targetEnergy = 0.83
+        var generator = SplitMix64(state: 5)
+        let picks = picker.pick(4, from: pool, using: &generator)
+        precondition(picks.allSatisfy { $0.genre == "bachata" }, "the station's genre stays ahead")
+        precondition(abs(picker.genreEnergyTolerance - 0.23) < 1e-6)
+        precondition(picker.genreOutsideShare.map { abs($0 - 5.0 / 6.0) < 1e-6 } == true)
+
+        var input = RadioDiagnosticsInput()
+        precondition(RadioDiagnostics.genreToleranceLine(input) == nil, "only when widened")
+        input.genreEnergyTolerance = 0.27
+        input.genreOutsideShare = 0.56
+        precondition(RadioDiagnostics.genreToleranceLine(input)
+            == "Tolerance for the station's genre: 0.15 → 0.27 (56% of its measured songs outside 0.15)")
     }
 
     /// The next song stays within one genre step of the last one while
