@@ -929,14 +929,29 @@ final class RadioSession {
     /// Re-picks the radio songs after the next one. Songs the listener added
     /// themselves stay in place; the next song stays because it may already
     /// be preloaded. `restoring` puts back a previous upcoming list (undo).
-    private func rebuildUpcoming(restoring saved: [SongItem]? = nil) {
+    /// `replacingOffNext`: when the station's target just changed (salsa
+    /// heard where reggaeton was assumed), the next song is re-picked too if
+    /// it no longer fits and the current song has more than 30 s left, so no
+    /// reggaeton sits between the salsa seed and its salsa queue.
+    private func rebuildUpcoming(restoring saved: [SongItem]? = nil, replacingOffNext: Bool = false) {
         let nowPlaying = NowPlaying.shared
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
         let firstUpcoming = nowPlaying.queueIndex + 1
         let history = Array(nowPlaying.queueSongs[..<firstUpcoming])
         let upcoming = Array(nowPlaying.queueSongs[firstUpcoming...])
-        var rebuilt = history + upcoming.prefix(1)
-        for song in upcoming.dropFirst() {
+        var rebuilt = history
+        var toRepick = Array(upcoming.dropFirst())
+        if let next = upcoming.first {
+            let remaining = nowPlaying.duration - nowPlaying.currentTime
+            let key = RadioKeys.key(next)
+            if replacingOffNext, ringByKey[key] != nil, nowPlaying.duration > 0, remaining > 30, isOff(next) {
+                toRepick.insert(next, at: 0)
+                trace("RADIO_QUEUE next song re-picked: \(next.title) no longer fits")
+            } else {
+                rebuilt.append(next)
+            }
+        }
+        for song in toRepick {
             let key = RadioKeys.key(song)
             if let ring = ringByKey[key] {
                 picker.release(key, ring: ring)
@@ -1025,7 +1040,7 @@ final class RadioSession {
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
         let inOpening = picker.isOpening
-        let all = candidates.compactMap { candidate -> RadioCandidate? in
+        var all = candidates.compactMap { candidate -> RadioCandidate? in
             // An artist taken out of the session doesn't sneak back as a guest.
             guard !candidate.artistKeys.contains(where: feedback.isRemoved) else { return nil }
             // Blocks are law: never, not even as a guest.
@@ -1038,6 +1053,15 @@ final class RadioSession {
             weighted.genre = genreByKey[candidate.key]
             weighted.language = languageByKey[candidate.key]
             return weighted
+        }
+        // A seed that doesn't sound like its artist: songs of a clashing
+        // genre (its artist's reggaeton around its salsa) stay out while
+        // enough others are left; unknown genres stay.
+        if seedIsOutlier, let target = picker.targetGenre {
+            let fitting = all.filter { RadioGenrePolicy.matches($0.genre, target) != false }
+            if picker.unusedCount(in: fitting) >= RadioBufferPolicy.targetAhead {
+                all = fitting
+            }
         }
         // Long-session rules are soft: they never starve the queue.
         let leashed = all.filter { RadioLongSessionPolicy.isWithinLeash(vibe: $0.vibe) }
@@ -1252,17 +1276,21 @@ final class RadioSession {
         guard !refinedOpening,
               picker.targetEnergy != nil || picker.targetGenre != nil || picker.targetLanguage != nil else { return }
         refinedOpening = true
-        let off = upcomingAfterNext().contains { song in
-            let key = RadioKeys.key(song)
-            let value = energy(key: key, artist: RadioKeys.artistKey(song))
-            let energyOff = RadioEnergyPolicy.penalty(energy: value, target: picker.targetEnergy) > 0
-            let genreOff = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == false
-            let languageOff = RadioLanguagePolicy.matches(languageByKey[key], picker.targetLanguage) == false
-            return energyOff || genreOff || languageOff
-        }
-        guard off else { return }
+        let upcoming = NowPlaying.shared.upcomingSongs(prefixLimit: 11)
+        guard upcoming.contains(where: { isOff($0) }) else { return }
         trace("RADIO_ENERGY refining the opening songs")
-        rebuildUpcoming()
+        rebuildUpcoming(replacingOffNext: true)
+    }
+
+    /// A queued song that no longer fits the station's targets: energy past
+    /// the tolerance, or a known genre or language that clashes.
+    private func isOff(_ song: SongItem) -> Bool {
+        let key = RadioKeys.key(song)
+        let value = energy(key: key, artist: RadioKeys.artistKey(song))
+        let energyOff = RadioEnergyPolicy.penalty(energy: value, target: picker.targetEnergy) > 0
+        let genreOff = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == false
+        let languageOff = RadioLanguagePolicy.matches(languageByKey[key], picker.targetLanguage) == false
+        return energyOff || genreOff || languageOff
     }
 
     /// The song playing and the next 8: on the sound scale their previews
@@ -1544,7 +1572,7 @@ final class RadioSession {
         if previous != answer.family {
             picker.targetGenre = answer.family
             stats.genreOrigin = "seed (" + answer.sources.sorted().joined(separator: "+") + ", heard while playing)"
-            rebuildUpcoming()
+            rebuildUpcoming(replacingOffNext: true)
         }
         adoptHeardEnergy(hearing)
         if seedIsOutlier, !wasOutlier {
@@ -1623,7 +1651,7 @@ final class RadioSession {
         stats.styleFill = "\(pool.candidates.count) \(style) songs from a Deezer playlist (\(further) as discovery)"
         trace("RADIO_STYLE_FILL style=\(style) added=\(pool.candidates.count) discovery=\(further) had=\(have)")
         if !pool.candidates.isEmpty {
-            rebuildUpcoming()
+            rebuildUpcoming(replacingOffNext: true)
         }
     }
 
