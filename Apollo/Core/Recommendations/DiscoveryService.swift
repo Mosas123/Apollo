@@ -17,7 +17,7 @@ enum DiscoveryService {
         let ai = await ForYouService.musicSongs()
         let items = ai.isEmpty
             ? await SurpriseMeService.musicQueue(seedVideoId: NowPlaying.shared.videoId, shelf: .forYou)
-            : await BrainFatigueStore.shared.fresh(ai, shelf: .forYou, minimum: min(ai.count, 8))
+            : await Brain.recommend(.forYou, sources: [.songs(ai, ring: .near, vibe: 0.8)])
         if !items.isEmpty { cachedSongs = (Date(), items) }
         return items
     }

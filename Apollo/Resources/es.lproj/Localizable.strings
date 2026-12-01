@@ -10,10 +10,14 @@
 "2010s" = "Años 2010";
 "30 minutes" = "30 minutos";
 "45 minutes" = "45 minutos";
+"A book you haven't met yet." = "Un libro que todavía no conoces.";
+"A fresh song, chosen for right now." = "Una canción nueva, elegida para este momento.";
+"A new episode from somewhere unexpected." = "Un episodio nuevo de donde menos lo esperas.";
 "A radio from the songs of this playlist" = "Una radio con las canciones de esta playlist";
 "AI Provider" = "Proveedor de IA";
 "API Key" = "Clave de API";
 "API Secret" = "Secreto de API";
+"APOLLO'S PICK" = "ELEGIDO POR APOLLO";
 "About" = "Acerca de";
 "Accent Color" = "Color de acento";
 "Account" = "Cuenta";
@@ -258,6 +262,7 @@
 "Featured playlists for you" = "Playlists destacadas para ti";
 "February" = "Febrero";
 "Feel Good" = "Buenas vibras";
+"Find your next listen" = "Encuentra qué escuchar";
 "Finding album…" = "Buscando álbum…";
 "Finding artist…" = "Buscando artista…";
 "Finding similar tracks…" = "Buscando música similar…";
@@ -321,6 +326,7 @@
 "Learning paused for this session" = "Aprendizaje pausado en esta sesión";
 "Left" = "A la izquierda";
 "Lesser-known related tracks" = "Canciones similares menos conocidas";
+"Let the sky decide" = "Deja que el cielo decida";
 "Library" = "Biblioteca";
 "Library Sync" = "Sincronización de la biblioteca";
 "Light" = "Claro";
@@ -457,6 +463,7 @@
 "Opaque" = "Opaco";
 "Open Playlist" = "Abrir playlist";
 "Open Podcast" = "Abrir podcast";
+"Open a new world" = "Abre un mundo nuevo";
 "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key." = "Opcional. Recibe sugerencias basadas en lo que escuchas. La app comprueba cada canción en YouTube Music. Necesitas tu propia clave de API.";
 "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search." = "Opcional. Consigue una clave gratuita en podcastindex.org para completar las portadas y los datos de los podcasts. Si no la configuras, se usará la búsqueda de podcasts de iTunes.";
 "Options" = "Opciones";

@@ -142,8 +142,13 @@ Split in three steps, one push each:
 - [x] Same rules for every screen: blocks are law, the memory against repetition (fresh songs first, tired ones only to reach the minimum) and the radio's variety rules.
 - [x] **"Similar to this song"** and **Daily Discover** use it. Daily Discover now picks from the three liked songs' pools together, so songs close to several of them rise and no artist repeats.
 
-**Next steps:**
-- [ ] Surprise me and For you: the AI picks and the listener's taste (today's last-resort search) become sources of the engine.
+**Step 2 — status:** done locally, not pushed yet.
+- [x] The engine takes several **sources** (`BrainSource`): radio pools around seed songs, and ready-made lists in one ring with one vibe.
+- [x] **Surprise me** asks the engine with two sources: the AI's picks (near ring, vibe 0.8, when an AI provider is configured) and stations around what's playing (or the listener's top and liked songs). A song both agree on rises. When fewer than 8 songs come out, songs by the listener's learned artists and genres join as a third source (anchor ring). The objective: 30 songs, at least 10.
+- [x] **For you** (songs) asks the engine with the AI's picks: 15 songs, at least 8. Note: Daily Discover and For you are built but no screen shows them yet; B5 brings them to Home.
+- [x] The Surprise me banner on Home ("Let the sky decide"…) is now translated in the five languages.
+
+**Next step:**
 - [ ] The Spotify Home and YouTube Music shelves become sources too.
 
 ## Phase B5: Home by objectives

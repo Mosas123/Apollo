@@ -10,10 +10,14 @@
 "2010s" = "Années 2010";
 "30 minutes" = "30 minutes";
 "45 minutes" = "45 minutes";
+"A book you haven't met yet." = "Un livre que vous ne connaissez pas encore.";
+"A fresh song, chosen for right now." = "Un nouveau titre, choisi pour maintenant.";
+"A new episode from somewhere unexpected." = "Un nouvel épisode venu d'ailleurs.";
 "A radio from the songs of this playlist" = "Une radio avec les titres de cette playlist";
 "AI Provider" = "Fournisseur d’IA";
 "API Key" = "Clé API";
 "API Secret" = "Secret API";
+"APOLLO'S PICK" = "LE CHOIX D'APOLLO";
 "About" = "À propos";
 "Accent Color" = "Couleur d’accentuation";
 "Account" = "Compte";
@@ -258,6 +262,7 @@
 "Featured playlists for you" = "Playlists à la une pour vous";
 "February" = "Février";
 "Feel Good" = "Bonne humeur";
+"Find your next listen" = "Trouvez votre prochaine écoute";
 "Finding album…" = "Recherche de l’album…";
 "Finding artist…" = "Recherche de l’artiste…";
 "Finding similar tracks…" = "Recherche de titres similaires…";
@@ -321,6 +326,7 @@
 "Learning paused for this session" = "Apprentissage en pause pour cette session";
 "Left" = "À gauche";
 "Lesser-known related tracks" = "Des titres similaires moins connus";
+"Let the sky decide" = "Laissez le ciel décider";
 "Library" = "Bibliothèque";
 "Library Sync" = "Synchronisation de la bibliothèque";
 "Light" = "Clair";
@@ -457,6 +463,7 @@
 "Opaque" = "Opaque";
 "Open Playlist" = "Ouvrir la playlist";
 "Open Podcast" = "Ouvrir le podcast";
+"Open a new world" = "Ouvrez un nouveau monde";
 "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key." = "Facultatif. Un modèle d’IA vous propose des morceaux à partir de votre historique. Chaque suggestion est vérifiée sur YouTube Music avant d’apparaître. Nécessite votre propre clé API.";
 "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search." = "Facultatif. Créez une clé gratuite sur podcastindex.org pour enrichir les images et les informations des podcasts. Sans clé, l’app utilise la recherche de podcasts iTunes.";
 "Options" = "Options";

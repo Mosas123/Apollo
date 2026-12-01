@@ -10,10 +10,14 @@
 "2010s" = "2010 年代";
 "30 minutes" = "30 分钟";
 "45 minutes" = "45 分钟";
+"A book you haven't met yet." = "一本你还没读过的书。";
+"A fresh song, chosen for right now." = "一首新歌，为此刻而选。";
+"A new episode from somewhere unexpected." = "一集来自意想不到之处的新节目。";
 "A radio from the songs of this playlist" = "用这个歌单里的歌曲生成电台";
 "AI Provider" = "AI 服务";
 "API Key" = "API 密钥";
 "API Secret" = "API 私钥";
+"APOLLO'S PICK" = "APOLLO 精选";
 "About" = "关于";
 "Accent Color" = "强调色";
 "Account" = "账户";
@@ -258,6 +262,7 @@
 "Featured playlists for you" = "为你推荐的精选歌单";
 "February" = "二月";
 "Feel Good" = "愉悦";
+"Find your next listen" = "发现下一个想听的";
 "Finding album…" = "正在查找专辑…";
 "Finding artist…" = "正在查找艺人…";
 "Finding similar tracks…" = "正在查找相似歌曲…";
@@ -321,6 +326,7 @@
 "Learning paused for this session" = "本次播放已暂停学习";
 "Left" = "左对齐";
 "Lesser-known related tracks" = "较少人知的相关歌曲";
+"Let the sky decide" = "让天空来决定";
 "Library" = "资料库";
 "Library Sync" = "资料库同步";
 "Light" = "浅色";
@@ -457,6 +463,7 @@
 "Opaque" = "不透明";
 "Open Playlist" = "打开播放列表";
 "Open Podcast" = "打开播客";
+"Open a new world" = "打开一个新世界";
 "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key." = "可选功能：AI 根据收听记录推荐歌曲，每首推荐都会先在 YouTube Music 中验证。需要使用你自己的 API 密钥。";
 "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search." = "可选功能：在 podcastindex.org 申请免费密钥，以补充播客封面和信息。未配置时使用 iTunes 播客搜索。";
 "Options" = "选项";

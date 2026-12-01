@@ -1,23 +1,47 @@
 import Foundation
 
+/// Where the engine's candidates come from.
+enum BrainSource: Sendable {
+    /// A quick radio pool around each of these songs.
+    case seeds([SongItem])
+    /// A ready-made list (the AI's picks, songs by the listener's artists),
+    /// all in one ring with one vibe.
+    case songs([SongItem], ring: RadioRing, vibe: Double)
+}
+
 /// The one recommendation engine (B4c): the Radio v2 pool, generalized.
-/// A screen describes what it wants (`BrainObjective`); the engine builds
-/// candidates from its sources, merges them (songs several sources agree
-/// on rise), and applies the same rules everywhere: blocks, the memory
+/// A screen describes what it wants (`BrainObjective`) and where to look
+/// (`BrainSource`); the engine merges the candidates (songs several sources
+/// agree on rise), and applies the same rules everywhere: blocks, the memory
 /// against repetition and the radio's variety rules.
-///
-/// Sources today: radio pools from seed songs. Next: the AI picks, the
-/// listener's taste and the Spotify Home become sources too.
 enum Brain {
     static func recommend(_ objective: BrainObjective, seeds: [SongItem], quick: Bool = true) async -> [SongItem] {
-        guard !seeds.isEmpty else { return [] }
-        let pools = await seedPools(seeds, quick: quick)
-        var merged: [String: SongItem] = [:]
-        for pool in pools {
-            merged.merge(pool.songs) { current, _ in current }
+        await recommend(objective, sources: [.seeds(seeds)], quick: quick)
+    }
+
+    static func recommend(_ objective: BrainObjective, sources: [BrainSource], quick: Bool = true) async -> [SongItem] {
+        var lists: [[RadioCandidate]] = []
+        var known: [String: SongItem] = [:]
+        var seeds: [SongItem] = []
+        for source in sources {
+            switch source {
+            case .seeds(let songs):
+                seeds += songs
+            case .songs(let songs, let ring, let vibe):
+                let entries = songs.map { (key: RadioKeys.key($0), artists: RadioKeys.artistKeys($0)) }
+                lists.append(BrainRecommendPolicy.listCandidates(entries, ring: ring, vibe: vibe))
+                for song in songs where known[RadioKeys.key(song)] == nil {
+                    known[RadioKeys.key(song)] = song
+                }
+            }
         }
-        let songs = merged
-        let candidates = BrainRecommendPolicy.merge(pools.map(\.candidates))
+        for pool in await seedPools(seeds, quick: quick) {
+            lists.append(pool.candidates)
+            known.merge(pool.songs) { current, _ in current }
+        }
+        guard !lists.isEmpty else { return [] }
+        let songs = known
+        let candidates = BrainRecommendPolicy.merge(lists)
 
         let blocks = await MainActor.run { BrainBlockStore.shared.blocks }
         var tired: Set<String> = []
@@ -54,6 +78,7 @@ enum Brain {
 
     /// One quick radio pool per seed, built in parallel.
     private static func seedPools(_ seeds: [SongItem], quick: Bool) async -> [RadioPool] {
+        guard !seeds.isEmpty else { return [] }
         let allowExplicit = !ExplicitContentPolicy.hidesExplicit
         return await withTaskGroup(of: (Int, RadioPool).self) { group in
             for (index, seed) in seeds.enumerated() {

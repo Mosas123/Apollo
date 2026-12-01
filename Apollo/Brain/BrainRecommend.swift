@@ -30,6 +30,23 @@ struct BrainObjective: Equatable, Sendable {
         )
     }
 
+    /// Surprise me: a long queue of fresh songs from the AI's picks and
+    /// stations around what's playing.
+    static let surprise = BrainObjective(
+        shelf: .surprise,
+        count: 30,
+        minimum: 10,
+        tuning: RadioTuning(discovery: .balanced, variety: .varied)
+    )
+
+    /// For you: the AI's picks for this listener, one shelf.
+    static let forYou = BrainObjective(
+        shelf: .forYou,
+        count: 15,
+        minimum: 8,
+        tuning: RadioTuning(discovery: .balanced, variety: .varied)
+    )
+
     /// Daily Discover: songs close to several liked songs, one shelf of 10.
     static let dailyDiscover = BrainObjective(
         shelf: .dailyDiscover,
@@ -77,6 +94,31 @@ enum BrainRecommendPolicy {
             candidate.vibe = min((bestVibe[key] ?? candidate.vibe) + consensusBonus * extra, 1)
             return candidate
         }
+    }
+
+    /// Candidates from a ready-made list (the AI's picks, songs by the
+    /// listener's artists): one per song, in order, all in `ring` with
+    /// `vibe`. Each entry is a song's key and its credited artists, primary
+    /// first.
+    static func listCandidates(
+        _ entries: [(key: String, artists: [String])],
+        ring: RadioRing,
+        vibe: Double
+    ) -> [RadioCandidate] {
+        var seen = Set<String>()
+        var candidates: [RadioCandidate] = []
+        for entry in entries where !entry.key.isEmpty && seen.insert(entry.key).inserted {
+            var candidate = RadioCandidate(
+                key: entry.key,
+                artistKey: entry.artists.first ?? "",
+                ring: ring,
+                vibe: vibe,
+                popularity: 0.5
+            )
+            candidate.otherArtistKeys = Array(entry.artists.dropFirst())
+            candidates.append(candidate)
+        }
+        return candidates
     }
 
     /// The candidates a screen shows: never excluded or blocked ones; fresh

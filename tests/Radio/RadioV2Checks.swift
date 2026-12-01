@@ -869,7 +869,26 @@ struct RadioV2Checks {
         precondition(Set(topped.prefix(3)) == ["f1", "f2", "f3"], "fresh songs come first")
         precondition(!topped.contains("blocked") && !topped.contains("seed"), "blocks are law, seeds never return")
 
+        // Ready-made lists (AI picks, taste search) become candidates, one per song.
+        let listed = BrainRecommendPolicy.listCandidates(
+            [(key: "a1", artists: ["bad bunny", "jhayco"]), (key: "a1", artists: ["bad bunny"]),
+             (key: "", artists: ["nobody"]), (key: "a2", artists: [])],
+            ring: .near,
+            vibe: 0.8
+        )
+        precondition(listed.map(\.key) == ["a1", "a2"], "no duplicates, no empty keys")
+        precondition(listed[0].artistKey == "bad bunny" && listed[0].otherArtistKeys == ["jhayco"])
+        precondition(listed[0].artistKeys == ["bad bunny", "jhayco"], "guests count for blocks and variety")
+        precondition(listed.allSatisfy { $0.ring == .near && $0.vibe == 0.8 })
+        // An AI pick a station also brings rises above both.
+        let station = [RadioCandidate(key: "a1", artistKey: "bad bunny", ring: .anchor, vibe: 0.7, popularity: 0.5)]
+        let agreed = BrainRecommendPolicy.merge([listed, station])
+        precondition(agreed[0].ring == .anchor && abs(agreed[0].vibe - 0.85) < 0.000_1)
+
         // The objectives screens ask for.
+        precondition(BrainObjective.surprise.shelf == .surprise && BrainObjective.surprise.count == 30)
+        precondition(BrainObjective.surprise.minimum == 10)
+        precondition(BrainObjective.forYou.shelf == .forYou && BrainObjective.forYou.minimum == 8)
         let similar = BrainObjective.similar(limit: 8)
         precondition(similar.shelf == nil && similar.count == 8 && similar.minimum == 8)
         precondition(similar.tuning.variety == .varied && similar.opening == .normal)

@@ -10,10 +10,14 @@
 "2010s" = "2010s";
 "30 minutes" = "30 minutes";
 "45 minutes" = "45 minutes";
+"A book you haven't met yet." = "A book you haven't met yet.";
+"A fresh song, chosen for right now." = "A fresh song, chosen for right now.";
+"A new episode from somewhere unexpected." = "A new episode from somewhere unexpected.";
 "A radio from the songs of this playlist" = "A radio from the songs of this playlist";
 "AI Provider" = "AI Provider";
 "API Key" = "API Key";
 "API Secret" = "API Secret";
+"APOLLO'S PICK" = "APOLLO'S PICK";
 "About" = "About";
 "Accent Color" = "Accent Color";
 "Account" = "Account";
@@ -258,6 +262,7 @@
 "Featured playlists for you" = "Featured playlists for you";
 "February" = "February";
 "Feel Good" = "Feel Good";
+"Find your next listen" = "Find your next listen";
 "Finding album…" = "Finding album…";
 "Finding artist…" = "Finding artist…";
 "Finding similar tracks…" = "Finding similar tracks…";
@@ -321,6 +326,7 @@
 "Learning paused for this session" = "Learning paused for this session";
 "Left" = "Left";
 "Lesser-known related tracks" = "Lesser-known related tracks";
+"Let the sky decide" = "Let the sky decide";
 "Library" = "Library";
 "Library Sync" = "Library Sync";
 "Light" = "Light";
@@ -457,6 +463,7 @@
 "Opaque" = "Opaque";
 "Open Playlist" = "Open Playlist";
 "Open Podcast" = "Open Podcast";
+"Open a new world" = "Open a new world";
 "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key." = "Optional. An AI model suggests songs from your history; each suggestion is verified on YouTube Music before it appears. Uses your own API key.";
 "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search." = "Optional. Create a free key at podcastindex.org to enrich podcast art and metadata. Without it, the app falls back to iTunes podcast search.";
 "Options" = "Options";

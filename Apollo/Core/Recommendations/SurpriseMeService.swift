@@ -6,62 +6,62 @@ import Foundation
 /// from it (so it varies), excluding what was just offered.
 @MainActor
 enum SurpriseMeService {
-    /// A longer queue for a "Surprise me" session: AI picks first (when
-    /// configured), then YouTube Music recommendations (radio) from a seed.
-    /// Never just replays the user's library; the AI/radio keeps suggesting.
+    /// A longer queue for a "Surprise me" session, built by the brain's
+    /// engine from two sources: the AI's picks (when configured) and
+    /// stations around what's playing (or the listener's top and liked
+    /// songs). Songs both agree on rise. Never just replays the user's
+    /// library; blocks, the memory against repetition and variety rules
+    /// apply.
     static func musicQueue(
         seedVideoId: String?,
         excluding: String? = nil,
         refreshAI: Bool = false,
         shelf: BrainShelf = .surprise
     ) async -> [SongItem] {
-        var items: [SongItem] = []
-        var seen = Set<String>()
+        var sources: [BrainSource] = []
 
         // 1) AI picks, fresh on refill so it keeps learning from the profile.
         if AIProviderClient.configured() != nil {
-            for song in await ForYouService.musicSongs(force: refreshAI) {
-                guard song.videoId != excluding,
-                      song.videoId != seedVideoId,
-                      seen.insert(song.videoId).inserted else { continue }
-                items.append(song)
+            let picks = await ForYouService.musicSongs(force: refreshAI)
+            if !picks.isEmpty {
+                sources.append(.songs(picks, ring: .near, vibe: 0.8))
             }
         }
 
-        // 2) Apollo stations until ~30 songs.
-        if items.count < 30 {
-            for seed in await stationSeeds(preferred: seedVideoId, excluding: excluding) {
-                let station = await RadioSuggestions.similarSongs(to: seed, limit: 25, quick: true)
-                for song in station {
-                    guard song.videoId != excluding,
-                          song.videoId != seed.videoId,
-                          seen.insert(song.videoId).inserted else { continue }
-                    items.append(song)
-                    if items.count >= 30 { break }
-                }
-                if items.count >= 30 { break }
-            }
+        // 2) Apollo stations around the seeds.
+        let seeds = await stationSeeds(preferred: seedVideoId, excluding: excluding)
+        if !seeds.isEmpty {
+            sources.append(.seeds(seeds))
         }
+
+        var objective = BrainObjective.surprise
+        objective.shelf = shelf
+        var items = await Brain.recommend(objective, sources: sources)
 
         // 3) Last resort: songs by the listener's learned artists and genres.
         if items.count < 8 {
-            let queries = TasteProfileStore.shared.topArtists(limit: 4)
-                + TasteProfileStore.shared.topGenres(limit: 2)
-            for query in queries {
-                guard let results = try? await SpotifyCatalogProvider().search(query, limit: 10) else { continue }
-                let songs = results.tracks.map { SpotifyCatalogMapper.song(from: $0) }
-                for song in songs where song.videoId != excluding && song.videoId != seedVideoId {
-                    guard seen.insert(song.videoId).inserted else { continue }
-                    items.append(song)
-                    if items.count >= 15 { break }
-                }
-                if items.count >= 15 { break }
+            let taste = await tasteSongs()
+            if !taste.isEmpty {
+                items = await Brain.recommend(objective, sources: sources + [.songs(taste, ring: .anchor, vibe: 0.6)])
             }
         }
+        return items.filter { $0.videoId != excluding && $0.videoId != seedVideoId }
+    }
 
-        // Songs another shelf offered today (or that played today) go,
-        // as long as enough are left.
-        return await BrainFatigueStore.shared.fresh(items, shelf: shelf, minimum: min(items.count, 10))
+    /// Songs by the listener's learned artists and genres, from search.
+    private static func tasteSongs() async -> [SongItem] {
+        let queries = TasteProfileStore.shared.topArtists(limit: 4) + TasteProfileStore.shared.topGenres(limit: 2)
+        var songs: [SongItem] = []
+        var seen = Set<String>()
+        for query in queries {
+            guard let results = try? await SpotifyCatalogProvider().search(query, limit: 10) else { continue }
+            let found = results.tracks.map { SpotifyCatalogMapper.song(from: $0) }
+            for song in found where seen.insert(song.videoId).inserted {
+                songs.append(song)
+            }
+            if songs.count >= 15 { break }
+        }
+        return songs
     }
 
     /// Top-played and liked songs act as station seeds (not as the queue itself).
