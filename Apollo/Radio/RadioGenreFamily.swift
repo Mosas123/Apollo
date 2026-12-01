@@ -467,15 +467,29 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     /// catalogues filing the album wrong. Not when the recording's own tags
     /// answered, nor when a catalogue is missing or only an umbrella
     /// ("Latin Music", as for BAILE INoLVIDABLE): then the hearing decides.
-    var overruledHearing: RadioGenreFamily? {
+    /// Also Apple's genre when the model is only one step off and the
+    /// artist's MusicBrainz tags agree with Apple (bachata heard as bolero
+    /// and Latin pop: the model has no strong bachata style). A jump away
+    /// from both is still the hearing's call (a salsa song by a reggaeton
+    /// artist).
+    var overruledHearing: RadioGenreFamily? { overrule?.family }
+
+    /// The overruling genre and the source that agreed with Apple.
+    private var overrule: (family: RadioGenreFamily, partner: RadioGenreSource)? {
         let perSong = votes.filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
         guard !perSong.isEmpty, perSong.allSatisfy({ $0.source == RadioGenreSource.audio.rawValue }),
               let heard = songFamily, !heard.isGeneric,
-              let apple = answer(of: .apple), let deezer = answer(of: .deezer),
-              apple.id == deezer.id, !apple.isCoarse,
-              RadioGenreFamilies.relation(heard, apple) == false,
-              !RadioGenreFamilies.areNeighbours(heard, apple) else { return nil }
-        return apple
+              let apple = answer(of: .apple), !apple.isCoarse else { return nil }
+        if let deezer = answer(of: .deezer), deezer.id == apple.id,
+           RadioGenreFamilies.relation(heard, apple) == false,
+           !RadioGenreFamilies.areNeighbours(heard, apple) {
+            return (family: apple, partner: .deezer)
+        }
+        if RadioGenreFamilies.distance(heard, apple) == 1, let artist = artistFamily,
+           RadioGenreFamilies.distance(artist, apple) == 0 {
+            return (family: apple, partner: .musicbrainz)
+        }
+        return nil
     }
 
     /// One source's own answer.
@@ -492,7 +506,7 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         let failed = (notes ?? [:]).keys.filter { !tried.contains($0) && order.contains($0) }
         let listed = (tried + failed).sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
         guard !listed.isEmpty else { return "not asked yet" }
-        let overruled = overruledHearing
+        let overruled = overrule
         return listed.map { source in
             if !tried.contains(source) {
                 return "\(source) \(notes?[source] ?? "failed") (will retry)"
@@ -500,7 +514,8 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
             let answer = RadioGenreFamilies.resolve(votes.filter { $0.source == source })?.id
                 ?? notes?[source] ?? "no answer"
             if source == RadioGenreSource.audio.rawValue, let overruled {
-                return "\(source) \(answer) (overruled: apple and deezer agree on \(overruled.id))"
+                let agreed = "apple and \(overruled.partner.rawValue) agree on \(overruled.family.id)"
+                return "\(source) \(answer) (overruled: \(agreed))"
             }
             return "\(source) \(answer)"
         }.joined(separator: " · ")

@@ -1133,6 +1133,25 @@ struct RadioV2Checks {
         bridge.add(RadioGenreFamilies.votes(from: ["bachata", "merengue"], source: .musicbrainz), from: .musicbrainz)
         precondition(bridge.artistFamily?.id == "tropical")
         precondition(!bridge.isOutlierForArtist, "Latin pop by a bachata artist")
+
+        // QA, Dec 1: Dile al Amor (Aventura) heard as Latin pop, one step
+        // from what Apple and the artist's tags agree on: they win.
+        var bachata = RadioGenreReading()
+        bachata.add(RadioGenreFamilies.votes(from: ["Tropical"], source: .apple), from: .apple)
+        bachata.add([], from: .recording, note: "not found")
+        bachata.add(RadioGenreFamilies.votes(from: ["Latin Pop"], source: .audio), from: .audio)
+        bachata.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        bachata.add(RadioGenreFamilies.votes(from: ["bachata", "merengue"], source: .musicbrainz), from: .musicbrainz)
+        precondition(bachata.songFamily?.id == "latin-pop")
+        precondition(bachata.verdict?.id == "tropical" && !bachata.isOutlierForArtist)
+        precondition(bachata.summary.contains("audio latin-pop (overruled: apple and musicbrainz agree on tropical)"))
+        precondition(!bachata.hearingAgrees)
+        // A jump away from both is still the hearing's call.
+        var salsa = bachata
+        salsa.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
+        salsa.add(RadioGenreFamilies.votes(from: ["Salsa"], source: .audio), from: .audio)
+        salsa.add(RadioGenreFamilies.votes(from: ["reggaeton", "latin trap"], source: .musicbrainz), from: .musicbrainz)
+        precondition(salsa.verdict?.id == "tropical" && salsa.isOutlierForArtist)
     }
 
     /// QA, Dec 1: salsa, then Latin urban, then salsa again felt awful.
