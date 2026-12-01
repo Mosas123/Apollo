@@ -23,6 +23,7 @@ swiftc \
   "$ROOT/Apollo/Brain/ListenerModel.swift" \
   "$ROOT/Apollo/Brain/BrainFatigue.swift" \
   "$ROOT/Apollo/Brain/BrainRecommend.swift" \
+  "$ROOT/Apollo/Radio/RadioFrontier.swift" \
   "$ROOT/tests/Radio/RadioV2Checks.swift" \
   -o "$OUT"
 "$OUT"

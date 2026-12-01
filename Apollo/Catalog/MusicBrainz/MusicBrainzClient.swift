@@ -221,6 +221,47 @@ struct MusicBrainzClient: @unchecked Sendable {
         return Array(result.prefix(limit))
     }
 
+    /// Genres and tags the MusicBrainz community gave this recording: what
+    /// the song itself is, not its artist ("salsa" for a salsa song by a
+    /// reggaeton artist). Most voted first; cached for the app run. Two
+    /// gated requests (search, then the recording).
+    func recordingGenres(title: String, artist: String, durationMS: Int?) async -> [String] {
+        guard let recording = try? await lookup(title: title, artist: artist, durationMS: durationMS) else {
+            return []
+        }
+        let key = "recording:\(recording.id)"
+        if let cached = await MusicBrainzTagCache.shared.tags(for: key) {
+            return cached
+        }
+
+        await MusicBrainzGate.shared.wait()
+        var components = URLComponents(string: "https://musicbrainz.org/ws/2/recording/\(recording.id)")
+        components?.queryItems = [
+            URLQueryItem(name: "inc", value: "tags+genres"),
+            URLQueryItem(name: "fmt", value: "json")
+        ]
+        guard let url = components?.url else { return [] }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(ArtistDetailResponse.self, from: data) else {
+            return []
+        }
+        let candidates = MusicBrainzTagPolicy.candidates(
+            genres: (decoded.genres ?? []).map(\.name),
+            tags: (decoded.tags ?? []).map { (name: $0.name, count: $0.count) }
+        )
+        let result = MusicBrainzTagPolicy.select(candidates, limit: 8)
+        await MusicBrainzTagCache.shared.store(result, for: key)
+        return result
+    }
+
     private func releaseGroupTagCandidates(artistID: String) async -> [MusicBrainzTagCandidate] {
         await MusicBrainzGate.shared.wait()
         var components = URLComponents(string: "https://musicbrainz.org/ws/2/release-group")

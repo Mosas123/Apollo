@@ -45,6 +45,8 @@ struct RadioV2Checks {
         genreFamilies()
         genreVotes()
         genreLookupRounds()
+        songGenreBeatsItsArtist()
+        frontierFillsDiscovery()
         leadInPrefersTheSeedGenre()
         coListenedConfirmsButNeverOverrides()
         longSessionRules()
@@ -155,6 +157,22 @@ struct RadioV2Checks {
             precondition(report.contains(expected), "report misses: \(expected)")
         }
         precondition(RadioDiagnostics(RadioDiagnosticsInput()).report.contains("State: not started"))
+        precondition(report.contains("Seed genre votes: not asked yet"))
+
+        // Bug 7: the report shows what every source said about the seed.
+        input.seedGenreVotes = "apple no answer · recording tropical · musicbrainz latin-urban"
+        input.youTube = .done(matched: 3, added: 0, heldBack: 7)
+        var detailed = RadioDiagnostics(input).report
+        for expected in [
+            "Seed genre votes: apple no answer · recording tropical · musicbrainz latin-urban",
+            "3 songs listened together (0 new, 7 held back: artists no other source links)"
+        ] {
+            precondition(detailed.contains(expected), "report misses: \(expected)")
+        }
+        input.youTube = .done(matched: 3, added: 7, heldBack: 0, opened: true)
+        detailed = RadioDiagnostics(input).report
+        let opened = "3 songs listened together (7 new, new artists allowed: the seed doesn't sound like its artist)"
+        precondition(detailed.contains(opened), "report misses: \(opened)")
     }
 
     static func artistRule() {
@@ -704,8 +722,16 @@ struct RadioV2Checks {
         precondition(RadioGenreLookup.cacheOnly.rounds(for: empty).isEmpty)
         precondition(RadioGenreLookup.light.rounds(for: empty) == [[.deezer]])
         precondition(RadioGenreLookup.standard.rounds(for: empty) == [[.deezer], [.apple]])
-        precondition(RadioGenreLookup.seed.rounds(for: empty) == [[.apple, .deezer], [.musicbrainz]],
-                     "seeds ask Apple and Deezer together; MusicBrainz only when they are unsure")
+        precondition(RadioGenreLookup.seed.rounds(for: empty) == [[.apple, .deezer, .recording], [.musicbrainz]],
+                     "seeds ask Apple, Deezer and the recording together, then the artist")
+        precondition(!RadioGenreLookup.standard.allows(.recording), "only seeds ask for the recording")
+
+        var seedAsked = RadioGenreReading()
+        seedAsked.add([], from: .apple)
+        seedAsked.add([], from: .deezer)
+        seedAsked.add([], from: .musicbrainz)
+        precondition(RadioGenreLookup.seed.rounds(for: seedAsked) == [[.recording]],
+                     "a reading cached before recordings existed still asks the recording")
 
         var asked = RadioGenreReading()
         asked.add(RadioGenreFamilies.votes(from: ["Reggae"], source: .deezer), from: .deezer)
@@ -893,6 +919,59 @@ struct RadioV2Checks {
         precondition(similar.shelf == nil && similar.count == 8 && similar.minimum == 8)
         precondition(similar.tuning.variety == .varied && similar.opening == .normal)
         precondition(BrainObjective.dailyDiscover.shelf == .dailyDiscover && BrainObjective.dailyDiscover.count == 10)
+    }
+
+    /// Bug 7: a salsa song by a reggaeton artist (BAILE INoLVIDABLE) got a
+    /// reggaeton station, because only the artist's tags answered.
+    static func songGenreBeatsItsArtist() {
+        let artistTags = ["reggaeton", "latin trap", "urbano latino", "latin", "trap"]
+        var outlier = RadioGenreReading()
+        outlier.add([], from: .apple)
+        outlier.add(RadioGenreFamilies.votes(from: ["salsa"], source: .recording), from: .recording)
+        outlier.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(outlier.songFamily?.id == "tropical")
+        precondition(outlier.artistFamily?.id == "latin-urban")
+        precondition(outlier.isOutlierForArtist, "salsa and reggaeton clash")
+        precondition(outlier.verdict?.id == "tropical", "the song wins over its artist's many tags")
+        precondition(outlier.summary == "apple no answer · recording tropical · musicbrainz latin-urban")
+
+        var typical = RadioGenreReading()
+        typical.add(RadioGenreFamilies.votes(from: ["reggaeton"], source: .recording), from: .recording)
+        typical.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(!typical.isOutlierForArtist && typical.verdict?.id == "latin-urban")
+
+        var coarse = RadioGenreReading()
+        coarse.add(RadioGenreFamilies.votes(from: ["latin"], source: .recording), from: .recording)
+        coarse.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(!coarse.isOutlierForArtist, "an umbrella answer can't tell")
+
+        var appleOnly = RadioGenreReading()
+        appleOnly.add(RadioGenreFamilies.votes(from: ["Salsa y Tropical"], source: .apple), from: .apple)
+        appleOnly.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(appleOnly.songFamily == nil, "Apple's genre is per album, not per song")
+        precondition(!appleOnly.isOutlierForArtist)
+
+        precondition(RadioGenreReading().summary == "not asked yet")
+        precondition(RadioGenreSource.recording.weight > RadioGenreSource.apple.weight)
+    }
+
+    /// Bug 8: the discovery ring was always empty because the seed's own
+    /// related artists (linked, so "near") led the frontier.
+    static func frontierFillsDiscovery() {
+        let entries = [
+            RadioFrontierEntry(id: "related7", weight: 3, linked: true),
+            RadioFrontierEntry(id: "related8", weight: 3, linked: true),
+            RadioFrontierEntry(id: "second-b", weight: 2, linked: false),
+            RadioFrontierEntry(id: "second-a", weight: 2, linked: false),
+            RadioFrontierEntry(id: "second-c", weight: 1, linked: false)
+        ]
+        precondition(RadioFrontierPolicy.pick(entries, count: 2, preferUnlinked: false) == ["related7", "related8"])
+        precondition(RadioFrontierPolicy.pick(entries, count: 2, preferUnlinked: true) == ["second-a", "second-b"],
+                     "unlinked artists first, ties by id")
+        precondition(RadioFrontierPolicy.pick(entries, count: 4, preferUnlinked: true)
+                     == ["second-a", "second-b", "second-c", "related7"], "linked ones fill in")
+        precondition(RadioFrontierPolicy.pick(entries, count: 0, preferUnlinked: true).isEmpty)
+        precondition(RadioFrontierPolicy.pick([], count: 4, preferUnlinked: true).isEmpty)
     }
 
     /// Two songs of the same artist and album, different genres: the one

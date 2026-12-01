@@ -79,6 +79,8 @@ NowPlaying ──(5 events)──▶ RadioSession (@MainActor, @Observable)
 | 1 · Near | Related artists, same genre | Spotify related + Deezer `/artist/radio` |
 | 2 · Discovery | Neighbours of neighbours, co-listening | ListenBrainz (verified) + Deezer related |
 
+An artist is **near** when any source links it to the seed's artist, and **discovery** otherwise. The discovery round fetches the most-referenced artists of the frontier (artists met in the related lists of artists already fetched), **unlinked ones first** (`RadioFrontierPolicy`). Before that, the seed's own related artists beyond the first six led the frontier with a head start, so every "discovery" pick was linked and landed in near: the discovery ring stayed at 0 (Bad Bunny radio, Nov 30, 2026).
+
 **Vibe:** the ring's base, plus a **consensus** bonus (when the song or artist appears in several sources), plus MusicBrainz tags shared with the seed.
 
 **Mix by Discovery** (ring 0 / 1 / 2):
@@ -192,6 +194,10 @@ Apple alone left too many songs (and seeds) without a genre: a Bob Marley statio
 - [x] **Matching.** Same family: match. Different groups: clash (−0.3). Same group: members of `rock`, `urban` (hip-hop and R&B), `reggae` and `electronic` blend (neutral); in `latin` and `asian` each member is its own world (salsa still clashes with reggaeton). An umbrella next to a precise family is neutral.
 - [x] **Seed artist's songs.** Their consensus works on groups first, then on one family when the songs agree; it also narrows an umbrella target ("latin" becomes "tropical"). A late, vaguer seed answer never undoes a precise target.
 - [x] **Diagnostics** show where the target genre came from and how many songs each source classified.
+- [x] **The seed's own recording.** A salsa song by a reggaeton artist (Bad Bunny's "BAILE INoLVIDABLE") got a reggaeton station, because Apple and Deezer had no answer and MusicBrainz only described the artist. Seeds now also ask for the **MusicBrainz recording's** genres and tags (`recordingGenres`, two gated requests, cached for the app run). The recording counts 1.2, more than any other source, because it is the only one that describes the song itself (Apple and Deezer are per album). A seed lookup asks Apple, Deezer and the recording together, then always the artist, so song and artist can be compared.
+- [x] **Outlier seeds.** When the recording's family clashes with the artist's (salsa vs reggaeton), the seed "doesn't sound like its artist": the recording's family becomes the target (the artist's many tags can't outvote it), and the seed's own YouTube mix may bring new artists (see Phase 6). An umbrella answer ("latin") never makes an outlier.
+- [x] **Diagnostics** list what every source said about the seed: "Seed genre votes: apple no answer · recording tropical · deezer no answer · musicbrainz latin-urban (the song doesn't sound like its artist)".
+- [ ] To investigate: why Apple and Deezer often don't match a seed (seen with Bad Bunny and Drake seeds).
 - Considered and left out: Spotify artist genres (being removed, often empty), Music Understanding (no genre), Discogs (genre and style, but 25–60 requests per minute), Last.fm tags (needs an API key and is non-commercial only; a good fit for a user add-on through the `metadata` capability).
 - [ ] Later, with ApoloEngine audio: an on-device style classifier. Essentia's Discogs-EffNet (400 styles) is the reference, but its AGPL licence rules out bundling it as is.
 
@@ -227,6 +233,7 @@ This requires a PR in ApoloEngine and happens **only when Nelson says so**.
 - Only **title and artist** are taken, and only from official audio tracks or official videos; covers, lyric videos and user uploads are discarded.
 - Each name is looked up on Spotify with an **exact match**. Anything not found is discarded. **Nothing plays from YouTube.**
 - Songs already in the pool are only **marked** as "listened together". A new song only enters (as near, with that reason) when its artist is the seed's or one another source already links to the seed: **YouTube only confirms, it never brings new artists**. Its mixes of very famous songs drift into party hits (a Bob Marley radio got Rihanna, J.Lo and Black Eyed Peas, Nov 30, 2026).
+- **Exception: outlier seeds.** When the seed doesn't sound like its artist (its recording's genre clashes with the artist's, see "Genre chain"), the artist's neighbours are the wrong company and the seed's own mix is the best guide, so its new artists may enter (as near). The YouTube step waits up to 8 s for the seed's genre lookup to know this. Diagnostics say which rule applied: "N held back: artists no other source links" or "new artists allowed: the seed doesn't sound like its artist".
 - "Listened together" gives a small bonus and counts as a **confirming** signal in the lead-in, but it **never overrides** a known energy or genre that contradicts the seed.
 - With a Spotify seed, the radio waits up to 12 s for its playable YouTube version to resolve. If there is none (e.g. it plays through an add-on), the radio continues without this signal.
 - If YouTube changes or fails, the radio continues with the other sources.

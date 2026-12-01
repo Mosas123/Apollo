@@ -90,6 +90,9 @@ final class RadioSession {
     @ObservationIgnored private var seedEnergy: Double?
     /// The seed's own energy lookup finished (with or without an answer).
     @ObservationIgnored private var seedLookupDone = false
+    /// The main seed doesn't sound like its artist (a salsa song by a
+    /// reggaeton artist): its own YouTube mix may bring new artists.
+    @ObservationIgnored private var seedIsOutlier = false
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
     @ObservationIgnored private var languageByKey: [String: String] = [:]
@@ -135,6 +138,8 @@ final class RadioSession {
         var genreOrigin: String?
         /// Songs each genre source helped to classify.
         var genreSources: [String: Int] = [:]
+        /// What every genre source said about the main seed.
+        var seedGenreVotes: String?
         var events: [RadioDiagnosticEvent] = []
     }
 
@@ -254,6 +259,7 @@ final class RadioSession {
 
         input.targetGenre = picker.targetGenre
         input.genreOrigin = stats.genreOrigin
+        input.seedGenreVotes = stats.seedGenreVotes
         input.genreSources = stats.genreSources
         input.targetLanguage = picker.targetLanguage
         input.genresKnown = genreByKey.count
@@ -449,6 +455,11 @@ final class RadioSession {
             }
         }
         seedLookupDone = true
+        if let main = profiles.first?.genre {
+            seedIsOutlier = main.outlier
+            stats.seedGenreVotes = main.summary
+                + (main.outlier ? " (the song doesn't sound like its artist)" : "")
+        }
         let energies = profiles.compactMap { $0.energy?.value }
         if energies.isEmpty {
             // No source knows the seeds: their measured neighbours stand in.
@@ -514,6 +525,7 @@ final class RadioSession {
         notice = nil
         energyStatus = .measuring
         seedLookupDone = false
+        seedIsOutlier = false
         seed = nil
         builder = nil
         candidates.removeAll()
@@ -1265,10 +1277,25 @@ final class RadioSession {
                 trace("RADIO_YOUTUBE skipped: the seed has no YouTube id")
                 return
             }
-            let pool = await builder.youTubeNeighbours(videoID: videoID)
+            // Whether the seed sounds like its artist is known from its genre
+            // lookup; give it a few seconds (MusicBrainz is slow).
+            for _ in 0..<16 where !seedLookupDone {
+                guard session == generation, isActive else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            let opened = seedIsOutlier
+            let pool = await builder.youTubeNeighbours(videoID: videoID, allowNewArtists: opened)
             guard session == generation, isActive else { return }
-            stats.youTube = .done(matched: pool.coListenedKeys.count, added: pool.candidates.count)
-            trace("RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count)")
+            stats.youTube = .done(
+                matched: pool.coListenedKeys.count,
+                added: pool.candidates.count,
+                heldBack: pool.heldBackCoListened,
+                opened: opened
+            )
+            trace(
+                "RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count) "
+                    + "heldBack=\(pool.heldBackCoListened) newArtists=\(opened)"
+            )
             guard !pool.isEmpty || !pool.coListenedKeys.isEmpty else { return }
             absorb(pool)
             rebuildUpcoming()
