@@ -25,6 +25,9 @@ struct RadioEnergyReading: Codable, Equatable, Sendable {
     let value: Double
     let bpm: Double?
     let source: RadioEnergySource
+    /// How a heard value was made ("moods 0.62 · sound 117 BPM · …"), for
+    /// the report. Optional: readings cached before it still decode.
+    var detail: String?
 }
 
 /// Whether the station knows the energy it should keep.

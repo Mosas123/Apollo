@@ -151,12 +151,14 @@ enum RadioSoundPolicy {
 
     /// A first guess, to tune with real songs: hits per second and loudness
     /// weigh the most, then brightness, then tempo (a 95 BPM reggaeton is
-    /// not calm). Each term goes from 0 to 1 over a typical range.
+    /// not calm). Each term goes from 0 to 1 over a typical range;
+    /// brightness on a log scale, 0.005 to 0.1 (a salsa with brass measured
+    /// 0.02: most of a mix's power sits below 2 kHz).
     static func energy(bpm: Double?, onsetRate: Double, loudness: Double, brightness: Double) -> Double {
         var terms: [(weight: Double, value: Double)] = [
             (weight: 0.35, value: clamp((onsetRate - 1) / 5)),
             (weight: 0.3, value: clamp((loudness + 24) / 16)),
-            (weight: 0.2, value: clamp((brightness - 0.02) / 0.18))
+            (weight: 0.2, value: clamp((log10(max(brightness, 1e-6)) + 2.3) / 1.3))
         ]
         if let bpm {
             terms.append((weight: 0.15, value: clamp((bpm - 70) / 110)))

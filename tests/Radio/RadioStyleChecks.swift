@@ -369,7 +369,7 @@ struct RadioStyleChecks {
         precondition(RadioSoundPolicy.brightBand > 40 && RadioSoundPolicy.brightBand < 70)
 
         let lively = RadioSoundPolicy.energy(bpm: 128, onsetRate: 6, loudness: -8, brightness: 0.25)
-        let calm = RadioSoundPolicy.energy(bpm: nil, onsetRate: 0.5, loudness: -26, brightness: 0.01)
+        let calm = RadioSoundPolicy.energy(bpm: nil, onsetRate: 0.5, loudness: -26, brightness: 0.004)
         precondition(lively > 0.9 && calm < 0.05, "energy \(lively) / \(calm)")
         precondition(RadioSoundPolicy.combined(moods: 0.8, sound: 0.5).map { abs($0 - 0.71) < 1e-9 } == true)
         precondition(RadioSoundPolicy.combined(moods: nil, sound: 0.4) == 0.4)

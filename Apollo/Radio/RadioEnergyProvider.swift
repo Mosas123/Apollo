@@ -69,7 +69,17 @@ actor RadioEnergyProvider {
             soundMisses.insert(songKey)
             return nil
         }
-        let reading = RadioEnergyReading(value: energy.value, bpm: hearing.sound?.bpm, source: .preview)
+        var parts: [String] = []
+        let moods = RadioStylePolicy.energyMoods(of: hearing, family: nil)
+            .flatMap { RadioStylePolicy.energy(fromMoods: $0.moods) }
+        if let moods { parts.append(String(format: "moods %.2f", moods)) }
+        if let sound = hearing.sound { parts.append("sound " + RadioSoundPolicy.describe(sound)) }
+        let reading = RadioEnergyReading(
+            value: energy.value,
+            bpm: hearing.sound?.bpm,
+            source: .preview,
+            detail: parts.isEmpty ? nil : parts.joined(separator: " · ")
+        )
         memory[songKey] = reading
         misses.remove(songKey)
         await RadioDiscoveryCache.shared.store(reading, for: cacheKey, ttl: Self.ttl)

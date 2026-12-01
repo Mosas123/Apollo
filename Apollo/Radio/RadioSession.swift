@@ -44,6 +44,7 @@ final class RadioSession {
         let value: Double?
         var bpm: Double?
         var source: RadioEnergySource?
+        var detail: String?
         /// Its sound was asked for (a preview), heard or not.
         var triedSound = false
         var genre: String?
@@ -109,6 +110,7 @@ final class RadioSession {
     @ObservationIgnored private var soundTriedKeys = Set<String>()
     @ObservationIgnored private var bpmByKey: [String: Double] = [:]
     @ObservationIgnored private var energySourceByKey: [String: RadioEnergySource] = [:]
+    @ObservationIgnored private var energyDetailByKey: [String: String] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
     @ObservationIgnored private var languageByKey: [String: String] = [:]
     @ObservationIgnored private var longTermMemory = RadioMemorySnapshot()
@@ -312,8 +314,13 @@ final class RadioSession {
             return name + (pending ? ": not heard yet" : ": no energy")
         }
         var line = name + ": " + String(format: "%.2f", value)
-        if let bpm = bpmByKey[key] { line += " · \(Int(bpm.rounded())) BPM" }
-        if let source = energySourceByKey[key] { line += " (\(source.rawValue))" }
+        let source = energySourceByKey[key]?.rawValue ?? "?"
+        if let detail = energyDetailByKey[key] {
+            line += " (\(source): \(detail))"
+        } else {
+            if let bpm = bpmByKey[key] { line += " · \(Int(bpm.rounded())) BPM" }
+            line += " (\(source))"
+        }
         return line
     }
 
@@ -624,6 +631,7 @@ final class RadioSession {
         soundTriedKeys.removeAll()
         bpmByKey.removeAll()
         energySourceByKey.removeAll()
+        energyDetailByKey.removeAll()
         energyTask?.cancel()
         energyTask = nil
         lastEnergyRunAt = .distantPast
@@ -1087,6 +1095,9 @@ final class RadioSession {
         if measurement.value != nil, let source = measurement.source {
             energySourceByKey[measurement.key] = source
         }
+        if let detail = measurement.detail {
+            energyDetailByKey[measurement.key] = detail
+        }
         if let genre = measurement.genre {
             genreByKey[measurement.key] = genre
             countGenreSources(measurement.genreSources)
@@ -1153,6 +1164,7 @@ final class RadioSession {
                                 value: reading?.value,
                                 bpm: reading?.bpm,
                                 source: reading?.source,
+                                detail: reading?.detail,
                                 triedSound: hearSound,
                                 genre: genre?.family,
                                 genreSources: genre?.sources ?? [],
@@ -1179,6 +1191,12 @@ final class RadioSession {
             }
             adoptNeighbourGenreIfNeeded()
             refineOpeningIfNeeded()
+            // Songs that entered the queue meanwhile (a rebuild, the heard
+            // style's songs) are measured in the next round, without
+            // waiting for the next song.
+            try? await Task.sleep(for: .seconds(15))
+            guard session == generation, isActive else { return }
+            measureEnergyIfNeeded()
         }
     }
 
@@ -1385,6 +1403,14 @@ final class RadioSession {
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
+            // It played from another source (an add-on, a higher quality):
+            // look its YouTube carrier up only for the co-listening signal.
+            if videoID == nil, SpotifyCatalogID.isSpotify(seed.videoId),
+               let carrier = await SpotifyAudioResolver.shared.resolve(seed),
+               MusicPlaybackIdentity.isYouTube(carrier.videoId) {
+                videoID = carrier.videoId
+            }
+            guard session == generation, isActive else { return }
             guard let videoID else {
                 stats.youTube = .noVideo
                 trace("RADIO_YOUTUBE skipped: the seed has no YouTube id")
@@ -1603,6 +1629,11 @@ final class RadioSession {
 
     private func youTubeVideoID(for seed: SongItem) -> String? {
         if MusicPlaybackIdentity.isYouTube(seed.videoId) { return seed.videoId }
+        // A Spotify seed played through its YouTube carrier.
+        if let carrier = SpotifyAudioResolver.shared.cached(seed.videoId),
+           MusicPlaybackIdentity.isYouTube(carrier.videoId) {
+            return carrier.videoId
+        }
         guard isCurrent(seed), let playing = NowPlaying.shared.videoId,
               MusicPlaybackIdentity.isYouTube(playing) else { return nil }
         return playing
