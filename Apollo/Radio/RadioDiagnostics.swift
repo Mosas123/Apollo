@@ -101,8 +101,10 @@ struct RadioDiagnosticsInput: Sendable {
     var seedSoundDetails: String?
     /// Songs of the heard style added when the seed doesn't sound like its artist.
     var styleFill: String?
-    /// Radio picks that left the queue once measured (a genre jump).
+    /// Radio picks that left the queue once measured: a genre jump, or an
+    /// energy far from the target.
     var droppedOnceMeasured = 0
+    var droppedForEnergy = 0
     /// Hearing the seed as it plays through ApoloEngine ("listening",
     /// "heard 95 s", "off (needs ApoloEngine Beta for music)").
     var liveListening: String?
@@ -202,7 +204,7 @@ struct RadioDiagnostics: Equatable, Sendable {
             "Songs with guest artists: \(guests)",
             Self.transitions(input),
             "Held back (opened a recent radio from this seed): \(input.heldBack)",
-            "Dropped once measured (a genre jump from the station's): \(input.droppedOnceMeasured)",
+            "Dropped once measured: \(input.droppedOnceMeasured) genre jumps · \(input.droppedForEnergy) far in energy",
             "Genre jumps kept out at the last pick: \(input.lastKeptOutByGenre) of \(input.lastAllowed) songs"
         ]))
 

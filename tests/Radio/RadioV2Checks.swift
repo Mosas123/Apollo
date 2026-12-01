@@ -154,7 +154,7 @@ struct RadioV2Checks {
             "reference 0.68 from neighbours",
             "7 songs listened together (3 new)",
             "Held back (opened a recent radio from this seed): 6",
-            "Dropped once measured (a genre jump from the station's): 0",
+            "Dropped once measured: 0 genre jumps · 0 far in energy",
             "Genre jumps kept out at the last pick: 0 of 0 songs",
             "Pool genres: 0 precise · 0 umbrella only (\"Latin Music\") · 0 unknown",
             "Target genre: latin-urban from seed (apple+deezer)",

@@ -179,8 +179,10 @@ final class RadioSession {
         var liveListening: String?
         /// Songs of the heard style added when the seed doesn't sound like its artist.
         var styleFill: String?
-        /// Radio picks that left the queue once measured (a genre jump).
+        /// Radio picks that left the queue once measured: a genre jump, or
+        /// an energy far from the target.
         var droppedOnceMeasured = 0
+        var droppedForEnergy = 0
         var events: [RadioDiagnosticEvent] = []
     }
 
@@ -324,6 +326,7 @@ final class RadioSession {
         input.seedSoundDetails = stats.seedSoundDetails
         input.styleFill = stats.styleFill
         input.droppedOnceMeasured = stats.droppedOnceMeasured
+        input.droppedForEnergy = stats.droppedForEnergy
         input.liveListening = stats.liveListening
         input.genreSources = stats.genreSources
         input.targetLanguage = picker.targetLanguage
@@ -1367,6 +1370,17 @@ final class RadioSession {
         return energyOff || genreOff || languageOff
     }
 
+    /// A measured energy far from the target: beyond twice the tolerance
+    /// (0.30), or beyond the widened tolerance for the station's own genre.
+    /// Artist estimates never count: they are averages.
+    private func isFarInEnergy(_ key: String) -> Bool {
+        guard let measured = energyByKey[key], let target = picker.targetEnergy else { return false }
+        let inGenre = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == true
+        let wide = RadioEnergyPolicy.tolerance * 2
+        let limit = inGenre ? max(wide, picker.genreEnergyTolerance) : wide
+        return abs(measured - target) > limit + 0.000_001
+    }
+
     /// Keys of the next `count` songs after the one playing.
     private func upcomingKeys(_ count: Int) -> Set<String> {
         let nowPlaying = NowPlaying.shared
@@ -1375,8 +1389,9 @@ final class RadioSession {
     }
 
     /// Radio picks found to be a genre jump from the station's once measured
-    /// (a reggaeton filed as "Latin Music" until Apple answered) leave the
-    /// queue, and the buffer refills at the end. The next song only with
+    /// (a reggaeton filed as "Latin Music" until Apple answered), or whose
+    /// measured energy is far from the target (a 0.54 song on a 0.14 ballad
+    /// station), leave the queue, and the buffer refills at the end. The next song only with
     /// more than 30 s left of the current one, as when the target changes.
     /// Songs the listener added always stay. A radio pick that moves up
     /// next to a song of its own artist once others leave goes too (a Bad
@@ -1391,14 +1406,16 @@ final class RadioSession {
         var kept = Array(nowPlaying.queueSongs[..<firstUpcoming])
         var history = kept.map(RadioKeys.artistKeys)
         var dropped: [String] = []
+        var farOff: [String] = []
         var crowded: [String] = []
         for (offset, song) in nowPlaying.queueSongs[firstUpcoming...].enumerated() {
             let key = RadioKeys.key(song)
             let artists = RadioKeys.artistKeys(song)
             let replaceable = ringByKey[key] != nil && (offset > 0 || nextReplaceable)
             let jump = RadioGenreFamilies.step(from: picker.targetGenre, to: genreByKey[key]) >= 2
-            let tooClose = !dropped.isEmpty && !rule.allows(artists, after: history)
-            guard replaceable, jump || tooClose, let ring = ringByKey[key] else {
+            let energyOff = !jump && isFarInEnergy(key)
+            let tooClose = !(dropped.isEmpty && farOff.isEmpty) && !rule.allows(artists, after: history)
+            guard replaceable, jump || energyOff || tooClose, let ring = ringByKey[key] else {
                 kept.append(song)
                 history.append(artists)
                 continue
@@ -1408,16 +1425,24 @@ final class RadioSession {
             picker.used.insert(key)
             if jump {
                 dropped.append(song.title)
+            } else if energyOff {
+                farOff.append(song.title + " " + String(format: "%.2f", energyByKey[key] ?? 0))
             } else {
                 crowded.append(song.title)
             }
         }
-        guard !dropped.isEmpty else { return }
-        trace("RADIO_QUEUE dropped once measured: " + dropped.joined(separator: ", "))
+        guard !dropped.isEmpty || !farOff.isEmpty else { return }
+        if !dropped.isEmpty {
+            trace("RADIO_QUEUE dropped once measured: " + dropped.joined(separator: ", "))
+        }
+        if !farOff.isEmpty {
+            trace("RADIO_QUEUE dropped once measured (energy): " + farOff.joined(separator: ", "))
+        }
         if !crowded.isEmpty {
             trace("RADIO_QUEUE dropped to keep artists apart: " + crowded.joined(separator: ", "))
         }
         stats.droppedOnceMeasured += dropped.count
+        stats.droppedForEnergy += farOff.count
         nowPlaying.queueSongs = kept
         nowPlaying.queueDidChange()
         nowPlaying.persistQueueState()
