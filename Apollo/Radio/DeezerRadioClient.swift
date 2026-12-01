@@ -23,6 +23,9 @@ struct DeezerTrackFeatures: Sendable, Decodable {
     let bpm: Double?
     let gain: Double?
     let album: DeezerAlbumReference?
+    /// A 30 s MP3 preview (a signed, expiring address; empty when Deezer
+    /// has none).
+    let preview: String?
 }
 
 struct DeezerAlbumReference: Sendable, Decodable {
@@ -128,6 +131,14 @@ actor DeezerRadioClient {
         let ttl: TimeInterval = names.isEmpty ? 7 * 24 * 60 * 60 : 90 * 24 * 60 * 60
         await RadioDiscoveryCache.shared.store(names, for: key, ttl: ttl)
         return names
+    }
+
+    /// The 30 s preview of a song, via the same track match as
+    /// `trackFeatures`.
+    func previewURL(isrc: String?, title: String, artists: [String]) async -> URL? {
+        guard let preview = await trackFeatures(isrc: isrc, title: title, artists: artists)?.preview,
+              !preview.isEmpty else { return nil }
+        return URL(string: preview)
     }
 
     private func matchTrack(isrc: String?, title: String, artists: [String]) async -> DeezerTrackFeatures? {

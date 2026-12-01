@@ -18,4 +18,6 @@ swiftc \
 
 bash "$ROOT/scripts/test-radio-v2.sh"
 
+bash "$ROOT/scripts/test-radio-style.sh"
+
 bash "$ROOT/scripts/test-audio-match.sh"

@@ -70,6 +70,9 @@ struct RadioDiagnosticsInput: Sendable {
     /// What every genre source said about the seed (and whether the song
     /// sounds like its artist).
     var seedGenreVotes: String?
+    /// What the audio model heard in the seed ("Salsa 0.62 · Son 0.18"), or
+    /// why it didn't listen ("off", "model not downloaded", "no preview").
+    var seedSound: String?
     /// Songs each genre source helped to classify.
     var genreSources: [String: Int] = [:]
     var targetLanguage: String?
@@ -195,6 +198,7 @@ struct RadioDiagnostics: Equatable, Sendable {
         sections.append(Section(title: "Genre & language", lines: [
             genre,
             "Seed genre votes: \(input.seedGenreVotes ?? "not asked yet")",
+            "Seed sound (audio model): \(Self.describeSound(input.seedSound))",
             "Genre sources: \(Self.counts(input.genreSources))",
             "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)",
             "Artists remembered from earlier radios: \(input.rememberedArtists)"
@@ -246,6 +250,11 @@ struct RadioDiagnostics: Equatable, Sendable {
 
     private static func perRing(_ counts: [Int], names: [String]) -> String {
         zip(names, counts).map { "\($0) \($1)" }.joined(separator: " · ")
+    }
+
+    static func describeSound(_ sound: String?) -> String {
+        guard let sound else { return "not asked yet" }
+        return sound == "off" ? "off (Settings → Player → Radio → Song style from audio)" : sound
     }
 
     private static func describe(_ state: RadioYouTubeState) -> String {

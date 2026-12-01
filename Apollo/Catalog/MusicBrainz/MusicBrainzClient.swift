@@ -224,10 +224,12 @@ struct MusicBrainzClient: @unchecked Sendable {
     /// Genres and tags the MusicBrainz community gave this recording: what
     /// the song itself is, not its artist ("salsa" for a salsa song by a
     /// reggaeton artist). Most voted first; cached for the app run. Two
-    /// gated requests (search, then the recording).
-    func recordingGenres(title: String, artist: String, durationMS: Int?) async -> [String] {
+    /// gated requests (search, then the recording). Nil when the recording
+    /// isn't found or MusicBrainz can't be reached; empty when it has no
+    /// genres or tags.
+    func recordingGenres(title: String, artist: String, durationMS: Int?) async -> [String]? {
         guard let recording = try? await lookup(title: title, artist: artist, durationMS: durationMS) else {
-            return []
+            return nil
         }
         let key = "recording:\(recording.id)"
         if let cached = await MusicBrainzTagCache.shared.tags(for: key) {
@@ -240,7 +242,7 @@ struct MusicBrainzClient: @unchecked Sendable {
             URLQueryItem(name: "inc", value: "tags+genres"),
             URLQueryItem(name: "fmt", value: "json")
         ]
-        guard let url = components?.url else { return [] }
+        guard let url = components?.url else { return nil }
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -251,7 +253,7 @@ struct MusicBrainzClient: @unchecked Sendable {
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
               let decoded = try? JSONDecoder().decode(ArtistDetailResponse.self, from: data) else {
-            return []
+            return nil
         }
         let candidates = MusicBrainzTagPolicy.candidates(
             genres: (decoded.genres ?? []).map(\.name),

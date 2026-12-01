@@ -1,0 +1,99 @@
+name: Style Model
+
+# Converts Essentia's Discogs-EffNet (MTG, Universitat Pompeu Fabra,
+# CC BY-NC-SA 4.0) to Core ML and publishes it as a separate prerelease,
+# `style-model-v1`. Apollo downloads it on demand when the user turns on
+# "Song style from audio"; it never goes into the app bundle or the repo.
+on:
+  push:
+    paths:
+      - "tools/style-model/**"
+      - ".github/workflows/style-model.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: style-model
+  cancel-in-progress: false
+
+env:
+  MODELS: https://essentia.upf.edu/models/feature-extractors/discogs-effnet
+  TAG: style-model-v1
+
+jobs:
+  frontend:
+    name: Front end matches Essentia
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Essentia
+        run: pip install "numpy<2" essentia
+      - name: Compare the NumPy front end with Essentia
+        run: python tools/style-model/check_frontend.py
+
+  convert:
+    name: Convert and publish
+    needs: frontend
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install converters
+        run: >
+          pip install "numpy==1.26.4" "torch==2.4.1" "coremltools==8.1"
+          "onnx==1.16.2" "onnxruntime==1.19.2" "onnx2torch==1.5.15"
+      - name: Download the model
+        run: |
+          mkdir -p build/download
+          curl -fsSL -o build/download/model.onnx "$MODELS/discogs-effnet-bsdynamic-1.onnx"
+          curl -fsSL -o build/download/model.json "$MODELS/discogs-effnet-bs64-1.json"
+          shasum -a 256 build/download/*
+      - name: Convert to Core ML and check against ONNX Runtime
+        run: >
+          python tools/style-model/convert.py
+          --onnx build/download/model.onnx
+          --metadata build/download/model.json
+          --out build/style-model
+          --onnx-url "$MODELS/discogs-effnet-bsdynamic-1.onnx"
+          --metadata-url "$MODELS/discogs-effnet-bs64-1.json"
+      - name: Write the licence notes
+        run: |
+          cat > build/style-model/assets/ATTRIBUTION.md <<'EOF'
+          # Discogs-EffNet for Apollo (Core ML)
+
+          Discogs-EffNet (`discogs-effnet-bsdynamic-1`) by Pablo Alonso-Jiménez,
+          Xavier Serra and Dmitry Bogdanov, Music Technology Group, Universitat
+          Pompeu Fabra: https://essentia.upf.edu/models.html
+
+          Licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+          International: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+          The Apollo project only converted the model's format (ONNX to Core ML).
+          These converted files keep the same licence: non-commercial use only,
+          with attribution, shared alike. They are not part of Apollo's GPL-3.0
+          source code and are not bundled in the app; Apollo downloads them only
+          when the user turns on "Song style from audio".
+
+          Citation: Alonso-Jiménez, P., Serra, X., & Bogdanov, D. (2022). Music
+          Representation Learning Based on Editorial Metadata from Discogs. ISMIR.
+          EOF
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/style-model/assets
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./* --clobber
+          else
+            gh release create "$TAG" ./* \
+              --prerelease --latest=false \
+              --target "$GITHUB_SHA" \
+              --title "Style model v1 (Discogs-EffNet, CC BY-NC-SA 4.0)" \
+              --notes-file ATTRIBUTION.md
+          fi

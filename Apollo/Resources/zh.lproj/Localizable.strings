@@ -169,6 +169,7 @@
 "Create" = "创建";
 "Create one below to start collecting songs." = "在下方创建一个播放列表，开始收藏歌曲。";
 "Create playlist" = "创建播放列表";
+"Credits" = "致谢";
 "Custom model" = "自定义模型";
 "Customize Radio" = "自定义电台";
 "Custom…" = "自定义…";
@@ -188,6 +189,7 @@
 "Delete all offline tracks" = "删除所有离线歌曲";
 "Delete comment" = "删除评论";
 "Delete comment?" = "删除这条评论？";
+"Delete model" = "删除模型";
 "Delete reply" = "删除回复";
 "Delete reply?" = "删除这条回复？";
 "Delete “%@”?" = "删除“%@”？";
@@ -199,6 +201,7 @@
 "Diagnostics" = "诊断数据";
 "Disabled" = "已停用";
 "Disabled providers are skipped when fetching lyrics." = "获取歌词时会跳过已停用的提供方。";
+"Discogs-EffNet by Pablo Alonso-Jiménez, Xavier Serra and Dmitry Bogdanov, Music Technology Group, Universitat Pompeu Fabra. Converted to Core ML by the Apollo project." = "Discogs-EffNet 由 Pablo Alonso-Jiménez、Xavier Serra 和 Dmitry Bogdanov（庞培法布拉大学 Music Technology Group）开发，由 Apollo 项目转换为 Core ML。";
 "Discord" = "Discord";
 "Discord Rich Presence uses Discord's Social SDK. Token stays encrypted in Keychain." = "Discord Rich Presence 使用 Discord Social SDK。令牌会加密保存在钥匙串中。";
 "Discover a bug? Let us know" = "发现错误？让我们知道";
@@ -213,6 +216,7 @@
 "Download episodes for offline playback" = "下载剧集以供离线播放";
 "Download failed. Try again." = "下载失败，请重试。";
 "Download lossless file?" = "下载无损文件？";
+"Download model" = "下载模型";
 "Downloaded" = "已下载";
 "Downloading" = "正在下载";
 "Downloading…" = "正在下载…";
@@ -239,9 +243,11 @@
 "Equalizer Off" = "均衡器已关闭";
 "Equalizer On" = "均衡器已开启";
 "Error" = "错误";
+"Essentia models" = "Essentia 模型";
 "Expires in" = "剩余有效期";
 "Explore" = "探索";
 "Explore failed" = "探索加载失败";
+"Failed" = "失败";
 "Failed to report comment" = "未能报告评论";
 "Familiar" = "熟悉";
 "Fans Also Like" = "喜欢这些的用户也喜欢";
@@ -315,6 +321,7 @@
 "Lesser-known related tracks" = "较少人知的相关歌曲";
 "Library" = "资料库";
 "Library Sync" = "资料库同步";
+"Licence: CC BY-NC-SA 4.0 (non-commercial)" = "许可：CC BY-NC-SA 4.0（非商业）";
 "Light" = "浅色";
 "Like" = "喜欢";
 "Liked Songs" = "喜欢的歌曲";
@@ -425,6 +432,7 @@
 "No songs found" = "未找到歌曲";
 "No stations found." = "未找到电台。";
 "Not configured" = "未配置";
+"Not downloaded" = "未下载";
 "Not logged in" = "未登录";
 "Not resolved yet" = "尚未获取";
 "Not sure what to play? Discover a podcast." = "不知道听什么？发现一期播客。";
@@ -442,6 +450,7 @@
 "Off" = "关闭";
 "Off and Auto work with YouTube alone. CD, Best FLAC and Dolby Atmos need an installed music add-on, because the add-on is the search engine for those qualities. Add one in Settings → Integrations → Music Addons to unlock them." = "关闭和自动模式仅使用 YouTube 即可。CD、最佳 FLAC 和杜比全景声需要音乐扩展来查找对应音源。请前往“设置 → 集成 → 音乐扩展”添加。";
 "Offline" = "离线";
+"On" = "开启";
 "On Air Now" = "电台正在播放";
 "Online" = "在线";
 "Opaque" = "不透明";
@@ -512,6 +521,7 @@
 "Rating" = "评分";
 "Re-sync" = "跟随当前歌词";
 "Read more" = "阅读更多";
+"Ready" = "就绪";
 "Recalculate" = "重新计算";
 "Recently Added" = "最近添加";
 "Recently Played" = "最近播放";
@@ -618,6 +628,8 @@
 "Song not found on YouTube Music." = "未在 YouTube Music 中找到这首歌。";
 "Song options" = "歌曲选项";
 "Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube." = "歌曲电台会学习人们在 YouTube Music 上一起收听哪些歌曲。只使用歌曲名称，不会从 YouTube 播放任何内容。";
+"Song radios listen to a 30-second preview of the song you start from (about 0.5 MB) to tell its style, for example salsa or reggaeton, even when its artist usually plays something else. The analysis runs on this device." = "歌曲电台会试听起始歌曲的 30 秒预览（约 0.5 MB）来识别其风格，例如萨尔萨或雷鬼动，即使该艺人通常演奏其他风格。分析在本设备上完成。";
+"Song style from audio" = "根据音频识别歌曲风格";
 "Song title — e.g. Adele - Hello" = "歌曲名称 — 例如 Adele - Hello";
 "Songs" = "歌曲";
 "Songs you like are saved here." = "你喜欢的歌曲会保存在这里。";
@@ -673,6 +685,7 @@
 "The download timed out." = "下载超时，请重试。";
 "The manifest could not be fetched. Check the URL and connection." = "无法获取扩展清单，请检查地址和网络连接。";
 "The manifest exceeds the 64 KB size limit." = "扩展清单超过 64 KB 的大小限制。";
+"The model is a separate download and is not part of Apollo's source code." = "该模型需单独下载，不属于 Apollo 的源代码。";
 "The server closed the download early. Try again." = "服务器提前中断了下载，请重试。";
 "The server did not return a valid manifest response." = "服务器未返回有效的扩展清单。";
 "The stream URL returned by the server was invalid" = "服务器返回的音频地址无效。";

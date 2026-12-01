@@ -763,5 +763,18 @@
   "Copied": "Copiado",
   "Copy report": "Copiar relatório",
   "Radio diagnostics": "Diagnóstico da rádio",
-  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Mostra a rádio tocando agora ou a última. Copie o relatório para anexá-lo a um relato de erro."
+  "Shows the radio playing now, or the last one. Copy the report to attach it to a bug report.": "Mostra a rádio tocando agora ou a última. Copie o relatório para anexá-lo a um relato de erro.",
+  "Song style from audio": "Estilo da música pelo áudio",
+  "Song radios listen to a 30-second preview of the song you start from (about 0.5 MB) to tell its style, for example salsa or reggaeton, even when its artist usually plays something else. The analysis runs on this device.": "As rádios de músicas ouvem uma prévia de 30 segundos da música inicial (cerca de 0,5 MB) para reconhecer o estilo dela, por exemplo salsa ou reggaeton, mesmo quando o artista costuma tocar outra coisa. A análise é feita neste dispositivo.",
+  "Download model": "Baixar modelo",
+  "Delete model": "Apagar modelo",
+  "Discogs-EffNet by Pablo Alonso-Jiménez, Xavier Serra and Dmitry Bogdanov, Music Technology Group, Universitat Pompeu Fabra. Converted to Core ML by the Apollo project.": "Discogs-EffNet de Pablo Alonso-Jiménez, Xavier Serra e Dmitry Bogdanov, Music Technology Group, Universitat Pompeu Fabra. Convertido para Core ML pelo projeto Apollo.",
+  "Licence: CC BY-NC-SA 4.0 (non-commercial)": "Licença: CC BY-NC-SA 4.0 (não comercial)",
+  "Essentia models": "Modelos do Essentia",
+  "Credits": "Créditos",
+  "The model is a separate download and is not part of Apollo's source code.": "O modelo é baixado à parte e não faz parte do código-fonte do Apollo.",
+  "Not downloaded": "Não baixado",
+  "Ready": "Pronto",
+  "Failed": "Falhou",
+  "On": "Ativada"
 }
