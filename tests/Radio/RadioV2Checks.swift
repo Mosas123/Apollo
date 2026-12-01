@@ -796,6 +796,20 @@ struct RadioV2Checks {
         precondition(noted.summary == "apple 10 results, none matched · recording not found · deezer latin")
         noted.add(RadioGenreFamilies.votes(from: ["salsa"], source: .recording), from: .recording)
         precondition(noted.notes?["recording"] == nil, "an answer clears the note")
+
+        // QA, Dec 1 ("Guatauba", Plan B): MusicBrainz failed and the report
+        // left it out. A failure shows, and the source is asked again.
+        var failing = RadioGenreReading()
+        failing.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        failing.noteFailure("unreachable", for: .musicbrainz)
+        precondition(!failing.hasTried(.musicbrainz), "asked again next time")
+        precondition(RadioGenreLookup.seed.rounds(for: failing).contains([.musicbrainz]))
+        precondition(failing.summary == "deezer latin · musicbrainz unreachable (will retry)", failing.summary)
+        failing.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(failing.summary == "deezer latin · musicbrainz latin-urban", failing.summary)
+        var answered = failing
+        answered.noteFailure("unreachable", for: .musicbrainz)
+        precondition(answered == failing, "an answer already in stays")
         let encodedNotes = try? JSONEncoder().encode(noted)
         let decodedNotes = encodedNotes.flatMap { try? JSONDecoder().decode(RadioGenreReading.self, from: $0) }
         precondition(decodedNotes == noted, "notes survive the disk cache")

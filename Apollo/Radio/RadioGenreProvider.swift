@@ -85,7 +85,10 @@ actor RadioGenreProvider {
                     audio = answer.note
                     audioDetails = answer.details
                 }
-                guard !answer.retry else { continue }
+                guard !answer.retry else {
+                    reading.noteFailure(answer.note, for: source)
+                    continue
+                }
                 reading.add(answer.votes, from: source, note: answer.note)
             }
         }

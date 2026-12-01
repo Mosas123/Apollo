@@ -416,10 +416,16 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     /// tropical · deezer no answer · musicbrainz latin-urban".
     var summary: String {
         let order = RadioGenreSource.allCases.map(\.rawValue)
-        let asked = tried.sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
-        guard !asked.isEmpty else { return "not asked yet" }
+        // Sources that failed for now (not asked yet, but with a note) show
+        // too, so a missing answer is never silent.
+        let failed = (notes ?? [:]).keys.filter { !tried.contains($0) && order.contains($0) }
+        let listed = (tried + failed).sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
+        guard !listed.isEmpty else { return "not asked yet" }
         let overruled = overruledHearing
-        return asked.map { source in
+        return listed.map { source in
+            if !tried.contains(source) {
+                return "\(source) \(notes?[source] ?? "failed") (will retry)"
+            }
             let answer = RadioGenreFamilies.resolve(votes.filter { $0.source == source })?.id
                 ?? notes?[source] ?? "no answer"
             if source == RadioGenreSource.audio.rawValue, let overruled {
@@ -442,6 +448,15 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     var needsMore: Bool { family?.isCoarse ?? true }
 
     func hasTried(_ source: RadioGenreSource) -> Bool { tried.contains(source.rawValue) }
+
+    /// A source that failed for now (offline, rate limit): not marked as
+    /// asked, so the next lookup asks again, but the report says why.
+    mutating func noteFailure(_ note: String?, for source: RadioGenreSource) {
+        guard !hasTried(source) else { return }
+        var known = notes ?? [:]
+        known[source.rawValue] = note ?? "failed"
+        notes = known
+    }
 
     /// `note`: why the source had no answer, kept only while it has none.
     mutating func add(_ newVotes: [RadioGenreVote], from source: RadioGenreSource, note: String? = nil) {
