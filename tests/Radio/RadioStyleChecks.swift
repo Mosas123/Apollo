@@ -14,6 +14,8 @@ struct RadioStyleChecks {
         streamingResampling()
         confidentStyles()
         hearingByThirds()
+        moodsBecomeEnergy()
+        stylePlaylists()
         discogsLabelsBecomeGenres()
         print("RadioStyleChecks passed")
     }
@@ -201,6 +203,60 @@ struct RadioStyleChecks {
         let details = RadioStylePolicy.details(hearing)
         precondition(details.hasPrefix("top 5: Salsa 0.57"), details)
         precondition(details.hasSuffix("by third: Cloud Rap / Salsa / Salsa · from: " + source), details)
+    }
+
+    /// The mood heads' probabilities, averaged over the patches, set the
+    /// seed's energy when nothing measured it.
+    static func moodsBecomeEnergy() {
+        let names = ["danceability", "aggressive", "happy", "party", "relaxed", "sad"]
+        let salsaRows: [[Float]] = [[0.9, 0.1, 0.6, 0.7, 0.2, 0.1], [0.9, 0.1, 0.6, 0.7, 0.2, 0.1]]
+        guard let salsa = RadioStylePolicy.moods(salsaRows, names: names),
+              let lively = RadioStylePolicy.energy(fromMoods: salsa) else {
+            preconditionFailure("moods")
+        }
+        precondition(abs(lively - 0.78) < 0.01, "salsa energy \(lively)")
+        let ballad: [String: Double] = [
+            "danceability": 0.2, "aggressive": 0.05, "happy": 0.2, "party": 0.1, "relaxed": 0.8, "sad": 0.6
+        ]
+        guard let calm = RadioStylePolicy.energy(fromMoods: ballad) else { preconditionFailure("ballad") }
+        precondition(abs(calm - 0.14) < 0.01, "ballad energy \(calm)")
+        precondition(RadioStylePolicy.energy(fromMoods: ["danceability": 0.9]) == nil, "all five are needed")
+        precondition(RadioStylePolicy.moods(salsaRows, names: ["danceability"]) == nil, "names must match columns")
+        precondition(RadioStylePolicy.moods([], names: names) == nil)
+        precondition(RadioStylePolicy.describeMoods(["party": 0.7, "sad": 0.1]) == "party 0.70 · sad 0.10")
+
+        let hearing = RadioStylePolicy.hearing(
+            rows: [[0.6, 0.1]],
+            labels: ["Latin---Salsa", "Hip Hop---Trap"],
+            source: "test",
+            moodRows: salsaRows,
+            moodNames: names
+        )
+        precondition(hearing.moods?["party"].map { abs($0 - 0.7) < 1e-6 } == true)
+        let details = RadioStylePolicy.details(hearing)
+        precondition(details.contains("moods: danceability 0.90 · party 0.70") && details.contains("→ energy 0.78"),
+                     details)
+
+        let legacy = Data(#"{"styles":[],"top":[],"parts":[],"source":"x"}"#.utf8)
+        precondition((try? JSONDecoder().decode(RadioStyleHearing.self, from: legacy))?.moods == nil,
+                     "hearings cached before moods still decode")
+    }
+
+    /// The Deezer playlist that stands for a style.
+    static func stylePlaylists() {
+        let playlists = [
+            RadioStylePlaylist(id: 1, title: "Salsa para bailar", owner: "maria", tracks: 300),
+            RadioStylePlaylist(id: 2, title: "Salsa Classics", owner: "Deezer Latin Editor", tracks: 60),
+            RadioStylePlaylist(id: 3, title: "Tiny salsa", owner: "Deezer", tracks: 12),
+            RadioStylePlaylist(id: 4, title: "Fiesta", owner: "Deezer Party Editor", tracks: 80)
+        ]
+        precondition(RadioStylePolicy.bestPlaylist(playlists, style: "Salsa")?.id == 2, "editorial and named first")
+        let community = playlists.filter { $0.id == 1 || $0.id == 3 }
+        precondition(RadioStylePolicy.bestPlaylist(community, style: "salsa")?.id == 1, "at least 20 songs")
+        let accents = [RadioStylePlaylist(id: 5, title: "Lo mejor del Guaguancó", owner: "x", tracks: 40),
+                       RadioStylePlaylist(id: 6, title: "Rumba", owner: "x", tracks: 90)]
+        precondition(RadioStylePolicy.bestPlaylist(accents, style: "Guaguanco")?.id == 5, "accents don't matter")
+        precondition(RadioStylePolicy.bestPlaylist([], style: "Salsa") == nil)
     }
 
     /// Discogs styles map onto the shared vocabulary; unknown styles fall

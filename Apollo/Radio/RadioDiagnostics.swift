@@ -75,6 +75,8 @@ struct RadioDiagnosticsInput: Sendable {
     var seedSound: String?
     /// Its top 5 styles, the strongest per third and which preview.
     var seedSoundDetails: String?
+    /// Songs of the heard style added when the seed doesn't sound like its artist.
+    var styleFill: String?
     /// Hearing the seed as it plays through ApoloEngine ("listening",
     /// "heard 95 s", "off (needs ApoloEngine Beta for music)").
     var liveListening: String?
@@ -142,11 +144,15 @@ struct RadioDiagnostics: Equatable, Sendable {
         let poolTotal = input.poolByRing.reduce(0, +)
         let poolRings = Self.perRing(input.poolByRing, names: ringNames)
         let youTube = Self.describe(input.youTube)
-        sections.append(Section(title: "Pool", lines: [
+        var poolLines = [
             "Candidates: \(poolTotal) (\(poolRings))",
             "Unused: \(input.unused) · background refills: \(input.expansions)",
             "YouTube co-listening: \(youTube)"
-        ]))
+        ]
+        if let styleFill = input.styleFill {
+            poolLines.append("Songs of the heard style: \(styleFill)")
+        }
+        sections.append(Section(title: "Pool", lines: poolLines))
 
         let picked = input.picksByRing.reduce(0, +)
         let pickedRings = Self.perRing(input.picksByRing, names: ringNames)

@@ -226,7 +226,11 @@ actor RadioGenreProvider {
             }
         case .musicbrainz:
             guard let artist = artists.first, !artist.isEmpty else { return RadioGenreSourceAnswer(note: "no artist") }
-            let tags = await musicBrainz.artistTags(name: artist, limit: 8)
+            // A failed lookup (rate limit, offline) is asked again next time,
+            // not remembered as "no genres".
+            guard let tags = await musicBrainz.artistTagsLookup(name: artist, limit: 8) else {
+                return RadioGenreSourceAnswer(note: "unreachable", retry: true)
+            }
             return Self.sourceAnswer(RadioGenreFamilies.votes(from: tags, source: .musicbrainz), names: tags)
         }
     }

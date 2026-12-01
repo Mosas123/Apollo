@@ -51,6 +51,7 @@ actor RadioPoolBuilder {
         static let deezerRelated = "deezer-related"
         static let listenBrainz = "listenbrainz"
         static let youTube = "youtube"
+        static let style = "style"
     }
 
     private let seed: SongItem
@@ -322,6 +323,32 @@ actor RadioPoolBuilder {
     /// Re-centring: new candidates around `song` plus the artists of its
     /// neighbourhood (its artist and its related artists), which the picker
     /// prefers for the next songs.
+    /// Songs of the style the seed was heard as, when the seed doesn't
+    /// sound like its artist (a salsa song by a reggaeton artist): the
+    /// artist's neighbours are the wrong company, so a Deezer playlist of
+    /// that style stands in. They count as near (two per artist at most).
+    func styleNeighbours(style: String, limit: Int = 12) async -> RadioPool {
+        var pool = RadioPool()
+        let found = await DeezerRadioClient.shared.styleTracks(style: style)
+        var perArtist: [String: Int] = [:]
+        var pairs: [(title: String, artist: String)] = []
+        for track in found.tracks {
+            guard let name = track.artist?.name, allowExplicit || track.explicit_lyrics != true else { continue }
+            let key = TextMatch.normalizeArtist(name)
+            guard key != seedArtistKey, perArtist[key, default: 0] < 2 else { continue }
+            perArtist[key, default: 0] += 1
+            pairs.append((track.title, name))
+            if pairs.count >= limit { break }
+        }
+        let reason = String(localized: "Same style: \(style)")
+        for (rank, song) in (await resolveTracks(pairs)).enumerated() {
+            addSource(Source.style, to: song.artists.first?.name ?? "")
+            add(song, ring: .near, rank: rank, popularity: 0.6, reason: reason, to: &pool)
+        }
+        Log.player.info("RADIO_POOL style=\(style) playlist=\(found.playlist) added=\(pool.candidates.count)")
+        return pool
+    }
+
     func neighborhood(of song: SongItem, depth: Int = 0) async -> (pool: RadioPool, artists: Set<String>) {
         let pool = await expand(around: song, depth: depth)
         var artists: Set<String> = [RadioKeys.artistKey(song)]

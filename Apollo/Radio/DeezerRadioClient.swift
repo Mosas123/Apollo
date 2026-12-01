@@ -17,6 +17,17 @@ private struct DeezerRadioResponse: Decodable {
     let data: [DeezerRadioTrack]
 }
 
+private struct DeezerPlaylistSearchResponse: Decodable {
+    let data: [DeezerPlaylistSummary]
+}
+
+struct DeezerPlaylistSummary: Sendable, Decodable {
+    let id: Int
+    let title: String
+    let nb_tracks: Int?
+    let user: DeezerRadioArtist?
+}
+
 /// Tempo and gain of one Deezer track. Deezer reports 0 when it has no value.
 struct DeezerTrackFeatures: Sendable, Decodable {
     let id: Int
@@ -101,6 +112,30 @@ actor DeezerRadioClient {
                   query: [URLQueryItem(name: "limit", value: String(limit))]
               ) else { return [] }
         return response.data
+    }
+
+    /// Songs of one style ("salsa"), from the Deezer playlist that best
+    /// matches the name: an editorial one ("Deezer … Editor") when there is
+    /// one, otherwise the largest. Two small JSON requests.
+    func styleTracks(style: String, limit: Int = 50) async -> (playlist: String, tracks: [DeezerRadioTrack]) {
+        guard let found: DeezerPlaylistSearchResponse = await get(
+            "https://api.deezer.com/search/playlist",
+            query: [URLQueryItem(name: "q", value: style), URLQueryItem(name: "limit", value: "10")]
+        ) else { return ("", []) }
+        let choices = found.data.map { summary in
+            RadioStylePlaylist(
+                id: summary.id,
+                title: summary.title,
+                owner: summary.user?.name ?? "",
+                tracks: summary.nb_tracks ?? 0
+            )
+        }
+        guard let playlist = RadioStylePolicy.bestPlaylist(choices, style: style) else { return ("", []) }
+        guard let response: DeezerRadioResponse = await get(
+            "https://api.deezer.com/playlist/\(playlist.id)/tracks",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        ) else { return (playlist.title, []) }
+        return (playlist.title, response.data)
     }
 
     /// Tempo and gain for a song: exact match by ISRC first, then a title +

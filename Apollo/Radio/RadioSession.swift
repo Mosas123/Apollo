@@ -86,6 +86,9 @@ final class RadioSession {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var lastExpansionAt = Date.distantPast
     @ObservationIgnored private var seedEnergy: Double?
+    /// The seed's energy from a measurement (tempo and gain, or analysis),
+    /// not a guess from tags or neighbours.
+    @ObservationIgnored private var measuredSeedEnergy: Double?
     /// The seed's own energy lookup finished (with or without an answer).
     @ObservationIgnored private var seedLookupDone = false
     /// The main seed doesn't sound like its artist (a salsa song by a
@@ -143,6 +146,8 @@ final class RadioSession {
         var seedSoundDetails: String?
         /// Hearing the seed as it plays through ApoloEngine.
         var liveListening: String?
+        /// Songs of the heard style added when the seed doesn't sound like its artist.
+        var styleFill: String?
         var events: [RadioDiagnosticEvent] = []
     }
 
@@ -229,6 +234,7 @@ final class RadioSession {
         input.seedGenreVotes = stats.seedGenreVotes
         input.seedSound = stats.seedSound
         input.seedSoundDetails = stats.seedSoundDetails
+        input.styleFill = stats.styleFill
         input.liveListening = stats.liveListening
         input.genreSources = stats.genreSources
         input.targetLanguage = picker.targetLanguage
@@ -286,6 +292,7 @@ final class RadioSession {
             let profiles = await Self.seedProfiles([seed] + extraSeeds)
             guard session == generation, isActive else { return }
             applySeedProfiles(profiles)
+            await adoptPreviewHearing(of: seed, session: session)
         }
 
         Task {
@@ -406,6 +413,8 @@ final class RadioSession {
             }
         } else {
             seedEnergy = energies.reduce(0, +) / Double(energies.count)
+            let measured = profiles.compactMap(\.energy).filter { $0.source != .tags }.map(\.value)
+            measuredSeedEnergy = measured.isEmpty ? nil : measured.reduce(0, +) / Double(measured.count)
             stats.energyOrigin = Set(profiles.compactMap { $0.energy?.source.rawValue }).sorted().joined(separator: "+")
             energyStatus = .ready
             applyEnergyTarget()
@@ -477,6 +486,7 @@ final class RadioSession {
         noticeTask = nil
         lastExpansionAt = .distantPast
         seedEnergy = nil
+        measuredSeedEnergy = nil
         energyByKey.removeAll()
         genreByKey.removeAll()
         languageByKey.removeAll()
@@ -1267,27 +1277,85 @@ final class RadioSession {
         guard let answer = await RadioGenreProvider.shared.hear(seed, hearing: hearing),
               session == generation, isActive else { return }
 
+        let previous = picker.targetGenre
         let wasOutlier = seedIsOutlier
-        seedIsOutlier = answer.outlier
+        // Hearing something that clashes with what the station assumed
+        // (latin-urban → tropical) means the seed doesn't sound like its
+        // artist, even when MusicBrainz had no tags to compare with.
+        seedIsOutlier = answer.outlier || RadioGenreFamilies.contradicts(previous, answer.family)
         genreByKey[RadioKeys.key(seed)] = answer.family
         stats.seedGenreVotes = answer.summary
-            + (answer.outlier ? " (the song doesn't sound like its artist)" : "")
+            + (seedIsOutlier ? " (the song doesn't sound like its artist)" : "")
         stats.seedSound = answer.audio
         stats.seedSoundDetails = answer.audioDetails
         let units = await RadioStyleModel.shared.lastUnits
         stats.liveListening = "heard \(seconds) s (\(units))"
-        let previous = picker.targetGenre
         trace(
             "RADIO_STYLE_LIVE seconds=\(seconds) heard=\(answer.audio ?? "?") "
-                + "genre=\(answer.family) outlier=\(answer.outlier)"
+                + "genre=\(answer.family) outlier=\(seedIsOutlier)"
         )
         if previous != answer.family {
             picker.targetGenre = answer.family
             stats.genreOrigin = "seed (" + answer.sources.sorted().joined(separator: "+") + ", heard while playing)"
             rebuildUpcoming()
         }
-        if answer.outlier, !wasOutlier, SettingsStore.shared.radioYouTubeSignal, let builder {
-            startYouTubeSignal(seed: seed, builder: builder)
+        adoptHeardEnergy(hearing)
+        if seedIsOutlier, !wasOutlier {
+            if SettingsStore.shared.radioYouTubeSignal, let builder {
+                startYouTubeSignal(seed: seed, builder: builder)
+            }
+            await fillStyle(hearing: hearing, family: answer.family, session: session)
+        }
+    }
+
+    /// What Deezer's preview of the seed told (moods, and whether it sounds
+    /// like its artist), once the seed lookup is done.
+    private func adoptPreviewHearing(of seed: SongItem, session: Int) async {
+        guard let hearing = await RadioAudioStyle.shared.cached(seed),
+              session == generation, isActive else { return }
+        adoptHeardEnergy(hearing)
+        if seedIsOutlier, let family = picker.targetGenre {
+            await fillStyle(hearing: hearing, family: family, session: session)
+        }
+    }
+
+    /// The seed's danceability and moods, heard by the model, become its
+    /// energy when nothing measured it (tags and neighbours are guesses);
+    /// next to a measured tempo, the two are averaged.
+    private func adoptHeardEnergy(_ hearing: RadioStyleHearing) {
+        guard let moods = hearing.moods, let heard = RadioStylePolicy.energy(fromMoods: moods) else { return }
+        let value = measuredSeedEnergy.map { ($0 + heard) / 2 } ?? heard
+        seedEnergy = value
+        stats.energyOrigin = measuredSeedEnergy == nil ? "audio (danceability and moods)" : "measured + audio"
+        energyStatus = .ready
+        applyEnergyTarget()
+        trace("RADIO_ENERGY seed=\(String(format: "%.2f", value)) source=audio heard=\(String(format: "%.2f", heard))")
+    }
+
+    /// When the seed doesn't sound like its artist, its artist's neighbours
+    /// are the wrong company: songs of the heard style join as near, unless
+    /// the pool already has enough of that genre.
+    private func fillStyle(hearing: RadioStyleHearing, family: String, session: Int) async {
+        guard let builder, let top = hearing.styles.first else { return }
+        let have = candidates.filter { candidate in
+            RadioGenrePolicy.family(genreByKey[candidate.key])?.id == family
+        }.count
+        guard have < RadioStylePolicy.fillBelow else {
+            stats.styleFill = "not needed (\(have) \(family) songs already)"
+            return
+        }
+        let style = RadioStylePolicy.style(of: top.label)
+        stats.styleFill = "looking for \(style) songs"
+        let pool = await builder.styleNeighbours(style: style)
+        guard session == generation, isActive else { return }
+        absorb(pool)
+        for key in pool.songs.keys {
+            genreByKey[key] = family
+        }
+        stats.styleFill = "\(pool.candidates.count) \(style) songs from a Deezer playlist"
+        trace("RADIO_STYLE_FILL style=\(style) added=\(pool.candidates.count) had=\(have)")
+        if !pool.candidates.isEmpty {
+            rebuildUpcoming()
         }
     }
 

@@ -70,6 +70,10 @@ struct RadioStyleSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await RadioStyleModel.shared.refreshState()
+            // Turned on earlier with an older model: fetch the new one.
+            if settings.radioAudioStyle, await RadioStyleModel.shared.needsUpdate {
+                await RadioStyleModel.shared.install()
+            }
         }
         .onChange(of: settings.radioAudioStyle) { _, isOn in
             guard isOn else { return }

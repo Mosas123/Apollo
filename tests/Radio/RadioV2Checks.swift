@@ -840,6 +840,15 @@ struct RadioV2Checks {
         precondition(RadioGenreFamilies.neighbour(of: hipHop, inGroup: "latin")?.id == "latin-urban")
         precondition(RadioGenreFamilies.neighbour(of: salsaFamily, inGroup: "urban") == nil)
 
+        // QA, Dec 1: the station assumed latin-urban, then heard salsa. That
+        // clash makes the seed an outlier even without the artist's tags; a
+        // refinement or a neighbour doesn't.
+        precondition(RadioGenreFamilies.contradicts("latin-urban", "tropical"))
+        precondition(!RadioGenreFamilies.contradicts("latin", "tropical"), "a refinement")
+        precondition(!RadioGenreFamilies.contradicts("latin-urban", "hip-hop"), "neighbours")
+        precondition(!RadioGenreFamilies.contradicts(nil, "tropical"))
+        precondition(!RadioGenreFamilies.contradicts("tropical", "tropical"))
+
         // QA, Nov 30: before the artist's tags arrived, only Deezer's "Latin
         // Music" was known and the seed started as hip-hop. Trap under a
         // Latin umbrella is Latin trap.

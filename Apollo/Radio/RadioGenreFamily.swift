@@ -257,6 +257,16 @@ enum RadioGenreFamilies {
         return lhs.id != rhs.id && neighbourPairs.contains(pair)
     }
 
+    /// What was heard clashes with what the station assumed (latin-urban →
+    /// tropical): both precise, different groups or siblings that don't
+    /// blend, and not neighbours. A hearing that only refines (latin →
+    /// tropical) or names a neighbour (latin-urban → hip-hop) doesn't.
+    static func contradicts(_ assumed: String?, _ heard: String?) -> Bool {
+        guard let assumed = classify(assumed ?? ""), let heard = classify(heard ?? ""),
+              !assumed.isGeneric, !heard.isGeneric else { return false }
+        return relation(assumed, heard) == false && !areNeighbours(assumed, heard)
+    }
+
     /// The neighbour of `family` inside `group`: hip-hop's in `latin` is
     /// latin-urban (a Latin album that sounds like trap is Latin trap).
     static func neighbour(of family: RadioGenreFamily, inGroup group: String) -> RadioGenreFamily? {

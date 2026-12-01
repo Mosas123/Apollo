@@ -776,5 +776,6 @@
   "Not downloaded": "未下载",
   "Ready": "就绪",
   "Failed": "失败",
-  "On": "开启"
+  "On": "开启",
+  "Same style: %@": "相同风格：%@"
 }

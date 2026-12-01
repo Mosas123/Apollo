@@ -776,5 +776,6 @@
   "Not downloaded": "Non téléchargé",
   "Ready": "Prêt",
   "Failed": "Échec",
-  "On": "Activé"
+  "On": "Activé",
+  "Same style: %@": "Même style : %@"
 }

@@ -23,7 +23,10 @@ actor RadioAudioStyle {
     /// Nil when the audio source can answer now; otherwise why not.
     func unavailableReason() async -> String? {
         guard SettingsStore.shared.radioAudioStyle else { return "off" }
-        guard await RadioStyleModel.shared.isInstalled else { return "model not downloaded" }
+        guard await RadioStyleModel.shared.isInstalled else {
+            let update = await RadioStyleModel.shared.needsUpdate
+            return update ? "model needs an update (Settings → Song style from audio)" : "model not downloaded"
+        }
         return nil
     }
 
@@ -68,11 +71,18 @@ actor RadioAudioStyle {
         let started = Date()
         let patches = RadioStyleFrontEnd.patches(RadioStyleFrontEnd.melFrames(signal))
         guard !patches.isEmpty else { return nil }
-        let rows = try await RadioStyleModel.shared.activations(patches: patches)
+        let output = try await RadioStyleModel.shared.output(patches: patches)
         let labels = await RadioStyleModel.shared.labels
+        let moodNames = await RadioStyleModel.shared.moodNames
         let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         Log.player.info("RADIO_STYLE analyzed patches=\(patches.count) ms=\(elapsed)")
-        return RadioStylePolicy.hearing(rows: rows, labels: labels, source: source)
+        return RadioStylePolicy.hearing(
+            rows: output.activations,
+            labels: labels,
+            source: source,
+            moodRows: output.moods,
+            moodNames: moodNames
+        )
     }
 
     /// Keeps what was heard for this song (90 days); a later, fuller
@@ -87,7 +97,7 @@ actor RadioAudioStyle {
 
     private static func cacheKey(_ song: SongItem) -> String {
         let key = RadioKeys.key(song)
-        return key.isEmpty ? "" : "style.v2.\(key)"
+        return key.isEmpty ? "" : "style.v3.\(key)"
     }
 
     private func download(_ url: URL) async throws -> URL {

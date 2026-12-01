@@ -8,6 +8,8 @@ enum RadioEnergySource: String, Codable, Sendable {
     case deezer
     /// MusicBrainz tags of the artist; only a rough guess.
     case tags
+    /// Danceability and moods the audio model heard in the song.
+    case audio
 }
 
 /// The energy of one song: 0 = calm, 1 = intense.

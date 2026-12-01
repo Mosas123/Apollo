@@ -776,5 +776,6 @@
   "Not downloaded": "Not downloaded",
   "Ready": "Ready",
   "Failed": "Failed",
-  "On": "On"
+  "On": "On",
+  "Same style: %@": "Same style: %@"
 }

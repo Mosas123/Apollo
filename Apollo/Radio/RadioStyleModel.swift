@@ -22,6 +22,9 @@ struct RadioStyleManifest: Codable, Sendable {
     let output: String
     /// Patches per prediction (1 when the model only takes one).
     let maxBatch: Int
+    /// The danceability and mood output (version 2), and its columns.
+    let moodsOutput: String?
+    let moods: [String]?
     let patchFrames: Int
     let bands: Int
     let labels: [String]
@@ -31,6 +34,19 @@ struct RadioStyleManifest: Codable, Sendable {
     let attribution: String
 
     var totalBytes: Int { files.reduce(0) { $0 + $1.bytes } }
+}
+
+/// What the model returns for a run of patches.
+struct RadioStyleOutput: Sendable {
+    /// Per patch: the 400 style activations.
+    var activations: [[Float]] = []
+    /// Per patch: the mood probabilities (empty with a version 1 model).
+    var moods: [[Float]] = []
+
+    mutating func append(_ other: RadioStyleOutput) {
+        activations += other.activations
+        moods += other.moods
+    }
 }
 
 enum RadioStyleModelState: Equatable, Sendable {
@@ -56,7 +72,10 @@ final class RadioStyleModelStatus {
 actor RadioStyleModel {
     static let shared = RadioStyleModel()
 
-    static let releaseURL = URL(string: "https://github.com/Mosas123/Apollo/releases/download/style-model-v1/")
+    static let releaseURL = URL(string: "https://github.com/Mosas123/Apollo/releases/download/style-model-v2/")
+    /// Version 2 adds the danceability and mood heads; an older install is
+    /// replaced on the next download.
+    static let requiredVersion = 2
     private static let folderName = "RadioStyleModel"
     private static let compiledName = "DiscogsEffnet.mlmodelc"
 
@@ -73,13 +92,21 @@ actor RadioStyleModel {
     // MARK: - State
 
     var isInstalled: Bool {
-        loadManifest() != nil && FileManager.default.fileExists(atPath: compiledURL.path)
+        guard let manifest = loadManifest() else { return false }
+        return manifest.version >= Self.requiredVersion && FileManager.default.fileExists(atPath: compiledURL.path)
+    }
+
+    /// An older model is on the device: it needs the new download.
+    var needsUpdate: Bool {
+        guard let manifest = loadManifest() else { return false }
+        return manifest.version < Self.requiredVersion
     }
 
     var labels: [String] { loadManifest()?.labels ?? [] }
+    var moodNames: [String] { loadManifest()?.moods ?? [] }
 
     func refreshState() {
-        if let manifest = loadManifest(), FileManager.default.fileExists(atPath: compiledURL.path) {
+        if isInstalled, let manifest = loadManifest() {
             publish(.ready(bytes: manifest.totalBytes))
         } else if !installing {
             publish(.notInstalled)
@@ -123,30 +150,30 @@ actor RadioStyleModel {
     /// full batch failed on an iPhone (QA, Nov 30, 2026), and 16 is plenty.
     private static let preferredBatch = 16
 
-    /// Every patch's style activations, in label order and patch order. A
-    /// batch that fails is retried one patch at a time; a patch that still
-    /// fails is skipped (and logged); if every patch fails, everything is
-    /// tried once more on the CPU only.
-    func activations(patches: [[Float]]) throws -> [[Float]] {
+    /// Every patch's style activations (label order) and moods (`moodNames`
+    /// order), in patch order. A batch that fails is retried one patch at a
+    /// time; a patch that still fails is skipped (and logged); if every
+    /// patch fails, everything is tried once more on the CPU only.
+    func output(patches: [[Float]]) throws -> RadioStyleOutput {
         do {
-            let rows = try activationsOnce(patches: patches)
+            let result = try outputOnce(patches: patches)
             lastUnits = computeUnits == .cpuOnly ? "CPU only" : "CPU and Neural Engine"
-            return rows
+            return result
         } catch {
             guard computeUnits != .cpuOnly else { throw error }
             Log.player.error("RADIO_STYLE prediction failed, retrying on the CPU only: \(Self.describe(error))")
             computeUnits = .cpuOnly
             model = nil
-            let rows = try activationsOnce(patches: patches)
+            let result = try outputOnce(patches: patches)
             lastUnits = "CPU only, after: \(Self.describe(error))"
-            return rows
+            return result
         }
     }
 
-    private func activationsOnce(patches: [[Float]]) throws -> [[Float]] {
+    private func outputOnce(patches: [[Float]]) throws -> RadioStyleOutput {
         let (loaded, manifest) = try loadModel()
         let batch = min(max(1, manifest.maxBatch), Self.preferredBatch)
-        var rows: [[Float]] = []
+        var result = RadioStyleOutput()
         var failures = 0
         var lastError: Error?
         var start = 0
@@ -154,11 +181,11 @@ actor RadioStyleModel {
             let chunk = Array(patches[start..<min(start + batch, patches.count)])
             start += chunk.count
             do {
-                rows += try predict(chunk, with: loaded, manifest: manifest)
+                result.append(try predict(chunk, with: loaded, manifest: manifest))
             } catch {
                 for patch in chunk {
                     do {
-                        rows += try predict([patch], with: loaded, manifest: manifest)
+                        result.append(try predict([patch], with: loaded, manifest: manifest))
                     } catch {
                         failures += 1
                         lastError = error
@@ -170,8 +197,8 @@ actor RadioStyleModel {
             let reason = lastError.map { String(describing: $0) } ?? "?"
             Log.player.error("RADIO_STYLE skipped \(failures) of \(patches.count) patches: \(reason)")
         }
-        guard !rows.isEmpty else { throw lastError ?? RadioStyleModelError.badOutput }
-        return rows
+        guard !result.activations.isEmpty else { throw lastError ?? RadioStyleModelError.badOutput }
+        return result
     }
 
     /// One prediction. Values that aren't finite become 0 (silence).
@@ -179,7 +206,7 @@ actor RadioStyleModel {
         _ chunk: [[Float]],
         with model: MLModel,
         manifest: RadioStyleManifest
-    ) throws -> [[Float]] {
+    ) throws -> RadioStyleOutput {
         let size = manifest.patchFrames * manifest.bands
         let shape = [chunk.count, manifest.patchFrames, manifest.bands].map { NSNumber(value: $0) }
         let input = try MLMultiArray(shape: shape, dataType: .float32)
@@ -193,14 +220,23 @@ actor RadioStyleModel {
         }
         let feature = MLFeatureValue(multiArray: input)
         let provider = try MLDictionaryFeatureProvider(dictionary: [manifest.input: feature])
-        let result = try model.prediction(from: provider)
-        guard let output = result.featureValue(for: manifest.output)?.multiArrayValue else {
+        let prediction = try model.prediction(from: provider)
+        guard let styles = prediction.featureValue(for: manifest.output)?.multiArrayValue else {
             throw RadioStyleModelError.badOutput
         }
-        let values = MLShapedArray<Float>(output).scalars
-        let width = values.count / max(chunk.count, 1)
+        var result = RadioStyleOutput(activations: Self.rows(styles, count: chunk.count))
+        if let name = manifest.moodsOutput, let moods = prediction.featureValue(for: name)?.multiArrayValue {
+            result.moods = Self.rows(moods, count: chunk.count)
+        }
+        return result
+    }
+
+    /// A [count, width] array as rows.
+    private static func rows(_ array: MLMultiArray, count: Int) -> [[Float]] {
+        let values = MLShapedArray<Float>(array).scalars
+        let width = values.count / max(count, 1)
         var rows: [[Float]] = []
-        for index in 0..<chunk.count {
+        for index in 0..<count {
             rows.append(Array(values[(index * width)..<((index + 1) * width)]))
         }
         return rows
@@ -241,7 +277,7 @@ actor RadioStyleModel {
         let (data, response) = try await URLSession.shared.data(from: url)
         try Self.check(response)
         let decoded = try JSONDecoder().decode(RadioStyleManifest.self, from: data)
-        guard decoded.version == 1, !decoded.files.isEmpty, !decoded.labels.isEmpty else {
+        guard decoded.version >= Self.requiredVersion, !decoded.files.isEmpty, !decoded.labels.isEmpty else {
             throw RadioStyleModelError.badManifest
         }
         return decoded
