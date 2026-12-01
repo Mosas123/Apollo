@@ -113,40 +113,72 @@ actor RadioStyleModel {
 
     // MARK: - Prediction
 
-    /// Every patch's style activations, in label order and patch order.
+    /// Patches per prediction. The model takes up to `maxBatch` (64), but a
+    /// full batch failed on an iPhone (QA, Nov 30, 2026), and 16 is plenty.
+    private static let preferredBatch = 16
+
+    /// Every patch's style activations, in label order and patch order. A
+    /// batch that fails is retried one patch at a time; a patch that still
+    /// fails is skipped (and logged).
     func activations(patches: [[Float]]) throws -> [[Float]] {
         let (loaded, manifest) = try loadModel()
-        let frames = manifest.patchFrames
-        let bands = manifest.bands
-        let batch = max(1, manifest.maxBatch)
+        let batch = min(max(1, manifest.maxBatch), Self.preferredBatch)
         var rows: [[Float]] = []
+        var failures = 0
+        var lastError: Error?
         var start = 0
         while start < patches.count {
             let chunk = Array(patches[start..<min(start + batch, patches.count)])
             start += chunk.count
-            let input = try MLMultiArray(
-                shape: [NSNumber(value: chunk.count), NSNumber(value: frames), NSNumber(value: bands)],
-                dataType: .float32
-            )
-            let pointer = input.dataPointer.bindMemory(to: Float.self, capacity: chunk.count * frames * bands)
-            for (index, patch) in chunk.enumerated() where patch.count == frames * bands {
-                patch.withUnsafeBufferPointer { buffer in
-                    if let base = buffer.baseAddress {
-                        (pointer + index * frames * bands).update(from: base, count: buffer.count)
+            do {
+                rows += try predict(chunk, with: loaded, manifest: manifest)
+            } catch {
+                for patch in chunk {
+                    do {
+                        rows += try predict([patch], with: loaded, manifest: manifest)
+                    } catch {
+                        failures += 1
+                        lastError = error
                     }
                 }
             }
-            let feature = MLFeatureValue(multiArray: input)
-            let provider = try MLDictionaryFeatureProvider(dictionary: [manifest.input: feature])
-            let result = try loaded.prediction(from: provider)
-            guard let output = result.featureValue(for: manifest.output)?.multiArrayValue else {
-                throw RadioStyleModelError.badOutput
+        }
+        if failures > 0 {
+            let reason = lastError.map { String(describing: $0) } ?? "?"
+            Log.player.error("RADIO_STYLE skipped \(failures) of \(patches.count) patches: \(reason)")
+        }
+        guard !rows.isEmpty else { throw lastError ?? RadioStyleModelError.badOutput }
+        return rows
+    }
+
+    /// One prediction. Values that aren't finite become 0 (silence).
+    private func predict(
+        _ chunk: [[Float]],
+        with model: MLModel,
+        manifest: RadioStyleManifest
+    ) throws -> [[Float]] {
+        let size = manifest.patchFrames * manifest.bands
+        let shape = [chunk.count, manifest.patchFrames, manifest.bands].map { NSNumber(value: $0) }
+        let input = try MLMultiArray(shape: shape, dataType: .float32)
+        let pointer = input.dataPointer.bindMemory(to: Float.self, capacity: chunk.count * size)
+        for (index, patch) in chunk.enumerated() {
+            let row = pointer + index * size
+            for offset in 0..<size {
+                let value = offset < patch.count ? patch[offset] : 0
+                row[offset] = value.isFinite ? value : 0
             }
-            let values = MLShapedArray<Float>(output).scalars
-            let width = values.count / max(chunk.count, 1)
-            for index in 0..<chunk.count {
-                rows.append(Array(values[(index * width)..<((index + 1) * width)]))
-            }
+        }
+        let feature = MLFeatureValue(multiArray: input)
+        let provider = try MLDictionaryFeatureProvider(dictionary: [manifest.input: feature])
+        let result = try model.prediction(from: provider)
+        guard let output = result.featureValue(for: manifest.output)?.multiArrayValue else {
+            throw RadioStyleModelError.badOutput
+        }
+        let values = MLShapedArray<Float>(output).scalars
+        let width = values.count / max(chunk.count, 1)
+        var rows: [[Float]] = []
+        for index in 0..<chunk.count {
+            rows.append(Array(values[(index * width)..<((index + 1) * width)]))
         }
         return rows
     }

@@ -146,9 +146,9 @@ actor RadioGenreProvider {
 
     // MARK: - Cache
 
-    /// v3: the audio source and the notes (Nov 30, 2026); older readings
-    /// are asked again so seeds get heard and the report shows reasons.
-    private static func cacheKey(_ songKey: String) -> String { "genre.v3.\(songKey)" }
+    /// v3: the audio source and the notes; v4: notes that show which check
+    /// refused Apple's results (Nov 30, 2026). Older readings are asked again.
+    private static func cacheKey(_ songKey: String) -> String { "genre.v4.\(songKey)" }
 
     private func storedReading(for songKey: String) async -> RadioGenreReading {
         if let known = memory[songKey] { return known }
@@ -204,7 +204,7 @@ actor RadioGenreProvider {
                 title: song.title,
                 artist: artists.first ?? "",
                 durationMS: durationMS
-            ) else { return RadioGenreSourceAnswer(note: "not found") }
+            ) else { return RadioGenreSourceAnswer(note: "not found (ours \(song.duration) s)") }
             return Self.sourceAnswer(RadioGenreFamilies.votes(from: genres, source: .recording), names: genres)
         case .audio:
             switch await RadioAudioStyle.shared.listen(to: song) {
@@ -250,10 +250,24 @@ actor RadioGenreProvider {
         }
         guard !items.isEmpty else { return RadioGenreSourceAnswer(note: "no results") }
         guard let match = Self.bestMatch(for: song, artist: artist, in: items) else {
-            return RadioGenreSourceAnswer(note: "\(items.count) results, none matched")
+            return RadioGenreSourceAnswer(note: Self.missNote(for: song, in: items))
         }
         guard let genre = match.genre, !genre.isEmpty else { return RadioGenreSourceAnswer(note: "no genre") }
         return Self.sourceAnswer(RadioGenreFamilies.votes(from: [genre], source: .apple), names: [genre])
+    }
+
+    /// "10 results, none matched; closest "BAILE INoLVIDABLE" — Bad Bunny,
+    /// 367 s; ours 412 s": enough to see which check refused it.
+    private static func missNote(for song: SongItem, in items: [AppleCatalogItem]) -> String {
+        let wanted = TextMatch.normalizeTitle(song.title)
+        let closest = items.first { TextMatch.normalizeTitle($0.title) == wanted } ?? items.first
+        var note = "\(items.count) results, none matched"
+        if let closest {
+            let seconds = closest.durationMS.map { "\($0 / 1000) s" } ?? "? s"
+            let artist = closest.artistName ?? "?"
+            note += "; closest \"\(closest.title)\" — \(artist), \(seconds); ours \(song.duration) s"
+        }
+        return note
     }
 
     private static func bestMatch(
