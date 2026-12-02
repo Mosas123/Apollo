@@ -76,6 +76,24 @@ enum RadioSubgenres {
         Entry(id: "synthwave", family: "electronic", phrases: ["synthwave", "retrowave", "darksynth"])
     ]
 
+    /// Subgenres the audio model has no style for (its 400 Discogs styles
+    /// have no bachata, dembow, Latin trap, corridos, banda, sierreño, Brazilian
+    /// funk, sertanejo or drill). The sound can neither confirm nor deny
+    /// them, so an artist's tag naming one beats what the sound suggests
+    /// (a bachata heard as "Son" is still a bachata).
+    static let unheard: Set<String> = [
+        "bachata", "dembow", "latin-trap", "corridos", "banda", "sierreno", "funk-carioca", "sertanejo", "drill"
+    ]
+
+    /// A song's subgenre from what its sources named, what its sound points
+    /// to and what its artist's tags fit: named first; then the artist's
+    /// when the model can't hear it; then the sound; then the artist's.
+    static func choose(named: String?, heard: String?, artist: String?) -> String? {
+        if let named { return named }
+        if let artist, unheard.contains(artist) { return artist }
+        return heard ?? artist
+    }
+
     private static let tokenizedTable: [(entry: Entry, phrases: [[String]])] = table.map { entry in
         (entry: entry, phrases: entry.phrases.map { RadioGenreFamilies.tokens($0) })
     }

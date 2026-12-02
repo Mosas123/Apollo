@@ -1253,6 +1253,14 @@ struct RadioV2Checks {
         baile.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
         baile.add(RadioGenreFamilies.votes(from: ["reggaeton", "latin trap"], source: .musicbrainz), from: .musicbrainz)
         precondition(baile.verdict?.id == "tropical" && baile.subgenre == "salsa", "the sound, not the artist")
+        // The model has no bachata: a bachata heard as Son is still a bachata.
+        var heardAsSon = royce
+        heardAsSon.add(RadioGenreFamilies.votes(from: ["son cubano", "bolero"], source: .audio), from: .audio)
+        precondition(heardAsSon.subgenre == "bachata", "the artist's bachata beats the sound's son")
+        precondition(RadioSubgenres.choose(named: nil, heard: "salsa", artist: "son") == "salsa", "the sound first")
+        precondition(RadioSubgenres.choose(named: nil, heard: "son", artist: "bachata") == "bachata")
+        precondition(RadioSubgenres.choose(named: "merengue", heard: "son", artist: "bachata") == "merengue")
+        precondition(RadioSubgenres.choose(named: nil, heard: nil, artist: "salsa") == "salsa")
         var album = RadioGenreReading()
         album.add(RadioGenreFamilies.votes(from: ["Salsa y Tropical"], source: .apple), from: .apple)
         precondition(album.verdict?.id == "tropical" && album.subgenre == nil, "an album genre names no subgenre")

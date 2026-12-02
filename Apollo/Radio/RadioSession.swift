@@ -1432,11 +1432,12 @@ final class RadioSession {
     /// sound points to inside its family (salsa), else its artist's
     /// MusicBrainz tags when they fit its family (Prince Royce's bachata).
     private func subgenre(key: String, artist: String) -> String? {
-        if let named = subgenreByKey[key] { return named }
         let family = genreByKey[key]
-        if let heard = RadioSubgenres.subgenre(fromSound: soundByKey[key], family: family) { return heard }
-        guard let tags = artistSubgenres[artist] else { return nil }
-        return RadioSubgenres.fromArtist(tags, songFamily: family)
+        return RadioSubgenres.choose(
+            named: subgenreByKey[key],
+            heard: RadioSubgenres.subgenre(fromSound: soundByKey[key], family: family),
+            artist: artistSubgenres[artist].flatMap { RadioSubgenres.fromArtist($0, songFamily: family) }
+        )
     }
 
     /// The station's subgenre: the seed's, when it belongs to the target
@@ -1844,7 +1845,15 @@ final class RadioSession {
             await peekWhilePlaying(seed: seed, hearing: hearing, seconds: seconds, session: session)
             return
         }
-        await RadioAudioStyle.shared.remember(hearing, for: seed)
+        // A partial hearing never replaces a remembered one: an intro would
+        // stand for the whole song in the next radio from it.
+        var remembers = !partial
+        if !remembers {
+            remembers = await RadioAudioStyle.shared.cached(seed) == nil
+        }
+        if remembers {
+            await RadioAudioStyle.shared.remember(hearing, for: seed)
+        }
         guard let answer = await RadioGenreProvider.shared.hear(seed, hearing: hearing),
               session == generation, isActive else { return }
 

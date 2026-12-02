@@ -456,16 +456,16 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     /// tropical song, never Bad Bunny's "reggaeton" for his salsa song).
     var subgenre: String? {
         guard let family = verdict, !family.isGeneric else { return nil }
-        for source in [RadioGenreSource.recording, .audio, .musicbrainz] {
+        func named(by source: RadioGenreSource) -> String? {
             // The hearing names a subgenre only when it heard the song's
             // family: "African · Soukous · Son" is no son for a bachata.
-            if source == .audio, answer(of: .audio)?.id != family.id { continue }
-            let fitting = votes
+            if source == .audio, answer(of: .audio)?.id != family.id { return nil }
+            return votes
                 .filter { $0.source == source.rawValue && RadioSubgenres.family(of: $0.subgenre) == family.id }
-                .max { $0.weight < $1.weight }
-            if let found = fitting?.subgenre { return found }
+                .max { $0.weight < $1.weight }?.subgenre
         }
-        return nil
+        if let tagged = named(by: .recording) { return tagged }
+        return RadioSubgenres.choose(named: nil, heard: named(by: .audio), artist: named(by: .musicbrainz))
     }
 
     /// What the audio model heard agrees with the verdict (same family, or
