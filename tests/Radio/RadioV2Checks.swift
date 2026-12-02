@@ -773,6 +773,22 @@ struct RadioV2Checks {
         var asked = RadioGenreReading()
         asked.add(RadioGenreFamilies.votes(from: ["Reggae"], source: .deezer), from: .deezer)
         precondition(RadioGenreLookup.standard.rounds(for: asked) == [[.apple]], "only untried sources")
+
+        // One of the next songs asks Apple even when its artist's tags
+        // already gave it a genre, and Apple's entry for the song outweighs
+        // them (Manuel Turizo's "La Bachata" against his reggaeton tags).
+        var tagged = RadioGenreReading()
+        tagged.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        tagged.add(
+            RadioGenreFamilies.votes(from: ["reggaeton", "latin trap", "latin pop"], source: .musicbrainz),
+            from: .musicbrainz
+        )
+        precondition(!tagged.needsMore && tagged.family?.id == "latin-urban")
+        precondition(RadioGenreLookup.standard.rounds(for: tagged) == [[.apple]])
+        precondition(RadioGenreLookup.upcoming.rounds(for: tagged) == [[.apple]], "the next songs ask Apple")
+        precondition(!RadioGenreLookup.upcoming.allows(.audio) && !RadioGenreLookup.upcoming.allows(.musicbrainz))
+        tagged.add(RadioGenreFamilies.votes(from: ["Pop Latino"], source: .apple), from: .apple)
+        precondition(tagged.family?.id == "latin-pop", "the song's own entry beats its artist's tags")
         precondition(RadioGenreLookup.light.rounds(for: asked).isEmpty)
     }
 

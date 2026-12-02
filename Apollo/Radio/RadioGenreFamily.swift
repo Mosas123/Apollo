@@ -632,6 +632,10 @@ struct RadioGenreLookup: Equatable, Sendable {
     static let light = RadioGenreLookup(apple: false, deezer: true, musicBrainz: false, thorough: false)
     /// Deezer, then Apple when Deezer is unsure. Apple is rate limited.
     static let standard = RadioGenreLookup(apple: true, deezer: true, musicBrainz: false, thorough: false)
+    /// Apple and Deezer for a song about to play, even when its artist's
+    /// tags already gave its reading a genre: the song's own catalogue entry
+    /// beats its artist's tags (Manuel Turizo's "La Bachata").
+    static let upcoming = RadioGenreLookup(apple: true, deezer: true, musicBrainz: false, thorough: true)
     /// Apple, Deezer, the recording and the audio together, then the artist.
     static let seed = RadioGenreLookup(
         apple: true, deezer: true, musicBrainz: true, thorough: true, recording: true, audio: true

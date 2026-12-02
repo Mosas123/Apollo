@@ -52,6 +52,8 @@ final class RadioSession {
         var subgenre: String?
         var genreSources: [String] = []
         var language: String?
+        /// Apple was asked about the song itself (one of the next songs).
+        var askedApple = false
     }
 
     /// Measured energies of one artist. The average only stands in for the
@@ -166,6 +168,8 @@ final class RadioSession {
     @ObservationIgnored private var artistPlays: [RadioArtistPlay] = []
     @ObservationIgnored private var lastNotedKey: String?
     @ObservationIgnored private var measuredKeys = Set<String>()
+    /// Upcoming songs Apple was asked about as one of the next songs.
+    @ObservationIgnored private var appleAskedKeys = Set<String>()
     @ObservationIgnored private var energyTask: Task<Void, Never>?
     @ObservationIgnored private var lastEnergyRunAt = Date.distantPast
 
@@ -728,6 +732,7 @@ final class RadioSession {
         seedArtistHits.removeAll()
         artistEnergy.removeAll()
         measuredKeys.removeAll()
+        appleAskedKeys.removeAll()
         soundTriedKeys.removeAll()
         bpmByKey.removeAll()
         energySourceByKey.removeAll()
@@ -1225,6 +1230,9 @@ final class RadioSession {
 
     private func record(_ measurement: EnergyMeasurement) {
         measuredKeys.insert(measurement.key)
+        if measurement.askedApple {
+            appleAskedKeys.insert(measurement.key)
+        }
         if measurement.triedSound {
             soundTriedKeys.insert(measurement.key)
         }
@@ -1290,7 +1298,8 @@ final class RadioSession {
                         // The next songs always get Apple's genre: Deezer
                         // files most Latin albums as "Latin Music", which
                         // can't tell reggaeton from bachata.
-                        let genreLookups = firstChunk || nextKeys.contains(RadioKeys.key(song))
+                        let isNext = nextKeys.contains(RadioKeys.key(song))
+                        let genreLookups = firstChunk || isNext
                         group.addTask {
                             var reading: RadioEnergyReading?
                             if !onSoundScale {
@@ -1308,7 +1317,7 @@ final class RadioSession {
                             // Deezer for every song; Apple only within the budget.
                             let genre = await RadioGenreProvider.shared.genre(
                                 for: song,
-                                lookup: genreLookups ? .standard : .light
+                                lookup: isNext ? .upcoming : (genreLookups ? .standard : .light)
                             )
                             let language = await RadioLanguageProvider.shared.language(
                                 for: song,
@@ -1326,7 +1335,8 @@ final class RadioSession {
                                 genre: genre?.family,
                                 subgenre: genre?.subgenre,
                                 genreSources: genre?.sources ?? [],
-                                language: language
+                                language: language,
+                                askedApple: isNext
                             )
                         }
                     }
@@ -1426,7 +1436,10 @@ final class RadioSession {
     private func isOff(_ song: SongItem) -> Bool {
         let key = RadioKeys.key(song)
         let value = energy(key: key, artist: RadioKeys.artistKey(song))
-        let genreMatch = RadioGenrePolicy.matches(genre(key: key, artist: RadioKeys.artistKey(song)), picker.targetGenre)
+        let genreMatch = RadioGenrePolicy.matches(
+            queuedGenre(key: key, artist: RadioKeys.artistKey(song)),
+            picker.targetGenre
+        )
         // A song of the station's own genre only counts as off when its
         // energy is far from the target: energy readings are the noisier
         // signal (a slower bachata on a bachata station stays).
@@ -1485,6 +1498,20 @@ final class RadioSession {
         let own = genreByKey[key]
         if let family = RadioGenreFamilies.classify(own), !family.isCoarse { return own }
         return tagFamily(key: key, artist: artist) ?? songsFamily(key: key, artist: artist) ?? own
+    }
+
+    private func hasPreciseGenre(_ key: String) -> Bool {
+        RadioGenreFamilies.classify(genreByKey[key]).map { !$0.isCoarse } ?? false
+    }
+
+    /// A queued song's genre when deciding whether it leaves the queue: its
+    /// artist's tags or other songs keep a song out of the picks, but a
+    /// song already queued only leaves on them once Apple was asked about
+    /// the song itself (Manuel Turizo's "La Bachata" left Rechazame on his
+    /// reggaeton tags).
+    private func queuedGenre(key: String, artist: String) -> String? {
+        guard !hasPreciseGenre(key), !appleAskedKeys.contains(key) else { return genre(key: key, artist: artist) }
+        return genreByKey[key]
     }
 
     /// The family of the artist's subgenre from MusicBrainz's tags.
@@ -1600,7 +1627,11 @@ final class RadioSession {
         want(seed)
         let nowPlaying = NowPlaying.shared
         if nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) {
-            nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(9).forEach { want($0) }
+            let queue = Array(nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(9))
+            // Songs with no precise genre first: their artist's tags may be
+            // all the station knows about them.
+            let vague = queue.filter { !hasPreciseGenre(RadioKeys.key($0)) }
+            (vague + queue).forEach { want($0) }
         }
         for candidate in candidates.sorted(by: { $0.vibe > $1.vibe }) where wanted.count < Self.artistTagLookupsPerRound {
             want(songs[candidate.key])
@@ -1655,7 +1686,7 @@ final class RadioSession {
             let replaceable = ringByKey[key] != nil && (offset > 0 || nextReplaceable)
             let jump = RadioGenreFamilies.step(
                 from: picker.targetGenre,
-                to: genre(key: key, artist: RadioKeys.artistKey(song))
+                to: queuedGenre(key: key, artist: RadioKeys.artistKey(song))
             ) >= 2
             // A few per round: many songs far off at once say more about the
             // target than about the songs.
@@ -1712,9 +1743,15 @@ final class RadioSession {
             !soundScale || soundTriedKeys.contains(key) || (onCellular && !queueKeys.contains(key))
         }
         let nowPlaying = NowPlaying.shared
+        // A song measured while far from the queue only read Deezer: once
+        // among the next songs with no precise genre, it comes back for
+        // Apple's answer.
+        let nextKeys = upcomingKeys(Self.appleQueueSongs)
         if nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) {
             for song in nowPlaying.queueSongs.dropFirst(nowPlaying.queueIndex).prefix(11) {
-                guard seen.insert(RadioKeys.key(song)).inserted else { continue }
+                let key = RadioKeys.key(song)
+                let forApple = nextKeys.contains(key) && !appleAskedKeys.contains(key) && !hasPreciseGenre(key)
+                guard seen.insert(key).inserted || forApple else { continue }
                 result.append(song)
             }
         }
