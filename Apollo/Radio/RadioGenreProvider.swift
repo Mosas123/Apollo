@@ -129,6 +129,13 @@ actor RadioGenreProvider {
         )
     }
 
+    /// The same from tags MusicBrainz already gave (memory or disk), no
+    /// network; nil when the artist was never looked up.
+    func cachedArtistSubgenres(named artist: String) async -> [String]? {
+        guard let tags = await musicBrainz.cachedArtistTags(name: artist) else { return nil }
+        return RadioSubgenres.subgenres(in: tags)
+    }
+
     /// The subgenres an artist's MusicBrainz tags name, first mention first
     /// (Prince Royce: ["bachata"]). Nil when MusicBrainz couldn't be
     /// reached; the client caches answers for a day.

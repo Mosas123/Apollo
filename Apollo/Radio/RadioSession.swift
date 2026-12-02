@@ -468,6 +468,8 @@ final class RadioSession {
                     noteGoodSong(RadioKeys.key(extra))
                 }
             }
+            await prefillFromCaches(session: session)
+            guard session == generation, isActive else { return }
             installQueue()
             if useYouTube {
                 startYouTubeSignal(seed: seed, builder: builder)
@@ -964,7 +966,7 @@ final class RadioSession {
         picker.lastEnergy = energy(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))
         picker.lastGenre = genreByKey[RadioKeys.key(current)]
         picker.lastSound = soundByKey[RadioKeys.key(current)]
-        picker.subgenreHistory = [subgenre(key: RadioKeys.key(current), artist: RadioKeys.artistKey(current))]
+        picker.subgenreHistory = [floorMark(current)]
         let picks = pickSongs(RadioBufferPolicy.targetAhead)
         nowPlaying.adoptRadioQueue([current] + picks)
         openingKeys = Set(picks.prefix(picker.opening.songs).map(RadioKeys.key))
@@ -1062,9 +1064,7 @@ final class RadioSession {
         let lastKey = queue.last.map(RadioKeys.key)
         picker.lastGenre = queue.last.flatMap { song in genre(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song)) }
         picker.lastSound = lastKey.flatMap { soundByKey[$0] }
-        picker.subgenreHistory = queue.map { song in
-            subgenre(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song))
-        }
+        picker.subgenreHistory = queue.map { song in floorMark(song) }
     }
 
     private func pickSongs(_ count: Int) -> [SongItem] {
@@ -1428,6 +1428,18 @@ final class RadioSession {
         return max(RadioEnergyPolicy.tolerance * 2, picker.genreEnergyTolerance)
     }
 
+    /// What the subgenre floor remembers of a queued song: its subgenre, or
+    /// its family when that is known and not the station's.
+    private func floorMark(_ song: SongItem) -> String? {
+        let key = RadioKeys.key(song)
+        let artist = RadioKeys.artistKey(song)
+        return RadioPicker.floorMark(
+            subgenre: subgenre(key: key, artist: artist),
+            genre: genre(key: key, artist: artist),
+            targetGenre: picker.targetGenre
+        )
+    }
+
     /// A song's genre for the station's rules: its own, else, when no source
     /// knows it or only says "Latin Music", the family of its artist's
     /// subgenre (KAROL G's reggaeton keeps her song out of a salsa station
@@ -1464,6 +1476,34 @@ final class RadioSession {
         trace("RADIO_GENRE subgenre=\(next ?? "none") target=\(picker.targetGenre ?? "?")")
         if !isPreparing, !openingKeys.isEmpty {
             rebuildUpcoming()
+        }
+    }
+
+    /// What earlier radios already learned about the pool's songs and
+    /// artists (genres in the genre cache, tags in MusicBrainz's cache), so
+    /// the first picks aren't blind: no network, a few milliseconds a song.
+    /// Dile al Amor's opening had "Here Comes The Sun" and "El Taxi" until
+    /// the first measuring round.
+    private func prefillFromCaches(session: Int) async {
+        for candidate in candidates where genreByKey[candidate.key] == nil {
+            guard let song = songs[candidate.key] else { continue }
+            let answer = await RadioGenreProvider.shared.genre(for: song, lookup: .cacheOnly)
+            guard session == generation, isActive else { return }
+            if let answer {
+                genreByKey[candidate.key] = answer.family
+                subgenreByKey[candidate.key] = answer.subgenre
+            }
+        }
+        var artists = Set<String>()
+        for candidate in candidates where artistSubgenres[candidate.artistKey] == nil {
+            guard !candidate.artistKey.isEmpty, artists.insert(candidate.artistKey).inserted,
+                  let name = songs[candidate.key]?.artists.first?.name else { continue }
+            let tags = await RadioGenreProvider.shared.cachedArtistSubgenres(named: name)
+            guard session == generation, isActive else { return }
+            if let tags {
+                artistSubgenres[candidate.artistKey] = tags
+                artistSubgenresAsked.insert(candidate.artistKey)
+            }
         }
     }
 
@@ -1757,6 +1797,8 @@ final class RadioSession {
             )
             guard !pool.isEmpty || !pool.coListenedKeys.isEmpty else { return }
             absorb(pool)
+            await prefillFromCaches(session: session)
+            guard session == generation, isActive else { return }
             rebuildUpcoming()
         }
     }

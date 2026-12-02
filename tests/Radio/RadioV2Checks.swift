@@ -1313,6 +1313,23 @@ struct RadioV2Checks {
         precondition(picks.count == 2 && picks.allSatisfy { $0.subgenre == "bachata" }, "three salsas already")
         precondition(full.subgenreHistory.suffix(2) == ["bachata", "bachata"])
 
+        // Another known family counts too: Latin pop on a bachata station.
+        precondition(RadioPicker.floorMark(subgenre: nil, genre: "latin pop", targetGenre: "tropical")
+            == "family:latin-pop")
+        precondition(RadioPicker.floorMark(subgenre: nil, genre: "bachata", targetGenre: "tropical") == nil)
+        precondition(RadioPicker.floorMark(subgenre: nil, genre: "Latin Music", targetGenre: "tropical") == nil,
+                     "an umbrella is unknown")
+        var pop = RadioCandidate(
+            key: "pop", artistKey: "j", ring: .near, vibe: 0.95, popularity: 0.5, genre: "latin pop"
+        )
+        pop.subgenre = nil
+        var crowded = RadioPicker()
+        crowded.targetGenre = "tropical"
+        crowded.targetSubgenre = "bachata"
+        crowded.subgenreHistory = ["family:latin-pop", "salsa", "salsa"]
+        precondition(crowded.pick(1, from: [pop] + pool.filter { $0.subgenre == "bachata" }, using: &generator)
+            .first?.subgenre == "bachata", "the Latin pop song waits")
+
         var varied = RadioPicker(tuning: RadioTuning(variety: .varied))
         varied.targetGenre = "tropical"
         varied.targetSubgenre = "bachata"

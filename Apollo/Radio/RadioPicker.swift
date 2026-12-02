@@ -237,18 +237,32 @@ struct RadioPicker: Sendable {
         return count
     }
 
-    /// While the last 8 songs already hold as many songs of another known
-    /// subgenre as the Variety control allows (1 focused, 3 balanced, 5
-    /// varied), the next one is of the station's subgenre or unknown, if any
-    /// such song is left. Unknown subgenres never count against it.
+    /// While the last 8 songs already hold as many songs known not to be of
+    /// the station's subgenre as the Variety control allows (1 focused, 3
+    /// balanced, 5 varied), the next one is of the station's subgenre or
+    /// unknown, if any such song is left. Another subgenre counts, and so
+    /// does another known family (Juanes's Latin pop on a bachata station).
+    /// Unknown never counts against it.
     func keepingSubgenre(_ songs: [RadioCandidate]) -> [RadioCandidate] {
         guard let targetSubgenre else { return songs }
         let others = subgenreHistory.suffix(Self.subgenreWindow).filter { known in
             known != nil && known != targetSubgenre
         }.count
         guard others >= tuning.variety.otherSubgenres else { return songs }
-        let fitting = songs.filter { $0.subgenre == nil || $0.subgenre == targetSubgenre }
+        let fitting = songs.filter { song in
+            let mark = Self.floorMark(subgenre: song.subgenre, genre: song.genre, targetGenre: targetGenre)
+            return mark == nil || mark == targetSubgenre
+        }
         return fitting.isEmpty ? songs : fitting
+    }
+
+    /// What the subgenre floor counts for a song: its subgenre, else its
+    /// family when that is known and not the station's ("family:latin-pop"),
+    /// else nil (unknown).
+    static func floorMark(subgenre: String?, genre: String?, targetGenre: String?) -> String? {
+        if let subgenre { return subgenre }
+        guard let genre, RadioGenrePolicy.matches(genre, targetGenre) == false else { return nil }
+        return "family:" + (RadioGenrePolicy.family(genre)?.id ?? genre)
     }
 
     /// The station's genre among the songs still to pick, measured energies
@@ -310,7 +324,9 @@ struct RadioPicker: Sendable {
             lastGenre = genre
         }
         lastSound = candidate.sound
-        subgenreHistory.append(candidate.subgenre)
+        subgenreHistory.append(
+            Self.floorMark(subgenre: candidate.subgenre, genre: candidate.genre, targetGenre: targetGenre)
+        )
     }
 }
 
