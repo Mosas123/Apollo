@@ -49,6 +49,7 @@ struct RadioV2Checks {
         frontierFillsDiscovery()
         genreSteps()
         seedAgainstArtistSongs()
+        genreFromArtistSongs()
         genreEnergyTolerance()
         subgenres()
         subgenreFloor()
@@ -1209,6 +1210,18 @@ struct RadioV2Checks {
                      "an artist who mixes genres")
         precondition(unlike("Latin Music", ["reggaeton", "reggaeton", "reggaeton"]) == nil,
                      "a vague seed can't be judged")
+    }
+
+    /// A song with no genre of its own takes the genre most of the pool's
+    /// other songs by its artists have (Rechazame's "Danza Kuduro" after
+    /// two Don Omar reggaetons).
+    static func genreFromArtistSongs() {
+        let infer = RadioGenreFamilies.fromArtistSongs
+        precondition(infer(["latin-urban", "latin-urban"]) == "latin-urban", "two of his reggaetons")
+        precondition(infer(["latin-urban"]) == nil, "one song is not enough")
+        precondition(infer(["latin-urban", "latin-urban", "tropical"]) == "latin-urban", "two thirds")
+        precondition(infer(["latin-urban", "latin-urban", "tropical", "tropical"]) == nil, "an artist who mixes")
+        precondition(infer([]) == nil)
     }
 
     /// Subgenres inside families: bachata and salsa in tropical, reggaeton

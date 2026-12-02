@@ -295,6 +295,26 @@ enum RadioGenreFamilies {
         return far * 3 >= known.count * 2
     }
 
+    /// How many of the pool's songs by a song's artists need a precise
+    /// genre before they stand in for a song with none of its own.
+    static let artistSongsToInfer = 2
+
+    /// What a song with no precise genre of its own most likely is, from
+    /// the families of the pool's other songs by any of its artists, guests
+    /// included, each song once (Don Omar's two reggaetons say his "Danza
+    /// Kuduro" is one too): a family of at least two of them and two thirds
+    /// of them all. Nil when they mix genres or too few are known.
+    static func fromArtistSongs(_ families: [String]) -> String? {
+        var counts: [String: Int] = [:]
+        for family in families {
+            counts[family, default: 0] += 1
+        }
+        let ranked = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        guard let top = ranked.first, top.value >= artistSongsToInfer,
+              top.value * 3 >= families.count * 2 else { return nil }
+        return top.key
+    }
+
     static func contradicts(_ assumed: String?, _ heard: String?) -> Bool {
         guard let assumed = classify(assumed ?? ""), let heard = classify(heard ?? ""),
               !assumed.isGeneric, !heard.isGeneric else { return false }

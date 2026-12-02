@@ -138,6 +138,12 @@ final class RadioSession {
     /// What each heard song sounded like (its strongest styles).
     @ObservationIgnored private var soundByKey: [String: [String: Double]] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
+    /// The pool's songs with a precise genre of their own, by artist (key →
+    /// family), and every pool song's artists: what an artist's songs with
+    /// no genre most likely are. Rebuilt before picks, queue checks and the
+    /// report.
+    @ObservationIgnored private var knownSongsByArtist: [String: [String: String]] = [:]
+    @ObservationIgnored private var artistKeysByKey: [String: [String]] = [:]
     @ObservationIgnored private var languageByKey: [String: String] = [:]
     @ObservationIgnored private var longTermMemory = RadioMemorySnapshot()
     /// Playlist radio: the other seeds (never picked) and how many seeds'
@@ -259,6 +265,7 @@ final class RadioSession {
 
     private func diagnosticsInput(endedAt: Date?) -> RadioDiagnosticsInput {
         let now = Date()
+        refreshArtistSongs()
         var input = RadioDiagnosticsInput()
         input.isActive = isActive && endedAt == nil
         input.seedTitle = seedTitle
@@ -385,7 +392,10 @@ final class RadioSession {
         let own = genreByKey[key]
         let used = genre(key: key, artist: artist)
         var note = used ?? "genre ?"
-        if used != own { note += " (artist; song \(own ?? "?"))" }
+        if used != own {
+            let how = used == tagFamily(key: key, artist: artist) ? "artist tags" : "artist's songs"
+            note += " (\(how); song \(own ?? "?"))"
+        }
         guard let found = subgenre(key: key, artist: artist) else { return note }
         let from: String
         if found == subgenreByKey[key] {
@@ -1028,6 +1038,7 @@ final class RadioSession {
     /// it no longer fits and the current song has more than 30 s left, so no
     /// reggaeton sits between the salsa seed and its salsa queue.
     private func rebuildUpcoming(restoring saved: [SongItem]? = nil, replacingOffNext: Bool = false) {
+        refreshArtistSongs()
         let nowPlaying = NowPlaying.shared
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
         let firstUpcoming = nowPlaying.queueIndex + 1
@@ -1078,6 +1089,7 @@ final class RadioSession {
     /// The artist rule always looks at the real queue: the listener may have
     /// reordered or removed songs.
     private func syncPicker(with queue: [SongItem]) {
+        refreshArtistSongs()
         picker.artistHistory = queue.map(RadioKeys.artistKeys)
         picker.used.formUnion(queue.map(RadioKeys.key))
         picker.lastEnergy = queue.last.flatMap { energy(key: RadioKeys.key($0), artist: RadioKeys.artistKey($0)) }
@@ -1138,6 +1150,7 @@ final class RadioSession {
     /// The pool as feedback sees it: removed artists are gone, liked and
     /// skipped artists carry their session weight.
     private func weightedPool() -> [RadioCandidate] {
+        refreshArtistSongs()
         let inOpening = picker.isOpening
         var all = candidates.compactMap { candidate -> RadioCandidate? in
             // An artist taken out of the session doesn't sneak back as a guest.
@@ -1398,6 +1411,7 @@ final class RadioSession {
     /// one of them turned out far from the seed (a reggaeton album mate after
     /// a salsa seed, for example).
     private func refineOpeningIfNeeded() {
+        refreshArtistSongs()
         guard !refinedOpening,
               picker.targetEnergy != nil || picker.targetGenre != nil || picker.targetLanguage != nil else { return }
         refinedOpening = true
@@ -1465,12 +1479,51 @@ final class RadioSession {
     /// knows it or only says "Latin Music", the family of its artist's
     /// subgenre (KAROL G's reggaeton keeps her song out of a salsa station
     /// even before Apple answers).
+    /// Else, the genre most of the pool's other songs by its artists have
+    /// (Don Omar's "Danza Kuduro" after two of his reggaetons were found).
     private func genre(key: String, artist: String) -> String? {
         let own = genreByKey[key]
         if let family = RadioGenreFamilies.classify(own), !family.isCoarse { return own }
-        guard let tags = artistSubgenres[artist],
-              let family = RadioSubgenres.family(of: RadioSubgenres.fromArtist(tags, songFamily: own)) else { return own }
-        return family
+        return tagFamily(key: key, artist: artist) ?? songsFamily(key: key, artist: artist) ?? own
+    }
+
+    /// The family of the artist's subgenre from MusicBrainz's tags.
+    private func tagFamily(key: String, artist: String) -> String? {
+        guard let tags = artistSubgenres[artist] else { return nil }
+        return RadioSubgenres.family(of: RadioSubgenres.fromArtist(tags, songFamily: genreByKey[key]))
+    }
+
+    /// The family most of the pool's other songs by the song's artists have.
+    /// "Latin Music" still narrows it: the guess has to be a Latin family.
+    private func songsFamily(key: String, artist: String) -> String? {
+        var known: [String: String] = [:]
+        for artistKey in artistKeysByKey[key] ?? [artist] {
+            for (song, family) in knownSongsByArtist[artistKey] ?? [:] where song != key {
+                known[song] = family
+            }
+        }
+        guard let found = RadioGenreFamilies.fromArtistSongs(Array(known.values)) else { return nil }
+        if let coarse = RadioGenreFamilies.classify(genreByKey[key]), coarse.isCoarse,
+           RadioGenreFamilies.classify(found)?.group != coarse.group {
+            return nil
+        }
+        return found
+    }
+
+    private func refreshArtistSongs() {
+        var byArtist: [String: [String: String]] = [:]
+        var artists: [String: [String]] = [:]
+        for candidate in candidates {
+            artists[candidate.key] = candidate.artistKeys
+            guard let family = RadioGenreFamilies.classify(genreByKey[candidate.key]), !family.isCoarse else {
+                continue
+            }
+            for artist in candidate.artistKeys {
+                byArtist[artist, default: [:]][candidate.key] = family.id
+            }
+        }
+        knownSongsByArtist = byArtist
+        artistKeysByKey = artists
     }
 
     /// A song's subgenre: what its genre sources named, else what its heard
@@ -1584,6 +1637,7 @@ final class RadioSession {
     /// next to a song of its own artist once others leave goes too (a Bad
     /// Bunny guest one song after the seed): the artist rule still holds.
     private func dropClashingUpcoming() {
+        refreshArtistSongs()
         let nowPlaying = NowPlaying.shared
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return }
         let firstUpcoming = nowPlaying.queueIndex + 1
