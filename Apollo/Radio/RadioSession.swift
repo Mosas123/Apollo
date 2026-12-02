@@ -359,12 +359,13 @@ final class RadioSession {
     private func soundLine(_ song: SongItem) -> String {
         let key = RadioKeys.key(song)
         let name = song.title + " — " + (song.artists.first?.name ?? "?")
+        let genre = " · " + genreNote(key: key, artist: RadioKeys.artistKey(song))
         guard let value = energyByKey[key] else {
             if let estimate = artistEnergy[RadioKeys.artistKey(song)]?.estimate {
-                return name + ": ~" + String(format: "%.2f", estimate) + " (artist estimate)"
+                return name + ": ~" + String(format: "%.2f", estimate) + " (artist estimate)" + genre
             }
             let pending = soundScale && !soundTriedKeys.contains(key)
-            return name + (pending ? ": not heard yet" : ": no energy")
+            return name + (pending ? ": not heard yet" : ": no energy") + genre
         }
         var line = name + ": " + String(format: "%.2f", value)
         let source = energySourceByKey[key]?.rawValue ?? "?"
@@ -374,7 +375,27 @@ final class RadioSession {
             if let bpm = bpmByKey[key] { line += " · \(Int(bpm.rounded())) BPM" }
             line += " (\(source))"
         }
-        return line
+        return line + genre
+    }
+
+    /// What the station's rules see for a song, for the report: its genre
+    /// and subgenre, and which ones came from the artist's MusicBrainz tags
+    /// ("tropical (artist; song latin) · bachata (artist)").
+    private func genreNote(key: String, artist: String) -> String {
+        let own = genreByKey[key]
+        let used = genre(key: key, artist: artist)
+        var note = used ?? "genre ?"
+        if used != own { note += " (artist; song \(own ?? "?"))" }
+        guard let found = subgenre(key: key, artist: artist) else { return note }
+        let from: String
+        if found == subgenreByKey[key] {
+            from = "song"
+        } else if found == RadioSubgenres.subgenre(fromSound: soundByKey[key], family: own) {
+            from = "sound"
+        } else {
+            from = "artist"
+        }
+        return note + " · \(found) (\(from))"
     }
 
     // MARK: - Lifecycle
@@ -1595,7 +1616,7 @@ final class RadioSession {
             picker.release(key, ring: ring)
             picker.used.insert(key)
             if jump {
-                dropped.append(song.title)
+                dropped.append(song.title + " (" + genreNote(key: key, artist: RadioKeys.artistKey(song)) + ")")
             } else if energyOff {
                 farOff.append(song.title + " " + String(format: "%.2f", energyByKey[key] ?? 0))
             } else {
