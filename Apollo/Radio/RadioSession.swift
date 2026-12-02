@@ -1060,7 +1060,7 @@ final class RadioSession {
         picker.lastEnergy = queue.last.flatMap { energy(key: RadioKeys.key($0), artist: RadioKeys.artistKey($0)) }
         // The next pick follows on from the last queued song's genre and sound.
         let lastKey = queue.last.map(RadioKeys.key)
-        picker.lastGenre = lastKey.flatMap { genreByKey[$0] }
+        picker.lastGenre = queue.last.flatMap { song in genre(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song)) }
         picker.lastSound = lastKey.flatMap { soundByKey[$0] }
         picker.subgenreHistory = queue.map { song in
             subgenre(key: RadioKeys.key(song), artist: RadioKeys.artistKey(song))
@@ -1129,7 +1129,7 @@ final class RadioSession {
                 * fatigueWeight(for: candidate)
             weighted.energy = energy(key: candidate.key, artist: candidate.artistKey)
             weighted.energyMeasured = energyByKey[candidate.key] != nil
-            weighted.genre = genreByKey[candidate.key]
+            weighted.genre = genre(key: candidate.key, artist: candidate.artistKey)
             weighted.subgenre = subgenre(key: candidate.key, artist: candidate.artistKey)
             weighted.language = languageByKey[candidate.key]
             weighted.sound = soundByKey[candidate.key]
@@ -1391,7 +1391,7 @@ final class RadioSession {
     private func isOff(_ song: SongItem) -> Bool {
         let key = RadioKeys.key(song)
         let value = energy(key: key, artist: RadioKeys.artistKey(song))
-        let genreMatch = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre)
+        let genreMatch = RadioGenrePolicy.matches(genre(key: key, artist: RadioKeys.artistKey(song)), picker.targetGenre)
         // A song of the station's own genre only counts as off when its
         // energy is far from the target: energy readings are the noisier
         // signal (a slower bachata on a bachata station stays).
@@ -1426,6 +1426,18 @@ final class RadioSession {
             return nil
         }
         return max(RadioEnergyPolicy.tolerance * 2, picker.genreEnergyTolerance)
+    }
+
+    /// A song's genre for the station's rules: its own, else, when no source
+    /// knows it or only says "Latin Music", the family of its artist's
+    /// subgenre (KAROL G's reggaeton keeps her song out of a salsa station
+    /// even before Apple answers).
+    private func genre(key: String, artist: String) -> String? {
+        let own = genreByKey[key]
+        if let family = RadioGenreFamilies.classify(own), !family.isCoarse { return own }
+        guard let tags = artistSubgenres[artist],
+              let family = RadioSubgenres.family(of: RadioSubgenres.fromArtist(tags, songFamily: own)) else { return own }
+        return family
     }
 
     /// A song's subgenre: what its genre sources named, else what its heard
@@ -1526,7 +1538,10 @@ final class RadioSession {
             let key = RadioKeys.key(song)
             let artists = RadioKeys.artistKeys(song)
             let replaceable = ringByKey[key] != nil && (offset > 0 || nextReplaceable)
-            let jump = RadioGenreFamilies.step(from: picker.targetGenre, to: genreByKey[key]) >= 2
+            let jump = RadioGenreFamilies.step(
+                from: picker.targetGenre,
+                to: genre(key: key, artist: RadioKeys.artistKey(song))
+            ) >= 2
             // A few per round: many songs far off at once say more about the
             // target than about the songs.
             let energyOff = !jump && farOff.count < Self.energyDropsPerRound && isFarInEnergy(key)
@@ -1716,6 +1731,7 @@ final class RadioSession {
             }
             guard session == generation, isActive else { return }
             guard let videoID else {
+                guard run == youTubeRun else { return }
                 stats.youTube = .noVideo
                 trace("RADIO_YOUTUBE skipped: the seed has no YouTube id")
                 return
