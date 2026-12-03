@@ -69,6 +69,17 @@ struct LocalAudioProxyTransportChecks {
         // 5. The proxy itself is still fine: it was never the dead port.
         let still = await get(proxied.url, range: 0...1023)
         check(still.status == 206, "the proxy's own port still answers")
+
+        // 6. The device diagnostic tells the two apart: its loopback probe
+        // answers "ok" on the live proxy and "refused" on a dead port.
+        let liveProbe = await LocalAudioProxy.shared.diagnoseLoopback(reason: "test")
+        check(liveProbe == "ok", "the probe reaches a live proxy, got \(liveProbe)")
+        let deadProbe = await LocalAudioProxy.probe(port: deadPort)
+        print("probe of a port with no listener: \(deadProbe)")
+        check(
+            deadProbe.hasPrefix("refused") || deadProbe.hasPrefix("failed"),
+            "the probe reports a dead port, got \(deadProbe)"
+        )
         print("LocalAudioProxy transport checks passed")
     }
 

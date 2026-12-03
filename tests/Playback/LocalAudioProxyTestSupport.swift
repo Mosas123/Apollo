@@ -18,6 +18,7 @@ struct ProxyTestLogger: Sendable {
 
 enum Log {
     static let perf = ProxyTestLogger()
+    static let player = ProxyTestLogger()
 }
 
 enum PlaybackPerf {

@@ -1733,6 +1733,7 @@ extension PlayerController {
             recoveryPositionAtEnd = apoloIsActive ? apoloBackend?.currentTime : nil
             traceRecovery("legacyEnded.systemAllowsResume=\(systemAllowsResume)")
             Log.player.info("AUDIO_INTERRUPTION ended")
+            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "interruptionEnded") }
             let interruptedIdentity = interruptedPlaybackIdentity
             Task { @MainActor in
                 guard let interruptedIdentity,
@@ -2176,6 +2177,7 @@ extension PlayerController {
         ) { [weak self] _ in
             guard let self else { return }
             Log.player.info("AUDIO_RECOVERY_APP didEnterBackground uptimeMs=\(Int(ProcessInfo.processInfo.systemUptime * 1000))")
+            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "background") }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.traceRecovery("appBackground")
@@ -2205,6 +2207,7 @@ extension PlayerController {
             queue: .main
         ) { [weak self] _ in
             Log.player.info("AUDIO_RECOVERY_APP willEnterForeground uptimeMs=\(Int(ProcessInfo.processInfo.systemUptime * 1000))")
+            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "foreground") }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.traceRecovery("appForeground")
@@ -3026,6 +3029,11 @@ extension PlayerController {
         }
         let position = isLiveRadio ? 0 : currentTime
         traceRecovery("mpvFallback")
+        if url.host == "127.0.0.1" {
+            // Diagnostics only: was the loopback proxy reachable when Apolo
+            // gave up on its URL? The fallback below is unchanged.
+            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "apoloFallback") }
+        }
         Log.player.info(
             "PLAYBACK_INTENT fallback preserving desired=\(wantsPlayback) pausedGen=\(explicitlyPausedSelectionGeneration ?? -1)"
         )
