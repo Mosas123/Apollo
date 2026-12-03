@@ -38,6 +38,10 @@ actor LocalAudioProxy {
     private var listener: NWListener?
     private var listeningPort: UInt16?
     private var readyWaiters: [CheckedContinuation<UInt16?, Never>] = []
+    /// Diagnostics only: which listener a log line is about, and when it
+    /// last reported ready.
+    private var listenerGeneration: UInt64 = 0
+    private var listenerReadyAt: TimeInterval?
 
     private var streams: [String: StreamState] = [:]
     private var tokenByStreamKey: [String: String] = [:]
@@ -119,6 +123,11 @@ actor LocalAudioProxy {
             return nil
         }
         let hasChunk0 = state.chunks[0] != nil || state.inflightChunks[0] != nil
+        let readyAge = listenerReadyAt.map { Int(ProcessInfo.processInfo.systemUptime - $0) }
+        Log.player.info(
+            "PROXY_URL gen=\(listenerGeneration) state=\(listener.map { Self.describe($0.state) } ?? "none") "
+                + "port=\(port) readyAgeSec=\(readyAge.map(String.init) ?? "?") warm=\(hasChunk0)"
+        )
         return (url, hasChunk0)
     }
 
@@ -393,10 +402,17 @@ actor LocalAudioProxy {
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
         guard let newListener = try? NWListener(using: params) else {
+            Log.player.info("PROXY_LISTENER event=createFailed")
             flushWaiters(port: nil)
             return
         }
+        listenerGeneration &+= 1
+        let generation = listenerGeneration
+        Log.player.info("PROXY_LISTENER gen=\(generation) event=start")
         newListener.stateUpdateHandler = { [weak self] state in
+            let label = Self.describe(state)
+            let port = newListener.port?.rawValue
+            Task { await self?.noteListenerState(generation: generation, label: label, port: port) }
             switch state {
             case .ready:
                 let port = newListener.port?.rawValue
@@ -412,6 +428,89 @@ actor LocalAudioProxy {
         }
         listener = newListener
         newListener.start(queue: listenerQueue)
+    }
+
+    private func noteListenerState(generation: UInt64, label: String, port: UInt16?) {
+        let current = generation == listenerGeneration
+        if current, label == "ready" {
+            listenerReadyAt = ProcessInfo.processInfo.systemUptime
+        }
+        Log.player.info(
+            "PROXY_LISTENER gen=\(generation) state=\(label) port=\(port.map(String.init) ?? "nil") current=\(current)"
+        )
+    }
+
+    // MARK: - Diagnostics (observe only)
+
+    /// Does anything accept on the port this proxy hands out? Logs the
+    /// listener's own state next to an end-to-end loopback request, without
+    /// changing what the proxy does. Build 1057 handed out a port that
+    /// refused every connection (-1004) while the fast path still took it.
+    @discardableResult
+    func diagnoseLoopback(reason: String) async -> String {
+        let generation = listenerGeneration
+        let state = listener.map { Self.describe($0.state) } ?? "none"
+        guard let port = listeningPort else {
+            Log.player.info("PROXY_PROBE reason=\(reason) gen=\(generation) state=\(state) port=none")
+            return "noPort"
+        }
+        let started = PlaybackPerf.now()
+        let result = await Self.probe(port: port)
+        Log.player.info(
+            "PROXY_PROBE reason=\(reason) gen=\(generation) state=\(state) port=\(port) "
+                + "result=\(result) ms=\(PlaybackPerf.elapsedMs(since: started))"
+        )
+        return result
+    }
+
+    /// One loopback HTTP request to `port`: "ok" when anything answers,
+    /// "refused(...)" when nothing listens, "timeout" after 500 ms.
+    nonisolated static func probe(port: UInt16) async -> String {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return "badPort" }
+        let connection = NWConnection(host: .ipv4(.loopback), port: nwPort, using: .tcp)
+        let queue = DispatchQueue(label: "com.pyksel.Apollo.LocalAudioProxy.probe")
+        let once = LoopbackProbeOnce()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+            @Sendable func finish(_ result: String) {
+                once.run {
+                    connection.cancel()
+                    continuation.resume(returning: result)
+                }
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    let request = Data("GET /probe HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".utf8)
+                    connection.send(content: request, completion: .contentProcessed { _ in })
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 64) { data, _, _, error in
+                        if let data, !data.isEmpty {
+                            finish("ok")
+                        } else {
+                            finish("noResponse(\(error.map { "\($0)" } ?? "eof"))")
+                        }
+                    }
+                case .waiting(let error):
+                    finish("refused(\(error))")
+                case .failed(let error):
+                    finish("failed(\(error))")
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 0.5) { finish("timeout") }
+        }
+    }
+
+    nonisolated static func describe(_ state: NWListener.State) -> String {
+        switch state {
+        case .setup: return "setup"
+        case .waiting(let error): return "waiting(\(error))"
+        case .ready: return "ready"
+        case .failed(let error): return "failed(\(error))"
+        case .cancelled: return "cancelled"
+        @unknown default: return "unknown"
+        }
     }
 
     private func onListenerReady(port: UInt16?) {
@@ -576,5 +675,19 @@ actor LocalAudioProxy {
         if lower.contains("mpeg") || lower.contains("mp3") { return "mp3" }
         let ext = remoteURL.pathExtension.lowercased()
         return ext.isEmpty ? "flac" : ext
+    }
+}
+
+/// Resumes a probe's continuation once, whichever callback fires first.
+private final class LoopbackProbeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func run(_ body: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        body()
     }
 }
