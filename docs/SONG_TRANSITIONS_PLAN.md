@@ -1,7 +1,7 @@
 # Song transitions — audit and plan
 
-Status: read-only audit, no code changed. Branch `perf/song-transitions` from
-`main` 8ffa525. Engine pin unchanged (ApoloEngine `ddfec6b`).
+Status: audit done; phases 0, 1 and 3 implemented (section 6). Branch
+`perf/song-transitions` from `main` 8ffa525. Engine pin unchanged.
 
 Goal: shrink the silence between an automatic song end and the next song's
 first audio, without lowering quality, stability, memory or battery, and
@@ -307,3 +307,46 @@ by generation today.
 - There is no track-change callback for the app; `currentTrack` must be
   observed.
 - `ApoloTrack` has no start offset.
+
+## 6. Build 1058 evidence and what is implemented
+
+Build 1058 (QA PR #92) adds two clean advances through a **warm** proxy:
+
+- FLAC → FLAC: 0.70 s from the real end to first PCM. 0.41 s of it is the
+  engine's finish padding, 0.17 s the 300 ms poll, 0.12 s the load.
+- m4a → FLAC and m4a → m4a (Apple route): about 0.6–0.9 s.
+
+So with a prepared source the gap is already under 1 s. What is left is the
+engine padding and the poll; the 3.3 s case is the add-on catalog path (F3,
+F4).
+
+Two more findings:
+
+- **The near-end refresh warmed the wrong source.** It warmed a YouTube
+  fallback (`PERF_PREFIX_READY client=VISIONOS`). The add-on lossless lookup
+  then finished, replaced the cache, and the song started from that FLAC,
+  cold (`proxy=cold`).
+- **Previous loses FLAC after 240 s.** Going back to a song after the
+  upgrade cache expired started it from JioSaavn 320 instead of FLAC. Noted,
+  not changed.
+
+Implemented:
+
+- **Phase 0:** `TRANSITION_GAP` per automatic advance (`TransitionGap.swift`),
+  fed by engine diagnostics, the advance, the dispatch and `PERF_FIRST_AUDIO`.
+- **Phase 1:** the preload's external results are kept with their quality
+  settings and reused by the play path (`PERF_STEP preparedExternalHit`).
+  They are trusted under 90 s and verified with one Range request until
+  240 s. At T-90 s the next external song is re-resolved if its entry is
+  older than 30 s (`PERF_PREPARE_EXTERNAL`).
+- **Phase 3:** the monitor polls every 50 ms in a song's last 2.5 s
+  (`PlaybackEndPollPolicy`), and every 300 ms otherwise.
+- **Warm fix:** the first upcoming song is warmed with what the play path
+  will pick (`cachedUpgrade`). A lossless result that lands later is warmed
+  too while it is still the next song (`PERF_PREBUFFER_RETARGET`).
+- **CI:** `scripts/test-transition-gap.sh` replays the 1057 and 1058
+  timelines.
+
+Phase 2 (routing external sources through the proxy/prebuffer, adaptive
+warming) waits for the proxy recovery to be proven on device. Phase 4
+(`enqueueNext`) waits for the engine.

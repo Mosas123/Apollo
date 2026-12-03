@@ -28,6 +28,7 @@ final class ApoloAudioBackend {
         engine.setDiagnosticHandler { [weak self] event in
             Log.player.info("APOLO_DIAG \(event)")
             self?.recordSeekDiagnostic(event)
+            TransitionGapRecorder.engineDiagnostic(event)
         }
     }
 
