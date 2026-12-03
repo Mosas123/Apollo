@@ -1096,6 +1096,10 @@ extension PlayerController {
             videoId: pendingVideoId,
             detail: "playing=\(actuallyPlaying)"
         )
+        if actuallyPlaying, let pendingGeneration,
+           let gap = TransitionGapRecorder.firstAudio(generation: pendingGeneration) {
+            Log.perf.notice(gap)
+        }
         Task { @MainActor [weak self] in
             guard let self, !self.apoloIsActive else { return }
             if let meta = self.pendingMetadata {
@@ -2975,6 +2979,10 @@ extension PlayerController {
                             videoId: videoId,
                             detail: "monitorMs=\(monitorMs) decoderPos=\(String(format: "%.3f", backend.currentTime))"
                         )
+                        if let selectionGeneration,
+                           let gap = TransitionGapRecorder.firstAudio(generation: selectionGeneration) {
+                            Log.perf.notice(gap)
+                        }
                     }
                     if self.playState.value != .playing,
                        !self.isAudioSessionResumePendingForCurrentSelection {

@@ -371,8 +371,5 @@ enum PlaybackPerf {
         Log.perf.notice(
             "PERF_FIRST_AUDIO gen=\(info.gen) backend=\(backend) totalMs=\(info.totalMs) afterPrevMs=\(info.deltaMs) videoId=\(info.vid)\(extra)"
         )
-        if let gap = TransitionGapRecorder.firstAudio(generation: info.gen) {
-            Log.perf.notice(gap)
-        }
     }
 }
