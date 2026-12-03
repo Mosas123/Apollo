@@ -422,15 +422,27 @@ struct FullPlayerView: View {
         }
     }
 
+    private var activeScrollFrame: CGRect {
+        if showLyrics { return sheet.lyricsScrollFrame }
+        if showQueue || (np.isVideoMode && np.hasVideo) { return sheet.queueScrollFrame }
+        return .zero
+    }
+
     /// Swipe down anywhere to collapse. Locks once a downward vertical drag
     /// engages and tracks in global coordinates so dragging back up near the
     /// Dynamic Island glides smoothly to 0 without fighting its own offset.
+    /// Touches beginning inside an active Lyrics or Queue/Radio scroll area
+    /// are rejected so vertical scrolling never dismisses the player.
     private var collapseDrag: some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
                 guard !sheet.isCollapsing else { return }
                 if collapseAxis == nil {
-                    if value.translation.height > 0,
+                    let startsInScrollArea = !activeScrollFrame.isEmpty
+                        && activeScrollFrame.contains(value.startLocation)
+                    if !isEditingSlider,
+                       !startsInScrollArea,
+                       value.translation.height > 0,
                        value.translation.height > abs(value.translation.width) * 1.15 {
                         collapseAxis = .vertical
                         collapseStartY = value.translation.height
@@ -767,15 +779,25 @@ struct FullPlayerView: View {
             }
             .overlay {
                 if np.isUpgradingQuality || np.qualityBadgeLabel != nil {
-                    HStack(spacing: 4) {
-                        Image(systemName: "waveform")
-                        Text(np.isUpgradingQuality ? "Upgrading…" : (np.qualityBadgeLabel ?? "Standard"))
+                    let canRetryUpgrade = !np.isUpgradingQuality
+                        && np.playbackKind == .music
+                        && settings.activeStreamingMode != .off
+                    Button {
+                        guard canRetryUpgrade else { return }
+                        Task { await PlaybackManager.shared.retryUpgradeCurrentTrack() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "waveform")
+                            Text(np.isUpgradingQuality ? "Upgrading…" : (np.qualityBadgeLabel ?? "Standard"))
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(.white.opacity(0.12)))
                     }
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(.white.opacity(0.12)))
+                    .buttonStyle(.plain)
+                    .disabled(!canRetryUpgrade)
                 }
             }
             }

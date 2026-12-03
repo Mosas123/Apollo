@@ -15,6 +15,10 @@ final class PlayerSheetState {
     var miniPlayerFrame: CGRect = .zero
     /// Downward drag distance of the player card; 0 while fully expanded.
     var dragOffset: CGFloat = 0
+    /// Global frames of scrollable overlays so downward scroll gestures do not
+    /// trigger the player collapse drag.
+    var lyricsScrollFrame: CGRect = .zero
+    var queueScrollFrame: CGRect = .zero
 
     private init() {}
 }

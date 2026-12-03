@@ -11,11 +11,12 @@ actor LocalAudioProxy {
     static let shared = LocalAudioProxy()
 
     static let chunkSize: Int64 = 1 << 20 // Matches ApoloEngine HTTPStream chunkSize (1 MiB)
-    private static let maxCachedStreams = 4
+    private static let maxCachedStreams = 12
     private static let maxCachedChunksPerStream = 4
 
     private struct StreamState {
         let token: String
+        let streamKey: String
         let videoId: String
         let remoteURL: URL
         let mimeType: String
@@ -43,8 +44,9 @@ actor LocalAudioProxy {
     private var listenerReadyAt: TimeInterval?
 
     private var streams: [String: StreamState] = [:]
-    private var tokenByVideoId: [String: String] = [:]
-    private var activeWarmVideoId: String?
+    private var tokenByStreamKey: [String: String] = [:]
+    private var activeStreamTokens: [String] = []
+    private var activeWarmToken: String?
 
     /// True when the stream uses FFmpeg HTTP range fetching (`FLAC`, `Opus`, `WebM`, `Ogg`)
     /// rather than full-file `AVQueuePlayer` local playback.
@@ -75,11 +77,12 @@ actor LocalAudioProxy {
             remoteURL: remoteURL,
             mimeType: result.mimeType
         )
-        if let prevId = activeWarmVideoId, prevId != videoId,
-           let prevToken = tokenByVideoId[prevId] {
+        if let prevToken = activeWarmToken,
+           prevToken != token,
+           !activeStreamTokens.contains(prevToken) {
             cancelWarmTasks(token: prevToken)
         }
-        activeWarmVideoId = videoId
+        activeWarmToken = token
 
         let started = PlaybackPerf.now()
         // Fetch chunk 0 immediately (what FFmpeg `probe.open` reads first), then chunk 1.
@@ -89,7 +92,7 @@ actor LocalAudioProxy {
                 "PERF_PREFIX_READY videoId=\(videoId) client=\(result.clientName) chunk=0 kb=\(chunk0.0.count / 1024) ms=\(PlaybackPerf.elapsedMs(since: started))"
             )
             // Warm chunk 1 gently if this track is still relevant and chunk 0 succeeded.
-            if activeWarmVideoId == videoId, !Task.isCancelled {
+            if activeWarmToken == token, !Task.isCancelled {
                 _ = await fetchOrJoinChunk(token: token, chunkIndex: 1)
             }
         }
@@ -110,6 +113,11 @@ actor LocalAudioProxy {
         }
 
         let token = upsertStream(videoId: videoId, remoteURL: remoteURL, mimeType: mimeType)
+        activeStreamTokens.removeAll { $0 == token }
+        activeStreamTokens.append(token)
+        if activeStreamTokens.count > 4 {
+            activeStreamTokens.removeFirst(activeStreamTokens.count - 4)
+        }
         guard let state = streams[token],
               let url = URL(string: "http://127.0.0.1:\(port)/stream/\(token).\(state.ext)") else {
             return nil
@@ -125,46 +133,48 @@ actor LocalAudioProxy {
 
     // MARK: - Stream Registry & Chunk Cache
 
+    private func streamKey(videoId: String, remoteURL: URL) -> String {
+        "\(videoId)|\(remoteURL.absoluteString)"
+    }
+
     private func upsertStream(videoId: String, remoteURL: URL, mimeType: String) -> String {
         let now = ProcessInfo.processInfo.systemUptime
-        if let existingToken = tokenByVideoId[videoId],
+        let key = streamKey(videoId: videoId, remoteURL: remoteURL)
+        if let existingToken = tokenByStreamKey[key],
            var existing = streams[existingToken] {
-            if existing.remoteURL == remoteURL {
-                existing.lastTouched = now
-                streams[existingToken] = existing
-                return existingToken
-            }
-            cancelWarmTasks(token: existingToken)
-            streams.removeValue(forKey: existingToken)
-            tokenByVideoId.removeValue(forKey: videoId)
+            existing.lastTouched = now
+            streams[existingToken] = existing
+            return existingToken
         }
 
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let ext = Self.fileExtension(for: mimeType, remoteURL: remoteURL)
         streams[token] = StreamState(
             token: token,
+            streamKey: key,
             videoId: videoId,
             remoteURL: remoteURL,
             mimeType: mimeType.isEmpty ? "application/octet-stream" : mimeType,
             ext: ext,
             lastTouched: now
         )
-        tokenByVideoId[videoId] = token
+        tokenByStreamKey[key] = token
         evictOldStreamsIfNeeded(keeping: token)
         return token
     }
 
     private func evictOldStreamsIfNeeded(keeping protectedToken: String) {
+        let pinned = Set(activeStreamTokens).union([protectedToken])
         while streams.count > Self.maxCachedStreams {
             guard let oldest = streams
-                .filter({ $0.key != protectedToken })
+                .filter({ !pinned.contains($0.key) })
                 .min(by: { $0.value.lastTouched < $1.value.lastTouched }) else {
                 break
             }
             cancelWarmTasks(token: oldest.key)
             streams.removeValue(forKey: oldest.key)
-            if tokenByVideoId[oldest.value.videoId] == oldest.key {
-                tokenByVideoId.removeValue(forKey: oldest.value.videoId)
+            if tokenByStreamKey[oldest.value.streamKey] == oldest.key {
+                tokenByStreamKey.removeValue(forKey: oldest.value.streamKey)
             }
         }
     }
