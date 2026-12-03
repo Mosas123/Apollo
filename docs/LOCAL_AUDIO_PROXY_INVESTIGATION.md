@@ -4,9 +4,8 @@ Investigation branch `fix/local-audio-proxy-recovery`, based on Apollo #91
 head `9a686ad38e2da518c80c548e3f473fbc2a1602a2` (build 1057). Line numbers
 below refer to that commit. ApoloEngine and ApoloFFmpeg are not touched.
 
-Status: hypothesis supported by the device logs and by controlled CI checks;
-the last link (listener state while its port refuses) needs the on-device
-diagnostic run below. No fix is implemented yet.
+Status: **confirmed on device** (build 1058, section 4.1). Recovery
+implemented (section 5.1).
 
 ## 1. Hypothesis
 
@@ -172,7 +171,22 @@ Scenario:
 | new `gen`, new port, but failures | old port | URL reuse, not the listener |
 | `state=waiting` or `failed` | — | lifecycle handling (findings 3–5), not reclaim |
 
-## 5. Recovery design (not implemented)
+### 4.1 Result, build 1058 (Dec 3)
+
+The first row of the table above:
+
+- 14:30:38: the listener started (gen 1, port 54371). Every probe answered
+  `ok` while audio played, including in the background.
+- 14:40:54: paused, then locked for about 8 minutes.
+- 14:49:11: on foreground, `PROXY_PROBE result=refused` on the same
+  generation and port, still `state=ready`. The listener reported no state
+  change at any point.
+- Every later proxied open failed the same way: 3 × -1004, then mpv failed
+  too with the same loopback URL, and the re-resolve handed out the same port
+  again. This covered 5 songs over 14 minutes, with no recovery. JioSaavn
+  and prebuffered m4a songs, which do not use the proxy, played normally.
+
+## 5. Recovery design
 
 Goals: keep ApoloEngine as the preferred engine when the failure is
 transport, recover in a bounded way, never hand MPVKit a URL already known
@@ -235,6 +249,35 @@ the chunk cache, `Range` handling and preloading as they are.
 - Device: the scenario in section 4 again, plus an interruption (unplug
   headphones mid-song), expecting `PROXY_PROBE ... refused` →
   `rebound` → first PCM on Apolo, and no MPVKit fallback.
+
+### 5.1 Implemented
+
+- `ProxyHealthPolicy` (pure, CI-tested) decides when the port must be proven
+  and how often the listener may be replaced. A port is proven when it is
+  suspect (after a lifecycle change or a transport failure) or when nothing
+  has used it for 10 s. Rebinds are limited to 3 per 60 s; past that,
+  callers get the direct URL for 60 s.
+- `playbackURL` checks health first and returns nil (direct URL, still
+  ApoloEngine) while bypassing. Served requests count as proof.
+- The listener is replaced with a new generation and port. Tokens and cached
+  chunks are kept. State callbacks carry their generation; waiters never get
+  a port of a listener that is not ready.
+- Foreground and interruption-end check (and replace) the listener before
+  the next song needs it. Background marks it suspect.
+- PlayerController: a failed open of a loopback URL gets one ApoloEngine
+  retry at the same position. The retry uses a fresh loopback URL, or the
+  source itself when the port was fine. mpv runs only after that, and with
+  the source, never a loopback URL.
+- New log lines: `PROXY_HEALTH`, `PROXY_REBIND`, `PROXY_BYPASS`,
+  `PROXY_RECOVERY`, `APOLO_TRANSPORT_RETRY`.
+- CI (`scripts/test-local-audio-proxy.sh`) reproduces the device state:
+  ready, trusted and refusing. It checks the foreground recovery, the
+  failed-open retry, the direct retry, the budget and the bypass.
+
+Not covered yet: resuming from the lock screen without the app coming to
+the foreground, while the current song streams through the proxy. That
+song's next chunk read fails, and the failed-open path retries it at its
+position. Expect a short glitch rather than silence.
 
 ## 6. Related, separate
 
