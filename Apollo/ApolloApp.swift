@@ -19,6 +19,7 @@ struct ApolloApp: App {
         FileLog.shared.beginNewLaunch()
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         Log.player.info("APP_LOG_SESSION_START build=\(build)")
+        Self.logBuildPins(build: build)
         configureNuke()
         configureURLCache()
         ensureDirectories()
@@ -38,6 +39,23 @@ struct ApolloApp: App {
         PlayerController.registerRemoteControlSupport()
         observePlaybackSettings()
         Task { await InnerTubeClient.apolloShared.syncApolloLocale() }
+    }
+
+    /// Names the exact audio stack in every log, so QA reports carry the
+    /// engine and FFmpegBuild commits SwiftPM resolved for this IPA
+    /// (stamped into Info.plist by build_ipa.sh; "unknown" in Xcode builds).
+    private static func logBuildPins(build: String) {
+        let info = Bundle.main.infoDictionary
+        let engine = info?["ApolloApoloEngineRevision"] as? String ?? "unknown"
+        let ffmpegBuild = info?["ApolloFFmpegBuildRevision"] as? String ?? "unknown"
+        #if DEBUG
+        let configuration = "Debug"
+        #else
+        let configuration = "Release"
+        #endif
+        Log.player.info(
+            "APP_BUILD_PINS build=\(build) config=\(configuration) apoloEngine=\(engine) ffmpegBuild=\(ffmpegBuild)"
+        )
     }
 
     /// Re-applies mpv playback settings whenever the user changes the

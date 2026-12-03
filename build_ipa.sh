@@ -226,6 +226,57 @@ fi
 rm -rf "$OUTPUT_APP_PATH"
 cp -r "$DD_APP_PATH" "$OUTPUT_APP_PATH"
 
+# QA reports must name the exact engine and FFmpegBuild commits in the IPA.
+# ApoloEngine is pinned by revision, but FFmpegBuild follows a branch, so read
+# what SwiftPM actually resolved for this build and stamp it into Info.plist
+# (the app logs it at launch). Missing data leaves "unknown"; never fails.
+resolved_revision() {
+    python3 - "$1" \
+        "$DERIVED_DATA_PATH/SourcePackages/workspace-state.json" \
+        "$WORKING_LOCATION/$PROJECT_NAME.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" \
+        2>/dev/null <<'PY' || echo unknown
+import json, sys
+
+identity, state_path, resolved_path = sys.argv[1:4]
+
+def from_state(path):
+    for dep in json.load(open(path))["object"]["dependencies"]:
+        if dep["packageRef"]["identity"].lower() == identity:
+            return dep["state"]["checkoutState"]["revision"]
+
+def from_resolved(path):
+    for pin in json.load(open(path)).get("pins", []):
+        if pin["identity"].lower() == identity:
+            return pin["state"]["revision"]
+
+for read, path in ((from_state, state_path), (from_resolved, resolved_path)):
+    try:
+        revision = read(path)
+    except Exception:
+        continue
+    if revision:
+        print(revision)
+        sys.exit(0)
+print("unknown")
+PY
+}
+
+ENGINE_REVISION="$(resolved_revision apoloengine)"
+FFMPEG_BUILD_REVISION="$(resolved_revision ffmpegbuild)"
+echo "Resolved ApoloEngine $ENGINE_REVISION, FFmpegBuild $FFMPEG_BUILD_REVISION"
+for entry in "ApolloApoloEngineRevision=$ENGINE_REVISION" "ApolloFFmpegBuildRevision=$FFMPEG_BUILD_REVISION"; do
+    key="${entry%%=*}"
+    /usr/libexec/PlistBuddy -c "Delete :$key" "$OUTPUT_APP_PATH/Info.plist" >/dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c "Add :$key string ${entry#*=}" "$OUTPUT_APP_PATH/Info.plist" || true
+done
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+        echo "### Resolved audio dependencies"
+        echo "- ApoloEngine: \`$ENGINE_REVISION\`"
+        echo "- FFmpegBuild: \`$FFMPEG_BUILD_REVISION\`"
+    } >> "$GITHUB_STEP_SUMMARY"
+fi
+
 # Strip any leftover duplicate/extra Mach-O binaries from embedded frameworks
 sanitize_framework_binaries "$OUTPUT_APP_PATH"
 
