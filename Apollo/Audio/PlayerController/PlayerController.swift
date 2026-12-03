@@ -219,6 +219,9 @@ final class PlayerController {
     /// Every explicit source load, not only queue-owned intents, receives a
     /// serial token. Older async operations cannot publish onto a new load.
     private var playRequestSerial: UInt64 = 0
+    /// The selection that already used its one ApoloEngine retry after a
+    /// loopback transport failure; a second failure goes to mpv, direct.
+    private var apoloTransportRetry: (videoId: String?, selection: Int)?
     private var apoloMonitorTask: Task<Void, Never>?
     private var apoloTrackingTask: Task<Void, Never>?
     private var mpvTrackingTask: Task<Void, Never>?
@@ -1740,7 +1743,7 @@ extension PlayerController {
             recoveryPositionAtEnd = apoloIsActive ? apoloBackend?.currentTime : nil
             traceRecovery("legacyEnded.systemAllowsResume=\(systemAllowsResume)")
             Log.player.info("AUDIO_INTERRUPTION ended")
-            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "interruptionEnded") }
+            Task { await LocalAudioProxy.shared.noteLifecycle("interruptionEnded") }
             let interruptedIdentity = interruptedPlaybackIdentity
             Task { @MainActor in
                 guard let interruptedIdentity,
@@ -2184,7 +2187,7 @@ extension PlayerController {
         ) { [weak self] _ in
             guard let self else { return }
             Log.player.info("AUDIO_RECOVERY_APP didEnterBackground uptimeMs=\(Int(ProcessInfo.processInfo.systemUptime * 1000))")
-            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "background") }
+            Task { await LocalAudioProxy.shared.noteLifecycle("background") }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.traceRecovery("appBackground")
@@ -2214,7 +2217,9 @@ extension PlayerController {
             queue: .main
         ) { [weak self] _ in
             Log.player.info("AUDIO_RECOVERY_APP willEnterForeground uptimeMs=\(Int(ProcessInfo.processInfo.systemUptime * 1000))")
-            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "foreground") }
+            // iOS may have reclaimed the loopback socket while suspended:
+            // check it (and replace it) before the next song needs it.
+            Task { await LocalAudioProxy.shared.noteLifecycle("foreground") }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.traceRecovery("appForeground")
@@ -3046,11 +3051,6 @@ extension PlayerController {
         }
         let position = isLiveRadio ? 0 : currentTime
         traceRecovery("mpvFallback")
-        if url.host == "127.0.0.1" {
-            // Diagnostics only: was the loopback proxy reachable when Apolo
-            // gave up on its URL? The fallback below is unchanged.
-            Task { await LocalAudioProxy.shared.diagnoseLoopback(reason: "apoloFallback") }
-        }
         Log.player.info(
             "PLAYBACK_INTENT fallback preserving desired=\(wantsPlayback) pausedGen=\(explicitlyPausedSelectionGeneration ?? -1)"
         )
@@ -3065,6 +3065,73 @@ extension PlayerController {
         // can supersede it before this Task executes; don't let an old mpv
         // fallback steal the player from that newer request (including ABA).
         let fallbackRequestSerial = playRequestSerial
+
+        if !isLiveRadio, LocalAudioProxy.token(in: url) != nil {
+            // A loopback URL that failed is a transport failure, not a
+            // decoder one: mpv would get the same dead port. Retry Apolo
+            // once with a fresh proxy URL (or the source itself), then mpv
+            // with the source itself.
+            let selection = NowPlaying.shared.playbackGeneration
+            let retryUsed = apoloTransportRetry.map {
+                $0.videoId == videoId && $0.selection == selection
+            } ?? false
+            let losslessLabel = NowPlaying.shared.losslessFormatLabel
+            let qualityLabel = NowPlaying.shared.qualityBadgeLabel
+            Task { @MainActor [weak self] in
+                let recovery = await LocalAudioProxy.shared.recoverPlaybackURL(after: url)
+                guard let self, NowPlaying.shared.videoId == videoId,
+                      NowPlaying.shared.playbackGeneration == selection,
+                      PlaybackIntentGuard.isLatest(
+                          serial: fallbackRequestSerial,
+                          latestSerial: self.playRequestSerial
+                      ) else { return }
+                if !retryUsed, let recovery {
+                    self.apoloTransportRetry = (videoId, selection)
+                    Log.player.notice(
+                        "APOLO_TRANSPORT_RETRY videoId=\(videoId ?? "nil") via=\(recovery.viaProxy ? "proxy" : "direct") "
+                            + "at=\(String(format: "%.1f", position))"
+                    )
+                    await self.play(
+                        url: recovery.url.absoluteString,
+                        title: title,
+                        artist: artist,
+                        videoId: videoId,
+                        duration: duration,
+                        losslessLabel: losslessLabel,
+                        qualityLabel: qualityLabel,
+                        startAt: position,
+                        intentGeneration: selection,
+                        sourceMIMEType: recovery.mimeType,
+                        // Same recording, same position: no intro skip.
+                        bypassSponsorBlock: true
+                    )
+                    return
+                }
+                let direct: URL?
+                if let recovery, !recovery.viaProxy {
+                    direct = recovery.url
+                } else {
+                    direct = await LocalAudioProxy.shared.directSource(for: url)
+                }
+                guard NowPlaying.shared.videoId == videoId,
+                      PlaybackIntentGuard.isLatest(
+                          serial: fallbackRequestSerial,
+                          latestSerial: self.playRequestSerial
+                      ) else { return }
+                Log.player.notice("APOLO_BETA switching back to mpv source=\(direct == nil ? "loopback" : "direct")")
+                await self.play(
+                    url: (direct ?? url).absoluteString,
+                    title: title,
+                    artist: artist,
+                    videoId: videoId,
+                    duration: duration,
+                    startAt: position,
+                    bypassApolo: true
+                )
+            }
+            return
+        }
+
         Log.player.notice("APOLO_BETA switching back to mpv")
         Task { @MainActor [weak self] in
             guard let self, NowPlaying.shared.videoId == videoId,
