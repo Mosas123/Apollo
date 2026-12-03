@@ -1094,6 +1094,9 @@ extension PlayerController {
         )
         Task { @MainActor [weak self] in
             guard let self, !self.apoloIsActive else { return }
+            if actuallyPlaying {
+                NowPlaying.shared.noteAudibleSelection(pendingGeneration, videoId: pendingVideoId)
+            }
             if let meta = self.pendingMetadata {
                 self.pendingMetadata = nil
                 NowPlaying.shared.update(
@@ -2965,6 +2968,7 @@ extension PlayerController {
                             videoId: videoId,
                             detail: "monitorMs=\(monitorMs) decoderPos=\(String(format: "%.3f", backend.currentTime))"
                         )
+                        NowPlaying.shared.noteAudibleSelection(selectionGeneration, videoId: videoId)
                     }
                     if self.playState.value != .playing,
                        !self.isAudioSessionResumePendingForCurrentSelection {

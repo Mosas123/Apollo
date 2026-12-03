@@ -185,6 +185,10 @@ final class NowPlaying {
     @ObservationIgnored private var radioArtworkRetryKey: String?
     @ObservationIgnored private var radioArtworkRetryAfter: Date?
     var lastManualSkipTime: Date?
+    /// The selection whose audio was confirmed playing (ApoloEngine reached
+    /// `.playing`, or mpv loaded unpaused). A Next before that is no taste
+    /// signal: the song failed to load or was still loading.
+    @ObservationIgnored private(set) var heardGeneration: Int?
     private(set) var isResolvingNext = false
     private var consecutiveFailures = 0
     private static let maxConsecutiveFailures = 3
@@ -447,21 +451,38 @@ final class NowPlaying {
         ) else { return }
         if !automatic {
             lastManualSkipTime = Date()
-            if queueSongs.indices.contains(queueIndex) {
-                // Before advancing: the radio keeps the next song as it is.
-                RadioSession.shared.noteSkip(queueSongs[queueIndex], at: currentTime)
-            }
-            PlaybackEventRecorder.shared.skipCurrent(position: currentTime)
-            if queueSongs.indices.contains(queueIndex) {
-                BrainSignals.shared.record(BrainSignalPolicy.skipKind(at: currentTime), song: queueSongs[queueIndex])
-            }
-            let progress = duration > 0 ? currentTime / duration : 0
-            if progress < 0.5, BrainSignals.shared.learns {
-                TasteProfileStore.shared.recordSkip(artist: artist)
+            let heard = heardGeneration == playbackGeneration
+            if SkipFeedbackPolicy.counts(heardAudio: heard, position: currentTime) {
+                if queueSongs.indices.contains(queueIndex) {
+                    // Before advancing: the radio keeps the next song as it is.
+                    RadioSession.shared.noteSkip(queueSongs[queueIndex], at: currentTime)
+                }
+                PlaybackEventRecorder.shared.skipCurrent(position: currentTime)
+                if queueSongs.indices.contains(queueIndex) {
+                    BrainSignals.shared.record(BrainSignalPolicy.skipKind(at: currentTime), song: queueSongs[queueIndex])
+                }
+                let progress = duration > 0 ? currentTime / duration : 0
+                if progress < 0.5, BrainSignals.shared.learns {
+                    TasteProfileStore.shared.recordSkip(artist: artist)
+                }
+            } else {
+                // Never heard (failed to load, or still loading): no skip for
+                // the radio, the brain or the taste profile.
+                Log.nowPlaying.info(
+                    "SKIP_FEEDBACK ignored videoId=\(videoId ?? "nil") gen=\(playbackGeneration) "
+                        + "reason=neverHeard position=\(String(format: "%.1f", currentTime))"
+                )
             }
         }
         queueIndex += 1
         playCurrentSong(logContext: automatic ? "playNextAutomatic" : "playNext")
+    }
+
+    /// Called when the player confirms audio for a selection.
+    func noteAudibleSelection(_ generation: Int?, videoId: String?) {
+        guard let generation, generation == playbackGeneration,
+              videoId == nil || videoId == self.videoId else { return }
+        heardGeneration = generation
     }
 
     func playPrevious() {
