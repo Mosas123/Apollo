@@ -65,3 +65,17 @@ struct PlaybackEventPolicy {
         currentSelectionID == selectionID && !terminalRecorded
     }
 }
+
+/// Whether a manual Next says something about the song. A selection whose
+/// audio was never heard (it failed to load, or was still loading) is no
+/// taste signal: in build 1057 songs that never loaded through a dead proxy
+/// counted as skips at 0 s and rebuilt and re-centred a radio three times.
+enum SkipFeedbackPolicy {
+    /// A position past this proves audio played even if no player reported
+    /// it (a restored session, a resume after a long pause).
+    static let heardPosition: TimeInterval = 1
+
+    static func counts(heardAudio: Bool, position: TimeInterval) -> Bool {
+        heardAudio || (position.isFinite && position >= heardPosition)
+    }
+}
