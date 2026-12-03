@@ -8,6 +8,16 @@ enum RadioEnergySource: String, Codable, Sendable {
     case deezer
     /// MusicBrainz tags of the artist; only a rough guess.
     case tags
+    /// Danceability and moods the audio model heard in the song.
+    case audio
+    /// The song's 30 s Deezer preview, heard by the audio model (moods) and
+    /// measured (tempo, hits, loudness, brightness).
+    case preview
+
+    /// Values on the sound scale (moods and measures). The tempo scale
+    /// (Deezer, tags, tempo analysis) reads a 95 BPM reggaeton as calm, so
+    /// the two are never mixed in one station.
+    var isSound: Bool { self == .audio || self == .preview }
 }
 
 /// The energy of one song: 0 = calm, 1 = intense.
@@ -15,6 +25,9 @@ struct RadioEnergyReading: Codable, Equatable, Sendable {
     let value: Double
     let bpm: Double?
     let source: RadioEnergySource
+    /// How a heard value was made ("moods 0.62 · sound 117 BPM · …"), for
+    /// the report. Optional: readings cached before it still decode.
+    var detail: String?
 }
 
 /// Whether the station knows the energy it should keep.
@@ -109,9 +122,39 @@ enum RadioEnergyPolicy {
 
     /// Score lost by a candidate far from the target. Unknown energy is
     /// neutral: it is never punished for missing data.
-    static func penalty(energy: Double?, target: Double?) -> Double {
+    static func penalty(energy: Double?, target: Double?, tolerance limit: Double = tolerance) -> Double {
         guard let energy, let target else { return 0 }
-        return max(abs(energy - target) - tolerance, 0) * penaltyWeight
+        return max(abs(energy - target) - limit, 0) * penaltyWeight
+    }
+
+    /// The widest the tolerance for songs of the station's own genre may
+    /// get, and how it gets there.
+    static let genreToleranceCeiling = 0.35
+    static let genreToleranceStep = 0.04
+    /// Widen while more than this share of the genre's songs is outside…
+    static let genreOutsideShare = 0.45
+    /// …or fewer than this many are inside.
+    static let genreInsideMinimum = 8
+    /// Below this many measured songs of the genre, nothing to go by.
+    static let genreToleranceSample = 4
+
+    /// The tolerance for songs of the station's own genre. A seed whose
+    /// energy is extreme for its genre (a bachata the model hears at 0.83)
+    /// would otherwise push most of its genre out while songs of another
+    /// genre at that energy fit: it widens 0.04 at a time, up to 0.35, while
+    /// more than 45 % of the genre's measured songs fall outside or fewer
+    /// than 8 are inside. Other genres keep the normal tolerance.
+    static func genreTolerance(energies: [Double], target: Double?) -> Double {
+        guard let target, energies.count >= genreToleranceSample else { return tolerance }
+        var limit = tolerance
+        while limit < genreToleranceCeiling - 0.000_001 {
+            let outside = energies.filter { abs($0 - target) > limit + 0.000_001 }.count
+            let inside = energies.count - outside
+            let tooMany = Double(outside) > Double(energies.count) * genreOutsideShare
+            guard tooMany || (inside < genreInsideMinimum && outside > 0) else { break }
+            limit = min(limit + genreToleranceStep, genreToleranceCeiling)
+        }
+        return limit
     }
 
     /// Fluency between two songs in a row. Unknown energy always passes.

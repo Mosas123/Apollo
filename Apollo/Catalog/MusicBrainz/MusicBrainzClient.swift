@@ -169,6 +169,13 @@ struct MusicBrainzClient: @unchecked Sendable {
 
     /// Artist tags/genres for genre-continuity radio. No API key required.
     func artistTags(name: String, limit: Int = 8) async -> [String] {
+        await artistTagsLookup(name: name, limit: limit) ?? []
+    }
+
+    /// Like `artistTags`, but nil when MusicBrainz couldn't answer (offline,
+    /// rate-limited, an error), so a passing failure is not remembered as
+    /// "no genres". Only real answers are cached.
+    func artistTagsLookup(name: String, limit: Int = 8) async -> [String]? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         let key = trimmed.lowercased()
@@ -176,9 +183,15 @@ struct MusicBrainzClient: @unchecked Sendable {
             return Array(cached.prefix(limit))
         }
 
-        guard let artistID = await artistID(for: trimmed) else {
+        let artistID: String
+        switch await artistSearch(for: trimmed) {
+        case let .found(id):
+            artistID = id
+        case .missing:
             await MusicBrainzTagCache.shared.store([], for: key)
             return []
+        case .failed:
+            return nil
         }
 
         await MusicBrainzGate.shared.wait()
@@ -187,7 +200,7 @@ struct MusicBrainzClient: @unchecked Sendable {
             URLQueryItem(name: "inc", value: "tags+genres"),
             URLQueryItem(name: "fmt", value: "json")
         ]
-        guard let url = components?.url else { return [] }
+        guard let url = components?.url else { return nil }
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -198,7 +211,7 @@ struct MusicBrainzClient: @unchecked Sendable {
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
               let decoded = try? JSONDecoder().decode(ArtistDetailResponse.self, from: data) else {
-            return []
+            return nil
         }
 
         var candidates = MusicBrainzTagPolicy.candidates(
@@ -312,20 +325,36 @@ struct MusicBrainzClient: @unchecked Sendable {
         if let cached = await RadioDiscoveryCache.shared.load(String.self, for: key) {
             return cached
         }
-        guard let id = await artistID(for: name) else { return nil }
+        guard case let .found(id) = await artistSearch(for: name) else { return nil }
         await RadioDiscoveryCache.shared.store(id, for: key, ttl: 30 * 24 * 60 * 60)
         return id
     }
 
-    private func artistID(for name: String) async -> String? {
+    private enum ArtistSearch {
+        case found(String)
+        case missing
+        case failed
+    }
+
+    /// The artist's MusicBrainz id: an exact (folded) name match, or a
+    /// result scored 90+. A name with accents that finds nothing is tried
+    /// once more without them ("Rubén Blades" → "Ruben Blades").
+    private func artistSearch(for name: String) async -> ArtistSearch {
+        let first = await artistSearchOnce(query: name, wanted: name)
+        let folded = name.folding(options: [.diacriticInsensitive], locale: nil)
+        guard case .missing = first, folded != name else { return first }
+        return await artistSearchOnce(query: folded, wanted: name)
+    }
+
+    private func artistSearchOnce(query: String, wanted name: String) async -> ArtistSearch {
         await MusicBrainzGate.shared.wait()
         var components = URLComponents(string: "https://musicbrainz.org/ws/2/artist")
         components?.queryItems = [
-            URLQueryItem(name: "query", value: name),
+            URLQueryItem(name: "query", value: query),
             URLQueryItem(name: "fmt", value: "json"),
             URLQueryItem(name: "limit", value: "3")
         ]
-        guard let url = components?.url else { return nil }
+        guard let url = components?.url else { return .failed }
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -335,16 +364,18 @@ struct MusicBrainzClient: @unchecked Sendable {
         guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
-              let decoded = try? JSONDecoder().decode(ArtistSearchResponse.self, from: data),
-              !decoded.artists.isEmpty else {
-            return nil
+              let decoded = try? JSONDecoder().decode(ArtistSearchResponse.self, from: data) else {
+            return .failed
         }
 
         let wanted = TextMatch.normalizeArtist(name)
         if let exact = decoded.artists.first(where: { TextMatch.normalizeArtist($0.name) == wanted }) {
-            return exact.id
+            return .found(exact.id)
         }
-        return decoded.artists.first(where: { ($0.score ?? 0) >= 90 })?.id
+        if let likely = decoded.artists.first(where: { ($0.score ?? 0) >= 90 }) {
+            return .found(likely.id)
+        }
+        return .missing
     }
 
     private func bestMatch(

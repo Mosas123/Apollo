@@ -17,6 +17,17 @@ private struct DeezerRadioResponse: Decodable {
     let data: [DeezerRadioTrack]
 }
 
+private struct DeezerPlaylistSearchResponse: Decodable {
+    let data: [DeezerPlaylistSummary]
+}
+
+struct DeezerPlaylistSummary: Sendable, Decodable {
+    let id: Int
+    let title: String
+    let nb_tracks: Int?
+    let user: DeezerRadioArtist?
+}
+
 /// Tempo and gain of one Deezer track. Deezer reports 0 when it has no value.
 struct DeezerTrackFeatures: Sendable, Decodable {
     let id: Int
@@ -103,6 +114,30 @@ actor DeezerRadioClient {
         return response.data
     }
 
+    /// Songs of one style ("salsa"), from the Deezer playlist that best
+    /// matches the name: an editorial one ("Deezer … Editor") when there is
+    /// one, otherwise the largest. Two small JSON requests.
+    func styleTracks(style: String, limit: Int = 50) async -> (playlist: String, tracks: [DeezerRadioTrack]) {
+        guard let found: DeezerPlaylistSearchResponse = await get(
+            "https://api.deezer.com/search/playlist",
+            query: [URLQueryItem(name: "q", value: style), URLQueryItem(name: "limit", value: "10")]
+        ) else { return ("", []) }
+        let choices = found.data.map { summary in
+            RadioStylePlaylist(
+                id: summary.id,
+                title: summary.title,
+                owner: summary.user?.name ?? "",
+                tracks: summary.nb_tracks ?? 0
+            )
+        }
+        guard let playlist = RadioStylePolicy.bestPlaylist(choices, style: style) else { return ("", []) }
+        guard let response: DeezerRadioResponse = await get(
+            "https://api.deezer.com/playlist/\(playlist.id)/tracks",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        ) else { return (playlist.title, []) }
+        return (playlist.title, response.data)
+    }
+
     /// Tempo and gain for a song: exact match by ISRC first, then a title +
     /// artist search whose result must match the title and one of the song's
     /// credited artists exactly. A few small JSON requests at most.
@@ -163,10 +198,16 @@ actor DeezerRadioClient {
             .filter { !$0.isEmpty }
         guard !title.isEmpty, let lead = names.first else { return nil }
         let wantedTitle = TextMatch.normalizeTitle(title)
+        let wantedCore = Self.coreTitle(title)
         // Deezer may credit a different artist of the song as the main one.
         let wantedArtists = Set(names.map(TextMatch.normalizeArtist))
-        // Strict search first; a plain one only when it finds nothing.
-        let queries = ["artist:\"\(lead)\" track:\"\(title)\"", "\(lead) \(title)"]
+        // Strict search first; a plain one only when it finds nothing; then
+        // the bare title ("Tiroteo" for "Tiroteo - Remix").
+        var queries = ["artist:\"\(lead)\" track:\"\(title)\"", "\(lead) \(title)"]
+        let bare = Self.bareTitle(title)
+        if !bare.isEmpty, bare != title {
+            queries.append("artist:\"\(lead)\" track:\"\(bare)\"")
+        }
         for query in queries {
             guard let search: DeezerRadioResponse = await get(
                 "https://api.deezer.com/search/track",
@@ -175,15 +216,31 @@ actor DeezerRadioClient {
                     URLQueryItem(name: "limit", value: "10")
                 ]
             ) else { continue }
-            let match = search.data.first { track in
-                TextMatch.normalizeTitle(track.title) == wantedTitle
-                    && wantedArtists.contains(TextMatch.normalizeArtist(track.artist?.name ?? ""))
+            let byArtist = search.data.filter { track in
+                wantedArtists.contains(TextMatch.normalizeArtist(track.artist?.name ?? ""))
             }
+            // The same title first; else the same song in another version:
+            // Deezer writes "Tiroteo (Remix)" where we have "Tiroteo -
+            // Remix", and its genre and energy are close enough.
+            let match = byArtist.first { TextMatch.normalizeTitle($0.title) == wantedTitle }
+                ?? byArtist.first { !wantedCore.isEmpty && Self.coreTitle($0.title) == wantedCore }
             if let match {
                 return await get("https://api.deezer.com/track/\(match.id)", query: [])
             }
         }
         return nil
+    }
+
+    /// A title without its version: no brackets, featured acts or
+    /// " - Remix" / " - En Vivo" ending, normalized for comparing.
+    static func coreTitle(_ title: String) -> String {
+        TextMatch.normalizeTitle(bareTitle(title))
+    }
+
+    /// A title without its " - …" version ending, as typed for a search.
+    static func bareTitle(_ title: String) -> String {
+        let cut = title.replacingOccurrences(of: "\\s+-\\s+.*$", with: "", options: .regularExpression)
+        return TextMatch.queryTitle(cut).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func artistID(for name: String) async -> Int? {

@@ -777,6 +777,7 @@
   "Ready": "就绪",
   "Failed": "失败",
   "On": "开启",
+  "Same style: %@": "相同风格：%@",
   "Developer mode is on": "开发者模式已开启",
   "Don't learn from this session": "不从本次播放中学习",
   "Learning paused for this session": "本次播放已暂停学习",

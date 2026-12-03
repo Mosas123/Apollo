@@ -10,10 +10,12 @@ enum RadioAudioStyleOutcome: Sendable {
     case failed(String)
 }
 
-/// The genre chain's ears: downloads the seed's 30 s Deezer preview (about
-/// 0.5 MB), turns it into the model's mel patches and asks the style model.
-/// Only for seeds, only when the user turned it on and the model is
-/// installed. Results are cached on disk for 90 days, so a seed is heard once.
+/// The radio's ears: downloads a song's 30 s Deezer preview (about 0.5 MB),
+/// turns it into the model's mel patches and asks the style model, and
+/// measures tempo, hits, loudness and brightness on the same frames. For
+/// seeds (genre and energy) and the songs of the queue (energy), only when
+/// the user turned it on and the model is installed. Results are cached on
+/// disk for 90 days, so a song is heard once.
 actor RadioAudioStyle {
     static let shared = RadioAudioStyle()
 
@@ -23,7 +25,10 @@ actor RadioAudioStyle {
     /// Nil when the audio source can answer now; otherwise why not.
     func unavailableReason() async -> String? {
         guard SettingsStore.shared.radioAudioStyle else { return "off" }
-        guard await RadioStyleModel.shared.isInstalled else { return "model not downloaded" }
+        guard await RadioStyleModel.shared.isInstalled else {
+            let update = await RadioStyleModel.shared.needsUpdate
+            return update ? "model needs an update (Settings → Song style from audio)" : "model not downloaded"
+        }
         return nil
     }
 
@@ -44,25 +49,16 @@ actor RadioAudioStyle {
             artists: song.artists.map(\.name)
         ) else { return .unavailable("no preview") }
 
-        let started = Date()
         do {
             let file = try await download(preview.url)
             defer { try? FileManager.default.removeItem(at: file) }
             let signal = try Self.decode(file)
-            guard signal.count >= RadioStyleFrontEnd.sampleRate * 3 else { return .unavailable("preview too short") }
-            let patches = RadioStyleFrontEnd.patches(RadioStyleFrontEnd.melFrames(signal))
-            guard !patches.isEmpty else { return .unavailable("preview too short") }
-            let rows = try await RadioStyleModel.shared.activations(patches: patches)
-            let labels = await RadioStyleModel.shared.labels
-            let source = "\(preview.title) — \(preview.artist), Deezer \(preview.trackID)"
-            let hearing = RadioStylePolicy.hearing(rows: rows, labels: labels, source: source)
-            let key = Self.cacheKey(song)
-            if !key.isEmpty {
-                await RadioDiscoveryCache.shared.store(hearing, for: key, ttl: Self.ttl)
+            let source = "Deezer preview of \(preview.title) — \(preview.artist) (\(preview.trackID))"
+            guard let hearing = try await analyze(signal: signal, source: source) else {
+                return .unavailable("preview too short")
             }
-            let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-            let details = RadioStylePolicy.details(hearing)
-            Log.player.info("RADIO_STYLE \(song.title) patches=\(patches.count) ms=\(elapsed) \(details)")
+            await remember(hearing, for: song)
+            Log.player.info("RADIO_STYLE \(song.title) \(RadioStylePolicy.details(hearing))")
             return .heard(hearing)
         } catch {
             Log.player.error("RADIO_STYLE failed: \(String(describing: error))")
@@ -70,11 +66,45 @@ actor RadioAudioStyle {
         }
     }
 
+    /// What the model hears in a 16 kHz mono signal (at least 3 s). Throws
+    /// when the model can't run.
+    func analyze(signal: [Float], source: String) async throws -> RadioStyleHearing? {
+        guard signal.count >= RadioStyleFrontEnd.sampleRate * 3 else { return nil }
+        let started = Date()
+        let mel = RadioStyleFrontEnd.melFrames(signal)
+        let patches = RadioStyleFrontEnd.patches(mel)
+        guard !patches.isEmpty else { return nil }
+        let output = try await RadioStyleModel.shared.output(patches: patches)
+        let labels = await RadioStyleModel.shared.labels
+        let moodNames = await RadioStyleModel.shared.moodNames
+        var hearing = RadioStylePolicy.hearing(
+            rows: output.activations,
+            labels: labels,
+            source: source,
+            moodRows: output.moods,
+            moodNames: moodNames
+        )
+        // Tempo, hits, loudness and brightness come from the same frames.
+        hearing.sound = RadioSoundPolicy.reading(mel: mel, signal: signal)
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+        Log.player.info("RADIO_STYLE analyzed patches=\(patches.count) ms=\(elapsed)")
+        return hearing
+    }
+
+    /// Keeps what was heard for this song (90 days); a later, fuller
+    /// hearing (the song itself while it plays) replaces a preview's.
+    func remember(_ hearing: RadioStyleHearing, for song: SongItem) async {
+        let key = Self.cacheKey(song)
+        guard !key.isEmpty else { return }
+        await RadioDiscoveryCache.shared.store(hearing, for: key, ttl: Self.ttl)
+    }
+
     // MARK: - Helpers
 
     private static func cacheKey(_ song: SongItem) -> String {
         let key = RadioKeys.key(song)
-        return key.isEmpty ? "" : "style.v2.\(key)"
+        // v4: hearings carry the sound measures (tempo, hits, loudness).
+        return key.isEmpty ? "" : "style.v4.\(key)"
     }
 
     private func download(_ url: URL) async throws -> URL {
@@ -115,9 +145,7 @@ actor RadioAudioStyle {
     }
 
     private static func describe(_ error: Error) -> String {
-        if let error = error as? RadioAudioStyleError { return error.description }
-        if let error = error as? RadioStyleModelError { return error.description }
-        return error.localizedDescription
+        RadioStyleErrorText.describe(error)
     }
 }
 

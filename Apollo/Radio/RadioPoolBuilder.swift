@@ -51,6 +51,7 @@ actor RadioPoolBuilder {
         static let deezerRelated = "deezer-related"
         static let listenBrainz = "listenbrainz"
         static let youTube = "youtube"
+        static let style = "style"
     }
 
     private let seed: SongItem
@@ -316,6 +317,46 @@ actor RadioPoolBuilder {
         Log.player.info(
             "RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count) unlinked=\(unlinked)"
         )
+        return pool
+    }
+
+    /// Songs of the style the seed was heard as, when the seed doesn't
+    /// sound like its artist (a salsa song by a reggaeton artist): the
+    /// artist's neighbours are the wrong company, so a Deezer playlist of
+    /// that style stands in. The first `limit` count as near (two per artist
+    /// at most); up to `discovery` more, by artists no source links to the
+    /// seed (one each), count as discovery, so that ring isn't only the
+    /// artist's second-degree neighbours (reggaeton next to BAILE
+    /// INoLVIDABLE's salsa).
+    func styleNeighbours(style: String, limit: Int = 12, discovery: Int = 6) async -> RadioPool {
+        var pool = RadioPool()
+        let found = await DeezerRadioClient.shared.styleTracks(style: style)
+        var perArtist: [String: Int] = [:]
+        var near: [(title: String, artist: String)] = []
+        var further: [(title: String, artist: String)] = []
+        for track in found.tracks {
+            guard let name = track.artist?.name, allowExplicit || track.explicit_lyrics != true else { continue }
+            let key = TextMatch.normalizeArtist(name)
+            guard !key.isEmpty, key != seedArtistKey else { continue }
+            if near.count < limit {
+                guard perArtist[key, default: 0] < 2 else { continue }
+                perArtist[key, default: 0] += 1
+                near.append((track.title, name))
+            } else if further.count < discovery, perArtist[key] == nil, artistSources[key] == nil {
+                perArtist[key] = 1
+                further.append((track.title, name))
+            }
+            if near.count >= limit, further.count >= discovery { break }
+        }
+        let reason = String(localized: "Same style: \(style)")
+        for (rank, song) in (await resolveTracks(near)).enumerated() {
+            addSource(Source.style, to: song.artists.first?.name ?? "")
+            add(song, ring: .near, rank: rank, popularity: 0.6, reason: reason, to: &pool)
+        }
+        for (rank, song) in (await resolveTracks(further)).enumerated() {
+            add(song, ring: .discovery, rank: rank, popularity: 0.5, reason: reason, to: &pool)
+        }
+        Log.player.info("RADIO_POOL style=\(style) playlist=\(found.playlist) \(summary(pool))")
         return pool
     }
 

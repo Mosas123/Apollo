@@ -8,6 +8,7 @@ struct PlaybackEventPolicyChecks {
         pauseResumeIsBalanced()
         saveIsDeduplicated()
         resetStartsFresh()
+        unheardSkipsAreNoFeedback()
         print("PlaybackEventPolicyChecks passed")
     }
 
@@ -55,5 +56,16 @@ struct PlaybackEventPolicyChecks {
         policy.reset()
         precondition(policy.begin("a"))
         precondition(policy.save("a"))
+    }
+
+    private static func unheardSkipsAreNoFeedback() {
+        // Build 1057: Next on songs that never loaded (dead proxy, 0 s).
+        precondition(!SkipFeedbackPolicy.counts(heardAudio: false, position: 0))
+        precondition(!SkipFeedbackPolicy.counts(heardAudio: false, position: 0.4))
+        precondition(!SkipFeedbackPolicy.counts(heardAudio: false, position: .nan))
+        // A song that played, even for a moment, is a real skip.
+        precondition(SkipFeedbackPolicy.counts(heardAudio: true, position: 0))
+        // Build 1058: resumed at 178 s after a long pause, then Next.
+        precondition(SkipFeedbackPolicy.counts(heardAudio: false, position: 177))
     }
 }

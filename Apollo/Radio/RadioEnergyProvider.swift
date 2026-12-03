@@ -48,6 +48,44 @@ actor RadioEnergyProvider {
         return reading
     }
 
+    /// Songs whose sound couldn't be heard in this app run; not retried.
+    private var soundMisses = Set<String>()
+
+    /// Energy from the song's sound: its 30 s Deezer preview through the
+    /// audio model (moods) and the sound measures. Only when the user turned
+    /// the model on; replaces a tempo reading in the cache.
+    func soundReading(for song: SongItem) async -> RadioEnergyReading? {
+        let songKey = RadioKeys.key(song)
+        guard !songKey.isEmpty, !soundMisses.contains(songKey) else { return nil }
+        if let known = memory[songKey], known.source.isSound { return known }
+        let cacheKey = "energy.\(songKey)"
+        if let cached = await RadioDiscoveryCache.shared.load(RadioEnergyReading.self, for: cacheKey),
+           cached.source.isSound {
+            memory[songKey] = cached
+            return cached
+        }
+        guard case let .heard(hearing) = await RadioAudioStyle.shared.listen(to: song),
+              let energy = RadioStylePolicy.songEnergy(of: hearing, family: nil) else {
+            soundMisses.insert(songKey)
+            return nil
+        }
+        var parts: [String] = []
+        let moods = RadioStylePolicy.energyMoods(of: hearing, family: nil)
+            .flatMap { RadioStylePolicy.energy(fromMoods: $0.moods) }
+        if let moods { parts.append(String(format: "moods %.2f", moods)) }
+        if let sound = hearing.sound { parts.append("sound " + RadioSoundPolicy.describe(sound)) }
+        let reading = RadioEnergyReading(
+            value: energy.value,
+            bpm: hearing.sound?.bpm,
+            source: .preview,
+            detail: parts.isEmpty ? nil : parts.joined(separator: " · ")
+        )
+        memory[songKey] = reading
+        misses.remove(songKey)
+        await RadioDiscoveryCache.shared.store(reading, for: cacheKey, ttl: Self.ttl)
+        return reading
+    }
+
     /// The seed always gets an answer when possible: its own measurement,
     /// or its artist's genre tags as a last resort.
     func seedReading(for song: SongItem) async -> RadioEnergyReading? {

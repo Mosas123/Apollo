@@ -24,6 +24,10 @@ struct RadioGenreVote: Codable, Hashable, Sendable {
     let family: String
     let weight: Double
     let source: String
+    /// The finer name inside the family ("bachata" in tropical), from the
+    /// sources that name one reliably: the recording's tags, the heard
+    /// style, the artist's tags. Optional so cached votes still decode.
+    var subgenre: String?
 }
 
 /// Where a genre vote comes from, most precise first.
@@ -56,6 +60,10 @@ enum RadioGenreSource: String, Codable, CaseIterable, Sendable {
     /// Sources that describe the song itself, not its album or artist.
     /// Apple's track genre is left out: in practice it is the album's.
     var isPerSong: Bool { self == .recording || self == .audio }
+
+    /// Sources whose names are fine enough for a subgenre: the song's own
+    /// tags and sound, and the artist's tags.
+    var namesSubgenres: Bool { self == .recording || self == .audio || self == .musicbrainz }
 }
 
 enum RadioGenreFamilies {
@@ -96,7 +104,8 @@ enum RadioGenreFamilies {
         Entry(id: "alternative", group: "rock", phrases: ["latin alternative", "rock alternativo"]),
         Entry(id: "latin-urban", group: "latin", phrases: [
             "urbano latino", "latin urban", "latin trap", "trap latino", "latin rap", "rap latino",
-            "latin hip hop", "reggaeton", "regueton", "dembow", "perreo", "urbano"
+            "latin hip hop", "trap en espanol", "rap en espanol", "reggaeton", "regueton", "dembow", "perreo",
+            "neoperreo", "urbano"
         ]),
         Entry(id: "tropical", group: "latin", phrases: [
             "tropical", "salsa", "bachata", "merengue", "cumbia", "vallenato", "son cubano", "timba", "tropicale",
@@ -117,7 +126,7 @@ enum RadioGenreFamilies {
         Entry(id: "brazilian", group: "brazilian", phrases: [
             "brazilian", "brasileira", "brasileiro", "mpb", "sertanejo", "samba", "bossa nova", "bossa",
             "pagode", "forro", "axe", "funk carioca", "funk brasileiro", "baile funk", "brega", "piseiro",
-            "baiao", "batucada", "bossanova"
+            "baiao", "batucada", "bossanova", "funk brasileno"
         ]),
         Entry(id: "african", group: "african", phrases: [
             "african", "afrique", "africaine", "afrobeats", "afrobeat", "afropop", "afro", "amapiano",
@@ -141,13 +150,15 @@ enum RadioGenreFamilies {
             "electronic", "electronica", "electro", "edm", "house", "techno", "trance", "drum and bass",
             "drum n bass", "dnb", "dubstep", "uk garage", "breakbeat", "hardstyle", "ambient", "downtempo",
             "chillout", "trip hop", "idm", "synthwave", "disco", "eurodance", "jungle", "future bass", "lofi",
-            "lo fi", "alternative dance", "dance"
+            "lo fi", "alternative dance", "liquid funk", "brostep", "retrowave", "darksynth", "moombahton", "psytrance",
+            "dance"
         ]),
         Entry(id: "r&b", group: "urban", phrases: [
-            "r b", "rnb", "rhythm and blues", "soul", "neo soul", "funk", "motown", "new jack swing", "quiet storm"
+            // The Discogs style Rhythm & Blues loses its ampersand to tokens.
+            "r b", "rnb", "rhythm and blues", "rhythm blues", "soul", "neo soul", "funk", "motown", "new jack swing", "quiet storm"
         ]),
         Entry(id: "hip-hop", group: "urban", phrases: [
-            "hip hop", "hiphop", "rap", "trap", "drill", "grime", "boom bap"
+            "hip hop", "hiphop", "rap", "trap", "drill", "grime", "boom bap", "phonk"
         ]),
         Entry(id: "urban", group: "urban", phrases: ["urban", "urban contemporary"]),
         Entry(id: "metal", group: "rock", phrases: [
@@ -214,7 +225,13 @@ enum RadioGenreFamilies {
         for name in names {
             guard result.count < limit, let family = classify(name) else { continue }
             let weight = source.weight / Double(result.count + 1)
-            result.append(RadioGenreVote(family: family.id, weight: weight, source: source.rawValue))
+            var vote = RadioGenreVote(family: family.id, weight: weight, source: source.rawValue)
+            // Apple's and Deezer's names are the album's ("Salsa y Tropical"
+            // for a bachata album): no subgenre from them.
+            if source.namesSubgenres {
+                vote.subgenre = RadioSubgenres.subgenre(of: name)
+            }
+            result.append(vote)
         }
         return result
     }
@@ -255,6 +272,108 @@ enum RadioGenreFamilies {
     static func areNeighbours(_ lhs: RadioGenreFamily, _ rhs: RadioGenreFamily) -> Bool {
         let pair: Set<String> = [lhs.id, rhs.id]
         return lhs.id != rhs.id && neighbourPairs.contains(pair)
+    }
+
+    /// What was heard clashes with what the station assumed (latin-urban →
+    /// tropical): both precise, different groups or siblings that don't
+    /// blend, and not neighbours. A hearing that only refines (latin →
+    /// tropical) or names a neighbour (latin-urban → hip-hop) doesn't.
+    /// How many of the seed artist's other songs need a precise genre
+    /// before they can tell whether the seed sounds like its artist.
+    static let artistSongsToJudge = 3
+
+    /// When MusicBrainz knows nothing about the artist, the artist's own
+    /// songs stand in: the seed doesn't sound like its artist when at least
+    /// two thirds of them with a precise genre are a jump away (a salsa
+    /// song among reggaeton). An artist who mixes genres is not judged
+    /// against. Nil when too few are known to tell.
+    static func soundsUnlikeArtist(_ seed: String?, artistSongs: [String?]) -> Bool? {
+        guard let seed = classify(seed), !seed.isCoarse else { return nil }
+        let known = artistSongs.compactMap { classify($0) }.filter { !$0.isCoarse }
+        guard known.count >= artistSongsToJudge else { return nil }
+        let far = known.filter { distance(seed, $0) >= 2 }.count
+        return far * 3 >= known.count * 2
+    }
+
+    /// How many of the pool's songs by a song's artists need a precise
+    /// genre before they stand in for a song with none of its own.
+    static let artistSongsToInfer = 2
+
+    /// What a song with no precise genre of its own most likely is, from
+    /// the families of the pool's other songs by any of its artists, guests
+    /// included, each song once (Don Omar's two reggaetons say his "Danza
+    /// Kuduro" is one too): a family of at least two of them and two thirds
+    /// of them all. Nil when they mix genres or too few are known.
+    static func fromArtistSongs(_ families: [String]) -> String? {
+        var counts: [String: Int] = [:]
+        for family in families {
+            counts[family, default: 0] += 1
+        }
+        let ranked = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        guard let top = ranked.first, top.value >= artistSongsToInfer,
+              top.value * 3 >= families.count * 2 else { return nil }
+        return top.key
+    }
+
+    static func contradicts(_ assumed: String?, _ heard: String?) -> Bool {
+        guard let assumed = classify(assumed ?? ""), let heard = classify(heard ?? ""),
+              !assumed.isGeneric, !heard.isGeneric else { return false }
+        return distance(assumed, heard) >= 2
+    }
+
+    /// Genres one step apart for a smooth transition between two songs in a
+    /// row, beyond neighbours and blending siblings: tropical pop and
+    /// romantic salsa sit next to Latin pop, Latin pop next to romantic
+    /// reggaeton. Only for transitions: they never change a verdict.
+    private static let bridgePairs: [Set<String>] = [
+        ["tropical", "latin-pop"],
+        ["latin-pop", "latin-urban"],
+        ["tropical", "regional-mexican"],
+        ["latin-pop", "regional-mexican"],
+        ["pop", "r&b"],
+        ["pop", "electronic"],
+        ["pop", "rock"],
+        ["pop", "alternative"],
+        ["pop", "kpop"],
+        ["pop", "jpop"],
+        ["pop", "country"],
+        ["country", "folk"],
+        ["country", "rock"],
+        ["folk", "alternative"],
+        ["rock", "blues"],
+        ["jazz", "blues"],
+        ["r&b", "jazz"],
+        ["african", "dancehall"],
+        ["african", "r&b"]
+    ]
+
+    /// Steps between two genres for songs in a row: 0 the same, 1 close
+    /// (blending siblings like rock and metal, a coarse answer, neighbours
+    /// or bridges), 2 a jump (salsa to reggaeton, salsa to rock).
+    static func distance(_ lhs: RadioGenreFamily, _ rhs: RadioGenreFamily) -> Int {
+        guard let related = relation(lhs, rhs) else { return 1 }
+        if related { return 0 }
+        let pair: Set<String> = [lhs.id, rhs.id]
+        if areNeighbours(lhs, rhs) || bridgePairs.contains(pair) { return 1 }
+        return 2
+    }
+
+    /// `distance` from one song's genre to the next's; 0 when either is
+    /// unknown (unknown never blocks).
+    static func step(from previous: String?, to next: String?) -> Int {
+        guard let previous = classify(previous), let next = classify(next) else { return 0 }
+        return distance(previous, next)
+    }
+
+    /// The neighbour of `family` inside `group`: hip-hop's in `latin` is
+    /// latin-urban (a Latin album that sounds like trap is Latin trap).
+    static func neighbour(of family: RadioGenreFamily, inGroup group: String) -> RadioGenreFamily? {
+        for pair in neighbourPairs where pair.contains(family.id) {
+            for id in pair where id != family.id {
+                if let other = byID[id], other.group == group { return other }
+            }
+        }
+        return nil
     }
 
     /// Whether two genres fit together: true when they are the same family,
@@ -326,13 +445,17 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
 
     /// The song doesn't sound like its artist: a salsa song by a reggaeton
     /// artist. Its artist's neighbours are then the wrong company. Careful on
-    /// purpose: a neighbouring genre (trap for a reggaeton artist) is no
-    /// surprise, and when any precise per-song answer still fits the artist
-    /// (the model also hears some reggaeton), the song is not an outlier.
+    /// purpose: only a genre jump counts (a neighbour such as trap for a
+    /// reggaeton artist, or a bridge such as Latin pop for a bachata artist,
+    /// is no surprise), and when any precise per-song answer still fits the
+    /// artist (the model also hears some reggaeton), the song is not an
+    /// outlier.
     var isOutlierForArtist: Bool {
-        guard let song = songFamily, let artist = artistFamily,
-              RadioGenreFamilies.relation(song, artist) == false,
-              !RadioGenreFamilies.areNeighbours(song, artist) else { return false }
+        guard let heard = songFamily, let artist = artistFamily else { return false }
+        // The song is what the verdict says: when the catalogues overrule
+        // the model, or a vague hearing leaves it to every source.
+        let song = verdict ?? heard
+        guard RadioGenreFamilies.distance(song, artist) >= 2 else { return false }
         let perSong = votes
             .filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
             .compactMap { RadioGenreFamilies.classify($0.family) }
@@ -341,31 +464,114 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
         }
     }
 
-    /// Same family, siblings that blend, or neighbours across groups.
+    /// Same family, siblings that blend, neighbours or bridges: one step at
+    /// most.
     private static func fits(_ family: RadioGenreFamily, _ artist: RadioGenreFamily) -> Bool {
-        RadioGenreFamilies.relation(family, artist) != false || RadioGenreFamilies.areNeighbours(family, artist)
+        RadioGenreFamilies.distance(family, artist) <= 1
+    }
+
+    /// The song's subgenre inside its verdict family: what the song itself
+    /// is (its recording's tags, then its sound), else what its artist
+    /// plays when that fits the family (Prince Royce's "bachata" for a
+    /// tropical song, never Bad Bunny's "reggaeton" for his salsa song).
+    var subgenre: String? {
+        guard let family = verdict, !family.isGeneric else { return nil }
+        func named(by source: RadioGenreSource) -> String? {
+            // The hearing names a subgenre only when it heard the song's
+            // family: "African · Soukous · Son" is no son for a bachata.
+            if source == .audio, answer(of: .audio)?.id != family.id { return nil }
+            return votes
+                .filter { $0.source == source.rawValue && RadioSubgenres.family(of: $0.subgenre) == family.id }
+                .max { $0.weight < $1.weight }?.subgenre
+        }
+        if let tagged = named(by: .recording) { return tagged }
+        return RadioSubgenres.choose(named: nil, heard: named(by: .audio), artist: named(by: .musicbrainz))
+    }
+
+    /// What the audio model heard agrees with the verdict (same family, or
+    /// siblings that blend): the station's genre then comes from hearing the
+    /// song, not only from catalogues.
+    var hearingAgrees: Bool {
+        guard let heard = answer(of: .audio), let verdict else { return false }
+        return RadioGenreFamilies.distance(heard, verdict) == 0
     }
 
     /// The song's genre: what the song itself is when a per-song source
     /// knows it precisely (an album or artist must not outvote the song),
     /// otherwise every source's vote. When the song only sounds like a
     /// neighbour of what its album and artist say (trap on a reggaeton
-    /// album), they are the more precise answer.
+    /// album), they are the more precise answer; when they only give an
+    /// umbrella ("Latin Music"), the song's neighbour under it is. When only
+    /// the audio model heard the song and Apple and Deezer each name the same
+    /// precise genre, they win (see `overruledHearing`).
     var verdict: RadioGenreFamily? {
         guard let song = songFamily, !song.isGeneric else { return family }
-        if let context = contextFamily, RadioGenreFamilies.areNeighbours(song, context) { return context }
+        guard let context = contextFamily else { return song }
+        if RadioGenreFamilies.areNeighbours(song, context) { return context }
+        // Only an umbrella known ("Latin Music"): the song's neighbour in it.
+        if context.isGeneric, let local = RadioGenreFamilies.neighbour(of: song, inGroup: context.group) {
+            return local
+        }
+        if let catalogues = overruledHearing { return catalogues }
         return song
+    }
+
+    /// The genre Apple and Deezer agree on when it clashes with what only the
+    /// audio model heard. A model mistake (it learned country from older
+    /// records and hears today's country as pop rock) is likelier than both
+    /// catalogues filing the album wrong. Not when the recording's own tags
+    /// answered, nor when a catalogue is missing or only an umbrella
+    /// ("Latin Music", as for BAILE INoLVIDABLE): then the hearing decides.
+    /// Also Apple's genre when the model is only one step off and the
+    /// artist's MusicBrainz tags agree with Apple (bachata heard as bolero
+    /// and Latin pop: the model has no strong bachata style). A jump away
+    /// from both is still the hearing's call (a salsa song by a reggaeton
+    /// artist).
+    var overruledHearing: RadioGenreFamily? { overrule?.family }
+
+    /// The overruling genre and the source that agreed with Apple.
+    private var overrule: (family: RadioGenreFamily, partner: RadioGenreSource)? {
+        let perSong = votes.filter { RadioGenreSource(rawValue: $0.source)?.isPerSong == true }
+        guard !perSong.isEmpty, perSong.allSatisfy({ $0.source == RadioGenreSource.audio.rawValue }),
+              let heard = songFamily, !heard.isGeneric,
+              let apple = answer(of: .apple), !apple.isCoarse else { return nil }
+        if let deezer = answer(of: .deezer), deezer.id == apple.id,
+           RadioGenreFamilies.relation(heard, apple) == false,
+           !RadioGenreFamilies.areNeighbours(heard, apple) {
+            return (family: apple, partner: .deezer)
+        }
+        if RadioGenreFamilies.distance(heard, apple) == 1, let artist = artistFamily,
+           RadioGenreFamilies.distance(artist, apple) == 0 {
+            return (family: apple, partner: .musicbrainz)
+        }
+        return nil
+    }
+
+    /// One source's own answer.
+    func answer(of source: RadioGenreSource) -> RadioGenreFamily? {
+        RadioGenreFamilies.resolve(votes.filter { $0.source == source.rawValue })
     }
 
     /// Every source asked, with its answer: "apple latin-urban · recording
     /// tropical · deezer no answer · musicbrainz latin-urban".
     var summary: String {
         let order = RadioGenreSource.allCases.map(\.rawValue)
-        let asked = tried.sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
-        guard !asked.isEmpty else { return "not asked yet" }
-        return asked.map { source in
+        // Sources that failed for now (not asked yet, but with a note) show
+        // too, so a missing answer is never silent.
+        let failed = (notes ?? [:]).keys.filter { !tried.contains($0) && order.contains($0) }
+        let listed = (tried + failed).sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
+        guard !listed.isEmpty else { return "not asked yet" }
+        let overruled = overrule
+        return listed.map { source in
+            if !tried.contains(source) {
+                return "\(source) \(notes?[source] ?? "failed") (will retry)"
+            }
             let answer = RadioGenreFamilies.resolve(votes.filter { $0.source == source })?.id
                 ?? notes?[source] ?? "no answer"
+            if source == RadioGenreSource.audio.rawValue, let overruled {
+                let agreed = "apple and \(overruled.partner.rawValue) agree on \(overruled.family.id)"
+                return "\(source) \(answer) (overruled: \(agreed))"
+            }
             return "\(source) \(answer)"
         }.joined(separator: " · ")
     }
@@ -383,6 +589,15 @@ struct RadioGenreReading: Codable, Equatable, Sendable {
     var needsMore: Bool { family?.isCoarse ?? true }
 
     func hasTried(_ source: RadioGenreSource) -> Bool { tried.contains(source.rawValue) }
+
+    /// A source that failed for now (offline, rate limit): not marked as
+    /// asked, so the next lookup asks again, but the report says why.
+    mutating func noteFailure(_ note: String?, for source: RadioGenreSource) {
+        guard !hasTried(source) else { return }
+        var known = notes ?? [:]
+        known[source.rawValue] = note ?? "failed"
+        notes = known
+    }
 
     /// `note`: why the source had no answer, kept only while it has none.
     mutating func add(_ newVotes: [RadioGenreVote], from source: RadioGenreSource, note: String? = nil) {
@@ -417,6 +632,10 @@ struct RadioGenreLookup: Equatable, Sendable {
     static let light = RadioGenreLookup(apple: false, deezer: true, musicBrainz: false, thorough: false)
     /// Deezer, then Apple when Deezer is unsure. Apple is rate limited.
     static let standard = RadioGenreLookup(apple: true, deezer: true, musicBrainz: false, thorough: false)
+    /// Apple and Deezer for a song about to play, even when its artist's
+    /// tags already gave its reading a genre: the song's own catalogue entry
+    /// beats its artist's tags (Manuel Turizo's "La Bachata").
+    static let upcoming = RadioGenreLookup(apple: true, deezer: true, musicBrainz: false, thorough: true)
     /// Apple, Deezer, the recording and the audio together, then the artist.
     static let seed = RadioGenreLookup(
         apple: true, deezer: true, musicBrainz: true, thorough: true, recording: true, audio: true

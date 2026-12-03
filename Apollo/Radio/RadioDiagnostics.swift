@@ -56,6 +56,26 @@ struct RadioDiagnosticsInput: Sendable {
     var recenters = 0
     var reanchors = 0
     var removedArtists: [String] = []
+    /// Energy tolerance for songs of the station's genre at the last batch
+    /// of picks, and the share of its measured songs outside the normal one.
+    var genreEnergyTolerance = RadioEnergyPolicy.tolerance
+    var genreOutsideShare: Double?
+    /// Artists whose weight likes and skips moved away from 1 (×0.6, ×1.3).
+    var artistWeights: [String: Double] = [:]
+    /// The last pick: songs the artist rule allowed, and how many genre
+    /// jumps the step rule kept out of them.
+    var lastAllowed = 0
+    var lastKeptOutByGenre = 0
+    /// The station's subgenre, how many pool songs have a known one, how
+    /// many artists' tags were read, and the upcoming songs' subgenres.
+    var targetSubgenre: String?
+    var subgenresKnown = 0
+    var artistsTagged = 0
+    var upcomingSubgenres: [String?] = []
+    /// Pool songs by what is known of their genre.
+    var poolPreciseGenres = 0
+    var poolUmbrellaGenres = 0
+    var poolUnknownGenres = 0
 
     var energyStatus = RadioEnergyStatus.measuring
     /// Where the reference energy came from: a source name, "neighbours"…
@@ -65,6 +85,14 @@ struct RadioDiagnosticsInput: Sendable {
     var measured = 0
     var upcomingWithEnergy = 0
     var upcoming = 0
+    /// The genre of the song playing and of each upcoming one, in order
+    /// (nil when unknown), and how many of them have a heard sound profile.
+    var queueGenres: [String?] = []
+    var queueSoundProfiles = 0
+    /// Which scale the station's energies are on ("sound (…)", "tempo (Deezer)").
+    var energyScale: String?
+    /// The next songs with their energy, tempo and source.
+    var upcomingSound: [String] = []
 
     var targetGenre: String?
     /// "seed (apple+deezer)", "seed artist's songs"…
@@ -77,6 +105,15 @@ struct RadioDiagnosticsInput: Sendable {
     var seedSound: String?
     /// Its top 5 styles, the strongest per third and which preview.
     var seedSoundDetails: String?
+    /// Songs of the heard style added when the seed doesn't sound like its artist.
+    var styleFill: String?
+    /// Radio picks that left the queue once measured: a genre jump, or an
+    /// energy far from the target.
+    var droppedOnceMeasured = 0
+    var droppedForEnergy = 0
+    /// Hearing the seed as it plays through ApoloEngine ("listening",
+    /// "heard 95 s", "off (needs ApoloEngine Beta for music)").
+    var liveListening: String?
     /// Songs each genre source helped to classify.
     var genreSources: [String: Int] = [:]
     var targetLanguage: String?
@@ -145,11 +182,15 @@ struct RadioDiagnostics: Equatable, Sendable {
         let poolTotal = input.poolByRing.reduce(0, +)
         let poolRings = Self.perRing(input.poolByRing, names: ringNames)
         let youTube = Self.describe(input.youTube)
-        sections.append(Section(title: "Pool", lines: [
+        var poolLines = [
             "Candidates: \(poolTotal) (\(poolRings))",
             "Unused: \(input.unused) · background refills: \(input.expansions)",
             "YouTube co-listening: \(youTube)"
-        ]))
+        ]
+        if let styleFill = input.styleFill {
+            poolLines.append("Songs of the heard style: \(styleFill)")
+        }
+        sections.append(Section(title: "Pool", lines: poolLines))
 
         let picked = input.picksByRing.reduce(0, +)
         let pickedRings = Self.perRing(input.picksByRing, names: ringNames)
@@ -167,7 +208,11 @@ struct RadioDiagnostics: Equatable, Sendable {
             "Mix: \(mix) · target: \(target)",
             "Smallest gap between songs sharing an artist: \(gap) (\(ruleText))",
             "Songs with guest artists: \(guests)",
-            "Held back (opened a recent radio from this seed): \(input.heldBack)"
+            Self.transitions(input),
+            "Held back (opened a recent radio from this seed): \(input.heldBack)",
+            "Dropped once measured: \(input.droppedOnceMeasured) genre jumps · \(input.droppedForEnergy) far in energy",
+            "Genre jumps kept out at the last pick: \(input.lastKeptOutByGenre) of \(input.lastAllowed) songs",
+            Self.subgenreMatch(input)
         ]))
 
         var feedback = [
@@ -176,6 +221,9 @@ struct RadioDiagnostics: Equatable, Sendable {
         ]
         if !input.removedArtists.isEmpty {
             feedback.append("Removed artists: " + input.removedArtists.sorted().joined(separator: ", "))
+        }
+        if let weights = Self.artistWeights(input.artistWeights) {
+            feedback.append("Artist weights: " + weights)
         }
         sections.append(Section(title: "Feedback", lines: feedback))
 
@@ -193,10 +241,20 @@ struct RadioDiagnostics: Equatable, Sendable {
         if let energyTarget = input.targetEnergy {
             reference += " · target \(Self.format(energyTarget))"
         }
-        sections.append(Section(title: "Energy", lines: [
+        var energyLines = [
             reference,
             "Measured songs: \(input.measured) · upcoming with energy: \(input.upcomingWithEnergy)/\(input.upcoming)"
-        ]))
+        ]
+        if let scale = input.energyScale {
+            energyLines.append("Scale: \(scale)")
+        }
+        if let line = Self.genreToleranceLine(input) {
+            energyLines.append(line)
+        }
+        for (index, line) in input.upcomingSound.enumerated() {
+            energyLines.append("\(index + 1). \(line)")
+        }
+        sections.append(Section(title: "Energy", lines: energyLines))
 
         var genre = "Target genre: \(input.targetGenre ?? "unknown")"
         if input.targetGenre != nil, let origin = input.genreOrigin {
@@ -205,13 +263,21 @@ struct RadioDiagnostics: Equatable, Sendable {
         genre += " (known for \(input.genresKnown) songs)"
         var genreLines = [
             genre,
+            Self.subgenreLine(input),
             "Seed genre votes: \(input.seedGenreVotes ?? "not asked yet")",
             "Seed sound (audio model): \(Self.describeSound(input.seedSound))"
         ]
         if let details = input.seedSoundDetails {
             genreLines.append("Seed sound details: \(details)")
         }
+        if let live = input.liveListening {
+            genreLines.append("Hearing the seed as it plays: \(live)")
+        }
         genreLines.append("Genre sources: \(Self.counts(input.genreSources))")
+        genreLines.append(
+            "Pool genres: \(input.poolPreciseGenres) precise · \(input.poolUmbrellaGenres) umbrella only "
+                + "(\"Latin Music\") · \(input.poolUnknownGenres) unknown"
+        )
         genreLines.append(
             "Target language: \(input.targetLanguage ?? "unknown") (known for \(input.languagesKnown) songs)"
         )
@@ -227,6 +293,51 @@ struct RadioDiagnostics: Equatable, Sendable {
         self.sections = sections
     }
 
+    /// "Tolerance for the station's genre: 0.15 → 0.27 (56% of its measured
+    /// songs outside 0.15)", only when it was widened.
+    static func genreToleranceLine(_ input: RadioDiagnosticsInput) -> String? {
+        let base = RadioEnergyPolicy.tolerance
+        guard input.genreEnergyTolerance > base + 0.000_001 else { return nil }
+        let share = input.genreOutsideShare.map { value in
+            " (\(Int((value * 100).rounded()))% of its measured songs outside \(format(base)))"
+        }
+        let widened = "\(format(base)) → \(format(input.genreEnergyTolerance))"
+        return "Tolerance for the station's genre: " + widened + (share ?? "")
+    }
+
+    /// "Target subgenre: bachata (falls back to tropical) · known for 34
+    /// pool songs · 12 artists' tags read".
+    static func subgenreLine(_ input: RadioDiagnosticsInput) -> String {
+        let known = "known for \(input.subgenresKnown) pool songs · \(input.artistsTagged) artists' tags read"
+        guard let target = input.targetSubgenre else {
+            return "Target subgenre: none (the family decides) · " + known
+        }
+        return "Target subgenre: \(target) (falls back to \(input.targetGenre ?? "the family")) · " + known
+    }
+
+    /// "Subgenre match: 6 of 7 upcoming with a known subgenre (1 unknown)".
+    static func subgenreMatch(_ input: RadioDiagnosticsInput) -> String {
+        let known = input.upcomingSubgenres.compactMap { $0 }
+        let unknown = input.upcomingSubgenres.count - known.count
+        guard let target = input.targetSubgenre else {
+            return "Subgenre match: no target subgenre (\(known.count) upcoming with one known)"
+        }
+        let matching = known.filter { $0 == target }.count
+        return "Subgenre match: \(matching) of \(known.count) upcoming with a known subgenre (\(unknown) unknown)"
+    }
+
+    /// "bad bunny ×0.36 · aventura ×1.30": the four weights furthest from 1;
+    /// nil when every artist is still at 1.
+    static func artistWeights(_ weights: [String: Double]) -> String? {
+        let moved = weights.filter { abs($0.value - 1) >= 0.01 }
+        guard !moved.isEmpty else { return nil }
+        return moved
+            .sorted { abs(log($0.value)) > abs(log($1.value)) || ($0.value == $1.value && $0.key < $1.key) }
+            .prefix(4)
+            .map { "\($0.key) ×" + String(format: "%.2f", $0.value) }
+            .joined(separator: " · ")
+    }
+
     /// "deezer 12 · apple 3", most used first; "none" when empty.
     static func counts(_ values: [String: Int]) -> String {
         let used = values.filter { $0.value > 0 }
@@ -239,6 +350,22 @@ struct RadioDiagnostics: Equatable, Sendable {
 
     /// Fewest songs between two queue songs that share a credited artist.
     /// Nil when no artist has come back yet.
+    /// "Genre jumps between songs in a row: 0 of 6 known pairs · sound
+    /// profiles: 7/9": a jump is two steps (salsa straight to reggaeton).
+    static func transitions(_ input: RadioDiagnosticsInput) -> String {
+        var known = 0
+        var jumps = 0
+        for (previous, next) in zip(input.queueGenres, input.queueGenres.dropFirst()) {
+            guard let previous, let next,
+                  RadioGenreFamilies.classify(previous) != nil,
+                  RadioGenreFamilies.classify(next) != nil else { continue }
+            known += 1
+            if RadioGenreFamilies.step(from: previous, to: next) > 1 { jumps += 1 }
+        }
+        return "Genre jumps between songs in a row: \(jumps) of \(known) known pairs"
+            + " · sound profiles: \(input.queueSoundProfiles)/\(input.queueGenres.count)"
+    }
+
     static func smallestArtistGap(_ queue: [[String]]) -> Int? {
         var lastSeen: [String: Int] = [:]
         var smallest: Int?

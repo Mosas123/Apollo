@@ -22,6 +22,9 @@ struct RadioStyleManifest: Codable, Sendable {
     let output: String
     /// Patches per prediction (1 when the model only takes one).
     let maxBatch: Int
+    /// The danceability and mood output (version 2), and its columns.
+    let moodsOutput: String?
+    let moods: [String]?
     let patchFrames: Int
     let bands: Int
     let labels: [String]
@@ -31,6 +34,19 @@ struct RadioStyleManifest: Codable, Sendable {
     let attribution: String
 
     var totalBytes: Int { files.reduce(0) { $0 + $1.bytes } }
+}
+
+/// What the model returns for a run of patches.
+struct RadioStyleOutput: Sendable {
+    /// Per patch: the 400 style activations.
+    var activations: [[Float]] = []
+    /// Per patch: the mood probabilities (empty with a version 1 model).
+    var moods: [[Float]] = []
+
+    mutating func append(_ other: RadioStyleOutput) {
+        activations += other.activations
+        moods += other.moods
+    }
 }
 
 enum RadioStyleModelState: Equatable, Sendable {
@@ -56,24 +72,41 @@ final class RadioStyleModelStatus {
 actor RadioStyleModel {
     static let shared = RadioStyleModel()
 
-    static let releaseURL = URL(string: "https://github.com/Mosas123/Apollo/releases/download/style-model-v1/")
+    static let releaseURL = URL(string: "https://github.com/Mosas123/Apollo/releases/download/style-model-v2/")
+    /// Version 2 adds the danceability and mood heads; an older install is
+    /// replaced on the next download.
+    static let requiredVersion = 2
     private static let folderName = "RadioStyleModel"
     private static let compiledName = "DiscogsEffnet.mlmodelc"
 
     private var model: MLModel?
+    /// Never the GPU: iOS refuses GPU work in the background, and the radio
+    /// hears its seed while the screen may be locked (QA, Nov 30, 2026:
+    /// 36 s worked, 95 s failed for every patch). The CPU is the fallback.
+    private var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
     private var manifest: RadioStyleManifest?
     private var installing = false
+    /// Where the last prediction ran, for the report.
+    private(set) var lastUnits = ""
 
     // MARK: - State
 
     var isInstalled: Bool {
-        loadManifest() != nil && FileManager.default.fileExists(atPath: compiledURL.path)
+        guard let manifest = loadManifest() else { return false }
+        return manifest.version >= Self.requiredVersion && FileManager.default.fileExists(atPath: compiledURL.path)
+    }
+
+    /// An older model is on the device: it needs the new download.
+    var needsUpdate: Bool {
+        guard let manifest = loadManifest() else { return false }
+        return manifest.version < Self.requiredVersion
     }
 
     var labels: [String] { loadManifest()?.labels ?? [] }
+    var moodNames: [String] { loadManifest()?.moods ?? [] }
 
     func refreshState() {
-        if let manifest = loadManifest(), FileManager.default.fileExists(atPath: compiledURL.path) {
+        if isInstalled, let manifest = loadManifest() {
             publish(.ready(bytes: manifest.totalBytes))
         } else if !installing {
             publish(.notInstalled)
@@ -113,40 +146,98 @@ actor RadioStyleModel {
 
     // MARK: - Prediction
 
-    /// Every patch's style activations, in label order and patch order.
-    func activations(patches: [[Float]]) throws -> [[Float]] {
+    /// Patches per prediction. The model takes up to `maxBatch` (64), but a
+    /// full batch failed on an iPhone (QA, Nov 30, 2026), and 16 is plenty.
+    private static let preferredBatch = 16
+
+    /// Every patch's style activations (label order) and moods (`moodNames`
+    /// order), in patch order. A batch that fails is retried one patch at a
+    /// time; a patch that still fails is skipped (and logged); if every
+    /// patch fails, everything is tried once more on the CPU only.
+    func output(patches: [[Float]]) throws -> RadioStyleOutput {
+        do {
+            let result = try outputOnce(patches: patches)
+            lastUnits = computeUnits == .cpuOnly ? "CPU only" : "CPU and Neural Engine"
+            return result
+        } catch {
+            guard computeUnits != .cpuOnly else { throw error }
+            Log.player.error("RADIO_STYLE prediction failed, retrying on the CPU only: \(Self.describe(error))")
+            computeUnits = .cpuOnly
+            model = nil
+            let result = try outputOnce(patches: patches)
+            lastUnits = "CPU only, after: \(Self.describe(error))"
+            return result
+        }
+    }
+
+    private func outputOnce(patches: [[Float]]) throws -> RadioStyleOutput {
         let (loaded, manifest) = try loadModel()
-        let frames = manifest.patchFrames
-        let bands = manifest.bands
-        let batch = max(1, manifest.maxBatch)
-        var rows: [[Float]] = []
+        let batch = min(max(1, manifest.maxBatch), Self.preferredBatch)
+        var result = RadioStyleOutput()
+        var failures = 0
+        var lastError: Error?
         var start = 0
         while start < patches.count {
             let chunk = Array(patches[start..<min(start + batch, patches.count)])
             start += chunk.count
-            let input = try MLMultiArray(
-                shape: [NSNumber(value: chunk.count), NSNumber(value: frames), NSNumber(value: bands)],
-                dataType: .float32
-            )
-            let pointer = input.dataPointer.bindMemory(to: Float.self, capacity: chunk.count * frames * bands)
-            for (index, patch) in chunk.enumerated() where patch.count == frames * bands {
-                patch.withUnsafeBufferPointer { buffer in
-                    if let base = buffer.baseAddress {
-                        (pointer + index * frames * bands).update(from: base, count: buffer.count)
+            do {
+                result.append(try predict(chunk, with: loaded, manifest: manifest))
+            } catch {
+                for patch in chunk {
+                    do {
+                        result.append(try predict([patch], with: loaded, manifest: manifest))
+                    } catch {
+                        failures += 1
+                        lastError = error
                     }
                 }
             }
-            let feature = MLFeatureValue(multiArray: input)
-            let provider = try MLDictionaryFeatureProvider(dictionary: [manifest.input: feature])
-            let result = try loaded.prediction(from: provider)
-            guard let output = result.featureValue(for: manifest.output)?.multiArrayValue else {
-                throw RadioStyleModelError.badOutput
+        }
+        if failures > 0 {
+            let reason = lastError.map { String(describing: $0) } ?? "?"
+            Log.player.error("RADIO_STYLE skipped \(failures) of \(patches.count) patches: \(reason)")
+        }
+        guard !result.activations.isEmpty else { throw lastError ?? RadioStyleModelError.badOutput }
+        return result
+    }
+
+    /// One prediction. Values that aren't finite become 0 (silence).
+    private func predict(
+        _ chunk: [[Float]],
+        with model: MLModel,
+        manifest: RadioStyleManifest
+    ) throws -> RadioStyleOutput {
+        let size = manifest.patchFrames * manifest.bands
+        let shape = [chunk.count, manifest.patchFrames, manifest.bands].map { NSNumber(value: $0) }
+        let input = try MLMultiArray(shape: shape, dataType: .float32)
+        let pointer = input.dataPointer.bindMemory(to: Float.self, capacity: chunk.count * size)
+        for (index, patch) in chunk.enumerated() {
+            let row = pointer + index * size
+            for offset in 0..<size {
+                let value = offset < patch.count ? patch[offset] : 0
+                row[offset] = value.isFinite ? value : 0
             }
-            let values = MLShapedArray<Float>(output).scalars
-            let width = values.count / max(chunk.count, 1)
-            for index in 0..<chunk.count {
-                rows.append(Array(values[(index * width)..<((index + 1) * width)]))
-            }
+        }
+        let feature = MLFeatureValue(multiArray: input)
+        let provider = try MLDictionaryFeatureProvider(dictionary: [manifest.input: feature])
+        let prediction = try model.prediction(from: provider)
+        guard let styles = prediction.featureValue(for: manifest.output)?.multiArrayValue else {
+            throw RadioStyleModelError.badOutput
+        }
+        var result = RadioStyleOutput(activations: Self.rows(styles, count: chunk.count))
+        if let name = manifest.moodsOutput, let moods = prediction.featureValue(for: name)?.multiArrayValue {
+            result.moods = Self.rows(moods, count: chunk.count)
+        }
+        return result
+    }
+
+    /// A [count, width] array as rows.
+    private static func rows(_ array: MLMultiArray, count: Int) -> [[Float]] {
+        let values = MLShapedArray<Float>(array).scalars
+        let width = values.count / max(count, 1)
+        var rows: [[Float]] = []
+        for index in 0..<count {
+            rows.append(Array(values[(index * width)..<((index + 1) * width)]))
         }
         return rows
     }
@@ -173,7 +264,7 @@ actor RadioStyleModel {
         guard let manifest = loadManifest() else { throw RadioStyleModelError.notInstalled }
         if let model { return (model, manifest) }
         let configuration = MLModelConfiguration()
-        configuration.computeUnits = .all
+        configuration.computeUnits = computeUnits
         let loaded = try MLModel(contentsOf: compiledURL, configuration: configuration)
         model = loaded
         return (loaded, manifest)
@@ -186,7 +277,7 @@ actor RadioStyleModel {
         let (data, response) = try await URLSession.shared.data(from: url)
         try Self.check(response)
         let decoded = try JSONDecoder().decode(RadioStyleManifest.self, from: data)
-        guard decoded.version == 1, !decoded.files.isEmpty, !decoded.labels.isEmpty else {
+        guard decoded.version >= Self.requiredVersion, !decoded.files.isEmpty, !decoded.labels.isEmpty else {
             throw RadioStyleModelError.badManifest
         }
         return decoded
@@ -252,8 +343,23 @@ actor RadioStyleModel {
     }
 
     private static func describe(_ error: Error) -> String {
+        RadioStyleErrorText.describe(error)
+    }
+}
+
+/// Errors as the radio report shows them: Core ML's own messages are vague
+/// ("Unable to compute the prediction using ML Program"), so the domain,
+/// code and underlying error go with them.
+enum RadioStyleErrorText {
+    static func describe(_ error: Error) -> String {
         if let error = error as? RadioStyleModelError { return error.description }
-        return error.localizedDescription
+        if let error = error as? RadioAudioStyleError { return error.description }
+        let nsError = error as NSError
+        var text = "\(nsError.domain) \(nsError.code): \(nsError.localizedDescription)"
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " (underlying \(underlying.domain) \(underlying.code): \(underlying.localizedDescription))"
+        }
+        return text
     }
 }
 

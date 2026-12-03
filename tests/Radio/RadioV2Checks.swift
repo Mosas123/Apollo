@@ -47,6 +47,13 @@ struct RadioV2Checks {
         genreLookupRounds()
         songGenreBeatsItsArtist()
         frontierFillsDiscovery()
+        genreSteps()
+        seedAgainstArtistSongs()
+        genreFromArtistSongs()
+        genreEnergyTolerance()
+        subgenres()
+        subgenreFloor()
+        smoothTransitions()
         leadInPrefersTheSeedGenre()
         coListenedConfirmsButNeverOverrides()
         longSessionRules()
@@ -150,6 +157,9 @@ struct RadioV2Checks {
             "reference 0.68 from neighbours",
             "7 songs listened together (3 new)",
             "Held back (opened a recent radio from this seed): 6",
+            "Dropped once measured: 0 genre jumps · 0 far in energy",
+            "Genre jumps kept out at the last pick: 0 of 0 songs",
+            "Pool genres: 0 precise · 0 umbrella only (\"Latin Music\") · 0 unknown",
             "Target genre: latin-urban from seed (apple+deezer)",
             "Genre sources: deezer 4 · apple 1",
             "+01:15 RADIO_START seed=NÁUFRAGOS"
@@ -157,6 +167,8 @@ struct RadioV2Checks {
             precondition(report.contains(expected), "report misses: \(expected)")
         }
         precondition(RadioDiagnostics(RadioDiagnosticsInput()).report.contains("State: not started"))
+        precondition(RadioDiagnostics.artistWeights([:]) == nil && RadioDiagnostics.artistWeights(["a": 1]) == nil)
+        precondition(RadioDiagnostics.artistWeights(["a": 1.3, "b": 0.36, "c": 1]) == "b ×0.36 · a ×1.30")
         precondition(report.contains("Seed genre votes: not asked yet"))
         precondition(report.contains("Seed sound (audio model): not asked yet"))
         input.seedSound = "off"
@@ -166,6 +178,9 @@ struct RadioV2Checks {
         input.seedSound = "Salsa 0.62 · Son Montuno 0.18"
         precondition(RadioDiagnostics(input).report.contains("Seed sound (audio model): Salsa 0.62 · Son Montuno 0.18"))
         precondition(!RadioDiagnostics(input).report.contains("Seed sound details"), "no details, no line")
+        precondition(!RadioDiagnostics(input).report.contains("Hearing the seed as it plays"))
+        input.liveListening = "heard 95 s"
+        precondition(RadioDiagnostics(input).report.contains("Hearing the seed as it plays: heard 95 s"))
         input.seedSoundDetails = "top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
         precondition(RadioDiagnostics(input).report.contains(
             "Seed sound details: top 5: Salsa 0.62 · by third: Salsa / Salsa / Son Montuno"
@@ -659,6 +674,14 @@ struct RadioV2Checks {
         precondition(RadioGenreFamilies.classify("Reggaeton")?.id != "reggae")
         precondition(RadioGenreFamilies.classify("Dancehall")?.id != "electronic")
         precondition(RadioGenreFamilies.classify("Rocksteady")?.id == "reggae")
+        // QA, Dec 1: the model's "Rhythm & Blues" is R&B, not blues; and
+        // tag names the families missed.
+        func family(_ name: String) -> String? { RadioGenreFamilies.classify(name)?.id }
+        precondition(family("Rhythm & Blues") == "r&b" && family("Delta Blues") == "blues")
+        precondition(family("trap en español") == "latin-urban" && family("Neoperreo") == "latin-urban")
+        precondition(family("trap") == "hip-hop" && family("phonk") == "hip-hop")
+        precondition(family("funk brasileño") == "brazilian" && family("liquid funk") == "electronic")
+        precondition(family("moombahton") == "electronic" && family("funk") == "r&b")
         // Names that say nothing about the music.
         for name in ["Music", "Holiday", "Comedy", "Vocal", "Instrumental", "seen live", "jamaican", "", "  "] {
             precondition(RadioGenreFamilies.classify(name) == nil, "\(name) is not a genre")
@@ -750,6 +773,22 @@ struct RadioV2Checks {
         var asked = RadioGenreReading()
         asked.add(RadioGenreFamilies.votes(from: ["Reggae"], source: .deezer), from: .deezer)
         precondition(RadioGenreLookup.standard.rounds(for: asked) == [[.apple]], "only untried sources")
+
+        // One of the next songs asks Apple even when its artist's tags
+        // already gave it a genre, and Apple's entry for the song outweighs
+        // them (Manuel Turizo's "La Bachata" against his reggaeton tags).
+        var tagged = RadioGenreReading()
+        tagged.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        tagged.add(
+            RadioGenreFamilies.votes(from: ["reggaeton", "latin trap", "latin pop"], source: .musicbrainz),
+            from: .musicbrainz
+        )
+        precondition(!tagged.needsMore && tagged.family?.id == "latin-urban")
+        precondition(RadioGenreLookup.standard.rounds(for: tagged) == [[.apple]])
+        precondition(RadioGenreLookup.upcoming.rounds(for: tagged) == [[.apple]], "the next songs ask Apple")
+        precondition(!RadioGenreLookup.upcoming.allows(.audio) && !RadioGenreLookup.upcoming.allows(.musicbrainz))
+        tagged.add(RadioGenreFamilies.votes(from: ["Pop Latino"], source: .apple), from: .apple)
+        precondition(tagged.family?.id == "latin-pop", "the song's own entry beats its artist's tags")
         precondition(RadioGenreLookup.light.rounds(for: asked).isEmpty)
     }
 
@@ -978,6 +1017,20 @@ struct RadioV2Checks {
         precondition(noted.summary == "apple 10 results, none matched · recording not found · deezer latin")
         noted.add(RadioGenreFamilies.votes(from: ["salsa"], source: .recording), from: .recording)
         precondition(noted.notes?["recording"] == nil, "an answer clears the note")
+
+        // QA, Dec 1 ("Guatauba", Plan B): MusicBrainz failed and the report
+        // left it out. A failure shows, and the source is asked again.
+        var failing = RadioGenreReading()
+        failing.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        failing.noteFailure("unreachable", for: .musicbrainz)
+        precondition(!failing.hasTried(.musicbrainz), "asked again next time")
+        precondition(RadioGenreLookup.seed.rounds(for: failing).contains([.musicbrainz]))
+        precondition(failing.summary == "deezer latin · musicbrainz unreachable (will retry)", failing.summary)
+        failing.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(failing.summary == "deezer latin · musicbrainz latin-urban", failing.summary)
+        var answered = failing
+        answered.noteFailure("unreachable", for: .musicbrainz)
+        precondition(answered == failing, "an answer already in stays")
         let encodedNotes = try? JSONEncoder().encode(noted)
         let decodedNotes = encodedNotes.flatMap { try? JSONDecoder().decode(RadioGenreReading.self, from: $0) }
         precondition(decodedNotes == noted, "notes survive the disk cache")
@@ -1019,6 +1072,26 @@ struct RadioV2Checks {
         precondition(RadioGenreFamilies.areNeighbours(urbano, hipHop))
         precondition(!RadioGenreFamilies.areNeighbours(salsaFamily, urbano), "salsa is not reggaeton")
         precondition(!RadioGenreFamilies.areNeighbours(urbano, urbano), "a family is not its own neighbour")
+        precondition(RadioGenreFamilies.neighbour(of: hipHop, inGroup: "latin")?.id == "latin-urban")
+        precondition(RadioGenreFamilies.neighbour(of: salsaFamily, inGroup: "urban") == nil)
+
+        // QA, Dec 1: the station assumed latin-urban, then heard salsa. That
+        // clash makes the seed an outlier even without the artist's tags; a
+        // refinement or a neighbour doesn't.
+        precondition(RadioGenreFamilies.contradicts("latin-urban", "tropical"))
+        precondition(!RadioGenreFamilies.contradicts("latin", "tropical"), "a refinement")
+        precondition(!RadioGenreFamilies.contradicts("latin-urban", "hip-hop"), "neighbours")
+        precondition(!RadioGenreFamilies.contradicts("latin-pop", "tropical"), "a bridge")
+        precondition(!RadioGenreFamilies.contradicts(nil, "tropical"))
+        precondition(!RadioGenreFamilies.contradicts("tropical", "tropical"))
+
+        // QA, Nov 30: before the artist's tags arrived, only Deezer's "Latin
+        // Music" was known and the seed started as hip-hop. Trap under a
+        // Latin umbrella is Latin trap.
+        var umbrella = RadioGenreReading()
+        umbrella.add(RadioGenreFamilies.votes(from: ["Cloud Rap", "Trap"], source: .audio), from: .audio)
+        umbrella.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        precondition(umbrella.verdict?.id == "latin-urban")
 
         // QA, Nov 30: "El Cantante" (Héctor Lavoe), heard as salsa.
         var lavoe = RadioGenreReading()
@@ -1036,6 +1109,360 @@ struct RadioV2Checks {
         vague.add(RadioGenreFamilies.votes(from: ["Latin"], source: .audio), from: .audio)
         vague.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
         precondition(vague.verdict?.id == "latin-urban")
+
+        // QA, Dec 1: "I Had Some Help" (Post Malone) is country, but the
+        // model (it learned country from older records) heard pop rock. Apple
+        // and Deezer agreeing on country overrule the model alone; the song
+        // still doesn't sound like its artist.
+        var country = RadioGenreReading()
+        country.add(RadioGenreFamilies.votes(from: ["Country"], source: .apple), from: .apple)
+        country.add([], from: .recording, note: "not found")
+        country.add(
+            RadioGenreFamilies.votes(from: ["Alternative Rock", "Pop Rock", "Brit Pop"], source: .audio),
+            from: .audio
+        )
+        country.add(RadioGenreFamilies.votes(from: ["Country"], source: .deezer), from: .deezer)
+        country.add(RadioGenreFamilies.votes(from: ["r&b"], source: .musicbrainz), from: .musicbrainz)
+        precondition(country.songFamily?.id == "alternative")
+        precondition(country.overruledHearing?.id == "country")
+        precondition(country.verdict?.id == "country", "two catalogues beat the model alone")
+        precondition(country.isOutlierForArtist, "country by an r&b artist")
+        precondition(country.summary == "apple country · recording not found · "
+            + "audio alternative (overruled: apple and deezer agree on country) · deezer country · musicbrainz r&b")
+
+        // The recording's own tags answered: the song decides again.
+        var tagged = country
+        tagged.add(RadioGenreFamilies.votes(from: ["alternative rock"], source: .recording), from: .recording)
+        precondition(tagged.overruledHearing == nil && tagged.verdict?.id == "alternative")
+
+        // One catalogue precise and the other only "Latin Music" (BAILE
+        // INoLVIDABLE if Apple had found it): the hearing still decides.
+        var single = RadioGenreReading()
+        single.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
+        single.add(RadioGenreFamilies.votes(from: ["Salsa", "Cumbia", "Descarga"], source: .audio), from: .audio)
+        single.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        single.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(single.overruledHearing == nil && single.verdict?.id == "tropical")
+        precondition(single.isOutlierForArtist)
+        precondition(single.hearingAgrees, "the station's genre is the heard one")
+
+        // The catalogues overrule a wrong hearing of a typical song: no
+        // outlier (it would open new artists for a reggaeton hit).
+        var misheard = RadioGenreReading()
+        misheard.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
+        misheard.add(RadioGenreFamilies.votes(from: ["Pop Rock"], source: .audio), from: .audio)
+        misheard.add(RadioGenreFamilies.votes(from: ["Reggaeton"], source: .deezer), from: .deezer)
+        misheard.add(RadioGenreFamilies.votes(from: artistTags, source: .musicbrainz), from: .musicbrainz)
+        precondition(misheard.verdict?.id == "latin-urban" && !misheard.isOutlierForArtist)
+        precondition(!misheard.hearingAgrees, "catalogues, not hearing")
+
+        // QA, Dec 1: a bachata song by a bachata artist whose recording is
+        // tagged Latin pop is no outlier: a bridge, not a jump (it opened
+        // new artists and a Latin pop playlist for Prince Royce).
+        var bridge = RadioGenreReading()
+        bridge.add(RadioGenreFamilies.votes(from: ["latin pop"], source: .recording), from: .recording)
+        bridge.add(RadioGenreFamilies.votes(from: ["African", "Soukous", "Son"], source: .audio), from: .audio)
+        bridge.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        bridge.add(RadioGenreFamilies.votes(from: ["bachata", "merengue"], source: .musicbrainz), from: .musicbrainz)
+        precondition(bridge.artistFamily?.id == "tropical")
+        precondition(!bridge.isOutlierForArtist, "Latin pop by a bachata artist")
+
+        // QA, Dec 1: Dile al Amor (Aventura) heard as Latin pop, one step
+        // from what Apple and the artist's tags agree on: they win.
+        var bachata = RadioGenreReading()
+        bachata.add(RadioGenreFamilies.votes(from: ["Tropical"], source: .apple), from: .apple)
+        bachata.add([], from: .recording, note: "not found")
+        bachata.add(RadioGenreFamilies.votes(from: ["Latin Pop"], source: .audio), from: .audio)
+        bachata.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        bachata.add(RadioGenreFamilies.votes(from: ["bachata", "merengue"], source: .musicbrainz), from: .musicbrainz)
+        precondition(bachata.songFamily?.id == "latin-pop")
+        precondition(bachata.verdict?.id == "tropical" && !bachata.isOutlierForArtist)
+        precondition(bachata.summary.contains("audio latin-pop (overruled: apple and musicbrainz agree on tropical)"))
+        precondition(!bachata.hearingAgrees)
+        // A jump away from both is still the hearing's call.
+        var salsa = bachata
+        salsa.add(RadioGenreFamilies.votes(from: ["Urbano latino"], source: .apple), from: .apple)
+        salsa.add(RadioGenreFamilies.votes(from: ["Salsa"], source: .audio), from: .audio)
+        salsa.add(RadioGenreFamilies.votes(from: ["reggaeton", "latin trap"], source: .musicbrainz), from: .musicbrainz)
+        precondition(salsa.verdict?.id == "tropical" && salsa.isOutlierForArtist)
+    }
+
+    /// QA, Dec 1: salsa, then Latin urban, then salsa again felt awful.
+    /// Genres in a row are 0 (same), 1 (close) or 2 (a jump) steps apart.
+    static func genreSteps() {
+        func steps(_ lhs: String, _ rhs: String) -> Int { RadioGenreFamilies.step(from: lhs, to: rhs) }
+        precondition(steps("salsa", "bachata") == 0, "both tropical")
+        precondition(steps("salsa", "reggaeton") == 2, "a jump")
+        precondition(steps("reggaeton", "salsa") == 2)
+        precondition(steps("salsa", "latin pop") == 1, "tropical pop bridges them")
+        precondition(steps("latin pop", "reggaeton") == 1)
+        precondition(steps("reggaeton", "trap") == 1, "neighbours")
+        precondition(steps("rock", "metal") == 1, "blending siblings")
+        precondition(steps("Latin Music", "salsa") == 1, "an umbrella can't tell")
+        precondition(steps("salsa", "rock") == 2)
+        precondition(steps("country", "folk") == 1 && steps("country", "hip hop") == 2)
+        precondition(RadioGenreFamilies.step(from: nil, to: "salsa") == 0, "unknown never blocks")
+        precondition(RadioGenreFamilies.step(from: "salsa", to: "nonsense words") == 0)
+
+        var input = RadioDiagnosticsInput()
+        input.queueGenres = ["tropical", "latin-urban", "tropical", nil, "tropical"]
+        input.queueSoundProfiles = 3
+        precondition(RadioDiagnostics.transitions(input)
+            == "Genre jumps between songs in a row: 2 of 2 known pairs · sound profiles: 3/5")
+    }
+
+    /// Without MusicBrainz tags, the artist's own songs tell whether the
+    /// seed sounds like its artist.
+    static func seedAgainstArtistSongs() {
+        func unlike(_ seed: String, _ theirs: [String?]) -> Bool? {
+            RadioGenreFamilies.soundsUnlikeArtist(seed, artistSongs: theirs)
+        }
+        precondition(unlike("salsa", ["reggaeton", "Urbano latino", "latin trap", nil, "Latin Music"]) == true,
+                     "salsa among reggaeton")
+        precondition(unlike("reggaeton", ["reggaeton", "Urbano latino", "latin trap"]) == false)
+        precondition(unlike("salsa", ["reggaeton", "reggaeton", "Latin Music", nil]) == nil,
+                     "umbrellas and unknowns don't count")
+        precondition(unlike("salsa", ["salsa", "reggaeton", "reggaeton", "latin pop"]) == false,
+                     "an artist who mixes genres")
+        precondition(unlike("Latin Music", ["reggaeton", "reggaeton", "reggaeton"]) == nil,
+                     "a vague seed can't be judged")
+    }
+
+    /// A song with no genre of its own takes the genre most of the pool's
+    /// other songs by its artists have (Rechazame's "Danza Kuduro" after
+    /// two Don Omar reggaetons).
+    static func genreFromArtistSongs() {
+        let infer = RadioGenreFamilies.fromArtistSongs
+        precondition(infer(["latin-urban", "latin-urban"]) == "latin-urban", "two of his reggaetons")
+        precondition(infer(["latin-urban"]) == nil, "one song is not enough")
+        precondition(infer(["latin-urban", "latin-urban", "tropical"]) == "latin-urban", "two thirds")
+        precondition(infer(["latin-urban", "latin-urban", "tropical", "tropical"]) == nil, "an artist who mixes")
+        precondition(infer([]) == nil)
+    }
+
+    /// Subgenres inside families: bachata and salsa in tropical, reggaeton
+    /// and Latin trap in Latin urban.
+    static func subgenres() {
+        func sub(_ name: String) -> String? { RadioSubgenres.subgenre(of: name) }
+        precondition(sub("bachata") == "bachata" && sub("Salsa") == "salsa" && sub("son cubano") == "son")
+        precondition(sub("Latin Trap") == "latin-trap" && sub("trap") == "trap" && sub("reggaetón") == "reggaeton")
+        precondition(sub("Norteño") == "norteno" && sub("Deep House") == "house")
+        precondition(sub("Urbano latino") == nil && sub("latin pop") == nil && sub("Tropical") == nil,
+                     "families, not subgenres")
+        precondition(sub("ska punk") == nil, "punk has no subgenres here")
+        precondition(RadioSubgenres.family(of: "bachata") == "tropical" && RadioSubgenres.family(of: nil) == nil)
+        precondition(RadioSubgenres.subgenres(in: ["bachata", "latin pop", "Bachata", "merengue"])
+            == ["bachata", "merengue"])
+
+        // The heard sound names one only when its strongest style is of the family.
+        let salsa = ["Latin---Salsa": 0.23, "Latin---Cumbia": 0.2, "Latin---Descarga": 0.14]
+        precondition(RadioSubgenres.subgenre(fromSound: salsa, family: "tropical") == "salsa")
+        precondition(RadioSubgenres.subgenre(fromSound: salsa, family: "latin-urban") == nil)
+        let misheard = [
+            "Folk, World, & Country---African": 0.21, "Folk, World, & Country---Soukous": 0.09, "Latin---Son": 0.08
+        ]
+        precondition(RadioSubgenres.subgenre(fromSound: misheard, family: "tropical") == nil, "no son for a bachata")
+
+        // Artist tags only when they fit the song's family.
+        precondition(RadioSubgenres.fromArtist(["bachata"], songFamily: "tropical") == "bachata")
+        precondition(RadioSubgenres.fromArtist(["reggaeton", "latin-trap"], songFamily: "tropical") == nil,
+                     "Bad Bunny's salsa song")
+        precondition(RadioSubgenres.fromArtist(["bachata", "reggaeton"], songFamily: "latin") == "bachata")
+        precondition(RadioSubgenres.fromArtist(["bachata"], songFamily: nil) == "bachata")
+
+        // Readings: the song's tags, its sound and its artist's tags name a
+        // subgenre; Apple's album genre never does.
+        var royce = RadioGenreReading()
+        royce.add(RadioGenreFamilies.votes(from: ["Tropical"], source: .apple), from: .apple)
+        royce.add([], from: .audio, note: "unsure: African 0.22 vs Reggae-Pop 0.19")
+        royce.add(RadioGenreFamilies.votes(from: ["bachata", "latin pop"], source: .musicbrainz), from: .musicbrainz)
+        precondition(royce.verdict?.id == "tropical" && royce.subgenre == "bachata")
+        var baile = RadioGenreReading()
+        baile.add(RadioGenreFamilies.votes(from: ["Salsa", "Cumbia", "Descarga"], source: .audio), from: .audio)
+        baile.add(RadioGenreFamilies.votes(from: ["Latin Music"], source: .deezer), from: .deezer)
+        baile.add(RadioGenreFamilies.votes(from: ["reggaeton", "latin trap"], source: .musicbrainz), from: .musicbrainz)
+        precondition(baile.verdict?.id == "tropical" && baile.subgenre == "salsa", "the sound, not the artist")
+        // The model has no bachata: a bachata heard as Son is still a bachata.
+        var heardAsSon = royce
+        heardAsSon.add(RadioGenreFamilies.votes(from: ["son cubano", "bolero"], source: .audio), from: .audio)
+        precondition(heardAsSon.subgenre == "bachata", "the artist's bachata beats the sound's son")
+        precondition(RadioSubgenres.choose(named: nil, heard: "salsa", artist: "son") == "salsa", "the sound first")
+        precondition(RadioSubgenres.choose(named: nil, heard: "son", artist: "bachata") == "bachata")
+        precondition(RadioSubgenres.choose(named: "merengue", heard: "son", artist: "bachata") == "merengue")
+        precondition(RadioSubgenres.choose(named: nil, heard: nil, artist: "salsa") == "salsa")
+        var album = RadioGenreReading()
+        album.add(RadioGenreFamilies.votes(from: ["Salsa y Tropical"], source: .apple), from: .apple)
+        precondition(album.verdict?.id == "tropical" && album.subgenre == nil, "an album genre names no subgenre")
+
+        var input = RadioDiagnosticsInput()
+        precondition(RadioDiagnostics.subgenreLine(input)
+            == "Target subgenre: none (the family decides) · known for 0 pool songs · 0 artists' tags read")
+        input.targetGenre = "tropical"
+        input.targetSubgenre = "bachata"
+        input.subgenresKnown = 34
+        input.artistsTagged = 12
+        input.upcomingSubgenres = ["bachata", "bachata", nil, "salsa"]
+        precondition(RadioDiagnostics.subgenreLine(input)
+            == "Target subgenre: bachata (falls back to tropical) · known for 34 pool songs · 12 artists' tags read")
+        precondition(RadioDiagnostics.subgenreMatch(input)
+            == "Subgenre match: 2 of 3 upcoming with a known subgenre (1 unknown)")
+    }
+
+    /// The station's subgenre gets a nudge, and once the last 8 songs hold
+    /// as many of another subgenre as Variety allows, the next one is of
+    /// the station's.
+    static func subgenreFloor() {
+        var pool: [RadioCandidate] = []
+        for index in 0..<4 {
+            var salsa = RadioCandidate(
+                key: "salsa\(index)", artistKey: "s\(index)", ring: .near, vibe: 0.9, popularity: 0.5, genre: "salsa"
+            )
+            salsa.subgenre = "salsa"
+            pool.append(salsa)
+            var bachata = RadioCandidate(
+                key: "bachata\(index)", artistKey: "b\(index)", ring: .near, vibe: 0.6, popularity: 0.5,
+                genre: "bachata"
+            )
+            bachata.subgenre = "bachata"
+            pool.append(bachata)
+        }
+        var free = RadioPicker()
+        free.targetGenre = "tropical"
+        free.targetSubgenre = "bachata"
+        free.subgenreHistory = ["bachata"]
+        var generator = SplitMix64(state: 9)
+        precondition(free.pick(1, from: pool, using: &generator).first?.subgenre == "salsa",
+                     "a nudge, not a wall: the much closer salsa still wins")
+
+        var full = RadioPicker()
+        full.targetGenre = "tropical"
+        full.targetSubgenre = "bachata"
+        full.subgenreHistory = ["bachata", "salsa", "salsa", "salsa"]
+        let picks = full.pick(2, from: pool, using: &generator)
+        precondition(picks.count == 2 && picks.allSatisfy { $0.subgenre == "bachata" }, "three salsas already")
+        precondition(full.subgenreHistory.suffix(2) == ["bachata", "bachata"])
+
+        // Another known family counts too: Latin pop on a bachata station.
+        precondition(RadioPicker.floorMark(subgenre: nil, genre: "latin pop", targetGenre: "tropical")
+            == "family:latin-pop")
+        precondition(RadioPicker.floorMark(subgenre: nil, genre: "bachata", targetGenre: "tropical") == nil)
+        precondition(RadioPicker.floorMark(subgenre: nil, genre: "Latin Music", targetGenre: "tropical") == nil,
+                     "an umbrella is unknown")
+        var pop = RadioCandidate(
+            key: "pop", artistKey: "j", ring: .near, vibe: 0.95, popularity: 0.5, genre: "latin pop"
+        )
+        pop.subgenre = nil
+        var crowded = RadioPicker()
+        crowded.targetGenre = "tropical"
+        crowded.targetSubgenre = "bachata"
+        crowded.subgenreHistory = ["family:latin-pop", "salsa", "salsa"]
+        precondition(crowded.pick(1, from: [pop] + pool.filter { $0.subgenre == "bachata" }, using: &generator)
+            .first?.subgenre == "bachata", "the Latin pop song waits")
+
+        var varied = RadioPicker(tuning: RadioTuning(variety: .varied))
+        varied.targetGenre = "tropical"
+        varied.targetSubgenre = "bachata"
+        varied.subgenreHistory = ["salsa", "salsa", "salsa"]
+        precondition(varied.pick(1, from: pool, using: &generator).first?.subgenre == "salsa", "Varied allows five")
+    }
+
+    /// QA, Dec 1 (Rechazame): a seed whose energy is extreme for its genre
+    /// (a bachata heard at 0.83) doesn't push its own genre out in favour of
+    /// another genre at that energy.
+    static func genreEnergyTolerance() {
+        func widened(_ energies: [Double], _ target: Double?) -> Double {
+            RadioEnergyPolicy.genreTolerance(energies: energies, target: target)
+        }
+        let base = RadioEnergyPolicy.tolerance
+        let bachatas = [0.6, 0.62, 0.65, 0.66, 0.7, 0.72, 0.75, 0.8, 0.85]
+        precondition(abs(widened(bachatas, 0.83) - 0.23) < 1e-6, "widened until enough of the genre fits")
+        precondition(widened([0.8, 0.82, 0.85], 0.83) == base, "too few to tell")
+        precondition(widened(Array(repeating: 0.8, count: 10), 0.83) == base, "all inside: unchanged")
+        precondition(abs(widened(Array(repeating: 0.3, count: 10), 0.83) - 0.35) < 1e-6, "never past the ceiling")
+        precondition(widened(bachatas, nil) == base)
+
+        var pool: [RadioCandidate] = []
+        for (index, value) in [0.6, 0.62, 0.64, 0.65, 0.66, 0.68].enumerated() {
+            var song = RadioCandidate(
+                key: "bachata\(index)", artistKey: "b\(index)", ring: .near, vibe: 0.7, popularity: 0.5,
+                genre: "bachata"
+            )
+            song.energy = value
+            song.energyMeasured = true
+            pool.append(song)
+        }
+        for index in 0..<6 {
+            var song = RadioCandidate(
+                key: "perreo\(index)", artistKey: "p\(index)", ring: .near, vibe: 0.7, popularity: 0.5,
+                genre: "Latin Music"
+            )
+            song.energy = 0.8
+            song.energyMeasured = true
+            pool.append(song)
+        }
+        var picker = RadioPicker()
+        picker.targetGenre = "tropical"
+        picker.targetEnergy = 0.83
+        var generator = SplitMix64(state: 5)
+        let picks = picker.pick(4, from: pool, using: &generator)
+        precondition(picks.allSatisfy { $0.genre == "bachata" }, "the station's genre stays ahead")
+        precondition(abs(picker.genreEnergyTolerance - 0.23) < 1e-6)
+        precondition(picker.genreOutsideShare.map { abs($0 - 5.0 / 6.0) < 1e-6 } == true)
+
+        var input = RadioDiagnosticsInput()
+        precondition(RadioDiagnostics.genreToleranceLine(input) == nil, "only when widened")
+        input.genreEnergyTolerance = 0.27
+        input.genreOutsideShare = 0.56
+        precondition(RadioDiagnostics.genreToleranceLine(input)
+            == "Tolerance for the station's genre: 0.15 → 0.27 (56% of its measured songs outside 0.15)")
+    }
+
+    /// The next song stays within one genre step of the last one while
+    /// something else is left, and prefers one that sounds like it.
+    static func smoothTransitions() {
+        var pool: [RadioCandidate] = []
+        for index in 0..<4 {
+            pool.append(RadioCandidate(
+                key: "perreo\(index)", artistKey: "p\(index)", ring: .near, vibe: 0.95, popularity: 0.5,
+                genre: "reggaeton"
+            ))
+            pool.append(RadioCandidate(
+                key: "salsa\(index)", artistKey: "s\(index)", ring: .near, vibe: 0.6, popularity: 0.5,
+                genre: "salsa"
+            ))
+        }
+        var picker = RadioPicker()
+        picker.lastGenre = "tropical"
+        var generator = SplitMix64(state: 3)
+        let next = picker.pick(4, from: pool, using: &generator)
+        precondition(next.allSatisfy { $0.genre == "salsa" }, "no salsa straight to reggaeton")
+
+        // Soft: with nothing close left, the radio still plays.
+        var only = RadioPicker()
+        only.lastGenre = "tropical"
+        let jump = only.pick(1, from: pool.filter { $0.genre == "reggaeton" }, using: &generator)
+        precondition(jump.count == 1, "a jump beats silence")
+
+        // Sounding alike: same genre and vibe, the one closer to the last song wins.
+        let salsaDura: [String: Double] = ["Latin---Salsa": 0.6, "Latin---Descarga": 0.3, "Latin---Guaracha": 0.2]
+        let bachata: [String: Double] = ["Latin---Bachata": 0.6, "Latin---Bolero": 0.3]
+        precondition(RadioSoundMatch.similarity(salsaDura, salsaDura).map { abs($0 - 1) < 1e-9 } == true)
+        precondition(RadioSoundMatch.similarity(salsaDura, bachata) == 0)
+        precondition(RadioSoundMatch.similarity([:], bachata) == nil)
+        precondition(RadioSoundMatch.bonus(previous: nil, next: bachata, weight: 0.16) == 0, "not heard: neutral")
+        var alike = RadioCandidate(
+            key: "alike", artistKey: "x", ring: .near, vibe: 0.7, popularity: 0.5, genre: "salsa"
+        )
+        alike.sound = ["Latin---Salsa": 0.5, "Latin---Descarga": 0.35]
+        var apart = RadioCandidate(
+            key: "apart", artistKey: "y", ring: .near, vibe: 0.7, popularity: 0.5, genre: "salsa"
+        )
+        apart.sound = bachata
+        var listener = RadioPicker()
+        listener.lastSound = salsaDura
+        precondition(listener.score(alike) > listener.score(apart), "sounding alike scores higher")
+        precondition(listener.score(alike) - listener.score(apart) <= RadioPicker.soundMatchWeight + 1e-9,
+                     "a nudge, never more than the weight")
     }
 
     /// Bug 8: the discovery ring was always empty because the seed's own

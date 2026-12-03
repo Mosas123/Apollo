@@ -26,13 +26,20 @@ struct RadioCandidate: Equatable, Sendable {
     var weight: Double = 1
     /// 0…1 when known (measured, or estimated from the artist's other songs).
     var energy: Double?
+    /// `energy` was measured on this song, not estimated from its artist.
+    var energyMeasured = false
     /// The song's own genre when known (never the artist's or the album's).
     var genre: String?
+    /// The finer name inside `genre` ("bachata" in tropical) when known.
+    var subgenre: String?
     /// Listeners of the seed song also play this one (YouTube Music's song
     /// radio, names only).
     var coListened = false
     /// The song's sung language ("es", "en"…) when known.
     var language: String?
+    /// What the audio model heard (its strongest Discogs styles and their
+    /// scores) when the song was heard: subgenres for smooth transitions.
+    var sound: [String: Double]?
     /// Normalised keys of the song's other credited acts ("feat." guests…).
     var otherArtistKeys: [String] = []
 

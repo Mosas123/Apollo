@@ -777,6 +777,7 @@
   "Ready": "Listo",
   "Failed": "Error",
   "On": "Activado",
+  "Same style: %@": "Mismo estilo: %@",
   "Developer mode is on": "Modo desarrollador activado",
   "Don't learn from this session": "No aprender de esta sesión",
   "Learning paused for this session": "Aprendizaje pausado en esta sesión",
