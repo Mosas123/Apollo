@@ -676,10 +676,11 @@ actor LocalAudioProxy {
         listeningPort = nil
         listenerReadyAt = nil
         old?.cancel()
-        guard let port = await ensurePort() else {
+        guard let port = await startFreshListener() else {
             health.enterBypass(now: Self.uptime())
             Log.player.info(
                 "PROXY_REBIND reason=\(reason) oldGen=\(oldGeneration) oldPort=\(deadPort) result=noListener "
+                    + "newGen=\(listenerGeneration) state=\(listener.map { Self.describe($0.state) } ?? "nil") "
                     + "ms=\(PlaybackPerf.elapsedMs(since: started)) bypassSec=\(Int(ProxyHealthPolicy.bypassDuration))"
             )
             return nil
@@ -697,6 +698,34 @@ actor LocalAudioProxy {
         }
         health.confirmed(now: Self.uptime())
         return port
+    }
+
+    /// Starts a new listener and waits for that listener itself to be ready,
+    /// by reading its own state: a shared waiter can be answered by another
+    /// listener's callback, which must not decide for this one.
+    private func startFreshListener(timeoutMs: Int = 600) async -> UInt16? {
+        startListenerIfNeeded()
+        let generation = listenerGeneration
+        var waitedMs = 0
+        while waitedMs <= timeoutMs {
+            guard generation == listenerGeneration, let current = listener else { return nil }
+            switch current.state {
+            case .ready:
+                if let port = current.port?.rawValue {
+                    // The ready callback may still be queued behind us.
+                    listeningPort = port
+                    listenerReadyAt = listenerReadyAt ?? ProcessInfo.processInfo.systemUptime
+                    return port
+                }
+            case .failed, .cancelled:
+                return nil
+            default:
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+            waitedMs += 5
+        }
+        return nil
     }
 
     /// App lifecycle and audio interruptions: after any of them the port is
