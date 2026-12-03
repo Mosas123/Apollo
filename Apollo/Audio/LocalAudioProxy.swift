@@ -1,6 +1,75 @@
 import Foundation
 import Network
 
+/// When the loopback proxy must prove it is reachable before handing out a
+/// URL, and how often it may replace its listener.
+///
+/// iOS reclaims a suspended app's listening sockets without telling the
+/// `NWListener`: build 1058 kept `state=ready` on the same port while every
+/// connection was refused (`PROXY_PROBE result=refused` after 8 minutes
+/// paused). So readiness is never trusted after a lifecycle change.
+struct ProxyHealthPolicy: Sendable {
+    /// A served request or a probe within this window proves the port.
+    static let confirmWindow: TimeInterval = 10
+    static let rebindWindow: TimeInterval = 60
+    static let maxRebindsPerWindow = 3
+    /// Direct URLs are used for this long once rebinding keeps failing.
+    static let bypassDuration: TimeInterval = 60
+
+    private(set) var suspect = true
+    private(set) var lastConfirmedAt: TimeInterval?
+    private(set) var rebinds: [TimeInterval] = []
+    private(set) var bypassUntil: TimeInterval?
+
+    func needsProbe(now: TimeInterval) -> Bool {
+        if suspect { return true }
+        guard let lastConfirmedAt else { return true }
+        return now - lastConfirmedAt > Self.confirmWindow
+    }
+
+    func isBypassing(now: TimeInterval) -> Bool {
+        bypassUntil.map { now < $0 } ?? false
+    }
+
+    mutating func confirmed(now: TimeInterval) {
+        suspect = false
+        lastConfirmedAt = now
+    }
+
+    mutating func markSuspect() {
+        suspect = true
+    }
+
+    /// Records a rebind if the budget allows one; otherwise starts a bypass.
+    mutating func takeRebind(now: TimeInterval) -> Bool {
+        rebinds.removeAll { now - $0 >= Self.rebindWindow }
+        guard rebinds.count < Self.maxRebindsPerWindow else {
+            enterBypass(now: now)
+            return false
+        }
+        rebinds.append(now)
+        return true
+    }
+
+    mutating func enterBypass(now: TimeInterval) {
+        bypassUntil = now + Self.bypassDuration
+    }
+
+    /// "refused"/"failed" mean nothing listens; anything else may be a
+    /// slow answer and is probed once more before the listener is replaced.
+    static func isDefinitelyDead(_ probe: String) -> Bool {
+        probe.hasPrefix("refused") || probe.hasPrefix("failed")
+    }
+}
+
+/// What a player should retry with after a loopback URL failed to open.
+struct ProxyRecovery: Sendable {
+    let url: URL
+    let mimeType: String
+    /// False: the remote source itself, bypassing the proxy.
+    let viaProxy: Bool
+}
+
 /// Local loopback (`127.0.0.1`) HTTP range-caching proxy for chunked remote audio streams
 /// (primarily FLAC / Opus / WebM routed through `ApoloEngine`'s `HTTPStream`).
 ///
@@ -42,6 +111,11 @@ actor LocalAudioProxy {
     /// last reported ready.
     private var listenerGeneration: UInt64 = 0
     private var listenerReadyAt: TimeInterval?
+    private var health = ProxyHealthPolicy()
+    /// One health check at a time; concurrent callers share its answer so
+    /// two URLs never replace the listener twice.
+    private var healthCheck: (id: UInt64, task: Task<UInt16?, Never>)?
+    private var healthCheckCounter: UInt64 = 0
 
     private var streams: [String: StreamState] = [:]
     private var tokenByStreamKey: [String: String] = [:]
@@ -105,10 +179,11 @@ actor LocalAudioProxy {
         sourceURL: String,
         mimeType: String
     ) async -> (url: URL, warmedChunk0: Bool)? {
+        // nil sends the caller to the direct source URL, still on ApoloEngine.
         guard let remoteURL = URL(string: sourceURL),
               let scheme = remoteURL.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let port = await ensurePort() else {
+              let port = await healthyPort(reason: "playbackURL") else {
             return nil
         }
 
@@ -265,6 +340,8 @@ actor LocalAudioProxy {
         rangeStart: Int64,
         rangeEnd: Int64?
     ) async -> HTTPResponseData {
+        // A client reached the listener, so its port is alive right now.
+        health.confirmed(now: ProcessInfo.processInfo.systemUptime)
         guard var state = streams[token] else {
             return HTTPResponseData(
                 statusLine: "HTTP/1.1 404 Not Found",
@@ -413,12 +490,13 @@ actor LocalAudioProxy {
             let label = Self.describe(state)
             let port = newListener.port?.rawValue
             Task { await self?.noteListenerState(generation: generation, label: label, port: port) }
+            // Callbacks carry their listener's generation: a replaced
+            // listener's late `cancelled` must not clear its successor.
             switch state {
             case .ready:
-                let port = newListener.port?.rawValue
-                Task { await self?.onListenerReady(port: port) }
+                Task { await self?.onListenerReady(generation: generation, port: port) }
             case .failed, .cancelled:
-                Task { await self?.onListenerStopped() }
+                Task { await self?.onListenerStopped(generation: generation) }
             default:
                 break
             }
@@ -513,12 +591,14 @@ actor LocalAudioProxy {
         }
     }
 
-    private func onListenerReady(port: UInt16?) {
+    private func onListenerReady(generation: UInt64, port: UInt16?) {
+        guard generation == listenerGeneration else { return }
         listeningPort = port
         flushWaiters(port: port)
     }
 
-    private func onListenerStopped() {
+    private func onListenerStopped(generation: UInt64) {
+        guard generation == listenerGeneration else { return }
         listener = nil
         listeningPort = nil
         flushWaiters(port: nil)
@@ -527,10 +607,161 @@ actor LocalAudioProxy {
     private func flushWaiters(port: UInt16?) {
         let waiters = readyWaiters
         readyWaiters.removeAll()
+        // Only a listener that is ready right now may answer a waiter; a
+        // remembered port of a stopped listener is the device's -1004.
+        let fallback = listener?.state == .ready ? listeningPort : nil
         for waiter in waiters {
-            waiter.resume(returning: port ?? listeningPort)
+            waiter.resume(returning: port ?? fallback)
         }
     }
+
+    // MARK: - Recovery
+
+    /// The listener's port once it has proven reachable: probed when suspect
+    /// (lifecycle change, transport failure, or no traffic for a while),
+    /// replaced within a budget when dead. nil means use the direct URL.
+    private func healthyPort(reason: String) async -> UInt16? {
+        if let healthCheck {
+            return await healthCheck.task.value
+        }
+        healthCheckCounter &+= 1
+        let id = healthCheckCounter
+        let task = Task { await self.runHealthCheck(reason: reason) }
+        healthCheck = (id, task)
+        let port = await task.value
+        if healthCheck?.id == id {
+            healthCheck = nil
+        }
+        return port
+    }
+
+    private func runHealthCheck(reason: String) async -> UInt16? {
+        if health.isBypassing(now: Self.uptime()) {
+            let left = Int((health.bypassUntil ?? 0) - Self.uptime())
+            Log.player.info("PROXY_BYPASS active reason=\(reason) leftSec=\(left)")
+            return nil
+        }
+        guard let port = await ensurePort() else { return nil }
+        guard health.needsProbe(now: Self.uptime()) else { return port }
+        let started = PlaybackPerf.now()
+        var result = await Self.probe(port: port)
+        if result != "ok", !ProxyHealthPolicy.isDefinitelyDead(result) {
+            result = await Self.probe(port: port)
+        }
+        Log.player.info(
+            "PROXY_HEALTH reason=\(reason) gen=\(listenerGeneration) port=\(port) "
+                + "result=\(result) ms=\(PlaybackPerf.elapsedMs(since: started))"
+        )
+        if result == "ok" {
+            health.confirmed(now: Self.uptime())
+            return port
+        }
+        return await rebindListener(reason: reason, deadPort: port)
+    }
+
+    /// Replaces a listener whose port no longer accepts connections. Stream
+    /// tokens and cached chunks survive; only the port in new URLs changes.
+    private func rebindListener(reason: String, deadPort: UInt16) async -> UInt16? {
+        guard health.takeRebind(now: Self.uptime()) else {
+            Log.player.info(
+                "PROXY_BYPASS start reason=\(reason) rebinds=\(health.rebinds.count) "
+                    + "sec=\(Int(ProxyHealthPolicy.bypassDuration))"
+            )
+            return nil
+        }
+        let started = PlaybackPerf.now()
+        let oldGeneration = listenerGeneration
+        let old = listener
+        listener = nil
+        listeningPort = nil
+        listenerReadyAt = nil
+        old?.cancel()
+        guard let port = await ensurePort() else {
+            health.enterBypass(now: Self.uptime())
+            Log.player.info(
+                "PROXY_REBIND reason=\(reason) oldGen=\(oldGeneration) oldPort=\(deadPort) result=noListener "
+                    + "ms=\(PlaybackPerf.elapsedMs(since: started)) bypassSec=\(Int(ProxyHealthPolicy.bypassDuration))"
+            )
+            return nil
+        }
+        let probe = await Self.probe(port: port)
+        Log.player.info(
+            "PROXY_REBIND reason=\(reason) oldGen=\(oldGeneration) oldPort=\(deadPort) "
+                + "newGen=\(listenerGeneration) newPort=\(port) probe=\(probe) "
+                + "ms=\(PlaybackPerf.elapsedMs(since: started))"
+        )
+        guard probe == "ok" else {
+            health.enterBypass(now: Self.uptime())
+            Log.player.info("PROXY_BYPASS start reason=rebindUnreachable sec=\(Int(ProxyHealthPolicy.bypassDuration))")
+            return nil
+        }
+        health.confirmed(now: Self.uptime())
+        return port
+    }
+
+    /// App lifecycle and audio interruptions: after any of them the port is
+    /// no longer trusted. On return to the foreground it is checked (and
+    /// replaced if dead) before the next song needs it.
+    func noteLifecycle(_ reason: String) async {
+        health.markSuspect()
+        guard reason != "background", listener != nil else {
+            Log.player.info(
+                "PROXY_HEALTH reason=\(reason) gen=\(listenerGeneration) marked=suspect"
+            )
+            return
+        }
+        _ = await healthyPort(reason: reason)
+    }
+
+    /// After ApoloEngine failed to open `failedURL` (a URL of this proxy):
+    /// a fresh loopback URL for the same stream when the listener had to be
+    /// replaced, otherwise the remote source itself. The cache is kept.
+    func recoverPlaybackURL(after failedURL: URL) async -> ProxyRecovery? {
+        guard let token = Self.token(in: failedURL), let state = streams[token] else { return nil }
+        health.markSuspect()
+        let failedPort = failedURL.port.flatMap { UInt16(exactly: $0) }
+        if let port = await healthyPort(reason: "apoloTransportFailure"),
+           port != failedPort,
+           let url = URL(string: "http://127.0.0.1:\(port)/stream/\(token).\(state.ext)") {
+            Log.player.info("PROXY_RECOVERY videoId=\(state.videoId) via=proxy oldPort=\(failedPort.map(String.init) ?? "?") newPort=\(port)")
+            return ProxyRecovery(url: url, mimeType: state.mimeType, viaProxy: true)
+        }
+        // The same port still answers (the failure was not the listener) or
+        // the proxy is bypassed: give the player the source itself.
+        Log.player.info("PROXY_RECOVERY videoId=\(state.videoId) via=direct")
+        return ProxyRecovery(url: state.remoteURL, mimeType: state.mimeType, viaProxy: false)
+    }
+
+    /// The remote source behind one of this proxy's URLs, for a player that
+    /// must not be handed a loopback URL (mpv after a transport failure).
+    func directSource(for proxyURL: URL) -> URL? {
+        guard let token = Self.token(in: proxyURL) else { return nil }
+        return streams[token]?.remoteURL
+    }
+
+    nonisolated static func token(in url: URL) -> String? {
+        guard url.host == "127.0.0.1", url.path.hasPrefix("/stream/") else { return nil }
+        let filename = String(url.path.dropFirst("/stream/".count))
+        let token = filename.split(separator: ".").first.map(String.init) ?? filename
+        return token.isEmpty ? nil : token
+    }
+
+    private nonisolated static func uptime() -> TimeInterval {
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    #if APOLLO_PROXY_TESTING
+    /// Test hook: reproduces the device state where the listener still
+    /// reports ready and trusted while its port refuses every connection.
+    func testingForceStalePort(_ port: UInt16) {
+        listeningPort = port
+        health.confirmed(now: Self.uptime())
+    }
+
+    func testingIsBypassing() -> Bool {
+        health.isBypassing(now: Self.uptime())
+    }
+    #endif
 
     private nonisolated static func handleConnection(_ connection: NWConnection, queue: DispatchQueue) {
         connection.start(queue: queue)

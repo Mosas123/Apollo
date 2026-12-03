@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${TMPDIR:-/tmp}/local-audio-proxy-checks"
 
-swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library \
+swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library -D APOLLO_PROXY_TESTING \
   "$ROOT/Apollo/Audio/LocalAudioProxy.swift" \
   "$ROOT/tests/Playback/LocalAudioProxyTestSupport.swift" \
   "$ROOT/tests/Playback/LocalAudioProxyTransportChecks.swift" \

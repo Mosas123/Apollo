@@ -80,7 +80,102 @@ struct LocalAudioProxyTransportChecks {
             deadProbe.hasPrefix("refused") || deadProbe.hasPrefix("failed"),
             "the probe reports a dead port, got \(deadProbe)"
         )
+
+        checkHealthPolicy()
+        await checkRecovery(body: body, deadPort: deadPort)
         print("LocalAudioProxy transport checks passed")
+    }
+
+    /// When a port must be proven, and the rebind budget.
+    static func checkHealthPolicy() {
+        var policy = ProxyHealthPolicy()
+        check(policy.needsProbe(now: 0), "a new listener is checked before its first URL")
+        policy.confirmed(now: 100)
+        check(!policy.needsProbe(now: 105), "a port that served 5 s ago is trusted")
+        check(policy.needsProbe(now: 111), "after 10 s without traffic it is checked again")
+        policy.markSuspect()
+        check(policy.needsProbe(now: 101), "a lifecycle change makes it suspect at once")
+        for attempt in 0..<3 {
+            check(policy.takeRebind(now: 200 + Double(attempt)), "rebind \(attempt + 1) of 3 is allowed")
+        }
+        check(!policy.takeRebind(now: 203), "a fourth rebind within 60 s is refused")
+        check(policy.isBypassing(now: 204), "and starts a bypass to direct URLs")
+        check(!policy.isBypassing(now: 264), "that ends after 60 s")
+        check(policy.takeRebind(now: 261), "rebinds are allowed again once old ones age out")
+        check(
+            ProxyHealthPolicy.isDefinitelyDead("refused(POSIXErrorCode(rawValue: 61): Connection refused)"),
+            "the device's refused probe means dead"
+        )
+        check(!ProxyHealthPolicy.isDefinitelyDead("timeout"), "a timeout is probed again first")
+        print("health policy: ok")
+    }
+
+    /// The build 1058 device sequence: the listener reports ready on a port
+    /// iOS reclaimed. Before the fix every URL kept that port; now a
+    /// lifecycle change or a failed open replaces it, keeping the cache.
+    static func checkRecovery(body: Data, deadPort: UInt16) async {
+        let upstream = TestHTTPServer(body: body)
+        guard let upstreamPort = await upstream.start() else { fail("the second upstream did not start") }
+        let source = "http://127.0.0.1:\(upstreamPort)/second.flac"
+        let proxy = LocalAudioProxy.shared
+
+        guard let first = await proxy.playbackURL(for: "second", sourceURL: source, mimeType: "audio/flac") else {
+            fail("no URL for the second stream")
+        }
+        let firstRead = await get(first.url, range: 0...1023)
+        check(firstRead.status == 206, "the second stream plays through the proxy")
+
+        // The reclaimed state: trusted, ready, and refusing.
+        await proxy.testingForceStalePort(deadPort)
+        guard let stale = await proxy.playbackURL(for: "second", sourceURL: source, mimeType: "audio/flac") else {
+            fail("no URL while the port is stale")
+        }
+        let staleRead = await get(stale.url, range: 0...1023)
+        report("trusted stale port", staleRead)
+        check(stale.url.port == Int(deadPort), "a trusted port is handed out unchecked (the device bug)")
+        check(staleRead.errorCode == NSURLErrorCannotConnectToHost, "and refuses like the device (-1004)")
+
+        // 1. Back in the foreground: checked and replaced before the next song.
+        await proxy.noteLifecycle("foreground")
+        guard let fresh = await proxy.playbackURL(for: "second", sourceURL: source, mimeType: "audio/flac") else {
+            fail("no URL after the foreground check")
+        }
+        let freshRead = await get(fresh.url, range: 0...1023)
+        report("after the foreground check", freshRead)
+        check(fresh.url.port != Int(deadPort), "the foreground check replaced the dead port")
+        check(freshRead.status == 206 && freshRead.data == body.subdata(in: 0..<1024), "the new port serves the same bytes")
+        check(fresh.url.lastPathComponent == first.url.lastPathComponent, "the stream token and its cache survive")
+
+        // 2. A failed open with the stale URL gets a fresh loopback URL.
+        await proxy.testingForceStalePort(deadPort)
+        guard let recovered = await proxy.recoverPlaybackURL(after: stale.url) else { fail("no recovery URL") }
+        let recoveredRead = await get(recovered.url, range: 0...1023)
+        report("recovered after a failed open", recoveredRead)
+        check(recovered.viaProxy && recovered.url.port != Int(deadPort), "the retry gets a fresh loopback URL")
+        check(recovered.mimeType == "audio/flac", "with the stream's MIME type")
+        check(recoveredRead.status == 206, "that works")
+
+        // 3. A failure that was not the listener goes to the source itself.
+        guard let direct = await proxy.recoverPlaybackURL(after: recovered.url) else { fail("no direct URL") }
+        check(!direct.viaProxy && direct.url.absoluteString == source, "a live port that failed anyway retries direct")
+        let mpvSource = await proxy.directSource(for: stale.url)
+        check(mpvSource?.absoluteString == source, "mpv is given the source, never a loopback URL")
+
+        // 4. The budget: a third rebind is allowed, a fourth starts a bypass.
+        await proxy.testingForceStalePort(deadPort)
+        await proxy.noteLifecycle("foreground")
+        let bypassBefore = await proxy.testingIsBypassing()
+        check(!bypassBefore, "a third rebind within a minute is still allowed")
+        await proxy.testingForceStalePort(deadPort)
+        await proxy.noteLifecycle("foreground")
+        let bypassAfter = await proxy.testingIsBypassing()
+        check(bypassAfter, "a fourth within a minute starts the bypass")
+        let bypassed = await proxy.playbackURL(for: "second", sourceURL: source, mimeType: "audio/flac")
+        check(bypassed == nil, "while bypassing, callers use the direct URL")
+        guard let bypassRecovery = await proxy.recoverPlaybackURL(after: stale.url) else { fail("no bypass recovery") }
+        check(!bypassRecovery.viaProxy, "and a failed open retries direct")
+        await upstream.stop()
+        print("recovery: ok")
     }
 
     struct Reply {
