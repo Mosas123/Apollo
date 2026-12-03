@@ -515,6 +515,12 @@ final class NowPlaying {
             videoId: song.videoId,
             startedAt: inheritedStart
         )
+        TransitionGapRecorder.selection(
+            generation: intent,
+            automatic: logContext == "playNextAutomatic",
+            from: videoId,
+            to: song.videoId
+        )
         // A genuine Next/Previous/queue tap should recover a stale session.
         // EOF and repeat-current advances must never do so on their own.
         if logContext != "playNextAutomatic" && logContext != "repeatCurrent" {

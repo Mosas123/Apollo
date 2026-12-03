@@ -441,6 +441,10 @@ extension PlayerController {
             videoId: videoId,
             detail: "bypassApolo=\(bypassApolo)"
         )
+        TransitionGapRecorder.dispatch(
+            generation: traceGeneration,
+            source: (bypassApolo ? "mpv:" : "") + Self.apoloSource(url)
+        )
         if !bypassApolo {
             let isNewSelection = lastStartedSelectionGeneration != currentSelectionGeneration
                 || lastStartedSelectionVideoId != videoId
@@ -2834,13 +2838,20 @@ extension PlayerController {
             var firstObservedPlayingAt: Date?
             var liveRadioWatchdog = ApoloLiveRadioWatchdog()
             var finiteAudioWatchdog = ApoloFiniteAudioWatchdog()
+            var pollMs = 60
             while !Task.isCancelled {
-                let pollMs = loggedPlaying ? 300 : 60
                 try? await Task.sleep(for: .milliseconds(pollMs))
                 guard !Task.isCancelled, self.apoloIsActive,
                       self.apoloGeneration == generation,
                       NowPlaying.shared.videoId == videoId,
                       let backend = self.apoloBackend else { return }
+                // Poll fast only in a song's last seconds, so its end is
+                // noticed within ~50 ms instead of up to 300 ms.
+                let polledDuration = backend.duration
+                pollMs = PlaybackEndPollPolicy.intervalMs(
+                    loggedPlaying: loggedPlaying,
+                    remaining: isLiveRadio || polledDuration <= 0 ? nil : polledDuration - backend.currentTime
+                )
                 // Sample transitions while an interruption trace is active.
                 // This is observer-only: no backend state is modified.
                 if self.recoveryBegin != nil {

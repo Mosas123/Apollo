@@ -344,6 +344,87 @@ actor PlaybackManager {
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var recoverableLosslessMisses: Set<String> = []
     private var resolvedSourceNames: [String: String] = [:]
+    /// External ids (add-on, Qobuz, JioSaavn, Audius) resolved ahead by the
+    /// queue preload, with the quality settings they were resolved under.
+    /// Build 1057: an add-on song resolved during the previous song was
+    /// resolved again at its start, 1.45 s of the 3.3 s gap.
+    private var preparedExternal: [String: (result: PlaybackResult, at: Date, policy: String)] = [:]
+    private static let maxPreparedExternal = 8
+
+    private static func externalPolicyKey() -> String {
+        let settings = SettingsStore.shared
+        return "\(settings.activeStreamingMode.rawValue)|hires=\(settings.activeStreamingPreferHiRes)|atmos=\(settings.preferAtmos)"
+    }
+
+    private func rememberPreparedExternal(_ result: PlaybackResult, for videoId: String) {
+        if preparedExternal.count >= Self.maxPreparedExternal, preparedExternal[videoId] == nil,
+           let oldest = preparedExternal.min(by: { $0.value.at < $1.value.at })?.key {
+            preparedExternal.removeValue(forKey: oldest)
+        }
+        preparedExternal[videoId] = (result, Date(), Self.externalPolicyKey())
+    }
+
+    /// A prepared external source the play path may start with: trusted when
+    /// fresh, verified with one Range request when older, nil otherwise.
+    private func preparedExternalResult(videoId: String, intentGeneration: Int) async -> PlaybackResult? {
+        guard let entry = preparedExternal[videoId] else { return nil }
+        let age = Date().timeIntervalSince(entry.at)
+        switch PreparedSourcePolicy.decision(age: age, samePolicy: entry.policy == Self.externalPolicyKey()) {
+        case .discard:
+            preparedExternal.removeValue(forKey: videoId)
+            return nil
+        case .use:
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "preparedExternalHit",
+                videoId: videoId,
+                stepMs: 0,
+                detail: "client=\(entry.result.clientName) ageSec=\(Int(age)) verified=false"
+            )
+            return entry.result
+        case .verifyFirst:
+            let verifyStart = PlaybackPerf.now()
+            let usable = await Self.verifyStream(entry.result.streamUrl)
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                usable ? "preparedExternalHit" : "preparedExternalExpired",
+                videoId: videoId,
+                stepMs: PlaybackPerf.elapsedMs(since: verifyStart),
+                detail: "client=\(entry.result.clientName) ageSec=\(Int(age)) verified=true"
+            )
+            if !usable {
+                preparedExternal.removeValue(forKey: videoId)
+            }
+            return usable ? entry.result : nil
+        }
+    }
+
+    /// Near the end of a song: re-resolve the next song when it is external
+    /// and its prepared source would be too old to trust at the boundary.
+    private func refreshPreparedExternal(after videoId: String) async {
+        let queue = await MainActor.run { NowPlaying.shared.queueSongs }
+        guard let index = queue.firstIndex(where: { $0.videoId == videoId }),
+              queue.indices.contains(index + 1) else { return }
+        let next = queue[index + 1]
+        guard MusicPlaybackIdentity.isExternal(next.videoId),
+              !MusicPlaybackIdentity.isPodcast(next.videoId) else { return }
+        if let entry = preparedExternal[next.videoId],
+           entry.policy == Self.externalPolicyKey(),
+           Date().timeIntervalSince(entry.at) < 30 {
+            return
+        }
+        let started = PlaybackPerf.now()
+        do {
+            let result = try await resolve(videoId: next.videoId, song: next)
+            Log.perf.info(
+                "PERF_PREPARE_EXTERNAL videoId=\(next.videoId) client=\(result.clientName) refresh=true ms=\(PlaybackPerf.elapsedMs(since: started))"
+            )
+        } catch {
+            Log.perf.info(
+                "PERF_PREPARE_EXTERNAL videoId=\(next.videoId) refresh=true outcome=failed ms=\(PlaybackPerf.elapsedMs(since: started))"
+            )
+        }
+    }
     private var queueObserver: NSObjectProtocol?
     private var queueChangeTask: Task<Void, Never>?
     private var upgradePrefetchTask: Task<Void, Never>?
@@ -1422,6 +1503,7 @@ actor PlaybackManager {
                 guard state.1 > 0 else { continue }
                 if !refreshed, state.1 - state.2 <= 90 {
                     refreshed = true
+                    await self.refreshPreparedExternal(after: videoId)
                     await self.prefetchUpcomingUpgrades(
                         after: videoId,
                         count: 2,
@@ -1531,14 +1613,38 @@ actor PlaybackManager {
                 warmedResult = lossy
             }
             if id == firstUpcomingId {
-                if let warmedResult {
-                    await StreamPrebuffer.shared.warm(videoId: id, result: warmedResult)
+                // Warm what the play path will start with. Build 1058: this
+                // refresh warmed a YouTube fallback, then the add-on FLAC
+                // landed in the cache and the song started from it, cold.
+                if let choice = cachedUpgrade(videoId: id)?.result ?? warmedResult {
+                    await StreamPrebuffer.shared.warm(videoId: id, result: choice)
                 } else if let ytCached = await StreamCache.shared.get(videoId: id) {
                     await StreamPrebuffer.shared.warm(videoId: id, result: ytCached)
+                }
+                if let lateLossless = inflightLosslessTasks[id] {
+                    Task { [weak self] in
+                        guard let lossless = await lateLossless.value else { return }
+                        await self?.warmIfPlayPathChoice(videoId: id, result: lossless)
+                    }
                 }
             }
         }
         upgradePrefetchInFlight.subtract(targets)
+    }
+
+    /// A lossless lookup that finished after the race replaces the cached
+    /// choice; warm it if it is still what the next song would start with.
+    private func warmIfPlayPathChoice(videoId: String, result: PlaybackResult) async {
+        guard cachedUpgrade(videoId: videoId)?.result.streamUrl == result.streamUrl else { return }
+        let stillNext = await MainActor.run { () -> Bool in
+            guard let current = NowPlaying.shared.videoId,
+                  let position = NowPlaying.shared.queueSongs.firstIndex(where: { $0.videoId == current }),
+                  NowPlaying.shared.queueSongs.indices.contains(position + 1) else { return false }
+            return NowPlaying.shared.queueSongs[position + 1].videoId == videoId
+        }
+        guard stillNext else { return }
+        Log.perf.info("PERF_PREBUFFER_RETARGET videoId=\(videoId) client=\(result.clientName)")
+        await StreamPrebuffer.shared.warm(videoId: videoId, result: result)
     }
 
     private static func losslessLabel(_ result: PlaybackResult) -> String? {
@@ -1746,7 +1852,12 @@ actor PlaybackManager {
         if MusicPlaybackIdentity.isExternal(videoId) {
             await pauseOutgoingTrack(for: videoId)
             let result: PlaybackResult
-            if MusicPlaybackIdentity.isQobuz(videoId) {
+            if let prepared = await preparedExternalResult(
+                videoId: videoId,
+                intentGeneration: intentGeneration
+            ) {
+                result = prepared
+            } else if MusicPlaybackIdentity.isQobuz(videoId) {
                 result = try await resolveQobuz(videoId: videoId)
             } else if MusicPlaybackIdentity.isJioSaavn(videoId) {
                 result = try await resolveJioSaavn(videoId: videoId)
@@ -2712,16 +2823,22 @@ actor PlaybackManager {
         if MusicPlaybackIdentity.isExternal(videoId) {
             // Every external resolver returns a direct stream URL, so all of
             // them can also be saved for offline playback.
+            let result: PlaybackResult
             if MusicPlaybackIdentity.isQobuz(videoId) {
-                return try await resolveQobuz(videoId: videoId, song: song)
+                result = try await resolveQobuz(videoId: videoId, song: song)
+            } else if MusicPlaybackIdentity.isJioSaavn(videoId) {
+                result = try await resolveJioSaavn(videoId: videoId, song: song)
+            } else if MusicPlaybackIdentity.isAddon(videoId) {
+                result = try await resolveAddon(videoId: videoId, song: song)
+            } else {
+                result = try await resolveAudius(videoId: videoId, song: song)
             }
-            if MusicPlaybackIdentity.isJioSaavn(videoId) {
-                return try await resolveJioSaavn(videoId: videoId, song: song)
+            if !forDownload {
+                // The queue preload resolves the next songs; keep the answer
+                // so starting the song does not ask the provider again.
+                rememberPreparedExternal(result, for: videoId)
             }
-            if MusicPlaybackIdentity.isAddon(videoId) {
-                return try await resolveAddon(videoId: videoId, song: song)
-            }
-            return try await resolveAudius(videoId: videoId, song: song)
+            return result
         }
         if SpotifyCatalogID.isSpotify(videoId) {
             guard let sourceSong = await songForResolve(videoId, fallback: song),
