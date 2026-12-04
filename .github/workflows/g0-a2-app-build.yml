@@ -1,0 +1,43 @@
+name: G0 Apollo A2 build-only
+on:
+  push:
+    branches:
+      - diag/g0-a2-app-build-20261204
+    paths:
+      - .github/workflows/g0-a2-app-build.yml
+      - scripts/g0-a2-app-build.sh
+      - scripts/g0-a2-app-audit.py
+permissions:
+  contents: read
+concurrency:
+  group: g0-a2-apollo-build-only
+  cancel-in-progress: false
+jobs:
+  compare:
+    name: Unsigned device build legacy then A2
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Syntax preflight
+        run: |
+          bash -n scripts/g0-a2-app-build.sh
+          python3 -m py_compile scripts/g0-a2-app-audit.py
+      - name: Compare device builds and embedded linkage
+        run: bash scripts/g0-a2-app-build.sh
+      - name: Preserve technical evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: g0-apollo-a2-build-only-reports
+          path: build/g0-a2-report/
+          if-no-files-found: warn
+      - name: Verify no IPA
+        if: always()
+        run: test ! -e build/Apollo.ipa
