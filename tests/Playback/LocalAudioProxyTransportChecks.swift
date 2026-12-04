@@ -82,6 +82,8 @@ struct LocalAudioProxyTransportChecks {
         )
 
         checkHealthPolicy()
+        await checkAlignedSeek(body: body)
+        await checkRefusal(body: body)
         await checkRecovery(body: body, deadPort: deadPort)
         print("LocalAudioProxy transport checks passed")
     }
@@ -110,6 +112,68 @@ struct LocalAudioProxyTransportChecks {
         print("health policy: ok")
     }
 
+    /// Build 1062 seek: ApoloEngine read 1 MiB from where the seek landed,
+    /// then 19 KB earlier. Each read is now served from the aligned chunk
+    /// holding its start (up to that chunk's end), fetched once and kept.
+    static func checkAlignedSeek(body: Data) async {
+        let upstream = TestHTTPServer(body: body)
+        guard let port = await upstream.start() else { fail("the seek upstream did not start") }
+        let proxy = LocalAudioProxy.shared
+        guard let stream = await proxy.playbackURL(
+            for: "seek", sourceURL: "http://127.0.0.1:\(port)/seek.flac", mimeType: "audio/flac"
+        ) else { fail("no URL for the seek stream") }
+        // The probe read learns the size, as on the device.
+        let probe = await get(stream.url, range: 0...1023)
+        check(probe.status == 206, "the probe read plays")
+
+        let landing = chunk + 19_410
+        let first = await get(stream.url, range: landing...(landing + chunk - 1))
+        report("unaligned 1 MiB read across two chunks", first)
+        check(first.status == 206, "an unaligned read is served")
+        check(first.data == body.subdata(in: landing..<(2 * chunk)), "up to the end of its chunk, with the right bytes")
+
+        let requestsBefore = upstream.requestCount
+        let earlier = chunk
+        let second = await get(stream.url, range: earlier...(earlier + chunk - 1))
+        check(second.status == 206 && second.data == body.subdata(in: earlier..<(2 * chunk)),
+              "a read 19 KB earlier is served from the same chunk")
+        let rest = await get(stream.url, range: (2 * chunk)...(3 * chunk - 1))
+        check(rest.status == 206 && rest.data == body.subdata(in: (2 * chunk)..<(3 * chunk)),
+              "and the read from the next boundary gets the next chunk")
+        check(
+            upstream.requestCount - requestsBefore <= 1,
+            "only the next chunk is fetched (often ahead already), never a chunk twice"
+        )
+        await upstream.stop()
+        print("aligned seek: ok")
+    }
+
+    /// Build 1062: YouTube answered 403 after the first MiB. The proxy
+    /// passes the 403 on and recovery says the source refused the URL, so
+    /// the app re-resolves instead of retrying the same URL twice.
+    static func checkRefusal(body: Data) async {
+        let upstream = TestHTTPServer(body: body, refuseFrom: chunk)
+        guard let port = await upstream.start() else { fail("the refusing upstream did not start") }
+        let proxy = LocalAudioProxy.shared
+        guard let stream = await proxy.playbackURL(
+            for: "expired", sourceURL: "http://127.0.0.1:\(port)/expired.webm", mimeType: "audio/webm"
+        ) else { fail("no URL for the refused stream") }
+        let head = await get(stream.url, range: 0...1023)
+        check(head.status == 206, "the first MiB still plays")
+        let refused = await get(stream.url, range: chunk...(chunk + 1023))
+        report("source refuses the second MiB", refused)
+        check(refused.status == 403, "the proxy passes the source's 403 on, not a 502")
+        let again = await get(stream.url, range: (chunk + 2048)...(chunk + 4095))
+        check(again.status == 403, "and keeps answering 403 for that URL")
+        guard let recovery = await proxy.recoverPlaybackURL(after: stream.url) else {
+            fail("no recovery for a refused source")
+        }
+        check(recovery.sourceRefusal == 403, "recovery reports the refusal")
+        check(!recovery.viaProxy, "and offers no loopback retry")
+        await upstream.stop()
+        print("refusal: ok")
+    }
+
     /// The build 1058 device sequence: the listener reports ready on a port
     /// iOS reclaimed. Before the fix every URL kept that port; now a
     /// lifecycle change or a failed open replaces it, keeping the cache.
@@ -136,7 +200,9 @@ struct LocalAudioProxyTransportChecks {
         check(staleRead.errorCode == NSURLErrorCannotConnectToHost, "and refuses like the device (-1004)")
 
         // 1. Back in the foreground: checked and replaced before the next song.
-        await proxy.noteLifecycle("foreground")
+        let change = await proxy.noteLifecycle("foreground")
+        check(change?.old == deadPort, "the check reports the port it replaced")
+        check(change.map { $0.new != deadPort } ?? false, "and the new one, for a paused song to move to")
         guard let fresh = await proxy.playbackURL(for: "second", sourceURL: source, mimeType: "audio/flac") else {
             fail("no URL after the foreground check")
         }
