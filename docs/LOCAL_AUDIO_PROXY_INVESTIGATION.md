@@ -302,6 +302,58 @@ three proxy findings.
   replaced port reloads it at the same position through the new port
   (`PROXY_REPOINT`) instead of reading a dead socket (1061: a 0.6 s cut).
 
+## 5.3 Build 1063: external sources through the proxy (Dec 4)
+
+Build 1063 (engine 6c7c084, log in `docs/qa-logs/`) played external
+catalogue songs (add-on FLAC, JioSaavn) straight from their remote links.
+The proxy only served YouTube-origin songs upgraded to add-on FLAC, and
+those played cleanly (39 reads of 3–10 ms in one song).
+
+- **Underruns.** ApoloEngine fetches one 1 MiB chunk at a time, about a
+  second before it needs it. The add-on server took 0.5–1.35 s per MiB, so
+  the buffer ran dry three times in one song (`slowDecode aheadAfter=0.000`).
+- **HTTP 400 mid-song.** The add-on server answered 400 (a 2250-byte body)
+  at 3, 4 and 16 MiB into three plays. It also answered 400 to a probe read
+  near the end of a file, right after two good reads there. The engine
+  failed with -5. The app then loaded mpv on the same link at the same
+  second, and mpv stayed silent until the user skipped or paused (33 s,
+  1 min 47 s and about 1 min 51 s).
+- **Slow JioSaavn start.** A JioSaavn catalogue song took 8.7 s to start:
+  6.5 s of it was the engine opening the remote MP4.
+
+Changes (engine untouched, mpv stays the fallback):
+
+- **External sources use the proxy.**
+  - External FLAC/Opus/WebM now start through the proxy
+    (`externalStartURL`, `PERF_STEP externalStart route=`).
+  - A JioSaavn song starts from its file when the download is done, or
+    lands within 0.9 s.
+  - The next external song is warmed the same way during the current one.
+  - AAC/Atmos MP4, HLS and podcasts still play from their own links.
+- **Bounded lookahead** (`ProxyLookaheadPolicy`):
+  - One chunk ahead for a fast source; two for a slow one (≥ 400 ms per MiB)
+    and for every external stream. Never more.
+  - The cache holds 4 chunks per stream: the one being played, 2 ahead and
+    1 behind.
+- **Fresh links** (`SourceRefreshPolicy`):
+  - Streams started from the external path carry a refresher that resolves
+    the song again.
+  - On a 400 or a refusal, the proxy asks for a fresh link once (concurrent
+    reads wait for that one answer). It uses the link only if it reports
+    the same total size, so the player keeps reading the same file.
+  - At most 3 refreshes per stream per 2 minutes.
+  - Log: `PROXY_SOURCE_REFRESH result=ok|sizeMismatch|retryFailed|unavailable|budget`
+    and `PERF_REFRESH_EXTERNAL`.
+  - If no good link comes back, the player gets the 400. Recovery reports it
+    as a refusal (`APOLO_SOURCE_REFUSED`), and the app re-resolves the song
+    at the same position instead of trying mpv on the rejected link.
+  - A 400 on a stream without a refresher is a failed fetch (502), as before.
+- **mpv watchdog** (`FallbackProgressPolicy`):
+  - An mpv fallback still on its first second 8 s after loading is stalled
+    (`MPV_FALLBACK_STALLED`).
+  - The song is re-resolved at that position. If that was already tried in
+    the last 30 s, the next song plays instead.
+
 ## 6. Related, separate
 
 - Radio: a skip of a track that never produced audio (load failure, 0 s)

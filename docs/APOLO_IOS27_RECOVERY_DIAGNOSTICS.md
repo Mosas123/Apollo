@@ -46,12 +46,21 @@ own if all of these hold (`CallEndResumePolicy`):
 - the same song is selected;
 - no headphones were removed or added since (AirPods into the case);
 - no other app is playing (`secondaryAudioShouldBeSilencedHint`);
-- less than 10 minutes passed since the call started.
+- less than 10 minutes passed since the call ended. This is counted from the
+  moment `CXCallObserver` reports the end, or from the interruption's start
+  when no end was seen. Build 1063's 17-minute FaceTime call was counted from
+  its start, so every check said `tooLate`.
 
 It is checked when CallKit reports the call ended and on the next app
 activation. Any other interruption still waits for the user, as before.
 Log lines: `AUDIO_RECOVERY ... callCheck.seen=`, `callEnded.autoResume`,
 `callEnded.resumeBlocked.<reason>`, `AUDIO_INTERRUPTION ended inferred=callEnded`.
+
+`THERMAL_STATE state= reason=launch|change` logs every thermal state change
+with the song and position at that moment. Build 1063 only had the state
+at engine events. It was `fair` from the FaceTime call on, the same for
+songs that played cleanly and for the one that cut, so it could not settle
+whether heat plays a part.
 
 `AUDIO_SESSION_STATE` (category, mode, routing policy, options, output port
 types, other audio, active calls, published playback rate) is logged on
