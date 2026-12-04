@@ -569,13 +569,10 @@ struct FullPlayerView: View {
                         .tracking(1.2)
                         .foregroundStyle(.white.opacity(0.6))
                 }
-                if (settings.apoloBetaEnabled && np.playbackKind == .music)
-                    || (settings.apoloRadioBetaEnabled && np.playbackKind == .radio) {
-                    Text(np.activePlaybackEngine.uppercased())
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.7)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
+                Text(np.activePlaybackEngine.uppercased())
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.7)
+                    .foregroundStyle(.white.opacity(0.7))
                 PlayerTitleBlock(
                     title: np.displayTitle,
                     artist: playerArtistLine,
@@ -645,41 +642,9 @@ struct FullPlayerView: View {
 
     @ViewBuilder
     private var artwork: some View {
-        Group {
-            if np.isVideoMode, np.hasVideo, !settings.apoloBetaEnabled {
-                ZStack {
-                    VideoPlayerView()
-                        .mask {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .white, location: 0.12),
-                                    .init(color: .white, location: 0.95),
-                                    .init(color: .clear, location: 1)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                    if !np.isVideoReady {
-                        artworkImage
-                            .transition(.opacity)
-                    }
-                }
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .animation(.easeOut(duration: 0.2), value: np.isVideoReady)
-            } else {
-                artworkImage
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard np.hasVideo, !settings.apoloBetaEnabled else { return }
-                        showQueue = true
-                        player.setVideoMode()
-                    }
-            }
-        }
-        .offset(x: artworkEntryOffset)
-        .gesture(artworkSwipe)
+        artworkImage
+            .offset(x: artworkEntryOffset)
+            .gesture(artworkSwipe)
     }
 
     /// Song artwork (or placeholder), filling its container.

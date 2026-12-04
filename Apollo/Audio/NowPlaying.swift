@@ -89,7 +89,7 @@ final class NowPlaying {
     private var displayedArtworkVideoId: String?
     var isPlaying = false
     /// Displays the actual engine, including automatic beta fallback.
-    var activePlaybackEngine = "MPVKit"
+    var activePlaybackEngine = "ApoloEngine (Experimental)"
     /// True while the current stream is lossless (FLAC / Qobuz CD). Drives the
     /// player's "Lossless" badge.
     var isLosslessStream = false
@@ -196,7 +196,7 @@ final class NowPlaying {
     private var pendingResumePosition: TimeInterval?
     private var pendingResumeAt: Date?
     /// Short-lived position from a failed Apolo stream, used only if a fresh
-    /// resolution for the same track is needed after the mpv fallback.
+    /// resolution for the same track is needed after a playback failure.
     @ObservationIgnored private var interruptedPlayback: InterruptedPlaybackPosition?
     /// An episode resume request is tied to the queue intent, not a fixed
     /// timer or the player ID (which is assigned before audio is ready).
@@ -218,7 +218,7 @@ final class NowPlaying {
 
     // MARK: - Persistent queue
 
-    /// Keep the last audible position across an Apolo -> mpv -> re-resolve
+    /// Keep the last audible position across an Apolo failure and source re-resolution
     /// recovery, without allowing it to resume a different song or a later
     /// user-initiated play.
     func rememberInterruptedPlayback(_ position: TimeInterval, for videoId: String?) {
@@ -233,7 +233,7 @@ final class NowPlaying {
 
     /// Save a podcast's persisted position while the correct episode is
     /// selected. It will be consumed only at the next actual source load,
-    /// before either Apolo or MPVKit starts playback.
+    /// before Apolo starts playback.
     func requestPodcastResumePosition(_ position: TimeInterval, for videoId: String) {
         guard self.videoId == videoId, playbackKind == .podcast,
               position.isFinite, position > 10,
@@ -788,10 +788,10 @@ final class NowPlaying {
         if let musicVideoType {
             self.musicVideoType = musicVideoType
         }
-        self.hasVideo = hasVideo
-        if hasVideo {
-            PlayerController.shared.preloadVideoURL()
-        }
+        // Preserve source type metadata; video playback is not available here.
+        self.hasVideo = false
+        self.isVideoMode = false
+        self.isVideoReady = false
     }
 
     /// Pre-warms artwork for the previous and upcoming songs so swiping the
@@ -1023,7 +1023,7 @@ final class NowPlaying {
     /// One bad song (resolve failed, expired stream, region block) must not kill
     /// the session: skip past it, but stop after a few consecutive failures so a
     /// systemic outage doesn't hammer YouTube or loop forever.
-    /// Called by the player when a stream resolved but mpv couldn't start it.
+    /// Called by the player when a stream resolved but the engine could not start it.
     func reportPlaybackFailure(videoId: String) {
         guard self.videoId == videoId else { return }
         handlePlaybackFailure(failedVideoId: videoId)
@@ -1090,7 +1090,7 @@ final class NowPlaying {
                     intent: intent
                 )
                 // A resolved URL is not proof of audible playback. Keep the
-                // 30-second cooldown so an Apolo -> mpv -> resolve failure
+                // 30-second cooldown so an Apolo -> resolve failure
                 // cannot immediately retry the same broken stream forever.
             } catch is CancellationError {
                 return

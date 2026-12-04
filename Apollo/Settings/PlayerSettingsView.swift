@@ -41,25 +41,13 @@ struct PlayerSettingsView: View {
                 ) {
                     AudioQualitySettingsView()
                 }
-                SettingsNavigationRow("Equalizer", icon: "slider.vertical.3") {
-                    EqualizerView()
-                }
-                SettingsToggleRow(
-                    "Sound Check",
-                    icon: "checkmark.circle",
-                    isOn: $settings.audioNormalization
-                )
-                SettingsNavigationRow(
-                    "Song Transitions",
-                    icon: "arrow.right.arrow.left",
-                    detail: settings.gaplessPlayback ? "Gapless" : "Off"
-                ) {
-                    SongTransitionsSettingsView()
-                }
+                LabeledContent("Equalizer", value: "Pending")
+                LabeledContent("Sound Check", value: "Pending")
+                LabeledContent("Song Transitions", value: "Pending")
             } header: {
                 Text("Audio")
             } footer: {
-                Text("Dolby Atmos and Lossless Audio need a music add-on. Automatic Atmos uses it only with capable outputs.")
+                Text("Dolby Atmos and Lossless Audio need a music add-on. Automatic Atmos uses it only with capable outputs. DSP and gapless controls are pending integration with ApoloEngine.")
             }
 
             Section {

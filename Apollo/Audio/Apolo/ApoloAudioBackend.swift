@@ -2,11 +2,10 @@ import Foundation
 import os
 import ApoloEngine
 
-/// First-stage audio backend for the Apollo music-only beta.
+/// Audio playback adapter for the experimental Apollo-only engine.
 ///
 /// This adapter deliberately does NOT register system media commands or own
-/// AVAudioSession: Apollo already owns both. The application will route sources
-/// to it in a separate PR after the mixed FFmpeg/MPVKit build is validated.
+/// AVAudioSession: Apollo already owns both.
 @MainActor
 final class ApoloAudioBackend {
     private struct SeekSignalState: Sendable {
