@@ -297,7 +297,7 @@ struct AudioRouteChangeChecks {
                 sameSelection: same,
                 routeChangedSinceInterruption: routeChanged,
                 otherAudioPlaying: otherAudio,
-                secondsSinceInterruptionBegan: seconds
+                secondsSinceCallEnded: seconds
             )
         }
         precondition(callEnd() == .resume, "A finished call resumes what was playing")
@@ -320,6 +320,68 @@ struct AudioRouteChangeChecks {
         precondition(callEnd(seconds: 601) == .tooLate, "Never after 10 minutes")
         checks += 1
         precondition(callEnd(seconds: 600) == .resume, "Up to 10 minutes")
+        checks += 1
+
+        // Build 1063: the call began at 22:11:58 and ended at 22:28:46,
+        // 1008 s later. The window counts from the end, so the observer's
+        // end resumes; without a seen end it still counts from the start.
+        let began: TimeInterval = 1_000
+        let ended = began + 1_008
+        precondition(
+            CallEndResumePolicy.secondsSinceCallEnded(
+                now: ended + 0.01, callEndedAt: ended, interruptionBeganAt: began
+            ) < 1,
+            "A 17-minute call that just ended is seconds old, not 17 minutes"
+        )
+        checks += 1
+        precondition(
+            callEnd(seconds: CallEndResumePolicy.secondsSinceCallEnded(
+                now: ended + 0.01, callEndedAt: ended, interruptionBeganAt: began
+            )) == .resume,
+            "So the long call resumes when it ends"
+        )
+        checks += 1
+        precondition(
+            CallEndResumePolicy.secondsSinceCallEnded(
+                now: ended, callEndedAt: nil, interruptionBeganAt: began
+            ) == 1_008,
+            "An end that was never seen counts from the interruption"
+        )
+        checks += 1
+        precondition(
+            CallEndResumePolicy.secondsSinceCallEnded(
+                now: ended, callEndedAt: nil, interruptionBeganAt: nil
+            ) == .infinity,
+            "With neither time it is too late"
+        )
+        checks += 1
+
+        // Build 1063: mpv loaded the add-on file at 26 s, 33 s and 130 s and
+        // never moved off that second.
+        func stall(
+            same: Bool = true,
+            wants: Bool = true,
+            start: TimeInterval = 33,
+            now: TimeInterval = 33,
+            recent: Bool = false
+        ) -> FallbackProgressPolicy.Action {
+            FallbackProgressPolicy.decide(
+                sameSelection: same,
+                wantsPlayback: wants,
+                startPosition: start,
+                position: now,
+                recoveredRecently: recent
+            )
+        }
+        precondition(stall() == .reResolve, "A fallback stuck on its first second gets a fresh source")
+        checks += 1
+        precondition(stall(recent: true) == .next, "If that was just tried, the next song plays")
+        checks += 1
+        precondition(stall(now: 41) == .none, "A fallback that plays is left alone")
+        checks += 1
+        precondition(stall(wants: false) == .none, "A user Pause is not a stall")
+        checks += 1
+        precondition(stall(same: false) == .none, "Another song by now is not this one's stall")
         checks += 1
 
         print("PASS: \(checks) Bluetooth route-change recovery checks")

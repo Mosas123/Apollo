@@ -1103,6 +1103,12 @@ final class NowPlaying {
         }
     }
 
+    /// True when a fresh source was tried for `videoId` in the last 30 s
+    /// (the cooldown `recoverFromPlaybackFailure` keeps).
+    func recoveredRecently(_ videoId: String) -> Bool {
+        lastFailureAt[videoId].map { Date().timeIntervalSince($0) < 30 } ?? false
+    }
+
     private func recoverFromPlaybackFailure(videoId: String?) {
         guard let videoId else {
             isPlaying = false
@@ -1126,6 +1132,9 @@ final class NowPlaying {
                 await PlayerConfigStore.shared.notifyStreamRejection()
             }
             await StreamCache.shared.remove(videoId: videoId)
+            // The link that just failed may be the prepared one: an external
+            // song would otherwise start again from that same link.
+            await PlaybackManager.shared.discardPreparedSource(videoId: videoId)
             do {
                 try await PlaybackManager.shared.resolveAndPlay(
                     videoId: videoId,
