@@ -82,8 +82,12 @@ struct LocalAudioProxyTransportChecks {
         )
 
         checkHealthPolicy()
+        checkLookaheadAndRefreshPolicy()
         await checkAlignedSeek(body: body)
         await checkRefusal(body: body)
+        await checkRejectionWithoutRefresher(body: body)
+        await checkSourceRefresh(body: body)
+        await checkRefreshToAnotherFile(body: body)
         await checkRecovery(body: body, deadPort: deadPort)
         print("LocalAudioProxy transport checks passed")
     }
@@ -172,6 +176,121 @@ struct LocalAudioProxyTransportChecks {
         check(!recovery.viaProxy, "and offers no loopback retry")
         await upstream.stop()
         print("refusal: ok")
+    }
+
+    /// How far ahead the proxy reads, and when it may ask for a fresh link.
+    static func checkLookaheadAndRefreshPolicy() {
+        check(ProxyLookaheadPolicy.depth(lastFetchMs: nil, refreshable: false) == 1, "a new stream reads one chunk ahead")
+        check(ProxyLookaheadPolicy.depth(lastFetchMs: 12, refreshable: false) == 1, "a fast source stays at one")
+        check(
+            ProxyLookaheadPolicy.depth(lastFetchMs: 1_351, refreshable: false) == 2,
+            "build 1063's 1.35 s MiB reads two ahead"
+        )
+        check(ProxyLookaheadPolicy.depth(lastFetchMs: nil, refreshable: true) == 2, "an external source reads two ahead")
+        check(ProxyLookaheadPolicy.maxDepth == 2, "and never more than two")
+
+        check(SourceRefreshPolicy.refreshes(400), "the add-on's 400 asks for a fresh link")
+        check(SourceRefreshPolicy.refreshes(403) && SourceRefreshPolicy.refreshes(410), "so do refusals")
+        check(!SourceRefreshPolicy.refreshes(500) && !SourceRefreshPolicy.refreshes(416), "a busy server or a bad range does not")
+        check(SourceRefreshPolicy.allows(previous: [0, 10], now: 20), "a third refresh within two minutes is allowed")
+        check(!SourceRefreshPolicy.allows(previous: [0, 10, 20], now: 30), "a fourth is not")
+        check(SourceRefreshPolicy.allows(previous: [0, 10, 20], now: 121), "once the first ages out, one more is")
+        check(SourceRefreshPolicy.sameSource(knownTotal: 35_412_000, freshTotal: 35_412_000), "the same size is the same file")
+        check(!SourceRefreshPolicy.sameSource(knownTotal: 35_412_000, freshTotal: 70_000_000), "another size is another file")
+        check(!SourceRefreshPolicy.sameSource(knownTotal: 35_412_000, freshTotal: nil), "an unknown size is not proof")
+        check(SourceRefreshPolicy.sameSource(knownTotal: nil, freshTotal: 10), "before any size is known, any file will do")
+        print("lookahead and refresh policy: ok")
+    }
+
+    /// A 400 on a stream that cannot refresh (YouTube through the proxy)
+    /// behaves as before: a failed fetch, a 502, no refusal reported.
+    static func checkRejectionWithoutRefresher(body: Data) async {
+        let upstream = TestHTTPServer(body: body, refuseFrom: chunk, refuseStatus: 400)
+        guard let port = await upstream.start() else { fail("the 400 upstream did not start") }
+        let proxy = LocalAudioProxy.shared
+        guard let stream = await proxy.playbackURL(
+            for: "plain400", sourceURL: "http://127.0.0.1:\(port)/plain.webm", mimeType: "audio/webm"
+        ) else { fail("no URL for the 400 stream") }
+        let head = await get(stream.url, range: 0...1023)
+        check(head.status == 206, "the first MiB plays")
+        let rejected = await get(stream.url, range: chunk...(chunk + 1023))
+        report("400 without a refresher", rejected)
+        check(rejected.status == 502, "without a refresher a 400 is still a 502")
+        guard let recovery = await proxy.recoverPlaybackURL(after: stream.url) else { fail("no recovery") }
+        check(recovery.sourceRefusal == nil, "and recovery reports no refusal (mpv may retry it)")
+        await upstream.stop()
+        print("400 without refresher: ok")
+    }
+
+    /// Build 1063: the add-on server answered 400 at 3 MiB while the same
+    /// file was fine elsewhere. The stream asks the app for a fresh link
+    /// once, checks it is the same file, and the player never sees the 400.
+    static func checkSourceRefresh(body: Data) async {
+        let rejecting = TestHTTPServer(body: body, refuseFrom: chunk, refuseStatus: 400)
+        let fresh = TestHTTPServer(body: body)
+        guard let oldPort = await rejecting.start(),
+              let freshPort = await fresh.start() else { fail("the refresh upstreams did not start") }
+        let freshURL = URL(string: "http://127.0.0.1:\(freshPort)/fresh.flac")!
+        let refreshes = RequestCounter()
+        let proxy = LocalAudioProxy.shared
+        guard let stream = await proxy.playbackURL(
+            for: "addon:refresh",
+            sourceURL: "http://127.0.0.1:\(oldPort)/old.flac",
+            mimeType: "audio/flac",
+            refresher: {
+                refreshes.increment()
+                return freshURL
+            }
+        ) else { fail("no URL for the refreshable stream") }
+
+        let head = await get(stream.url, range: 0...(chunk - 1))
+        check(head.status == 206 && head.data == body.subdata(in: 0..<chunk), "the first MiB plays from the old link")
+        let second = await get(stream.url, range: chunk...(2 * chunk - 1))
+        report("old link answers 400, fresh link to the same file", second)
+        check(second.status == 206, "the player never sees the 400")
+        check(second.data == body.subdata(in: chunk..<(2 * chunk)), "the fresh link's bytes are the same file's")
+        let third = await get(stream.url, range: (2 * chunk)...(3 * chunk - 1))
+        check(third.status == 206 && third.data == body.subdata(in: (2 * chunk)..<(3 * chunk)), "and the rest plays on")
+        check(refreshes.value == 1, "one refresh for all the rejected reads, got \(refreshes.value)")
+        let mpvSource = await proxy.directSource(for: stream.url)
+        check(mpvSource == freshURL, "a later mpv fallback gets the fresh link, not the rejected one")
+        await rejecting.stop()
+        await fresh.stop()
+        print("source refresh: ok")
+    }
+
+    /// A fresh link to another file (another size: another quality or
+    /// another recording) is never spliced in. The player gets the 400 and
+    /// recovery reports it, so the app starts the song again from a new
+    /// source at the same position instead of mpv on the rejected link.
+    static func checkRefreshToAnotherFile(body: Data) async {
+        let rejecting = TestHTTPServer(body: body, refuseFrom: chunk, refuseStatus: 400)
+        let other = TestHTTPServer(body: body + Data(repeating: 7, count: 4096))
+        guard let oldPort = await rejecting.start(),
+              let otherPort = await other.start() else { fail("the mismatch upstreams did not start") }
+        let otherURL = URL(string: "http://127.0.0.1:\(otherPort)/other.flac")!
+        let refreshes = RequestCounter()
+        let proxy = LocalAudioProxy.shared
+        guard let stream = await proxy.playbackURL(
+            for: "addon:mismatch",
+            sourceURL: "http://127.0.0.1:\(oldPort)/old.flac",
+            mimeType: "audio/flac",
+            refresher: {
+                refreshes.increment()
+                return otherURL
+            }
+        ) else { fail("no URL for the mismatch stream") }
+        let head = await get(stream.url, range: 0...1023)
+        check(head.status == 206, "the first MiB plays")
+        let rejected = await get(stream.url, range: chunk...(chunk + 1023))
+        report("fresh link to another file", rejected)
+        check(rejected.status == 400, "the player gets the source's 400, not another file's bytes")
+        check(refreshes.value == 1, "the refresher is asked once, got \(refreshes.value)")
+        guard let recovery = await proxy.recoverPlaybackURL(after: stream.url) else { fail("no recovery") }
+        check(recovery.sourceRefusal == 400, "recovery reports the 400 so the app re-resolves")
+        await rejecting.stop()
+        await other.stop()
+        print("refresh to another file: ok")
     }
 
     /// The build 1058 device sequence: the listener reports ready on a port
