@@ -88,6 +88,7 @@ enum UpstreamRefusalPolicy {
 
     static func statusLine(_ status: Int) -> String {
         switch status {
+        case 400: return "HTTP/1.1 400 Bad Request"
         case 401: return "HTTP/1.1 401 Unauthorized"
         case 403: return "HTTP/1.1 403 Forbidden"
         case 404: return "HTTP/1.1 404 Not Found"
@@ -97,24 +98,86 @@ enum UpstreamRefusalPolicy {
     }
 }
 
+/// When the proxy asks the app for a fresh link to a stream's source, for
+/// streams registered with a refresher (external catalogue songs).
+enum SourceRefreshPolicy {
+    /// Refreshes allowed per stream within `window`.
+    static let maxPerWindow = 3
+    static let window: TimeInterval = 120
+
+    /// Answers worth a fresh link: the server refused this link (see
+    /// `UpstreamRefusalPolicy`) or rejected the request outright. Build
+    /// 1063: an add-on server answered HTTP 400 (a 2250-byte body) at 3, 4
+    /// and 16 MiB into three plays and right after two good reads near the
+    /// end of a file, while the same link still served byte 0.
+    static func refreshes(_ status: Int) -> Bool {
+        status == 400 || UpstreamRefusalPolicy.isRefusal(status)
+    }
+
+    static func allows(previous: [TimeInterval], now: TimeInterval) -> Bool {
+        recent(previous, now: now).count < maxPerWindow
+    }
+
+    static func recent(_ attempts: [TimeInterval], now: TimeInterval) -> [TimeInterval] {
+        attempts.filter { now - $0 < window }
+    }
+
+    /// A fresh link must lead to the same file: bytes from it are spliced
+    /// into a stream already being decoded. Its total size has to match
+    /// the one the old link reported, when the old one reported any.
+    static func sameSource(knownTotal: Int64?, freshTotal: Int64?) -> Bool {
+        guard let knownTotal else { return true }
+        return freshTotal == knownTotal
+    }
+}
+
+/// How far the proxy reads ahead of the chunk being played. ApoloEngine
+/// fetches one 1 MiB chunk at a time, when about a second of audio is
+/// left (build 1063: `slowDecode` with `aheadAfter=0.000` whenever a MiB
+/// took more than ~0.8 s), so the proxy keeps the next ones ready.
+enum ProxyLookaheadPolicy {
+    /// Never more than this many chunks ahead (each 1 MiB, ~8 s of CD FLAC).
+    static let maxDepth = 2
+    /// A chunk that took this long comes from a slow source.
+    static let slowFetchMs = 400
+
+    /// One chunk ahead for a fast source; two for a slow one, and for
+    /// external sources, whose servers are the slow and fickle ones, so a
+    /// slow chunk or a fresh link still has a chunk of audio in front.
+    static func depth(lastFetchMs: Int?, refreshable: Bool) -> Int {
+        if refreshable { return maxDepth }
+        guard let lastFetchMs else { return 1 }
+        return lastFetchMs >= slowFetchMs ? maxDepth : 1
+    }
+}
+
 /// Local loopback (`127.0.0.1`) HTTP range-caching proxy for chunked remote audio streams
 /// (primarily FLAC / Opus / WebM routed through `ApoloEngine`'s `HTTPStream`).
 ///
-/// Pre-fetches the first 1 MB probe chunk (plus 1 chunk lookahead) in the background while the
+/// Pre-fetches the first 1 MB probe chunk (plus the next one) in the background while the
 /// previous track is playing, then serves FFmpeg's `Range: bytes=0-1048575` startup probe and
-/// sequential playback reads from RAM in <2 ms instead of waiting 1.6-2.0 s per skip.
+/// sequential playback reads from RAM in <2 ms instead of waiting 1.6-2.0 s per skip. During
+/// playback it keeps one or two chunks fetched ahead (`ProxyLookaheadPolicy`) and, for streams
+/// with a refresher, swaps a link the server rejects for a fresh one (`SourceRefreshPolicy`).
 actor LocalAudioProxy {
     static let shared = LocalAudioProxy()
 
     static let chunkSize: Int64 = 1 << 20 // Matches ApoloEngine HTTPStream chunkSize (1 MiB)
     private static let maxCachedStreams = 12
+    /// The chunk being played, `ProxyLookaheadPolicy.maxDepth` ahead and
+    /// one behind (for the engine's short re-reads after a seek).
     private static let maxCachedChunksPerStream = 4
+
+    /// Gives a fresh link to the same song's source, or nil.
+    typealias SourceRefresher = @Sendable () async -> URL?
 
     private struct StreamState {
         let token: String
         let streamKey: String
         let videoId: String
-        let remoteURL: URL
+        /// The source link; replaced only by a refresh that passed
+        /// `SourceRefreshPolicy.sameSource`.
+        var remoteURL: URL
         let mimeType: String
         let ext: String
         var totalSize: Int64?
@@ -124,6 +187,16 @@ actor LocalAudioProxy {
         var lastTouched: TimeInterval
         /// The last time the source's server refused this URL, and how.
         var refusal: (status: Int, at: TimeInterval)?
+        /// How long the last chunk took to arrive.
+        var lastFetchMs: Int?
+        /// Asks the app for a fresh link when the server rejects this one.
+        var refresher: SourceRefresher?
+        var refreshAttempts: [TimeInterval] = []
+        /// The refresh under way; concurrent rejections wait for it.
+        var refreshTask: Task<URL?, Never>?
+        /// The last refresh: later rejections of the same old link (reads
+        /// fetched ahead) reuse its answer instead of asking again.
+        var lastRefresh: (from: URL, to: URL)?
     }
 
     private enum UpstreamReply: Sendable {
@@ -210,11 +283,14 @@ actor LocalAudioProxy {
     }
 
     /// Returns a `http://127.0.0.1:<port>/stream/<token>.<ext>` URL for `ApoloEngine` / `mpv`,
-    /// registering the stream if needed so playback gets in-flight chunk reuse + 1-chunk lookahead.
+    /// registering the stream if needed so playback gets in-flight chunk reuse and lookahead
+    /// (`ProxyLookaheadPolicy`). With a `refresher`, a link the source's server rejects
+    /// mid-song is replaced by a fresh one to the same file (`SourceRefreshPolicy`).
     func playbackURL(
         for videoId: String,
         sourceURL: String,
-        mimeType: String
+        mimeType: String,
+        refresher: SourceRefresher? = nil
     ) async -> (url: URL, warmedChunk0: Bool)? {
         // nil sends the caller to the direct source URL, still on ApoloEngine.
         guard let remoteURL = URL(string: sourceURL),
@@ -225,6 +301,10 @@ actor LocalAudioProxy {
         }
 
         let token = upsertStream(videoId: videoId, remoteURL: remoteURL, mimeType: mimeType)
+        if let refresher, var registered = streams[token] {
+            registered.refresher = refresher
+            streams[token] = registered
+        }
         activeStreamTokens.removeAll { $0 == token }
         activeStreamTokens.append(token)
         if activeStreamTokens.count > 4 {
@@ -318,7 +398,25 @@ actor LocalAudioProxy {
         let end = start + Self.chunkSize - 1
 
         let task = Task.detached(priority: .utility) { [weak self] () -> (Data, Int64?)? in
-            let reply = await Self.fetchUpstreamRange(url: remoteURL, start: start, end: end)
+            let started = Self.uptime()
+            var reply = await Self.fetchUpstreamRange(url: remoteURL, start: start, end: end)
+            if case .refused(let status) = reply,
+               SourceRefreshPolicy.refreshes(status),
+               let fresh = await self?.refreshedSource(
+                   token: token, failedURL: remoteURL, status: status, chunkIndex: chunkIndex
+               ) {
+                reply = await Self.fetchUpstreamRange(url: fresh, start: start, end: end)
+                switch reply {
+                case .data(_, let freshTotal):
+                    let adopted = await self?.adoptRefreshedSource(
+                        token: token, url: fresh, freshTotal: freshTotal, status: status, chunkIndex: chunkIndex
+                    ) ?? false
+                    if !adopted { reply = .refused(status) }
+                case .refused, .failed:
+                    await self?.logRefresh(token: token, status: status, chunkIndex: chunkIndex, result: "retryFailed")
+                    reply = .refused(status)
+                }
+            }
             var fetched: (Data, Int64?)?
             switch reply {
             case .data(let data, let totalSize):
@@ -328,11 +426,12 @@ actor LocalAudioProxy {
                         token: token,
                         chunkIndex: chunkIndex,
                         data: data,
-                        totalSize: totalSize
+                        totalSize: totalSize,
+                        fetchMs: Int((Self.uptime() - started) * 1000)
                     )
                 }
             case .refused(let status):
-                await self?.noteRefusal(token: token, status: status)
+                await self?.noteRejection(token: token, status: status)
             case .failed:
                 break
             }
@@ -344,17 +443,108 @@ actor LocalAudioProxy {
         return await task.value
     }
 
-    private func scheduleChunkLookahead(token: String, nextChunkIndex: Int) {
+    /// Fetches the chunks after `chunkIndex` ahead of the player, as many as
+    /// `ProxyLookaheadPolicy` allows for this stream.
+    private func scheduleLookahead(token: String, after chunkIndex: Int) {
         guard let state = streams[token] else { return }
-        if state.chunks[nextChunkIndex] != nil || state.inflightChunks[nextChunkIndex] != nil {
-            return
+        let depth = ProxyLookaheadPolicy.depth(
+            lastFetchMs: state.lastFetchMs,
+            refreshable: state.refresher != nil
+        )
+        for next in (chunkIndex + 1)...(chunkIndex + depth) {
+            if state.chunks[next] != nil || state.inflightChunks[next] != nil {
+                continue
+            }
+            if let totalSize = state.totalSize,
+               Int64(next) * Self.chunkSize >= totalSize {
+                return
+            }
+            Task(priority: .utility) { [weak self] in
+                _ = await self?.fetchOrJoinChunk(token: token, chunkIndex: next)
+            }
         }
-        if let totalSize = state.totalSize,
-           Int64(nextChunkIndex) * Self.chunkSize >= totalSize {
-            return
+    }
+
+    /// A fresh link after the source's server rejected `failedURL` with
+    /// `status`, from the stream's refresher: one refresh at a time (others
+    /// wait for it), within `SourceRefreshPolicy`'s budget. nil when the
+    /// stream has no refresher, the budget is spent, or no link came back.
+    private func refreshedSource(
+        token: String,
+        failedURL: URL,
+        status: Int,
+        chunkIndex: Int
+    ) async -> URL? {
+        guard var state = streams[token], let refresher = state.refresher else { return nil }
+        // Another read already moved the stream to a new link, or already
+        // got one for this old link.
+        if state.remoteURL != failedURL { return state.remoteURL }
+        if let last = state.lastRefresh, last.from == failedURL { return last.to }
+        if let running = state.refreshTask { return await running.value }
+        let now = Self.uptime()
+        guard SourceRefreshPolicy.allows(previous: state.refreshAttempts, now: now) else {
+            logRefresh(token: token, status: status, chunkIndex: chunkIndex, result: "budget")
+            return nil
         }
-        Task(priority: .utility) { [weak self] in
-            _ = await self?.fetchOrJoinChunk(token: token, chunkIndex: nextChunkIndex)
+        state.refreshAttempts = SourceRefreshPolicy.recent(state.refreshAttempts, now: now) + [now]
+        let task = Task<URL?, Never> { await refresher() }
+        state.refreshTask = task
+        streams[token] = state
+        let fresh = await task.value
+        if var latest = streams[token] {
+            latest.refreshTask = nil
+            if let fresh { latest.lastRefresh = (failedURL, fresh) }
+            streams[token] = latest
+        }
+        if fresh == nil {
+            logRefresh(
+                token: token, status: status, chunkIndex: chunkIndex, result: "unavailable",
+                ms: Int((Self.uptime() - now) * 1000)
+            )
+        }
+        return fresh
+    }
+
+    /// Moves the stream to `url` if it leads to the same file.
+    private func adoptRefreshedSource(
+        token: String,
+        url: URL,
+        freshTotal: Int64?,
+        status: Int,
+        chunkIndex: Int
+    ) -> Bool {
+        guard var state = streams[token] else { return false }
+        if state.remoteURL == url { return true }
+        guard SourceRefreshPolicy.sameSource(knownTotal: state.totalSize, freshTotal: freshTotal) else {
+            logRefresh(
+                token: token, status: status, chunkIndex: chunkIndex,
+                result: "sizeMismatch known=\(state.totalSize.map(String.init) ?? "?") fresh=\(freshTotal.map(String.init) ?? "?")"
+            )
+            return false
+        }
+        state.remoteURL = url
+        state.refusal = nil
+        streams[token] = state
+        logRefresh(token: token, status: status, chunkIndex: chunkIndex, result: "ok")
+        return true
+    }
+
+    private func logRefresh(token: String, status: Int, chunkIndex: Int, result: String, ms: Int? = nil) {
+        let videoId = streams[token]?.videoId ?? "?"
+        Log.player.info(
+            "PROXY_SOURCE_REFRESH videoId=\(videoId) status=\(status) chunk=\(chunkIndex) "
+                + "result=\(result)\(ms.map { " ms=\($0)" } ?? "")"
+        )
+    }
+
+    /// A rejected request is remembered as a refusal when it is one, and
+    /// for a stream that could refresh its link (the refresh already had
+    /// its chance): the player then gets the server's answer and the app a
+    /// fresh source. Any other rejection stays a failed fetch, as before.
+    private func noteRejection(token: String, status: Int) {
+        guard let state = streams[token] else { return }
+        if UpstreamRefusalPolicy.isRefusal(status) || state.refresher != nil {
+            noteRefusal(token: token, status: status)
         }
     }
 
@@ -375,10 +565,11 @@ actor LocalAudioProxy {
         return refusal.status
     }
 
-    private func storeChunk(token: String, chunkIndex: Int, data: Data, totalSize: Int64?) {
+    private func storeChunk(token: String, chunkIndex: Int, data: Data, totalSize: Int64?, fetchMs: Int) {
         guard var state = streams[token], !data.isEmpty else { return }
         // The server just answered with audio: the URL works again.
         state.refusal = nil
+        state.lastFetchMs = fetchMs
         if let totalSize { state.totalSize = totalSize }
         state.chunks[chunkIndex] = data
         state.chunkOrder.removeAll { $0 == chunkIndex }
@@ -449,7 +640,7 @@ actor LocalAudioProxy {
                     let slice = chunkData.subdata(in: sliceStart..<sliceEndExclusive)
                     let actualEnd = rangeStart + Int64(slice.count) - 1
                     let totalStr = totalSize.map(String.init) ?? "*"
-                    scheduleChunkLookahead(token: token, nextChunkIndex: chunkIdx + 1)
+                    scheduleLookahead(token: token, after: chunkIdx)
                     return HTTPResponseData(
                         statusLine: "HTTP/1.1 206 Partial Content",
                         headers: [
@@ -482,7 +673,8 @@ actor LocalAudioProxy {
             start: rangeStart,
             end: requestedEnd
         )
-        if case .refused(let status) = reply {
+        if case .refused(let status) = reply,
+           UpstreamRefusalPolicy.isRefusal(status) || streams[token]?.refresher != nil {
             noteRefusal(token: token, status: status)
             return HTTPResponseData(
                 statusLine: UpstreamRefusalPolicy.statusLine(status),
@@ -512,7 +704,7 @@ actor LocalAudioProxy {
             }
             let actualEnd = rangeStart + Int64(direct.data.count) - 1
             let totalStr = (direct.totalSize ?? streams[token]?.totalSize).map(String.init) ?? "*"
-            scheduleChunkLookahead(token: token, nextChunkIndex: Int((actualEnd + 1) / Self.chunkSize))
+            scheduleLookahead(token: token, after: Int(actualEnd / Self.chunkSize))
             return HTTPResponseData(
                 statusLine: "HTTP/1.1 206 Partial Content",
                 headers: [
@@ -1024,7 +1216,8 @@ actor LocalAudioProxy {
             let endIdx = Int(min(end + 1, total))
             guard startIdx < endIdx else { return .data(Data(), totalSize: total) }
             return .data(data.subdata(in: startIdx..<endIdx), totalSize: total)
-        case let status where UpstreamRefusalPolicy.isRefusal(status):
+        case let status where SourceRefreshPolicy.refreshes(status):
+            // Callers decide whether a 400 is a refusal (see `noteRejection`).
             return .refused(status)
         default:
             return .failed
