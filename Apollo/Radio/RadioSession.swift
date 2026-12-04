@@ -438,6 +438,7 @@ final class RadioSession {
         extraSeedKeys = Set(extraSeeds.map(RadioKeys.key))
         tuning = RadioTuning()
         picker = RadioPicker(tuning: tuning)
+        feedback.protectedArtist = RadioKeys.artistKey(seed)
         brainPlan = .neutral
         tunedByListener = false
         tiredKeys = []
@@ -812,19 +813,20 @@ final class RadioSession {
         lastInteractionAt = Date()
         let early = seconds.isFinite && seconds < RadioFeedbackPolicy.earlySkipSeconds
         if early { stats.earlySkips += 1 } else { stats.lateSkips += 1 }
-        remember(
-            artist: RadioKeys.artistKey(song),
-            delta: early ? RadioMemoryPolicy.earlySkipDelta : RadioMemoryPolicy.lateSkipDelta
-        )
         let before = feedback
         let decision = feedback.skipped(
             key: RadioKeys.key(song),
             artist: RadioKeys.artistKey(song),
             at: seconds
         )
+        // A browsing skip says as little about the artist as a late one.
+        remember(
+            artist: RadioKeys.artistKey(song),
+            delta: early && !decision.browsing ? RadioMemoryPolicy.earlySkipDelta : RadioMemoryPolicy.lateSkipDelta
+        )
         trace(
             "RADIO_FEEDBACK skip artist=\(RadioKeys.artistKey(song)) at=\(seconds.isFinite ? Int(seconds) : -1)s "
-                + "rebuild=\(decision.rebuildUpcoming) recenter=\(decision.recenter)"
+                + "rebuild=\(decision.rebuildUpcoming) recenter=\(decision.recenter) browsing=\(decision.browsing)"
         )
         apply(decision, before: before)
     }
@@ -1457,7 +1459,10 @@ final class RadioSession {
         guard let measured = energyByKey[key], let target = picker.targetEnergy else { return false }
         let inGenre = RadioGenrePolicy.matches(genreByKey[key], picker.targetGenre) == true
         guard let limit = energyLimit(inGenre: inGenre) else { return false }
-        return abs(measured - target) > max(limit, RadioEnergyPolicy.tolerance * 2) + 0.000_001
+        let inSubgenre = inGenre && picker.targetSubgenre != nil
+            && songs[key].flatMap { subgenre(key: key, artist: RadioKeys.artistKey($0)) } == picker.targetSubgenre
+        let allowed = RadioEnergyPolicy.queueDropLimit(genreLimit: limit, inSubgenre: inSubgenre)
+        return abs(measured - target) > allowed + 0.000_001
     }
 
     /// How far a song's energy may be from the target before it counts as
@@ -1684,7 +1689,7 @@ final class RadioSession {
             let key = RadioKeys.key(song)
             let artists = RadioKeys.artistKeys(song)
             let replaceable = ringByKey[key] != nil && (offset > 0 || nextReplaceable)
-            let jump = RadioGenreFamilies.step(
+            let jump = RadioGenreFamilies.stationStep(
                 from: picker.targetGenre,
                 to: queuedGenre(key: key, artist: RadioKeys.artistKey(song))
             ) >= 2

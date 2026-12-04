@@ -64,12 +64,28 @@ actor PersonalizationService {
         return section
     }
 
+    private func needsTitleRepair(_ entity: SongEntity) -> Bool {
+        let trimmed = entity.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == entity.id || trimmed == "Unknown"
+    }
+
     private func enrichLikedSongs(songs: [SongEntity]) async {
-        for entity in songs where entity.title.isEmpty {
+        var didEnrich = false
+        for entity in songs where needsTitleRepair(entity) {
             guard let metadata = try? await fetchSongMetadata(videoId: entity.id),
                   !metadata.title.isEmpty else { continue }
-            let enriched = SongEntity(sync: SyncSong.merging(entity.toSync(), with: metadata))
+            var patched = entity
+            if patched.title == patched.id || patched.title == "Unknown" {
+                patched.title = ""
+            }
+            let enriched = SongEntity(sync: SyncSong.merging(patched.toSync(), with: metadata))
             try? await db.save(enriched)
+            didEnrich = true
+        }
+        if didEnrich {
+            await MainActor.run {
+                NotificationCenter.default.post(name: .personalizationDataUpdated, object: nil)
+            }
         }
     }
 
@@ -89,13 +105,17 @@ actor PersonalizationService {
 
     private func enrichForgottenFavorites() async {
         guard let songs = try? await db.fetchForgottenFavorites(days: 60, limit: 10) else { return }
-        let toEnrich = songs.filter { $0.title.isEmpty }.prefix(3)
+        let toEnrich = songs.filter(needsTitleRepair).prefix(3)
         guard !toEnrich.isEmpty else { return }
         var didEnrich = false
         for entity in toEnrich {
             guard let metadata = try? await fetchSongMetadata(videoId: entity.id),
                   !metadata.title.isEmpty else { continue }
-            let enriched = SongEntity(sync: SyncSong.merging(entity.toSync(), with: metadata))
+            var patched = entity
+            if patched.title == patched.id || patched.title == "Unknown" {
+                patched.title = ""
+            }
+            let enriched = SongEntity(sync: SyncSong.merging(patched.toSync(), with: metadata))
             try? await db.save(enriched)
             didEnrich = true
         }

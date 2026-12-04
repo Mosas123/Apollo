@@ -64,6 +64,11 @@ struct RadioV2Checks {
         brainPlan()
         saferOpeningAndSmootherJumps()
         recommendEngine()
+        browsingSkipsWeighLess()
+        seedArtistIsProtected()
+        strictStationGenres()
+        stationKeepsItsGenreFirst()
+        subgenreKeepsItsSlowerSongs()
         print("RadioV2Checks passed")
     }
 
@@ -1209,6 +1214,98 @@ struct RadioV2Checks {
         input.queueSoundProfiles = 3
         precondition(RadioDiagnostics.transitions(input)
             == "Genre jumps between songs in a row: 2 of 2 known pairs · sound profiles: 3/5")
+    }
+
+    /// Build 1062: four skips in 24 s, three in the first second. Only the
+    /// first of a quick run counts in full.
+    static func browsingSkipsWeighLess() {
+        var policy = RadioFeedbackPolicy()
+        policy.protectedArtist = "prince royce"
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let first = policy.skipped(key: "perdedor", artist: "aventura", at: 0.5, now: start)
+        precondition(!first.browsing, "the first skip of a run is a real early skip")
+        precondition(abs(policy.weight(for: "aventura") - RadioFeedbackPolicy.earlySkipPenalty) < 0.0001)
+        let second = policy.skipped(key: "robare", artist: "prince royce", at: 1, now: start.addingTimeInterval(1.6))
+        precondition(second.browsing, "a skip in the first second, 1.6 s later, is browsing")
+        precondition(abs(policy.weight(for: "prince royce") - RadioFeedbackPolicy.lateSkipPenalty) < 0.0001)
+        let third = policy.skipped(key: "imitadora", artist: "romeo santos", at: 1, now: start.addingTimeInterval(4.9))
+        precondition(third.browsing && third.recenter, "browsing still counts toward a re-centre")
+        precondition(!policy.isRemoved("romeo santos"))
+        let considered = policy.skipped(key: "tacones", artist: "yatra", at: 16, now: start.addingTimeInterval(24))
+        precondition(!considered.browsing, "16 s into a song is a real early skip")
+        precondition(abs(policy.weight(for: "yatra") - RadioFeedbackPolicy.earlySkipPenalty) < 0.0001)
+        let later = policy.skipped(key: "dile", artist: "don omar", at: 2, now: start.addingTimeInterval(60))
+        precondition(!later.browsing, "a skip long after the last one is not browsing")
+    }
+
+    /// The seed's artist is never removed and never drops below one
+    /// early-skip penalty.
+    static func seedArtistIsProtected() {
+        var policy = RadioFeedbackPolicy()
+        policy.protectedArtist = "seed"
+        _ = policy.skipped(key: "s1", artist: "seed", at: 5)
+        policy.completed(key: "ok")
+        _ = policy.skipped(key: "s2", artist: "seed", at: 12)
+        precondition(!policy.isRemoved("seed"), "two early skips don't remove the seed's artist")
+        precondition(abs(policy.weight(for: "seed") - RadioFeedbackPolicy.earlySkipPenalty) < 0.0001)
+        policy.completed(key: "ok2")
+        _ = policy.skipped(key: "s3", artist: "other", at: 5)
+        policy.completed(key: "ok3")
+        _ = policy.skipped(key: "s4", artist: "other", at: 7)
+        precondition(policy.isRemoved("other"), "other artists still go after two early skips")
+    }
+
+    /// A tropical station is its tradition: Latin pop is a jump for it,
+    /// though still a smooth step between two songs in a row.
+    static func strictStationGenres() {
+        func station(_ target: String, _ genre: String?) -> Int {
+            RadioGenreFamilies.stationStep(from: target, to: genre)
+        }
+        precondition(station("bachata", "latin pop") == 2, "Latin pop is not part of a bachata station")
+        precondition(RadioGenreFamilies.step(from: "bachata", to: "latin pop") == 1, "but still a smooth transition")
+        precondition(station("bachata", "salsa") == 0, "salsa is tropical")
+        precondition(station("bachata", "reggaeton") == 2)
+        precondition(station("bachata", "regional mexicano") == 2)
+        precondition(station("bachata", nil) == 0, "unknown never blocks")
+        precondition(station("reggaeton", "latin pop") == 1, "a reggaeton station keeps its pop crossovers")
+        precondition(station("reggaeton", "trap") == 1, "neighbours stay neighbours")
+        precondition(station("Latin Music", "salsa") == 1, "an umbrella can't tell")
+    }
+
+    /// The picker takes the station's genres while any are left, and falls
+    /// back to the rest only when nothing else fits.
+    static func stationKeepsItsGenreFirst() {
+        var picker = RadioPicker()
+        picker.targetGenre = "tropical"
+        var pool: [RadioCandidate] = []
+        for index in 0..<4 {
+            pool.append(RadioCandidate(
+                key: "pop\(index)", artistKey: "pop\(index)", ring: .discovery,
+                vibe: 0.95, popularity: 0.9, genre: "Pop Latino"
+            ))
+            pool.append(RadioCandidate(
+                key: "bachata\(index)", artistKey: "bachata\(index)", ring: .near,
+                vibe: 0.4, popularity: 0.3, genre: "bachata"
+            ))
+        }
+        var generator = SplitMix64(state: 7)
+        let picks = picker.pick(4, from: pool, using: &generator)
+        precondition(picks.count == 4 && picks.allSatisfy { $0.key.hasPrefix("bachata") },
+                     "Latin pop waits while bachatas are left, even with better scores")
+        let rest = picker.pick(2, from: pool, using: &generator)
+        precondition(rest.count == 2 && rest.allSatisfy { $0.key.hasPrefix("pop") },
+                     "then the rest, rather than silence")
+    }
+
+    /// Queue drops for energy: the station's own subgenre gets the widest
+    /// genre tolerance.
+    static func subgenreKeepsItsSlowerSongs() {
+        let ceiling = RadioEnergyPolicy.genreToleranceCeiling
+        precondition(abs(RadioEnergyPolicy.queueDropLimit(genreLimit: 0.23, inSubgenre: true) - ceiling) < 0.0001)
+        precondition(abs(RadioEnergyPolicy.queueDropLimit(genreLimit: 0.23, inSubgenre: false) - 0.30) < 0.0001)
+        precondition(abs(RadioEnergyPolicy.queueDropLimit(genreLimit: 0.33, inSubgenre: false) - 0.33) < 0.0001)
+        // Build 1062: "Dile al Amor" at 0.52 and "Princesa" at 0.49 against 0.82.
+        precondition(abs(0.82 - 0.49) <= RadioEnergyPolicy.queueDropLimit(genreLimit: 0.23, inSubgenre: true))
     }
 
     /// Without MusicBrainz tags, the artist's own songs tell whether the

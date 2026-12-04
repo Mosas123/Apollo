@@ -332,6 +332,22 @@ This requires a PR in ApoloEngine and happens **only when Nelson says so**.
 - [x] On-device QA: start, long sessions, control changes, likes and skips.
 - [x] Merge to `main` with QA and a stable build.
 
+### QA Dec 3: build 1062, Rechazame radio
+
+- La Bachata and Explícale stayed out. The anchor ring was picked (4 of 26).
+- Latin pop got in (Maluma, Marc Anthony queued; Yatra played): bridges,
+  meant only for transitions, also decided station membership. Fixed:
+  `stationStep` makes bridges a jump for strict stations (tropical,
+  regional Mexican); the queue drop uses it and the picker takes
+  on-station songs first.
+- Three slower bachatas (0.49–0.52 against 0.82) were dropped for energy.
+  Fixed: the station's own subgenre gets the widest genre tolerance (0.35).
+- A test burst of quick skips cost the seed's own artist ×0.6. Fixed:
+  skips in a song's first 3 s within 10 s of the previous one are browsing
+  (×0.85, never remove); the seed's artist never drops below ×0.6.
+- Discovery came out at 31 % against 50 %: the subgenre floor and the
+  re-centre after the skip burst favour the near ring. Watching it.
+
 ## Closing rule for every phase
 
 Small change → pure tests → push → CI IPA → QA on the iPhone → tick the phase.

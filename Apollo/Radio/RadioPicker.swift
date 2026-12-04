@@ -176,9 +176,15 @@ struct RadioPicker: Sendable {
             let allowed = pool.filter {
                 !used.contains($0.key) && rule.allows($0.artistKeys, after: artistHistory)
             }
+            // The station's own genres while any are left: a song a jump
+            // away from the station's genre is only a last resort.
+            let onStation = allowed.filter {
+                RadioGenreFamilies.stationStep(from: targetGenre, to: $0.genre) < 2
+            }
+            let base = onStation.isEmpty ? allowed : onStation
             // Fluency is soft: it only applies while something smooth is
             // left. A genre jump weighs more than an energy jump.
-            let gentle = allowed.filter {
+            let gentle = base.filter {
                 RadioGenreFamilies.step(from: lastGenre, to: $0.genre) <= Self.maxGenreStep
             }
             lastAllowed = allowed.count
@@ -186,10 +192,10 @@ struct RadioPicker: Sendable {
             let smooth = gentle.filter {
                 RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy, limit: maxJump)
             }
-            let even = allowed.filter {
+            let even = base.filter {
                 RadioEnergyPolicy.allowsJump(from: lastEnergy, to: $0.energy, limit: maxJump)
             }
-            let eligible = keepingSubgenre([smooth, gentle, even].first { !$0.isEmpty } ?? allowed)
+            let eligible = keepingSubgenre([smooth, gentle, even].first { !$0.isEmpty } ?? base)
             if leadIn {
                 // Safest first: no discovery yet, and no ring quota. Songs whose
                 // own energy is known to match the target come first: an

@@ -31,3 +31,30 @@ The new diagnostic messages avoid printing signed media URLs, music identifiers,
 CI build and IPA artifact first; then physical iOS 27 testing. Keep this PR draft and do not merge without reviewed log evidence and owner sign-off.
 Apple: https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions
 Apple: https://developer.apple.com/documentation/avfaudio/avaudiosession/interruptionnotification
+
+## Calls without an end notification (build 1063)
+
+Build 1061: a FaceTime call interrupted Apollo and iOS never sent the
+interruption's end. Apple does not guarantee it. Apollo stayed paused
+through four foregrounds until a manual Play 14 minutes later.
+
+The interruption now records whether a call was active (`CXCallObserver`,
+checked again 1.5 s later). When the call is over, Apollo resumes on its
+own if all of these hold (`CallEndResumePolicy`):
+
+- the user was listening and did not pause during the call;
+- the same song is selected;
+- no headphones were removed or added since (AirPods into the case);
+- no other app is playing (`secondaryAudioShouldBeSilencedHint`);
+- less than 10 minutes passed since the call started.
+
+It is checked when CallKit reports the call ended and on the next app
+activation. Any other interruption still waits for the user, as before.
+Log lines: `AUDIO_RECOVERY ... callCheck.seen=`, `callEnded.autoResume`,
+`callEnded.resumeBlocked.<reason>`, `AUDIO_INTERRUPTION ended inferred=callEnded`.
+
+`AUDIO_SESSION_STATE` (category, mode, routing policy, options, output port
+types, other audio, active calls, published playback rate) is logged on
+foreground, route changes and interruptions, to explain why iOS pauses
+Apple Music but sends Apollo nothing when one AirPod comes out (build 1062).
+

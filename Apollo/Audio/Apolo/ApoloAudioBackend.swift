@@ -28,6 +28,7 @@ final class ApoloAudioBackend {
         engine.setDiagnosticHandler { [weak self] event in
             Log.player.info("APOLO_DIAG \(event)")
             self?.recordSeekDiagnostic(event)
+            TransitionGapRecorder.engineDiagnostic(event)
         }
         // Read-only copies of the decoded audio for the radio's style model.
         // The listener ignores them unless a radio asked to hear its seed.

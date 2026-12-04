@@ -68,6 +68,7 @@ enum PlaybackQueue {
     /// original catalogue id lets us still recognise it.
     private static func isRadioSeedCurrent(_ song: SongItem) -> Bool {
         let nowPlaying = NowPlaying.shared
+        guard nowPlaying.isPlaying || nowPlaying.isResolvingNext else { return false }
         if nowPlaying.videoId == song.videoId { return true }
         guard nowPlaying.queueSongs.indices.contains(nowPlaying.queueIndex) else { return false }
         let current = nowPlaying.queueSongs[nowPlaying.queueIndex]
