@@ -1,0 +1,57 @@
+name: G0 Apollo A2 binding audit
+on:
+  push:
+    branches:
+      - diag/g0-a2-binding-20261204
+    paths:
+      - .github/workflows/g0-a2-binding.yml
+      - scripts/g0-a2-binding-audit.py
+permissions:
+  contents: read
+concurrency:
+  group: g0-a2-binding-only
+  cancel-in-progress: false
+jobs:
+  binding:
+    name: A2 device build and symbol provenance
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: '26.6'
+      - name: Prepare single-arm diagnostic overlay
+        run: |
+          test "$(git hash-object scripts/g0-a2-app-build.sh)" = c8009a70cb1a32966b9147dbd91ad64c7535aa2f
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('scripts/g0-a2-app-build.sh').read_text()
+          def replace(old,new):
+              global s
+              assert s.count(old)==1, old
+              s=s.replace(old,new)
+          replace('for arm in legacy a2; do','for arm in a2; do')
+          start=s.index("if arm=='a2':\n    prev=json.loads")
+          end=s.index('\ndirs=',start)
+          replace(s[start:end],"assert set(by)=={'apoloffmpeg','grdb.swift','marquee','mpvkit','nuke'}, 'unexpected package graph'")
+          replace('    python3 scripts/g0-a2-app-audit.py','    python3 scripts/g0-a2-app-audit.py\n    python3 scripts/g0-a2-binding-audit.py')
+          Path('scripts/.g0-a2-binding-build.sh').write_text(s)
+          PY
+          bash -n scripts/.g0-a2-binding-build.sh
+          python3 -m py_compile scripts/g0-a2-binding-audit.py
+      - name: Inspect A2 device build and symbol providers
+        run: bash scripts/.g0-a2-binding-build.sh
+      - name: Preserve technical reports only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: g0-a2-binding-reports
+          path: build/g0-a2-report/
+          if-no-files-found: warn
+      - name: Verify no IPA
+        if: always()
+        run: test ! -e build/Apollo.ipa
