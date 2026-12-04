@@ -1,0 +1,45 @@
+name: Apollo experimental single-engine build
+on:
+  push:
+    branches:
+      - experimental/apolo-only-20261204
+    paths:
+      - .github/workflows/apolo-only-build.yml
+      - scripts/apolo-only-build.sh
+      - scripts/apolo-only-audit.py
+      - Apollo/**
+      - Apollo.xcodeproj/**
+permissions:
+  contents: read
+concurrency:
+  group: apolo-only-build
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Unsigned device build and A2 provenance
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: '26.6'
+      - name: Validate diagnostic scripts
+        run: |
+          bash -n scripts/apolo-only-build.sh
+          python3 -m py_compile scripts/apolo-only-audit.py
+      - name: Build and inspect
+        run: bash scripts/apolo-only-build.sh
+      - name: Preserve reports
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: apolo-only-build-reports
+          path: build/apolo-only-report/
+          if-no-files-found: warn
+      - name: Verify no IPA
+        if: always()
+        run: test ! -e build/Apollo.ipa
