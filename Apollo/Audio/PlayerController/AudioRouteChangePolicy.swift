@@ -127,3 +127,43 @@ enum ForegroundInterruptionRecoveryPolicy {
             && expectedGeneration == currentGeneration
     }
 }
+
+/// Whether a call's interruption that iOS never ended may be resumed
+/// automatically. Only calls qualify: a call ending is what Apple Music
+/// resumes after, while any other app taking the audio keeps Apollo paused
+/// until the user plays again (see `ForegroundInterruptionRecoveryPolicy`).
+enum CallEndResumePolicy {
+    /// After this long the user has moved on; resuming would be a surprise.
+    static let window: TimeInterval = 600
+
+    enum Decision: String, Equatable, Sendable {
+        case resume
+        case callActive
+        case notListening
+        case otherSelection
+        case routeChanged
+        case otherAudio
+        case tooLate
+    }
+
+    static func decide(
+        callActive: Bool,
+        wasPlaying: Bool,
+        desiredPlaying: Bool,
+        sameSelection: Bool,
+        routeChangedSinceInterruption: Bool,
+        otherAudioPlaying: Bool,
+        secondsSinceInterruptionBegan: TimeInterval
+    ) -> Decision {
+        if callActive { return .callActive }
+        // Paused before the call, or paused by the user during it.
+        guard wasPlaying, desiredPlaying else { return .notListening }
+        guard sameSelection else { return .otherSelection }
+        // Headphones out (or new ones) since: never resume on a new output.
+        guard !routeChangedSinceInterruption else { return .routeChanged }
+        guard !otherAudioPlaying else { return .otherAudio }
+        guard secondsSinceInterruptionBegan >= 0,
+              secondsSinceInterruptionBegan <= window else { return .tooLate }
+        return .resume
+    }
+}

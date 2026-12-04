@@ -14,6 +14,7 @@ import Combine
 import AVFoundation
 import UIKit
 import Metal
+import CallKit
 
 // MARK: - DetectedCrop (parsed from mpv log)
 
@@ -103,6 +104,17 @@ final class PlayerController {
     /// Never authorizes automatic speaker playback.
     private var unplugManualPlayPermit: HeadphoneUnplugManualPlayPermit?
     private var apoloAudioInterruptionActive = false
+    /// A phone or FaceTime call was active during the CURRENT interruption.
+    /// iOS often never sends that interruption's end (build 1061: a FaceTime
+    /// call left Apollo paused until a manual Play 14 minutes later).
+    private var interruptionCallSeen = false
+    /// Calls on the system (cellular, FaceTime, VoIP), read-only.
+    private let callObserver = CXCallObserver()
+    /// Kept alive: tells the player when a call ends, even in the background.
+    private var callEndWatcher: CallEndWatcher?
+    /// Loopback ports the proxy replaced. A paused song still holding one
+    /// is reloaded on Play instead of failing its first read.
+    private var staleProxyPorts: Set<UInt16> = []
     /// The route at the start of the CURRENT interruption. Without a route
     /// change, an explicit foreground Play can safely ask iOS to reactivate.
     private var interruptionRouteGeneration: UInt64?
@@ -280,6 +292,7 @@ final class PlayerController {
         setupRemoteCommands()
         observeInterruptions()
         observeAudioSessionReset()
+        observeCallEnds()
         startMpv()
     }
 
@@ -818,7 +831,11 @@ extension PlayerController {
             pendingAudioSessionResume = nil
         }
         if apoloIsActive {
-            if paused { apoloBackend?.pause() } else { apoloBackend?.play() }
+            if paused {
+                apoloBackend?.pause()
+            } else if !reloadIfOnStaleProxyPort() {
+                apoloBackend?.play()
+            }
         } else {
             withMpv { mpv in
                 var flag: Int32 = paused ? 1 : 0
@@ -1638,6 +1655,7 @@ extension PlayerController {
             return false
         }
         apoloAudioInterruptionActive = false
+        interruptionCallSeen = false
         interruptionRouteGeneration = nil
         explicitRecoverySelection = nil
         apoloLastInterruptionEndedAt = Date()
@@ -1717,7 +1735,20 @@ extension PlayerController {
                 id: NowPlaying.shared.videoId,
                 generation: NowPlaying.shared.playbackGeneration
             )
+            interruptionCallSeen = callObserver.calls.contains { !$0.hasEnded }
             traceRecovery("legacyBegan")
+            logAudioSessionState(reason: "interruptionBegan")
+            // The call can register a moment after the interruption starts.
+            let callCheckID = recoveryID
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let self, self.apoloAudioInterruptionActive,
+                      self.recoveryID == callCheckID else { return }
+                if self.callObserver.calls.contains(where: { !$0.hasEnded }) {
+                    self.interruptionCallSeen = true
+                }
+                self.traceRecovery("callCheck.seen=\(self.interruptionCallSeen)")
+            }
             let wasSuspended = (userInfo[AVAudioSessionInterruptionWasSuspendedKey] as? Bool) ?? false
             Log.player.info("AUDIO_RECOVERY_LEGACY wasSuspended=\(wasSuspended) uptimeMs=\(Int(ProcessInfo.processInfo.systemUptime * 1000))")
             Log.player.info("AUDIO_INTERRUPTION began")
@@ -1736,6 +1767,7 @@ extension PlayerController {
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
             let systemAllowsResume = options.contains(.shouldResume) || wasPlayingBeforeInterruption
             apoloAudioInterruptionActive = false
+            interruptionCallSeen = false
             interruptionRouteGeneration = nil
             explicitRecoverySelection = nil
             apoloLastInterruptionEndedAt = Date()
@@ -1747,7 +1779,11 @@ extension PlayerController {
             recoveryPositionAtEnd = apoloIsActive ? apoloBackend?.currentTime : nil
             traceRecovery("legacyEnded.systemAllowsResume=\(systemAllowsResume)")
             Log.player.info("AUDIO_INTERRUPTION ended")
-            Task { await LocalAudioProxy.shared.noteLifecycle("interruptionEnded") }
+            Task { @MainActor [weak self] in
+                if let change = await LocalAudioProxy.shared.noteLifecycle("interruptionEnded") {
+                    self?.noteProxyRebind(change)
+                }
+            }
             let interruptedIdentity = interruptedPlaybackIdentity
             Task { @MainActor in
                 guard let interruptedIdentity,
@@ -1813,6 +1849,7 @@ extension PlayerController {
               let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
 
         Log.player.info("ROUTE_CHANGE reason=\(reason.rawValue)")
+        Task { @MainActor [weak self] in self?.logAudioSessionState(reason: "routeChange\(reason.rawValue)") }
         let event: AudioRouteChangePolicy.Event
         switch reason {
         case .newDeviceAvailable:
@@ -2158,6 +2195,17 @@ extension PlayerController {
             return .success
         }
 
+        // No UI shows Stop; it is handled (as Pause) and logged so a device
+        // log shows every command iOS sends, e.g. when an AirPod comes out
+        // (build 1062: Apple Music paused, Apollo received nothing).
+        center.stopCommand.removeTarget(nil)
+        center.stopCommand.isEnabled = true
+        center.stopCommand.addTarget { [weak self] _ in
+            Log.player.info("REMOTE_COMMAND stop fired")
+            Task { @MainActor [weak self] in self?.setPaused(true) }
+            return .success
+        }
+
         center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { _ in
             Log.player.info("REMOTE_COMMAND next fired")
@@ -2223,12 +2271,17 @@ extension PlayerController {
             Log.player.info("AUDIO_RECOVERY_APP willEnterForeground uptimeMs=\(Int(ProcessInfo.processInfo.systemUptime * 1000))")
             // iOS may have reclaimed the loopback socket while suspended:
             // check it (and replace it) before the next song needs it.
-            Task { await LocalAudioProxy.shared.noteLifecycle("foreground") }
+            Task { @MainActor [weak self] in
+                if let change = await LocalAudioProxy.shared.noteLifecycle("foreground") {
+                    self?.noteProxyRebind(change)
+                }
+            }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.traceRecovery("appForeground")
                 self.assertAudioSession(reason: "willEnterForeground")
                 self.updateNowPlayingProgress()
+                self.logAudioSessionState(reason: "foreground")
             }
         }
         NotificationCenter.default.addObserver(
@@ -2239,6 +2292,7 @@ extension PlayerController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.traceRecovery("appActive")
+                self.resumeAfterCallIfSafe(trigger: "appActive")
                 self.retryDeferredAudioSessionResume(reason: "didBecomeActive")
                 NowPlaying.shared.refreshRadioMetadataForCurrentStation()
             }
@@ -2254,6 +2308,169 @@ extension Array where Element == String {
         return ptrs.withUnsafeMutableBufferPointer { buf in
             body(buf.baseAddress)
         }
+    }
+}
+
+// MARK: - Call ends, proxy rebinds and audio-session diagnostics
+
+/// Tells the player when a call (cellular, FaceTime, VoIP) ends.
+private final class CallEndWatcher: NSObject, CXCallObserverDelegate {
+    private let onCallEnded: @Sendable () -> Void
+
+    init(onCallEnded: @escaping @Sendable () -> Void) {
+        self.onCallEnded = onCallEnded
+    }
+
+    func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        if call.hasEnded { onCallEnded() }
+    }
+}
+
+extension PlayerController {
+    fileprivate func observeCallEnds() {
+        let watcher = CallEndWatcher { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.traceRecovery("callObserver.ended")
+                self?.resumeAfterCallIfSafe(trigger: "callEnded")
+            }
+        }
+        callObserver.setDelegate(watcher, queue: nil)
+        callEndWatcher = watcher
+    }
+
+    /// iOS often never ends a call's interruption (build 1061: FaceTime, no
+    /// `.ended`, Apollo silent until a manual Play 14 minutes later). When
+    /// the call is over, the user was listening, nothing else plays, the
+    /// headphones didn't change and less than 10 minutes passed, resume as
+    /// Apple Music does. Any other interruption still waits for the user.
+    fileprivate func resumeAfterCallIfSafe(trigger: String) {
+        guard apoloAudioInterruptionActive, interruptionCallSeen else { return }
+        let callActive = callObserver.calls.contains { !$0.hasEnded }
+        let sameSelection = interruptedPlaybackIdentity.map {
+            $0.id == NowPlaying.shared.videoId && $0.generation == NowPlaying.shared.playbackGeneration
+        } ?? false
+        let routeChanged = interruptionRouteGeneration.map { $0 != routeChangeGeneration } ?? true
+        let elapsed = recoveryBegin.map { ProcessInfo.processInfo.systemUptime - $0 } ?? .infinity
+        let otherAudio = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
+        let decision = CallEndResumePolicy.decide(
+            callActive: callActive,
+            wasPlaying: wasPlayingBeforeInterruption,
+            desiredPlaying: wantsPlayback,
+            sameSelection: sameSelection,
+            routeChangedSinceInterruption: routeChanged,
+            otherAudioPlaying: otherAudio,
+            secondsSinceInterruptionBegan: elapsed
+        )
+        guard decision == .resume else {
+            traceRecovery("callEnded.resumeBlocked.\(trigger).\(decision.rawValue)")
+            return
+        }
+        guard assertAudioSession(reason: "callEndedWithoutNotice") else {
+            traceRecovery("callEnded.activationDenied.\(trigger)")
+            return
+        }
+        apoloAudioInterruptionActive = false
+        interruptionCallSeen = false
+        interruptionRouteGeneration = nil
+        explicitRecoverySelection = nil
+        apoloLastInterruptionEndedAt = Date()
+        recoveryEnd = ProcessInfo.processInfo.systemUptime
+        recoveryPositionAtEnd = apoloIsActive ? apoloBackend?.currentTime : nil
+        interruptedPlaybackIdentity = nil
+        pendingAudioSessionResume = nil
+        wasPlayingBeforeInterruption = false
+        traceRecovery("callEnded.autoResume.\(trigger)")
+        Log.player.notice(
+            "AUDIO_INTERRUPTION ended inferred=callEnded trigger=\(trigger) afterSec=\(Int(elapsed))"
+        )
+        Task { @MainActor [weak self] in
+            if let change = await LocalAudioProxy.shared.noteLifecycle("interruptionEnded") {
+                self?.noteProxyRebind(change)
+            }
+            self?.setPaused(false, forceBackendCommand: true, systemRecovery: true)
+        }
+    }
+
+    /// The proxy replaced its listener: URLs on the old port are dead.
+    fileprivate func noteProxyRebind(_ change: (old: UInt16, new: UInt16)) {
+        staleProxyPorts.insert(change.old)
+        staleProxyPorts.remove(change.new)
+        let current = NowPlaying.shared.currentStreamURL.flatMap { URL(string: $0) }
+        Log.player.info(
+            "PROXY_REBIND_NOTED oldPort=\(change.old) newPort=\(change.new) "
+                + "currentOnOld=\(current?.port == Int(change.old))"
+        )
+    }
+
+    /// Play on a song still loaded from a replaced proxy port would read
+    /// from a dead socket, play its buffer and cut (build 1061: 0.6 s).
+    /// Reload it at the same position through the new port instead.
+    fileprivate func reloadIfOnStaleProxyPort() -> Bool {
+        guard !staleProxyPorts.isEmpty,
+              NowPlaying.shared.playbackKind != .radio,
+              let raw = NowPlaying.shared.currentStreamURL,
+              let url = URL(string: raw),
+              LocalAudioProxy.token(in: url) != nil,
+              let port = url.port.flatMap({ UInt16(exactly: $0) }),
+              staleProxyPorts.contains(port) else { return false }
+        let videoId = NowPlaying.shared.videoId
+        let selection = NowPlaying.shared.playbackGeneration
+        let position = currentTime
+        let title = NowPlaying.shared.displayTitle
+        let artist = NowPlaying.shared.displayArtist
+        let duration = NowPlaying.shared.duration
+        let losslessLabel = NowPlaying.shared.losslessFormatLabel
+        let qualityLabel = NowPlaying.shared.qualityBadgeLabel
+        let requestSerial = playRequestSerial
+        Log.player.notice(
+            "PROXY_REPOINT videoId=\(videoId ?? "nil") oldPort=\(port) at=\(String(format: "%.1f", position))"
+        )
+        Task { @MainActor [weak self] in
+            let recovery = await LocalAudioProxy.shared.recoverPlaybackURL(after: url)
+            guard let self, NowPlaying.shared.videoId == videoId,
+                  NowPlaying.shared.playbackGeneration == selection,
+                  PlaybackIntentGuard.isLatest(serial: requestSerial, latestSerial: self.playRequestSerial),
+                  self.wantsPlayback else { return }
+            if recovery?.sourceRefusal != nil {
+                NowPlaying.shared.rememberInterruptedPlayback(position, for: videoId)
+                NowPlaying.shared.stopped(videoId: videoId, isEof: false)
+                return
+            }
+            guard let recovery else {
+                self.apoloBackend?.play()
+                return
+            }
+            await self.play(
+                url: recovery.url.absoluteString,
+                title: title,
+                artist: artist,
+                videoId: videoId,
+                duration: duration,
+                losslessLabel: losslessLabel,
+                qualityLabel: qualityLabel,
+                startAt: position,
+                intentGeneration: selection,
+                sourceMIMEType: recovery.mimeType,
+                bypassSponsorBlock: true
+            )
+        }
+        return true
+    }
+
+    /// One line describing the audio session and output, for device logs
+    /// (no device names: port types only).
+    fileprivate func logAudioSessionState(reason: String) {
+        let session = AVAudioSession.sharedInstance()
+        let outputs = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ",")
+        let rate = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate]
+        Log.player.info(
+            "AUDIO_SESSION_STATE reason=\(reason) category=\(session.category.rawValue) "
+                + "mode=\(session.mode.rawValue) policy=\(session.routeSharingPolicy.rawValue) "
+                + "options=\(session.categoryOptions.rawValue) outputs=[\(outputs)] "
+                + "otherAudio=\(session.isOtherAudioPlaying) silenceHint=\(session.secondaryAudioShouldBeSilencedHint) "
+                + "calls=\(callObserver.calls.filter { !$0.hasEnded }.count) "
+                + "nowPlayingRate=\(rate.map { "\($0)" } ?? "none")"
+        )
     }
 }
 
@@ -3093,6 +3310,18 @@ extension PlayerController {
                           serial: fallbackRequestSerial,
                           latestSerial: self.playRequestSerial
                       ) else { return }
+                if let refusal = recovery?.sourceRefusal {
+                    // The source's server refused the URL itself (an expired
+                    // or revoked link): the same URL direct or on mpv cannot
+                    // work. Go straight to a fresh source at this position
+                    // (build 1062: two dead retries before that, 0.5 s).
+                    Log.player.notice(
+                        "APOLO_SOURCE_REFUSED videoId=\(videoId ?? "nil") status=\(refusal) "
+                            + "at=\(String(format: "%.1f", position)) action=reResolve"
+                    )
+                    NowPlaying.shared.stopped(videoId: videoId, isEof: false)
+                    return
+                }
                 if !retryUsed, let recovery {
                     self.apoloTransportRetry = (videoId, selection)
                     Log.player.notice(

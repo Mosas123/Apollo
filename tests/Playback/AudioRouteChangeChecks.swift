@@ -279,6 +279,49 @@ struct AudioRouteChangeChecks {
         ), "Explicit Pause continues to win during async source loading")
         checks += 1
 
+        // Build 1061: a FaceTime call, no interruption.ended, foreground
+        // 101 s later with the call over and nothing else playing.
+        func callEnd(
+            callActive: Bool = false,
+            wasPlaying: Bool = true,
+            desired: Bool = true,
+            same: Bool = true,
+            routeChanged: Bool = false,
+            otherAudio: Bool = false,
+            seconds: TimeInterval = 101
+        ) -> CallEndResumePolicy.Decision {
+            CallEndResumePolicy.decide(
+                callActive: callActive,
+                wasPlaying: wasPlaying,
+                desiredPlaying: desired,
+                sameSelection: same,
+                routeChangedSinceInterruption: routeChanged,
+                otherAudioPlaying: otherAudio,
+                secondsSinceInterruptionBegan: seconds
+            )
+        }
+        precondition(callEnd() == .resume, "A finished call resumes what was playing")
+        checks += 1
+        precondition(callEnd(callActive: true) == .callActive, "Never while the call goes on (FaceTime in PiP)")
+        checks += 1
+        precondition(callEnd(wasPlaying: false) == .notListening, "Never if it was paused before the call")
+        checks += 1
+        precondition(callEnd(desired: false) == .notListening, "Never after a user Pause during the call")
+        checks += 1
+        precondition(callEnd(same: false) == .otherSelection, "Never for a song chosen since")
+        checks += 1
+        precondition(
+            callEnd(routeChanged: true) == .routeChanged,
+            "Never after headphones came out or changed (AirPods put in the case)"
+        )
+        checks += 1
+        precondition(callEnd(otherAudio: true) == .otherAudio, "Never over another app's audio")
+        checks += 1
+        precondition(callEnd(seconds: 601) == .tooLate, "Never after 10 minutes")
+        checks += 1
+        precondition(callEnd(seconds: 600) == .resume, "Up to 10 minutes")
+        checks += 1
+
         print("PASS: \(checks) Bluetooth route-change recovery checks")
     }
 }
