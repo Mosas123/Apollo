@@ -350,3 +350,31 @@ Implemented:
 Phase 2 (routing external sources through the proxy/prebuffer, adaptive
 warming) waits for the proxy recovery to be proven on device. Phase 4
 (`enqueueNext`) waits for the engine.
+
+## 7. Build 1062 evidence and what is implemented
+
+Build 1062 (engine 6c7c084, FFmpegBuild c12701e), 57 minutes:
+
+- FLAC → FLAC through the warm proxy: 431–531 ms (median about 485 ms).
+  `engineEndMs` 310–351 ms is the engine's finish padding, about 70 % of
+  the gap; reported to the engine team.
+- FLAC → local m4a: 562 ms.
+- One outlier, **4.1 s** ("Enamoraito"): its JioSaavn file (10.7 MB) had
+  been downloaded, but the 240 s link cache aged out during a 4:15 song.
+  The re-resolved link did not match the download and played remotely
+  (2.8 s to open).
+- Skips into JioSaavn songs that were not ready: 1.3–2.7 s to first audio
+  (remote AVPlayer), while whole-file downloads took 0.4–0.6 s.
+
+Implemented:
+
+- **Finished downloads never expire.** `StreamPrebuffer` keeps the source
+  of each finished download, and the play path starts from it
+  (`PERF_STEP prebufferedHit`) whenever it is still an acceptable source,
+  however old its link.
+- **Whole-file wait.** A JioSaavn start joins or starts the download and
+  waits up to 0.9 s for it (`PERF_STEP localFileWait`) before streaming.
+- **Lossless recall.** A song played from a lossless source in the last
+  30 minutes waits up to 1.5 s (not 0.42 s) for the lossless lookup on a
+  fresh start, so Previous after the cache expired keeps the FLAC.
+

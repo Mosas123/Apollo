@@ -279,6 +279,29 @@ the foreground, while the current song streams through the proxy. That
 song's next chunk read fails, and the failed-open path retries it at its
 position. Expect a short glitch rather than silence.
 
+## 5.2 Build 1062 follow-ups (Dec 3)
+
+Build 1062 (engine 6c7c084): no stale-port failure in 57 minutes, but
+three proxy findings.
+
+- **Source refusal.** YouTube answered 403 after the first MiB. The proxy
+  turned it into a 502, the engine retried three times, then Apollo retried
+  the same URL directly and on mpv before re-resolving: about 0.5 s lost on
+  dead URLs. Now an upstream 401/403/404/410 is remembered per stream for
+  60 s and passed on with its own status; `recoverPlaybackURL` reports it
+  (`ProxyRecovery.sourceRefusal`, `PROXY_RECOVERY via=none sourceRefused=`)
+  and the player goes straight to the mid-play re-resolve at the same
+  position (`APOLO_SOURCE_REFUSED`).
+- **Seek reads.** A seek read 1 MiB from an unaligned offset, which was
+  forwarded upstream uncached; the bisection's next read, 19 KB earlier,
+  paid another 259 ms. Every read is now served from the aligned chunk
+  holding its start, up to that chunk's end (as the cached path always
+  did). The player continues from the boundary, realigned with the cache.
+- **Paused song after a rebind.** `noteLifecycle` returns the replaced and
+  new ports. The player notes them; Play on a song still loaded from a
+  replaced port reloads it at the same position through the new port
+  (`PROXY_REPOINT`) instead of reading a dead socket (1061: a 0.6 s cut).
+
 ## 6. Related, separate
 
 - Radio: a skip of a track that never produced audio (load failure, 0 s)

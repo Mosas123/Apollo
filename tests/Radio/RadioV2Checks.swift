@@ -1244,13 +1244,13 @@ struct RadioV2Checks {
         var policy = RadioFeedbackPolicy()
         policy.protectedArtist = "seed"
         _ = policy.skipped(key: "s1", artist: "seed", at: 5)
-        _ = policy.completed(key: "ok")
+        policy.completed(key: "ok")
         _ = policy.skipped(key: "s2", artist: "seed", at: 12)
         precondition(!policy.isRemoved("seed"), "two early skips don't remove the seed's artist")
         precondition(abs(policy.weight(for: "seed") - RadioFeedbackPolicy.earlySkipPenalty) < 0.0001)
-        _ = policy.completed(key: "ok2")
+        policy.completed(key: "ok2")
         _ = policy.skipped(key: "s3", artist: "other", at: 5)
-        _ = policy.completed(key: "ok3")
+        policy.completed(key: "ok3")
         _ = policy.skipped(key: "s4", artist: "other", at: 7)
         precondition(policy.isRemoved("other"), "other artists still go after two early skips")
     }
