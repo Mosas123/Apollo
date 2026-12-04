@@ -49,12 +49,20 @@ final class Once: @unchecked Sendable {
 /// standing in for an add-on's FLAC endpoint.
 final class TestHTTPServer: @unchecked Sendable {
     private let body: Data
+    /// Answers 403 to any range starting at or after this offset, like a
+    /// YouTube URL refused after its first MiB.
+    private let refuseFrom: Int?
+    private let counter = RequestCounter()
     private let queue = DispatchQueue(label: "apollo.tests.upstream")
     private var listener: NWListener?
 
-    init(body: Data) {
+    init(body: Data, refuseFrom: Int? = nil) {
         self.body = body
+        self.refuseFrom = refuseFrom
     }
+
+    /// Range requests answered so far.
+    var requestCount: Int { counter.value }
 
     func start() async -> UInt16? {
         let params = NWParameters.tcp
@@ -63,9 +71,13 @@ final class TestHTTPServer: @unchecked Sendable {
         self.listener = listener
         let body = self.body
         let queue = self.queue
+        let refuseFrom = self.refuseFrom
+        let counter = self.counter
         listener.newConnectionHandler = { connection in
             connection.start(queue: queue)
-            TestHTTPServer.serve(connection, buffer: Data(), body: body)
+            TestHTTPServer.serve(
+                connection, buffer: Data(), body: body, refuseFrom: refuseFrom, counter: counter
+            )
         }
         return await withCheckedContinuation { (continuation: CheckedContinuation<UInt16?, Never>) in
             let once = Once()
@@ -94,7 +106,13 @@ final class TestHTTPServer: @unchecked Sendable {
         self.listener = nil
     }
 
-    private static func serve(_ connection: NWConnection, buffer: Data, body: Data) {
+    private static func serve(
+        _ connection: NWConnection,
+        buffer: Data,
+        body: Data,
+        refuseFrom: Int?,
+        counter: RequestCounter
+    ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { chunk, _, isComplete, error in
             var accumulated = buffer
             if let chunk { accumulated.append(chunk) }
@@ -102,7 +120,7 @@ final class TestHTTPServer: @unchecked Sendable {
                 if isComplete || error != nil {
                     connection.cancel()
                 } else {
-                    serve(connection, buffer: accumulated, body: body)
+                    serve(connection, buffer: accumulated, body: body, refuseFrom: refuseFrom, counter: counter)
                 }
                 return
             }
@@ -114,8 +132,11 @@ final class TestHTTPServer: @unchecked Sendable {
                 if let first = spec.first, let value = Int(first) { start = value }
                 if spec.count > 1, let value = Int(spec[1]) { last = min(value, body.count - 1) }
             }
+            counter.increment()
             var response: Data
-            if start >= body.count || start > last {
+            if let refuseFrom, start >= refuseFrom {
+                response = Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+            } else if start >= body.count || start > last {
                 response = Data((
                     "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */\(body.count)\r\n"
                         + "Content-Length: 0\r\nConnection: close\r\n\r\n"
@@ -133,5 +154,23 @@ final class TestHTTPServer: @unchecked Sendable {
                 connection.cancel()
             })
         }
+    }
+}
+
+/// A thread-safe request count for `TestHTTPServer`.
+final class RequestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
     }
 }

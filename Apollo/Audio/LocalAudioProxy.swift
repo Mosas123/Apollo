@@ -68,6 +68,33 @@ struct ProxyRecovery: Sendable {
     let mimeType: String
     /// False: the remote source itself, bypassing the proxy.
     let viaProxy: Bool
+    /// The listener is fine but the source's server refused this URL
+    /// (HTTP 401/403/404/410): retrying the same URL cannot work, the song
+    /// needs a fresh source. Build 1062: YouTube answered 403 after the
+    /// first MiB and Apollo still retried it directly and on mpv.
+    var sourceRefusal: Int? = nil
+}
+
+/// How the proxy treats an upstream answer that refuses the URL itself.
+enum UpstreamRefusalPolicy {
+    /// A refusal this recent still describes the URL.
+    static let memory: TimeInterval = 60
+
+    /// Statuses that mean the link is expired, revoked or gone, as opposed
+    /// to a network problem or a busy server.
+    static func isRefusal(_ status: Int) -> Bool {
+        [401, 403, 404, 410].contains(status)
+    }
+
+    static func statusLine(_ status: Int) -> String {
+        switch status {
+        case 401: return "HTTP/1.1 401 Unauthorized"
+        case 403: return "HTTP/1.1 403 Forbidden"
+        case 404: return "HTTP/1.1 404 Not Found"
+        case 410: return "HTTP/1.1 410 Gone"
+        default: return "HTTP/1.1 502 Bad Gateway"
+        }
+    }
 }
 
 /// Local loopback (`127.0.0.1`) HTTP range-caching proxy for chunked remote audio streams
@@ -95,6 +122,16 @@ actor LocalAudioProxy {
         var chunkOrder: [Int] = []
         var inflightChunks: [Int: Task<(Data, Int64?)?, Never>] = [:]
         var lastTouched: TimeInterval
+        /// The last time the source's server refused this URL, and how.
+        var refusal: (status: Int, at: TimeInterval)?
+    }
+
+    private enum UpstreamReply: Sendable {
+        case data(Data, totalSize: Int64?)
+        /// The server answered and refused the URL (see `UpstreamRefusalPolicy`).
+        case refused(Int)
+        /// No usable answer: network error, timeout or another status.
+        case failed
     }
 
     private struct HTTPResponseData: Sendable {
@@ -281,14 +318,23 @@ actor LocalAudioProxy {
         let end = start + Self.chunkSize - 1
 
         let task = Task.detached(priority: .utility) { [weak self] () -> (Data, Int64?)? in
-            let fetched = await Self.fetchUpstreamRange(url: remoteURL, start: start, end: end)
-            if let fetched, !Task.isCancelled {
-                await self?.storeChunk(
-                    token: token,
-                    chunkIndex: chunkIndex,
-                    data: fetched.data,
-                    totalSize: fetched.totalSize
-                )
+            let reply = await Self.fetchUpstreamRange(url: remoteURL, start: start, end: end)
+            var fetched: (Data, Int64?)?
+            switch reply {
+            case .data(let data, let totalSize):
+                fetched = (data, totalSize)
+                if !Task.isCancelled {
+                    await self?.storeChunk(
+                        token: token,
+                        chunkIndex: chunkIndex,
+                        data: data,
+                        totalSize: totalSize
+                    )
+                }
+            case .refused(let status):
+                await self?.noteRefusal(token: token, status: status)
+            case .failed:
+                break
             }
             await self?.clearInflightChunk(token: token, chunkIndex: chunkIndex)
             return fetched
@@ -312,8 +358,27 @@ actor LocalAudioProxy {
         }
     }
 
+    private func noteRefusal(token: String, status: Int) {
+        guard var state = streams[token] else { return }
+        state.refusal = (status, ProcessInfo.processInfo.systemUptime)
+        streams[token] = state
+        Log.player.info("PROXY_UPSTREAM_REFUSED videoId=\(state.videoId) status=\(status)")
+    }
+
+    /// The status the source's server refused this stream's URL with, if
+    /// it did so recently.
+    private func recentRefusal(token: String) -> Int? {
+        guard let refusal = streams[token]?.refusal,
+              ProcessInfo.processInfo.systemUptime - refusal.at < UpstreamRefusalPolicy.memory else {
+            return nil
+        }
+        return refusal.status
+    }
+
     private func storeChunk(token: String, chunkIndex: Int, data: Data, totalSize: Int64?) {
         guard var state = streams[token], !data.isEmpty else { return }
+        // The server just answered with audio: the URL works again.
+        state.refusal = nil
         if let totalSize { state.totalSize = totalSize }
         state.chunks[chunkIndex] = data
         state.chunkOrder.removeAll { $0 == chunkIndex }
@@ -369,11 +434,14 @@ actor LocalAudioProxy {
         let chunkCeiling = chunkBase + Self.chunkSize - 1
         let requestedEnd = min(rangeEnd ?? chunkCeiling, state.totalSize.map { $0 - 1 } ?? chunkCeiling)
 
-        // Serve sequential / aligned chunks through the cached + coalesced chunk buffer.
-        // Whenever chunkIdx <= max prebuffered distance OR is already cached/in-flight,
-        // coalesce/cache cleanly and kick off chunkIdx + 1 lookahead so playback stays smooth.
-        let withinChunk = requestedEnd <= chunkCeiling
-        if withinChunk || state.chunks[chunkIdx] != nil || state.inflightChunks[chunkIdx] != nil {
+        // Every read is served from the aligned chunk holding its start, up
+        // to that chunk's end, and the next chunk is fetched ahead. A seek's
+        // unaligned 1 MiB read used to go upstream as is and cache nothing:
+        // build 1062's seek bisection then re-read 19 KB earlier and paid
+        // another 259 ms for it. The shorter answer is a valid 206 (the
+        // cached path always answered so); the player asks for the rest
+        // from the chunk boundary, which realigns its reads with the cache.
+        do {
             if let (chunkData, totalSize) = await fetchOrJoinChunk(token: token, chunkIndex: chunkIdx) {
                 let sliceStart = Int(rangeStart - chunkBase)
                 let sliceEndExclusive = min(chunkData.count, Int(requestedEnd - chunkBase) + 1)
@@ -397,15 +465,37 @@ actor LocalAudioProxy {
             }
         }
 
-        // Unaligned / out-of-window seek fallback: forward exact Range upstream directly.
-        if let direct = await Self.fetchUpstreamRange(
+        // The source's server just refused this URL: asking it again for the
+        // same bytes cannot work. Pass its answer on instead of a 502, so
+        // the player stops retrying and the app can find a fresh source.
+        if let refusal = recentRefusal(token: token) {
+            return HTTPResponseData(
+                statusLine: UpstreamRefusalPolicy.statusLine(refusal),
+                headers: [("Content-Length", "0"), ("Connection", "close")],
+                body: Data()
+            )
+        }
+
+        // The chunk could not be fetched: try the exact range directly once.
+        let reply = await Self.fetchUpstreamRange(
             url: state.remoteURL,
             start: rangeStart,
             end: requestedEnd
-        ) {
+        )
+        if case .refused(let status) = reply {
+            noteRefusal(token: token, status: status)
+            return HTTPResponseData(
+                statusLine: UpstreamRefusalPolicy.statusLine(status),
+                headers: [("Content-Length", "0"), ("Connection", "close")],
+                body: Data()
+            )
+        }
+        if case .data(let directData, let directTotal) = reply {
+            let direct = (data: directData, totalSize: directTotal)
             if let total = direct.totalSize {
                 var latest = streams[token] ?? state
                 latest.totalSize = total
+                latest.refusal = nil
                 streams[token] = latest
             }
             guard !direct.data.isEmpty else {
@@ -731,15 +821,23 @@ actor LocalAudioProxy {
     /// App lifecycle and audio interruptions: after any of them the port is
     /// no longer trusted. On return to the foreground it is checked (and
     /// replaced if dead) before the next song needs it.
-    func noteLifecycle(_ reason: String) async {
+    /// Returns the old and new ports when the check had to replace the
+    /// listener, so a paused song still holding an old-port URL can be
+    /// pointed at the new one before it plays (build 1061: one failed read
+    /// and a 0.6 s cut on Play after a foreground rebind).
+    @discardableResult
+    func noteLifecycle(_ reason: String) async -> (old: UInt16, new: UInt16)? {
         health.markSuspect()
         guard reason != "background", listener != nil else {
             Log.player.info(
                 "PROXY_HEALTH reason=\(reason) gen=\(listenerGeneration) marked=suspect"
             )
-            return
+            return nil
         }
-        _ = await healthyPort(reason: reason)
+        let before = listeningPort
+        let after = await healthyPort(reason: reason)
+        guard let before, let after, before != after else { return nil }
+        return (before, after)
     }
 
     /// After ApoloEngine failed to open `failedURL` (a URL of this proxy):
@@ -754,6 +852,17 @@ actor LocalAudioProxy {
            let url = URL(string: "http://127.0.0.1:\(port)/stream/\(token).\(state.ext)") {
             Log.player.info("PROXY_RECOVERY videoId=\(state.videoId) via=proxy oldPort=\(failedPort.map(String.init) ?? "?") newPort=\(port)")
             return ProxyRecovery(url: url, mimeType: state.mimeType, viaProxy: true)
+        }
+        // The listener is fine and the source's server refused the URL:
+        // the same URL, direct or on mpv, cannot work either.
+        if let refusal = recentRefusal(token: token) {
+            Log.player.info("PROXY_RECOVERY videoId=\(state.videoId) via=none sourceRefused=\(refusal)")
+            return ProxyRecovery(
+                url: state.remoteURL,
+                mimeType: state.mimeType,
+                viaProxy: false,
+                sourceRefusal: refusal
+            )
         }
         // The same port still answers (the failure was not the listener) or
         // the proxy is bypassed: give the player the source itself.
@@ -895,28 +1004,30 @@ actor LocalAudioProxy {
         url: URL,
         start: Int64,
         end: Int64
-    ) async -> (data: Data, totalSize: Int64?)? {
+    ) async -> UpstreamReply {
         var req = URLRequest(url: url)
         req.timeoutInterval = 20
         req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
         guard let (data, response) = try? await URLSession.shared.data(for: req),
               let http = response as? HTTPURLResponse else {
-            return nil
+            return .failed
         }
         switch http.statusCode {
         case 206:
             let contentRange = http.value(forHTTPHeaderField: "Content-Range")
             let total = parseContentRangeTotal(contentRange)
-            return (data, total)
+            return .data(data, totalSize: total)
         case 200:
             // Upstream ignored Range and sent full payload from byte 0.
             let total = Int64(data.count)
             let startIdx = Int(min(start, total))
             let endIdx = Int(min(end + 1, total))
-            guard startIdx < endIdx else { return (Data(), total) }
-            return (data.subdata(in: startIdx..<endIdx), total)
+            guard startIdx < endIdx else { return .data(Data(), totalSize: total) }
+            return .data(data.subdata(in: startIdx..<endIdx), totalSize: total)
+        case let status where UpstreamRefusalPolicy.isRefusal(status):
+            return .refused(status)
         default:
-            return nil
+            return .failed
         }
     }
 
