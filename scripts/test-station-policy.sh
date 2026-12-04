@@ -1,25 +1,15 @@
 #!/usr/bin/env bash
+# SCRATCH: run every check touched by the combined QA build.
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${TMPDIR:-/tmp}/station-policy-checks"
-
-swiftc \
-  "$ROOT/Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift" \
-  "$ROOT/tests/Radio/StationPolicyChecks.swift" \
-  -o "$OUT"
-"$OUT"
-
-swiftc \
-  "$ROOT/Apollo/Core/Metadata/MusicVersionPolicy.swift" \
-  "$ROOT/tests/Metadata/MusicVersionPolicyChecks.swift" \
-  -o "$OUT.version"
-"$OUT.version"
-
-bash "$ROOT/scripts/test-radio-v2.sh"
-
-bash "$ROOT/scripts/test-radio-style.sh"
-
-bash "$ROOT/scripts/test-brain.sh"
-
-bash "$ROOT/scripts/test-audio-match.sh"
+cd "$(dirname "$0")/.."
+echo "== proxy"; bash scripts/test-local-audio-proxy.sh
+echo "== route change + call resume"
+swiftc Apollo/Audio/PlayerController/AudioRouteChangePolicy.swift tests/Playback/AudioRouteChangeChecks.swift -o /tmp/route-checks
+/tmp/route-checks
+echo "== transition gap"; bash scripts/test-transition-gap.sh
+echo "== log session"; bash scripts/test-apollo-log-session.sh
+echo "== addon quality"; bash scripts/test-addon-quality-policy.sh
+echo "== sponsorblock"; bash scripts/test-sponsorblock-source-scope.sh
+echo "== radio v2"; bash scripts/test-radio-v2.sh
+echo "== radio style"; bash scripts/test-radio-style.sh
+echo "== station policy"; bash scripts/test-station-policy.orig.sh
