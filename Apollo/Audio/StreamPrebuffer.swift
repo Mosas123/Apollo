@@ -11,6 +11,10 @@ actor StreamPrebuffer {
         let localURL: URL
         let sourceURL: String
         let clientName: String
+        /// The source it was downloaded from, so the play path can start from
+        /// the file after that source's link has aged out of every cache.
+        let result: PlaybackResult
+        let storedAt: TimeInterval
         var lastTouched: TimeInterval
     }
 
@@ -46,6 +50,27 @@ actor StreamPrebuffer {
         entry.lastTouched = ProcessInfo.processInfo.systemUptime
         entries[videoId] = entry
         return entry.localURL
+    }
+
+    /// The finished download for `videoId` and the source it came from,
+    /// whatever has happened to that source's link since: a local file does
+    /// not expire with its URL. Build 1062: a fully downloaded next song
+    /// was ignored because its 4-minute link cache had aged out, and the
+    /// fresh link played remotely after a 4.1 s gap.
+    func completedResult(for videoId: String) -> (result: PlaybackResult, age: TimeInterval)? {
+        guard var entry = entries[videoId],
+              FileManager.default.fileExists(atPath: entry.localURL.path) else {
+            return nil
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        entry.lastTouched = now
+        entries[videoId] = entry
+        return (entry.result, now - entry.storedAt)
+    }
+
+    /// True while a download of exactly `sourceURL` is running for `videoId`.
+    func isDownloading(videoId: String, sourceURL: String) -> Bool {
+        inflight[videoId]?.sourceURL == sourceURL
     }
 
     /// Pre-downloads `result.streamUrl` for `videoId` in the background.
@@ -152,6 +177,7 @@ actor StreamPrebuffer {
         let destination = dir.appendingPathComponent("\(Self.safeFilename(videoId)).\(ext)")
         let sourceURL = result.streamUrl
         let clientName = result.clientName
+        let source = result
 
         let task = Task.detached(priority: .utility) { [weak self] in
             let outcome = await Self.downloadAudio(
@@ -165,6 +191,8 @@ actor StreamPrebuffer {
                         localURL: destination,
                         sourceURL: sourceURL,
                         clientName: clientName,
+                        result: source,
+                        storedAt: ProcessInfo.processInfo.systemUptime,
                         lastTouched: ProcessInfo.processInfo.systemUptime
                     ),
                     bytes: outcome.bytes,

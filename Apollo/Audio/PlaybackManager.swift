@@ -338,6 +338,12 @@ actor PlaybackManager {
 
     /// Prefetched FLAC resolutions keyed by the YouTube videoId they upgrade.
     private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    /// Songs recently played from a lossless source. Going back to one after
+    /// its link aged out waits longer for the lossless lookup instead of
+    /// starting it from JioSaavn 320 (build 1058: Previous lost the FLAC).
+    private var recentLosslessPlays: [String: Date] = [:]
+    private static let losslessRecallWindow: TimeInterval = 30 * 60
+    private static let losslessRecallGrace: Double = 1.5
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var upgradePrefetchInFlight: Set<String> = []
     private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
@@ -506,16 +512,48 @@ actor PlaybackManager {
             ?? (lossyWarmAllowed ? searchWarmLossyCache[videoId] : nil) else { return nil }
         let age = Date().timeIntervalSince(cached.at)
         guard age < upgradeTTL(for: cached.result) else { return nil }
-        let acceptable: Bool
-        if let preference = addonPreference {
-            acceptable = Self.resultMatches(cached.result, preference: preference)
-        } else {
-            let quality = cached.result.audioQuality.lowercased()
-            acceptable = prefers320Lossy
-                && (quality.contains("jiosaavn") || quality.contains("addon-aac"))
-        }
-        guard acceptable else { return nil }
+        guard isAcceptablePreparedSource(cached.result) else { return nil }
         return (cached.result, age)
+    }
+
+    /// How long a start waits for a whole-file download before streaming.
+    private static let localFileStartWait: Double = 0.9
+
+    /// Whole files that start faster from local storage than streamed:
+    /// JioSaavn's AAC (no proxy route, AVPlayer buffers seconds remotely).
+    private static func prefersLocalFileStart(_ result: PlaybackResult) -> Bool {
+        guard result.audioQuality.lowercased().contains("jiosaavn"),
+              let url = URL(string: result.streamUrl),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              !LocalAudioProxy.shouldProxyChunks(mimeType: result.mimeType, remoteURL: url) else {
+            return false
+        }
+        return (result.duration ?? 0) <= 600
+    }
+
+    private func noteLosslessPlay(_ videoId: String) {
+        let now = Date()
+        recentLosslessPlays = recentLosslessPlays.filter {
+            now.timeIntervalSince($0.value) < Self.losslessRecallWindow
+        }
+        recentLosslessPlays[videoId] = now
+    }
+
+    private func recentlyPlayedLossless(_ videoId: String) -> Bool {
+        recentLosslessPlays[videoId].map {
+            Date().timeIntervalSince($0) < Self.losslessRecallWindow
+        } ?? false
+    }
+
+    /// Whether a prepared (prefetched or downloaded) source is what the
+    /// play path may start with under the current quality settings.
+    private func isAcceptablePreparedSource(_ result: PlaybackResult) -> Bool {
+        if let preference = addonPreference {
+            return Self.resultMatches(result, preference: preference)
+        }
+        let quality = result.audioQuality.lowercased()
+        return prefers320Lossy
+            && (quality.contains("jiosaavn") || quality.contains("addon-aac"))
     }
 
     private func prefetchedUpgrade(videoId: String) -> PlaybackResult? {
@@ -625,7 +663,10 @@ actor PlaybackManager {
     /// Cold-tap fast start for Lossless / Hi-Res when mid-track upgrades are on:
     /// starts lossless within 0.42 s if ready, else fast JioSaavn 320 within 0.48 s
     /// without cancelling the background `sharedAddonLosslessTask`.
-    private func resolveFastStartCandidate(videoId: String) async -> PlaybackResult? {
+    private func resolveFastStartCandidate(
+        videoId: String,
+        losslessGrace: Double = 0.42
+    ) async -> PlaybackResult? {
         guard let preference = addonPreference else { return nil }
         if let cached = upgradeResultCache[videoId],
            Date().timeIntervalSince(cached.at) < upgradeTTL(for: cached.result),
@@ -637,12 +678,12 @@ actor PlaybackManager {
         let fastLossyTask = Task { [self] () -> PlaybackResult? in
             await self.resolveJioSaavnFallback(videoId: videoId)
         }
-        if let lossless = await awaitWithBudget(losslessTask, seconds: 0.42) {
+        if let lossless = await awaitWithBudget(losslessTask, seconds: losslessGrace) {
             fastLossyTask.cancel()
             return lossless
         }
         let elapsed = Double(PlaybackPerf.elapsedMs(since: raceStart)) / 1000.0
-        let lossyBudget = max(0.06, 0.48 - elapsed)
+        let lossyBudget = max(0.06, max(losslessGrace, 0.42) + 0.06 - elapsed)
         if let fastHigh = await awaitWithBudget(fastLossyTask, seconds: lossyBudget) {
             return fastHigh
         }
@@ -976,6 +1017,27 @@ actor PlaybackManager {
                 url: $0, mimeType: result.mimeType, clientName: result.clientName
             )
         } ?? false
+        if !required, Self.prefersLocalFileStart(result) {
+            // Build 1062: JioSaavn files downloaded whole in 0.4–0.6 s while
+            // starting them remotely took 0.9–3.3 s. Join or start the
+            // download and use it if it lands quickly; else play remotely.
+            let started = PlaybackPerf.now()
+            let localURL = await StreamPrebuffer.shared.ensureLocalURL(
+                for: videoId,
+                result: result,
+                timeoutSeconds: Self.localFileStartWait
+            )
+            if let generation {
+                PlaybackPerf.step(
+                    generation: generation,
+                    "localFileWait",
+                    videoId: videoId,
+                    stepMs: PlaybackPerf.elapsedMs(since: started),
+                    detail: "hit=\(localURL != nil)"
+                )
+            }
+            return (localURL, false)
+        }
         guard required else { return (nil, false) }
 
         let started = PlaybackPerf.now()
@@ -1925,6 +1987,25 @@ actor PlaybackManager {
             upgradeResultCache[videoId] = nil
         }
 
+        // A source already downloaded in full plays from the file, however
+        // old its link is (the cache above trusts links for 240 s; the file
+        // never expires). Build 1062: a 10.7 MB next song sat unused while
+        // a fresh link of the same source played remotely after 4.1 s.
+        if !MusicPlaybackIdentity.isExternal(videoId),
+           let local = await StreamPrebuffer.shared.completedResult(for: videoId),
+           isAcceptablePreparedSource(local.result) {
+            PlaybackPerf.step(
+                generation: intentGeneration,
+                "prebufferedHit",
+                videoId: videoId,
+                stepMs: 0,
+                detail: "client=\(local.result.clientName) ageSec=\(Int(local.age))"
+            )
+            try await playNetworkResult(local.result, videoId: videoId, intentGeneration: intentGeneration)
+            scheduleUpgradePrefetch(videoId: videoId)
+            return local.result
+        }
+
         // Fast path: if YouTube's stream is already cached (and either no addon
         // cold probe is needed or mid-track upgrades can swap seamlessly later),
         // play immediately without pausing the outgoing track.
@@ -2029,7 +2110,16 @@ actor PlaybackManager {
                 )
             } else if SettingsStore.shared.upgradeDuringPlayback,
                       qualityMode == .auto || qualityMode == .lossless {
-                preferred = await resolveFastStartCandidate(videoId: videoId)
+                let recalled = recentlyPlayedLossless(videoId)
+                preferred = await resolveFastStartCandidate(
+                    videoId: videoId,
+                    losslessGrace: recalled ? Self.losslessRecallGrace : 0.42
+                )
+                if recalled {
+                    Log.player.info(
+                        "SOURCE_FIRST losslessRecall videoId=\(videoId) hit=\(preferred.map { Self.isLosslessResult($0) } ?? false)"
+                    )
+                }
             } else {
                 let waitSeconds = qualityMode.prefersLossless ? 10.0 : 4.0
                 preferred = await resolvePreferredUpgrade(
@@ -2417,6 +2507,9 @@ actor PlaybackManager {
                 "PLAY_INTENT drop result gen=\(intentGeneration) videoId=\(videoId)"
             )
             return result
+        }
+        if Self.isLosslessResult(result) {
+            noteLosslessPlay(videoId)
         }
         let queueSong = snapshot.song
         let matchStart = PlaybackPerf.now()
