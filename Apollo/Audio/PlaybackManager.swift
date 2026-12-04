@@ -1991,9 +1991,11 @@ actor PlaybackManager {
         // old its link is (the cache above trusts links for 240 s; the file
         // never expires). Build 1062: a 10.7 MB next song sat unused while
         // a fresh link of the same source played remotely after 4.1 s.
+        // A song last heard lossless goes to the lossless lookup instead.
         if !MusicPlaybackIdentity.isExternal(videoId),
            let local = await StreamPrebuffer.shared.completedResult(for: videoId),
-           isAcceptablePreparedSource(local.result) {
+           isAcceptablePreparedSource(local.result),
+           Self.isLosslessResult(local.result) || !recentlyPlayedLossless(videoId) {
             PlaybackPerf.step(
                 generation: intentGeneration,
                 "prebufferedHit",
