@@ -19,28 +19,11 @@ struct PlayerSettingsView: View {
 
         List {
             Section {
-                SettingsToggleRow(
-                    "ApoloEngine Beta (Music)",
-                    icon: "waveform.path",
-                    isOn: $settings.apoloBetaEnabled
-                )
-                SettingsToggleRow(
-                    "ApoloEngine Beta (Podcasts)",
-                    icon: "mic",
-                    isOn: $settings.apoloPodcastsBetaEnabled
-                )
-                SettingsToggleRow(
-                    "ApoloEngine Beta (Live Radio)",
-                    icon: "dot.radiowaves.left.and.right",
-                    isOn: $settings.apoloRadioBetaEnabled
-                )
+                LabeledContent("Playback engine", value: "ApoloEngine")
             } header: {
                 Text("Experimental Playback")
             } footer: {
-                Text(LocalizedStringKey(
-                    "Music, Podcasts and Live Radio have independent beta switches. Changes apply to the next selection. Podcasts keep their saved position and use " +
-                        "finite audio playback; live radio uses Apolo's continuous transport. MPVKit remains the fallback if Apolo cannot load a source."
-                ))
+                Text("Music, podcasts and live radio use ApoloEngine. Alternate engine playback and music video mode are unavailable in this experimental branch.")
             }
 
             Section {

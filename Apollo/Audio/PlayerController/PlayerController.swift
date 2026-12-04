@@ -277,7 +277,7 @@ final class PlayerController {
         setupRemoteCommands()
         observeInterruptions()
         observeAudioSessionReset()
-        startMpv()
+        // Experimental audio-only branch: no MPV instance is started.
     }
 
     deinit {
@@ -375,7 +375,7 @@ extension PlayerController {
             stationID: currentVideoId,
             streamURL: NowPlaying.shared.currentStreamURL.flatMap(URL.init(string:)),
             apoloActive: apoloIsActive,
-            apoloRadioEnabled: SettingsStore.shared.apoloRadioBetaEnabled,
+            apoloRadioEnabled: true,
             isLoadingOrPlaying: isApoloLoadingOrPlaying,
             desiredPlaying: sharedState.withLock { $0.desiredPlaying },
             isInterrupted: apoloAudioInterruptionActive
@@ -551,15 +551,8 @@ extension PlayerController {
         if isLiveRadio {
             NowPlaying.shared.radioPlaybackStatus = .connecting
         }
-        let useApolo: Bool
-        switch playbackKind {
-        case .radio: useApolo = SettingsStore.shared.apoloRadioBetaEnabled
-        case .podcast: useApolo = SettingsStore.shared.apoloPodcastsBetaEnabled
-        case .music: useApolo = SettingsStore.shared.apoloBetaEnabled
-        }
         let scheme = url.scheme?.lowercased() ?? ""
         if !bypassApolo,
-           useApolo,
            (isLiveRadio
                 ? ["http", "https"].contains(scheme)
                 : ["file", "http", "https"].contains(scheme)) {
@@ -586,119 +579,9 @@ extension PlayerController {
             )
             return
         }
-        deactivateApoloPlayback()
-        NowPlaying.shared.activePlaybackEngine = bypassApolo ? "MPVKit (Fallback)" : "MPVKit"
-
-        let prevVideoId = sharedState.withLock { $0.currentVideoId }
-        let isNewSong = prevVideoId != nil && videoId != prevVideoId
-
-        // The source may have resolved AFTER the user pressed Pause.
-        // Never reset desiredPlaying merely because mpv is loading.
-        assertAudioSession()
-        loadedMuxedURL = nil
-        loadedVideoOnlyURL = nil
-        voWarmedVideoId = nil
-        muxedActive = false
-        muxedVideoId = nil
-        pendingResumeAt = 0
-        pendingSeek = nil
-        videoModeSwitchInFlight = false
-        sharedState.withLock { $0.videoFlipAwaitingRestart = false }
-        NowPlaying.shared.isVideoMode = false
-        NowPlaying.shared.isVideoReady = false
-        if hasPresentedVideo { clearVideoLayer() }
-        let isReady = withMpv { _ in true } ?? false
-        guard isReady else {
-            Log.player.info("mpv not ready yet, parking URL for deferred load")
-            pendingURL = url.absoluteString
-            sharedState.withLock { $0.pendingVideoId = videoId }
-            return
-        }
-
-        applyPlaybackSettings()
-        setVideoCrop(.none)
-
-        sharedState.withLock {
-            $0.pendingVideoId = videoId
-            $0.pendingGeneration = traceGeneration
-        }
-        // `startAt` lets an in-place quality upgrade resume at the same
-        // position instead of restarting the track.
-        var playbackStart = startAt > 0 ? startAt : skipStart
-        if startAt == 0,
-           let resume = NowPlaying.shared.takeResumePosition(for: videoId),
-           resume > 5,
-           resume < (duration ?? .greatestFiniteMagnitude) - 5 {
-            playbackStart = resume
-        }
-        let loadStart = playbackStart > 0 ? Int(playbackStart.rounded(.up)) : 0
-        let loadArguments = loadStart > 0
-            ? ["loadfile", url.absoluteString, "replace", "-1", "start=\(loadStart)"]
-            : ["loadfile", url.absoluteString, "replace"]
-        Log.player.info(
-            "TRANSITION play videoId=\(videoId ?? "nil") isNewSong=\(isNewSong) muxedActive=\(muxedActive) "
-                + "source=\(Self.apoloSource(url))"
-        )
-        let holdForPauseOrInterruption = apoloAudioInterruptionActive || !wantsPlayback
-        let cmdStart = PlaybackPerf.now()
-        let cmdResult = withMpv { mpv -> Int32 in
-            mpv_set_property_string(
-                mpv, "pause", holdForPauseOrInterruption ? "yes" : "no"
-            )
-            return loadArguments.withUnsafeCArg { mpv_command(mpv, $0) }
-        } ?? -1
-        PlaybackPerf.step(
-            generation: traceGeneration,
-            "mpvLoadfileSent",
-            videoId: videoId,
-            stepMs: PlaybackPerf.elapsedMs(since: cmdStart),
-            detail: "result=\(cmdResult) startAt=\(loadStart)"
-        )
-        if cmdResult != 0 {
-            Log.player.error("mpv_command loadfile failed result=\(cmdResult)")
-            sharedState.withLock { $0.pendingVideoId = nil }
-            if let videoId {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(300))
-                    NowPlaying.shared.reportPlaybackFailure(videoId: videoId)
-                }
-            }
-            return
-        }
-        let canStartAudio = !apoloAudioInterruptionActive
-            && sharedState.withLock { $0.desiredPlaying }
-        if apoloAudioInterruptionActive {
-            interruptedPlaybackIdentity = (
-                id: videoId, generation: NowPlaying.shared.playbackGeneration
-            )
-        }
-        playState.send(canStartAudio ? .playing : .paused)
-        NowPlaying.shared.isPlaying = canStartAudio
-        pendingSeek = (playbackStart, Date().addingTimeInterval(1.0))
-        NowPlaying.shared.currentTime = playbackStart
-        NowPlaying.shared.duration = max(0, duration ?? 0)
-        setNowPlayingMetadata()
-        if startAt == 0, volumeOverride != nil {
-            setVolumeOverride(nil)
-        }
-        let previousTracking = mpvTrackingTask
-        mpvTrackingTask = Task { @MainActor [weak self] in
-            await previousTracking?.value
-            guard let self,
-                  PlaybackIntentGuard.isLatest(
-                      serial: requestSerial, latestSerial: self.playRequestSerial
-                  ) else { return }
-            if isNewSong {
-                await PlaybackStateService.shared.stopTracking()
-            }
-            guard PlaybackIntentGuard.isLatest(
-                      serial: requestSerial, latestSerial: self.playRequestSerial
-                  ),
-                  let videoId else { return }
-            await PlaybackStateService.shared.startTracking(
-                videoId: videoId, initialPosition: playbackStart
-            )
-        }
+        // No second playback engine. Source recovery remains owned by NowPlaying.
+        Log.player.error("APOLO_ONLY unsupported source or engine bypass requested")
+        finishApoloOnlyFailure(videoId: videoId)
     }
 
     func seek(to time: TimeInterval) {
@@ -2378,7 +2261,6 @@ extension PlayerController {
     ) async -> Bool {
         guard apoloIsActive,
               NowPlaying.shared.playbackKind == .music,
-              SettingsStore.shared.apoloBetaEnabled,
               !apoloAudioInterruptionActive,
               let url = URL(string: urlString),
               ["file", "http", "https"].contains(url.scheme?.lowercased() ?? "") else {
@@ -2921,7 +2803,7 @@ extension PlayerController {
                             isInterrupted: self.apoloAudioInterruptionActive,
                             interruptionEndedAt: self.apoloLastInterruptionEndedAt
                         ) {
-                            Log.player.warning("APOLO_BETA radio continuous loading timeout; using mpv fallback")
+                            Log.player.warning("APOLO_BETA radio continuous loading timeout; no alternate playback engine")
                             self.fallbackFromApolo(
                                 url: url, videoId: videoId, generation: generation
                             )
@@ -2935,7 +2817,7 @@ extension PlayerController {
                         ),
                         interruptionEndedAt: self.apoloLastInterruptionEndedAt
                     ) {
-                        Log.player.warning("APOLO_BETA recovery loading timeout; using mpv fallback")
+                        Log.player.warning("APOLO_BETA recovery loading timeout; no alternate playback engine")
                         self.fallbackFromApolo(
                             url: url, videoId: videoId, generation: generation
                         )
@@ -3002,7 +2884,7 @@ extension PlayerController {
                         )
                     if idleTimedOut {
                         Log.player.warning(
-                            "APOLO_BETA idle timeout; using mpv fallback"
+                            "APOLO_BETA idle timeout; no alternate playback engine"
                         )
                         self.fallbackFromApolo(
                             url: url,
@@ -3019,45 +2901,32 @@ extension PlayerController {
         }
     }
 
+    private func finishApoloOnlyFailure(videoId: String?) {
+        guard NowPlaying.shared.videoId == videoId else { return }
+        deactivateApoloPlayback()
+        pendingURL = nil
+        pendingMetadata = nil
+        pendingSeek = nil
+        sharedState.withLock {
+            $0.currentVideoId = nil
+            $0.pendingVideoId = nil
+            $0.pendingGeneration = nil
+        }
+        NowPlaying.shared.activePlaybackEngine = "ApoloEngine (Experimental)"
+        NowPlaying.shared.isPlaying = false
+        playState.send(.stopped)
+        Task { @MainActor in
+            await PlaybackStateService.shared.stopTracking()
+        }
+        // This is an explicit failure, never an EOF. Radio becomes unavailable;
+        // finite sources keep existing bounded stream re-resolution.
+        NowPlaying.shared.stopped(videoId: videoId, isEof: false)
+    }
+
     private func fallbackFromApolo(url: URL, videoId: String?, generation: UInt64) {
         guard apoloIsActive, apoloGeneration == generation,
               NowPlaying.shared.videoId == videoId else { return }
-        let isLiveRadio = NowPlaying.shared.playbackKind == .radio
-        if isLiveRadio {
-            NowPlaying.shared.radioPlaybackStatus = .connecting
-        }
-        let position = isLiveRadio ? 0 : currentTime
-        traceRecovery("mpvFallback")
-        Log.player.info(
-            "PLAYBACK_INTENT fallback preserving desired=\(wantsPlayback) pausedGen=\(explicitlyPausedSelectionGeneration ?? -1)"
-        )
-        if !isLiveRadio {
-            NowPlaying.shared.rememberInterruptedPlayback(position, for: videoId)
-        }
-        let title = NowPlaying.shared.displayTitle
-        let artist = NowPlaying.shared.displayArtist
-        let duration = NowPlaying.shared.duration
-        deactivateApoloPlayback()
-        // The fallback is queued onto the main actor. Another song selection
-        // can supersede it before this Task executes; don't let an old mpv
-        // fallback steal the player from that newer request (including ABA).
-        let fallbackRequestSerial = playRequestSerial
-        Log.player.notice("APOLO_BETA switching back to mpv")
-        Task { @MainActor [weak self] in
-            guard let self, NowPlaying.shared.videoId == videoId,
-                  PlaybackIntentGuard.isLatest(
-                      serial: fallbackRequestSerial,
-                      latestSerial: self.playRequestSerial
-                  ) else { return }
-            await self.play(
-                url: url.absoluteString,
-                title: title,
-                artist: artist,
-                videoId: videoId,
-                duration: duration,
-                startAt: position,
-                bypassApolo: true
-            )
-        }
+        Log.player.error("APOLO_ONLY playback failed; no alternate engine")
+        finishApoloOnlyFailure(videoId: videoId)
     }
 }

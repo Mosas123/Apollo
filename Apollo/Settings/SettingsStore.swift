@@ -684,12 +684,10 @@ final class SettingsStore: @unchecked Sendable {
         glassStyle = Self.loadEnum(Keys.glassStyle, default: .regular)
         podcastIndexKey = Self.loadString(Keys.podcastIndexKey, default: "")
         musicQualityMode = Self.loadEnum(Keys.musicQualityMode, default: .high)
-        apoloBetaEnabled = Self.load(Keys.apoloBetaEnabled, default: false)
-        apoloPodcastsBetaEnabled = Self.load(
-            Keys.apoloPodcastsBetaEnabled,
-            default: Self.load(Keys.apoloBetaEnabled, default: false)
-        )
-        apoloRadioBetaEnabled = Self.load(Keys.apoloRadioBetaEnabled, default: false)
+        // Experimental branch defaults; the playback controller no longer selects MPV.
+        apoloBetaEnabled = true
+        apoloPodcastsBetaEnabled = true
+        apoloRadioBetaEnabled = true
         // Migrate the old On/Off Atmos flag: an explicit choice is preserved;
         // fresh installs start on Apple-style Automatic (capable output only).
         if let stored = d.string(forKey: Keys.atmosMode),
