@@ -365,6 +365,26 @@ enum RadioGenreFamilies {
         return distance(previous, next)
     }
 
+    /// Station genres whose bridges only smooth transitions: a tropical or
+    /// regional-Mexican station is its tradition, and Latin pop next to it
+    /// is another station (build 1062's Rechazame radio queued Maluma's
+    /// "Según Quién"). Reggaeton and pop stations keep their bridges:
+    /// pop-reggaeton crossovers are filed as either.
+    static let strictStationFamilies: Set<String> = ["tropical", "regional-mexican"]
+
+    /// How far a song's genre is from the station's, for keeping it in the
+    /// station: `distance`, except that a strict station's bridges are a
+    /// jump. 0 when either is unknown (unknown never blocks).
+    static func stationStep(from target: String?, to genre: String?) -> Int {
+        guard let target = classify(target), let genre = classify(genre) else { return 0 }
+        let steps = distance(target, genre)
+        let pair: Set<String> = [target.id, genre.id]
+        if steps == 1, strictStationFamilies.contains(target.id), bridgePairs.contains(pair) {
+            return 2
+        }
+        return steps
+    }
+
     /// The neighbour of `family` inside `group`: hip-hop's in `latin` is
     /// latin-urban (a Latin album that sounds like trap is Latin trap).
     static func neighbour(of family: RadioGenreFamily, inGroup group: String) -> RadioGenreFamily? {

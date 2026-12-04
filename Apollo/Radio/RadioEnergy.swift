@@ -157,6 +157,17 @@ enum RadioEnergyPolicy {
         return limit
     }
 
+    /// How far a queued song's measured energy may be from the target
+    /// before it leaves the queue: twice the tolerance, the station genre's
+    /// widened tolerance when larger, and for the station's own subgenre the
+    /// widest genre tolerance. A bachata station keeps its slower bachatas:
+    /// build 1062 dropped "Por un Segundo" and "Dile al Amor" (0.50–0.52
+    /// against 0.82) while it let Latin pop in.
+    static func queueDropLimit(genreLimit: Double, inSubgenre: Bool) -> Double {
+        let floor = inSubgenre ? genreToleranceCeiling : tolerance * 2
+        return max(genreLimit, floor)
+    }
+
     /// Fluency between two songs in a row. Unknown energy always passes.
     static func allowsJump(from previous: Double?, to next: Double?, limit: Double = maxJump) -> Bool {
         guard let previous, let next else { return true }
