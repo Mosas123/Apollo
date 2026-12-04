@@ -112,6 +112,12 @@ final class PlayerController {
     private let callObserver = CXCallObserver()
     /// Kept alive: tells the player when a call ends, even in the background.
     private var callEndWatcher: CallEndWatcher?
+    /// When the call observer saw the CURRENT interruption's call end; the
+    /// automatic resume window counts from here.
+    private var callEndedAt: TimeInterval?
+    /// Watches an mpv fallback until it plays (see `FallbackProgressPolicy`).
+    private var fallbackProgressWatch: Task<Void, Never>?
+    private var thermalObserver: NSObjectProtocol?
     /// Loopback ports the proxy replaced. A paused song still holding one
     /// is reloaded on Play instead of failing its first read.
     private var staleProxyPorts: Set<UInt16> = []
@@ -293,6 +299,7 @@ final class PlayerController {
         observeInterruptions()
         observeAudioSessionReset()
         observeCallEnds()
+        observeThermalState()
         startMpv()
     }
 
@@ -1736,6 +1743,7 @@ extension PlayerController {
                 generation: NowPlaying.shared.playbackGeneration
             )
             interruptionCallSeen = callObserver.calls.contains { !$0.hasEnded }
+            callEndedAt = nil
             traceRecovery("legacyBegan")
             logAudioSessionState(reason: "interruptionBegan")
             // The call can register a moment after the interruption starts.
@@ -1768,6 +1776,7 @@ extension PlayerController {
             let systemAllowsResume = options.contains(.shouldResume) || wasPlayingBeforeInterruption
             apoloAudioInterruptionActive = false
             interruptionCallSeen = false
+            callEndedAt = nil
             interruptionRouteGeneration = nil
             explicitRecoverySelection = nil
             apoloLastInterruptionEndedAt = Date()
@@ -2327,11 +2336,48 @@ private final class CallEndWatcher: NSObject, CXCallObserverDelegate {
 }
 
 extension PlayerController {
+    /// Logs every thermal state change with the time, so a cut can be
+    /// checked against heat directly. Build 1063 only had the state at
+    /// engine events: "fair" from a FaceTime call on, the same for songs
+    /// that played cleanly and for the one that cut.
+    fileprivate func observeThermalState() {
+        Log.player.info("THERMAL_STATE state=\(Self.thermalName(ProcessInfo.processInfo.thermalState)) reason=launch")
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            let state = ProcessInfo.processInfo.thermalState
+            Task { @MainActor in
+                Log.player.info(
+                    "THERMAL_STATE state=\(PlayerController.thermalName(state)) reason=change "
+                        + "videoId=\(NowPlaying.shared.videoId ?? "nil") "
+                        + "at=\(String(format: "%.1f", PlayerController.shared.currentTime))"
+                )
+            }
+        }
+    }
+
+    nonisolated static func thermalName(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "unknown"
+        }
+    }
+
     fileprivate func observeCallEnds() {
         let watcher = CallEndWatcher { [weak self] in
             Task { @MainActor [weak self] in
-                self?.traceRecovery("callObserver.ended")
-                self?.resumeAfterCallIfSafe(trigger: "callEnded")
+                guard let self else { return }
+                if self.apoloAudioInterruptionActive,
+                   !self.callObserver.calls.contains(where: { !$0.hasEnded }) {
+                    self.callEndedAt = ProcessInfo.processInfo.systemUptime
+                }
+                self.traceRecovery("callObserver.ended")
+                self.resumeAfterCallIfSafe(trigger: "callEnded")
             }
         }
         callObserver.setDelegate(watcher, queue: nil)
@@ -2350,7 +2396,11 @@ extension PlayerController {
             $0.id == NowPlaying.shared.videoId && $0.generation == NowPlaying.shared.playbackGeneration
         } ?? false
         let routeChanged = interruptionRouteGeneration.map { $0 != routeChangeGeneration } ?? true
-        let elapsed = recoveryBegin.map { ProcessInfo.processInfo.systemUptime - $0 } ?? .infinity
+        let elapsed = CallEndResumePolicy.secondsSinceCallEnded(
+            now: ProcessInfo.processInfo.systemUptime,
+            callEndedAt: callEndedAt,
+            interruptionBeganAt: recoveryBegin
+        )
         let otherAudio = AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
         let decision = CallEndResumePolicy.decide(
             callActive: callActive,
@@ -2359,7 +2409,7 @@ extension PlayerController {
             sameSelection: sameSelection,
             routeChangedSinceInterruption: routeChanged,
             otherAudioPlaying: otherAudio,
-            secondsSinceInterruptionBegan: elapsed
+            secondsSinceCallEnded: elapsed
         )
         guard decision == .resume else {
             traceRecovery("callEnded.resumeBlocked.\(trigger).\(decision.rawValue)")
@@ -2381,8 +2431,9 @@ extension PlayerController {
         wasPlayingBeforeInterruption = false
         traceRecovery("callEnded.autoResume.\(trigger)")
         Log.player.notice(
-            "AUDIO_INTERRUPTION ended inferred=callEnded trigger=\(trigger) afterSec=\(Int(elapsed))"
+            "AUDIO_INTERRUPTION ended inferred=callEnded trigger=\(trigger) sinceCallEndSec=\(Int(elapsed))"
         )
+        callEndedAt = nil
         Task { @MainActor [weak self] in
             if let change = await LocalAudioProxy.shared.noteLifecycle("interruptionEnded") {
                 self?.noteProxyRebind(change)
@@ -3365,6 +3416,7 @@ extension PlayerController {
                     startAt: position,
                     bypassApolo: true
                 )
+                self.watchFallbackProgress(videoId: videoId, from: position)
             }
             return
         }
@@ -3385,6 +3437,51 @@ extension PlayerController {
                 startAt: position,
                 bypassApolo: true
             )
+            if !isLiveRadio {
+                self.watchFallbackProgress(videoId: videoId, from: position)
+            }
+        }
+    }
+
+    /// After an mpv fallback has loaded: if it is still on the second it
+    /// started from once `FallbackProgressPolicy.grace` has passed, it never
+    /// played. Find a fresh source at that position, or go on to the next
+    /// song when one was just tried. mpv stays the fallback either way.
+    private func watchFallbackProgress(videoId: String?, from position: TimeInterval) {
+        fallbackProgressWatch?.cancel()
+        guard let videoId else { return }
+        let selection = NowPlaying.shared.playbackGeneration
+        let serial = playRequestSerial
+        fallbackProgressWatch = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(FallbackProgressPolicy.grace))
+            guard let self, !Task.isCancelled else { return }
+            let sameSelection = NowPlaying.shared.videoId == videoId
+                && NowPlaying.shared.playbackGeneration == selection
+                && PlaybackIntentGuard.isLatest(serial: serial, latestSerial: self.playRequestSerial)
+                && !self.apoloIsActive
+            let now = self.currentTime
+            let action = FallbackProgressPolicy.decide(
+                sameSelection: sameSelection,
+                wantsPlayback: self.wantsPlayback,
+                startPosition: position,
+                position: now,
+                recoveredRecently: NowPlaying.shared.recoveredRecently(videoId)
+            )
+            guard action != .none else { return }
+            Log.player.notice(
+                "MPV_FALLBACK_STALLED videoId=\(videoId) from=\(String(format: "%.1f", position)) "
+                    + "at=\(String(format: "%.1f", now)) afterSec=\(Int(FallbackProgressPolicy.grace)) "
+                    + "action=\(action.rawValue)"
+            )
+            switch action {
+            case .reResolve:
+                NowPlaying.shared.rememberInterruptedPlayback(position, for: videoId)
+                NowPlaying.shared.stopped(videoId: videoId, isEof: false)
+            case .next:
+                NowPlaying.shared.playNext(automatic: true)
+            case .none:
+                break
+            }
         }
     }
 }

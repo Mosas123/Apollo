@@ -133,7 +133,10 @@ enum ForegroundInterruptionRecoveryPolicy {
 /// resumes after, while any other app taking the audio keeps Apollo paused
 /// until the user plays again (see `ForegroundInterruptionRecoveryPolicy`).
 enum CallEndResumePolicy {
-    /// After this long the user has moved on; resuming would be a surprise.
+    /// After this long since the call ended the user has moved on; resuming
+    /// would be a surprise. Counted from the call's end, not its start:
+    /// build 1063's 17-minute FaceTime call was over 10 minutes old when it
+    /// ended, so every check said `tooLate` and Play was pressed by hand.
     static let window: TimeInterval = 600
 
     enum Decision: String, Equatable, Sendable {
@@ -153,7 +156,7 @@ enum CallEndResumePolicy {
         sameSelection: Bool,
         routeChangedSinceInterruption: Bool,
         otherAudioPlaying: Bool,
-        secondsSinceInterruptionBegan: TimeInterval
+        secondsSinceCallEnded: TimeInterval
     ) -> Decision {
         if callActive { return .callActive }
         // Paused before the call, or paused by the user during it.
@@ -162,8 +165,56 @@ enum CallEndResumePolicy {
         // Headphones out (or new ones) since: never resume on a new output.
         guard !routeChangedSinceInterruption else { return .routeChanged }
         guard !otherAudioPlaying else { return .otherAudio }
-        guard secondsSinceInterruptionBegan >= 0,
-              secondsSinceInterruptionBegan <= window else { return .tooLate }
+        guard secondsSinceCallEnded >= 0,
+              secondsSinceCallEnded <= window else { return .tooLate }
         return .resume
+    }
+
+    /// How long ago the call ended: from when the call observer saw it end,
+    /// else (the end was never seen) from when the interruption began, which
+    /// can only make the answer later, never earlier.
+    static func secondsSinceCallEnded(
+        now: TimeInterval,
+        callEndedAt: TimeInterval?,
+        interruptionBeganAt: TimeInterval?
+    ) -> TimeInterval {
+        if let callEndedAt { return now - callEndedAt }
+        if let interruptionBeganAt { return now - interruptionBeganAt }
+        return .infinity
+    }
+}
+
+/// When an mpv fallback that loaded a file but never played it counts as
+/// stalled, and what to do about it. Build 1063: after an add-on server
+/// answered HTTP 400 mid-song, mpv loaded the same link at the same second
+/// three times and sat there silent for 33 s, 1 min 47 s and about 1 min
+/// 51 s, until the user skipped or paused.
+enum FallbackProgressPolicy {
+    /// Long enough for mpv to open a remote file and fill its cache (build
+    /// 1063: FILE_LOADED came 0.7–0.9 s after each load).
+    static let grace: TimeInterval = 8
+    /// Less progress than this from where the fallback started is no playback.
+    static let minProgress: TimeInterval = 1
+
+    enum Action: String, Equatable, Sendable {
+        /// Playing, paused by the user, or another song by now.
+        case none
+        /// Find a fresh source for the song at the same position.
+        case reResolve
+        /// A fresh source was already tried for this song moments ago: go on
+        /// to the next song rather than stay silent.
+        case next
+    }
+
+    static func decide(
+        sameSelection: Bool,
+        wantsPlayback: Bool,
+        startPosition: TimeInterval,
+        position: TimeInterval,
+        recoveredRecently: Bool
+    ) -> Action {
+        guard sameSelection, wantsPlayback else { return .none }
+        guard position - startPosition < minProgress else { return .none }
+        return recoveredRecently ? .next : .reResolve
     }
 }

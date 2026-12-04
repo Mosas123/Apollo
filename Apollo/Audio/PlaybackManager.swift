@@ -425,12 +425,111 @@ actor PlaybackManager {
             Log.perf.info(
                 "PERF_PREPARE_EXTERNAL videoId=\(next.videoId) client=\(result.clientName) refresh=true ms=\(PlaybackPerf.elapsedMs(since: started))"
             )
+            // The new link has its own proxy stream: warm it too.
+            await warmExternalStart(videoId: next.videoId, result: result)
         } catch {
             Log.perf.info(
                 "PERF_PREPARE_EXTERNAL videoId=\(next.videoId) refresh=true outcome=failed ms=\(PlaybackPerf.elapsedMs(since: started))"
             )
         }
     }
+    /// Forgets a song's prepared external source, after it failed mid-song.
+    func discardPreparedSource(videoId: String) {
+        preparedExternal.removeValue(forKey: videoId)
+    }
+
+    /// A new link for an external song whose server rejected its current
+    /// one mid-song. The proxy only uses it if it is the same file (same
+    /// total size). Build 1063: an add-on server answered HTTP 400 with a
+    /// 2250-byte body at 3, 4 and 16 MiB into three plays.
+    func freshExternalSource(videoId: String) async -> URL? {
+        guard MusicPlaybackIdentity.isExternal(videoId),
+              !MusicPlaybackIdentity.isPodcast(videoId) else { return nil }
+        preparedExternal.removeValue(forKey: videoId)
+        let started = PlaybackPerf.now()
+        let song = await queueSong(for: videoId)
+        do {
+            let result = try await resolve(videoId: videoId, song: song)
+            Log.perf.info(
+                "PERF_REFRESH_EXTERNAL videoId=\(videoId) client=\(result.clientName) ms=\(PlaybackPerf.elapsedMs(since: started))"
+            )
+            return URL(string: result.streamUrl)
+        } catch {
+            Log.perf.info(
+                "PERF_REFRESH_EXTERNAL videoId=\(videoId) outcome=failed ms=\(PlaybackPerf.elapsedMs(since: started))"
+            )
+            return nil
+        }
+    }
+
+    /// Where an external catalogue song starts: its finished download, a
+    /// whole-file JioSaavn download that lands within `localFileStartWait`,
+    /// or the loopback proxy for chunked FLAC/Opus/WebM, with its lookahead
+    /// and a fresh link when the server rejects the current one. Anything
+    /// else (AAC/Atmos MP4, HLS, podcasts) still plays from its own URL.
+    /// Build 1063: add-on FLAC straight from a slow server (0.5–1.35 s per
+    /// MiB against ApoloEngine's ~1 s buffer) ran dry three times in one
+    /// song, and a JioSaavn catalogue song took 8.7 s to start remotely.
+    private func externalStartURL(
+        videoId: String,
+        result: PlaybackResult,
+        intentGeneration: Int
+    ) async -> String {
+        guard !MusicPlaybackIdentity.isPodcast(videoId) else { return result.streamUrl }
+        let started = PlaybackPerf.now()
+        var url = result.streamUrl
+        var route = "direct"
+        if MusicPlaybackIdentity.isJioSaavn(videoId),
+           let local = await StreamPrebuffer.shared.completedResult(for: videoId),
+           let file = await StreamPrebuffer.shared.localURL(
+               for: videoId, expectedSourceURL: local.result.streamUrl
+           ) {
+            // A file of this very song, whatever its link has done since.
+            url = file.absoluteString
+            route = "file"
+        } else if Self.prefersLocalFileStart(result) {
+            if let file = await localM4AURLIfRequired(
+                for: videoId,
+                result: result,
+                timeoutSeconds: Self.localFileStartWait,
+                generation: intentGeneration
+            ).url {
+                url = file.absoluteString
+                route = "file"
+            }
+        } else if let remoteURL = URL(string: result.streamUrl),
+                  LocalAudioProxy.shouldProxyChunks(mimeType: result.mimeType, remoteURL: remoteURL),
+                  let proxied = await LocalAudioProxy.shared.playbackURL(
+                      for: videoId,
+                      sourceURL: result.streamUrl,
+                      mimeType: result.mimeType,
+                      refresher: { await PlaybackManager.shared.freshExternalSource(videoId: videoId) }
+                  ) {
+            url = proxied.url.absoluteString
+            route = proxied.warmedChunk0 ? "proxyWarm" : "proxyCold"
+        }
+        PlaybackPerf.step(
+            generation: intentGeneration,
+            "externalStart",
+            videoId: videoId,
+            stepMs: PlaybackPerf.elapsedMs(since: started),
+            detail: "client=\(result.clientName) route=\(route)"
+        )
+        return url
+    }
+
+    /// Warms an upcoming external song the way `externalStartURL` will start
+    /// it: the first two MiB through the proxy, or a JioSaavn file whole.
+    private func warmExternalStart(videoId: String, result: PlaybackResult) async {
+        guard MusicPlaybackIdentity.isExternal(videoId),
+              !MusicPlaybackIdentity.isPodcast(videoId),
+              let remoteURL = URL(string: result.streamUrl) else { return }
+        if Self.prefersLocalFileStart(result)
+            || LocalAudioProxy.shouldProxyChunks(mimeType: result.mimeType, remoteURL: remoteURL) {
+            await StreamPrebuffer.shared.warmBackground(videoId: videoId, result: result)
+        }
+    }
+
     private var queueObserver: NSObjectProtocol?
     private var queueChangeTask: Task<Void, Never>?
     private var upgradePrefetchTask: Task<Void, Never>?
@@ -1932,8 +2031,14 @@ actor PlaybackManager {
             }
             let song = await queueSong(for: videoId)
             guard await isCurrentIntent(intentGeneration) else { return result }
+            let startURL = await externalStartURL(
+                videoId: videoId,
+                result: result,
+                intentGeneration: intentGeneration
+            )
+            guard await isCurrentIntent(intentGeneration) else { return result }
             await PlayerController.shared.play(
-                url: result.streamUrl,
+                url: startURL,
                 title: song?.title,
                 artist: song?.artistNamesDisplay,
                 videoId: videoId,
@@ -2766,6 +2871,12 @@ actor PlaybackManager {
     /// Pre-buffers a resolved upcoming track into local temp cache when
     /// higher-tier upgrades aren't active (Standard / Low mode).
     func warmPrebufferIfPrimary(videoId: String, result: PlaybackResult) async {
+        if MusicPlaybackIdentity.isExternal(videoId) {
+            // An external next song is its own source, whatever the upgrade
+            // settings say (build 1063: nothing was warmed for them).
+            await warmExternalStart(videoId: videoId, result: result)
+            return
+        }
         guard addonPreference == nil && !prefers320Lossy,
               upgradeResultCache[videoId] == nil else { return }
         await StreamPrebuffer.shared.warm(videoId: videoId, result: result)
