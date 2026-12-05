@@ -13,6 +13,7 @@ actor FinalSourceDispatchOwner {
     private var epoch: UInt64 = 0
     private var intent: Int?
     private var active: Handle?
+    private var completed = false
     private var gate = FinalSourceAuthorization()
     private var candidateOwner = SourceCandidateOwner()
 
@@ -42,11 +43,13 @@ actor FinalSourceDispatchOwner {
         serial += 1
         let handle = Handle(owner: self.identity, serial: serial, epoch: epoch, intent: generation)
         active = handle
+        completed = false
         return handle
     }
 
     func complete(_ handle: Handle, reachable: Bool, checkedAt: Double) -> Bool {
-        guard active == handle, let candidate = candidateOwner.current else { return false }
+        guard active == handle, !completed, let candidate = candidateOwner.current else { return false }
+        completed = true
         guard let receipt = candidateOwner.receipt(for: candidate, intent: handle.intent,
                    currentIntent: handle.intent, checkedAt: checkedAt, reachable: reachable,
                    cancelled: Task.isCancelled) else {
@@ -68,7 +71,7 @@ actor FinalSourceDispatchOwner {
 
     func dispatch(_ handle: Handle, url: String, now: Double,
                   preferenceAllows: Bool = true) -> Bool {
-        guard active == handle, let candidate = candidateOwner.current else { return false }
+        guard active == handle, completed, let candidate = candidateOwner.current else { return false }
         active = nil
         candidateOwner.invalidate()
         return gate.consume(current: candidate, cacheRevision: epoch,
