@@ -20,12 +20,15 @@ git diff --exit-code 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo Apo
     ':(exclude)Apollo/Audio/CompletedPrebufferPolicy.swift' \
     ':(exclude)Apollo/Audio/NowPlaying.swift' \
     ':(exclude)Apollo/Audio/PlayerController/PlayerController.swift' \
-    ':(exclude)Apollo/Audio/InterruptedPlaybackPosition.swift'
+    ':(exclude)Apollo/Audio/InterruptedPlaybackPosition.swift' \
+    ':(exclude)Apollo/Audio/AddonFailureRecovery.swift'
 git diff --stat 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo > "$REPORT/candidate-source-diff.txt"
 swiftc -swift-version 6 Apollo/Audio/CompletedPrebufferPolicy.swift tests/Playback/CompletedPrebufferChecks.swift -o "$REPORT/../completed-prebuffer-checks"
 "$REPORT/../completed-prebuffer-checks" | tee "$REPORT/completed-prebuffer-checks.txt"
 swiftc -swift-version 6 Apollo/Audio/InterruptedPlaybackPosition.swift tests/Playback/FailureResumeChecks.swift -o "$REPORT/../failure-resume-checks"
 "$REPORT/../failure-resume-checks" | tee "$REPORT/failure-resume-checks.txt"
+swiftc -swift-version 6 Apollo/Audio/AddonFailureRecovery.swift tests/Playback/AddonRecoveryChecks.swift -o "$REPORT/../addon-recovery-checks"
+"$REPORT/../addon-recovery-checks" | tee "$REPORT/addon-recovery-checks.txt"
 test "$(git hash-object "$PBX")" = bf5e33b05d9f68eaab169cf11f5a5c8b6eab0607
 test "$(git hash-object "$LOCK")" = e0f03c99685f8064950c1d5997fb6cd52f7b60fd
 test "$(git hash-object build_ipa.sh)" = 005a0213e555c996dbc1c32d68bdf65446e2bc9f

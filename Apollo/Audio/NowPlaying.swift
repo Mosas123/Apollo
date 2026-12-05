@@ -183,6 +183,7 @@ final class NowPlaying {
     private static let maxConsecutiveFailures = 3
     /// Timestamps of the last mid-play failure per videoId, to bound retries.
     private var lastFailureAt: [String: Date] = [:]
+    @ObservationIgnored private var addonFailureRecovery: AddonFailureRecovery?
 
     private static let queueKey = "nowPlaying.queue"
     private static let positionKey = "nowPlaying.lastPosition"
@@ -217,6 +218,10 @@ final class NowPlaying {
     func rememberInterruptedPlayback(_ position: TimeInterval, for videoId: String?, generation: Int) {
         guard let videoId, self.videoId == videoId, playbackGeneration == generation,
               InterruptedPlaybackPosition.valid(position, duration: duration) else { return }
+        if let saved = interruptedPlayback, saved.videoId == videoId,
+           saved.generation == generation, position < saved.position - 1 {
+            return
+        }
         interruptedPlayback = InterruptedPlaybackPosition(
             videoId: videoId, generation: generation, position: position,
             capturedAt: ProcessInfo.processInfo.systemUptime
@@ -717,6 +722,7 @@ final class NowPlaying {
         guard self.videoId != videoId else { return }
         let previous = self.videoId
         clearFailureResume()
+        addonFailureRecovery = nil
         artworkLoadTask?.cancel()
         enrichTask?.cancel()
         liveResolveTask?.cancel()
@@ -912,6 +918,7 @@ final class NowPlaying {
             PlayerController.shared.updateNowPlayingProgress()
             return
         }
+        if !isEof, finishAddonFailureDrain(videoId: videoId) { return }
         if let skipTime = lastManualSkipTime, Date().timeIntervalSince(skipTime) < 2, isResolvingNext {
             return
         }
@@ -1066,6 +1073,95 @@ final class NowPlaying {
         } else {
             consecutiveFailures = 0
             isPlaying = false
+        }
+    }
+
+    // Mark before backend teardown; the tracking drain remains the single owner
+    // of starting recovery. A Play during the drain records intent only.
+    func markAddonFailure(videoId: String?) {
+        guard let videoId, self.videoId == videoId, playbackKind == .music,
+              MusicPlaybackIdentity.isAddon(videoId) else { return }
+        let quality = AddonRecoveryQuality(badge: qualityBadgeLabel, lossless: currentLosslessLabel)
+        if var state = addonFailureRecovery, state.matches(videoId, playbackGeneration) {
+            state.failAgain(quality: quality)
+            addonFailureRecovery = state
+        } else {
+            addonFailureRecovery = AddonFailureRecovery(videoId: videoId,
+                generation: playbackGeneration, quality: quality)
+        }
+        Log.nowPlaying.info("ADDON_RECOVERY failed gen=\(playbackGeneration)")
+    }
+
+    var hasPendingAddonFailure: Bool {
+        guard let state = addonFailureRecovery, state.matches(videoId, playbackGeneration) else { return false }
+        return state.phase != .loaded
+    }
+
+    func allowsAddonRecoveryDispatch(videoId: String?, generation: Int, token: UUID?) -> Bool {
+        guard let state = addonFailureRecovery, state.matches(videoId, generation) else {
+            return token == nil
+        }
+        if let token { return state.phase == .resolving && state.token == token }
+        return state.phase == .loaded
+    }
+
+    func ownsAddonRecovery(_ ticket: AddonRecoveryTicket) -> Bool {
+        videoId == ticket.videoId && playbackGeneration == ticket.generation
+            && addonFailureRecovery?.owns(ticket) == true
+    }
+
+    private func finishAddonFailureDrain(videoId: String?) -> Bool {
+        guard var state = addonFailureRecovery, state.matches(videoId, playbackGeneration) else { return false }
+        guard state.phase == .draining else { return true }
+        let explicit = state.finishDrain()
+        addonFailureRecovery = state
+        isPlaying = false
+        startAddonRecovery(explicit: explicit)
+        return true
+    }
+
+    func retryAddonFailureExplicitly() {
+        guard var state = addonFailureRecovery, state.matches(videoId, playbackGeneration) else { return }
+        if state.phase == .draining {
+            state.requestManualWhileDraining()
+            addonFailureRecovery = state
+            return
+        }
+        startAddonRecovery(explicit: true)
+    }
+
+    private func startAddonRecovery(explicit: Bool) {
+        guard var state = addonFailureRecovery, state.matches(videoId, playbackGeneration),
+              let ticket = state.begin(explicit: explicit,
+                  permitted: PlayerController.shared.canRecoverAfterSourceFailure, token: UUID()) else { return }
+        addonFailureRecovery = state
+        // A late explicit Play can reuse the checkpoint for this same selection,
+        // but never a different generation or an unconfirmed seek target.
+        if explicit, let saved = interruptedPlayback,
+           saved.videoId == ticket.videoId, saved.generation == ticket.generation,
+           InterruptedPlaybackPosition.valid(saved.position, duration: duration) {
+            interruptedPlayback = InterruptedPlaybackPosition(videoId: saved.videoId,
+                generation: saved.generation, position: saved.position,
+                capturedAt: ProcessInfo.processInfo.systemUptime)
+        }
+        let position = failureResumePosition(for: ticket.videoId, duration: duration)
+        let expectedDuration = duration
+        Log.nowPlaying.info("ADDON_RECOVERY begin gen=\(ticket.generation) explicit=\(explicit)")
+        Task {
+            var loaded = false
+            do {
+                loaded = try await PlaybackManager.shared.recoverDirectAddon(
+                    ticket: ticket, position: position, expectedDuration: expectedDuration
+                )
+            } catch {
+                // Resolver errors may contain signed URLs. Do not log them.
+                Log.nowPlaying.notice("ADDON_RECOVERY resolveOrLoadFailed gen=\(ticket.generation)")
+            }
+            guard ownsAddonRecovery(ticket), var current = addonFailureRecovery else { return }
+            current.complete(ticket, loaded: loaded)
+            addonFailureRecovery = current
+            if !loaded { isPlaying = false }
+            Log.nowPlaying.info("ADDON_RECOVERY dispatchComplete gen=\(ticket.generation) loaded=\(loaded)")
         }
     }
 

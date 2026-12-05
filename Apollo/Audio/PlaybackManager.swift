@@ -238,7 +238,8 @@ actor PlaybackManager {
 
     /// Reads a Stremio music addon: resolves the stream URL and maps its
     /// declared quality into the player badge.
-    private func resolveAddon(videoId: String, song fallbackSong: SongItem? = nil) async throws -> PlaybackResult {
+    private func resolveAddon(videoId: String, song fallbackSong: SongItem? = nil,
+                              recoveryQuality: AddonRecoveryQuality? = nil) async throws -> PlaybackResult {
         guard let ref = AddonPlaybackID.decode(videoId),
               let installation = await MainActor.run(body: {
                   MusicAddonsStore.shared.installation(key: ref.k)
@@ -263,6 +264,7 @@ actor PlaybackManager {
             quality: policy.requestedQuality,
             allowHiRes: policy.allowHiRes,
             requireLossless: policy.mode == .cd || policy.mode == .lossless
+                || recoveryQuality?.requiresLossless == true
         )
         guard !stream.isEncrypted, policy.accepts(stream) else {
             Log.player.info(
@@ -1677,6 +1679,62 @@ actor PlaybackManager {
             // Internal cross-track pause must not impersonate an explicit user Pause.
             PlayerController.shared.setPaused(true, systemRecovery: true)
             PlayerController.shared.setVolumeOverride(nil)
+        }
+    }
+
+    /// A direct add-on ID already identifies the chosen provider/recording.
+    /// Re-resolve it rather than reusing cached upgrade or stream URLs. Keep the
+    /// existing add-on opt-ins, and independently reject a lower quality result.
+    func recoverDirectAddon(ticket: AddonRecoveryTicket, position: TimeInterval?,
+                            expectedDuration: TimeInterval) async throws -> Bool {
+        guard MusicPlaybackIdentity.isAddon(ticket.videoId),
+              await MainActor.run(body: { NowPlaying.shared.ownsAddonRecovery(ticket) }) else {
+            throw CancellationError()
+        }
+        let result = try await resolveAddon(videoId: ticket.videoId, recoveryQuality: ticket.quality)
+        let lossless = Self.losslessLabel(result)
+        let badge = Self.qualityLabel(result)
+        guard result.videoId == ticket.videoId,
+              ticket.quality.accepts(badge: badge, lossless: lossless, mime: result.mimeType),
+              let url = URL(string: result.streamUrl),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            throw MusicCatalogError.unavailableTrack
+        }
+        let song = await queueSong(for: ticket.videoId)
+        let resolvedDuration = result.duration.flatMap { $0 > 0 ? TimeInterval($0) : nil }
+            ?? (expectedDuration > 0 ? expectedDuration : nil)
+        if let position, !InterruptedPlaybackPosition.valid(position, duration: resolvedDuration ?? 0) {
+            throw MusicCatalogError.unavailableTrack
+        }
+        guard await MainActor.run(body: {
+            NowPlaying.shared.ownsAddonRecovery(ticket)
+                && PlayerController.shared.canRecoverAfterSourceFailure
+        }) else { throw CancellationError() }
+        await PlayerController.shared.play(
+            url: result.streamUrl,
+            title: song?.title,
+            artist: song?.artistNamesDisplay,
+            videoId: ticket.videoId,
+            duration: resolvedDuration,
+            artists: song?.artists ?? [],
+            thumbnailUrl: song?.thumbnailUrl,
+            losslessLabel: lossless,
+            qualityLabel: badge,
+            startAt: position ?? 0,
+            intentGeneration: ticket.generation,
+            sourceMIMEType: result.mimeType,
+            isAtmos: result.audioQuality.lowercased().contains("atmos"),
+            bypassSponsorBlock: true,
+            addonRecoveryToken: ticket.token
+        )
+        let name = sourceName(for: result, videoId: ticket.videoId)
+        return await MainActor.run {
+            let np = NowPlaying.shared
+            guard np.ownsAddonRecovery(ticket), PlayerController.shared.isApoloActive,
+                  PlayerController.shared.currentVideoId == ticket.videoId else { return false }
+            np.currentSourceName = name
+            np.currentResult = result
+            return true
         }
     }
 

@@ -285,7 +285,8 @@ extension PlayerController {
         intentGeneration: Int? = nil,
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false,
-        bypassSponsorBlock: Bool = false
+        bypassSponsorBlock: Bool = false,
+        addonRecoveryToken: UUID? = nil
     ) async {
         if let intentGeneration,
            intentGeneration != NowPlaying.shared.playbackGeneration {
@@ -294,6 +295,8 @@ extension PlayerController {
             )
             return
         }
+        guard NowPlaying.shared.allowsAddonRecoveryDispatch(videoId: videoId,
+            generation: intentGeneration ?? NowPlaying.shared.playbackGeneration, token: addonRecoveryToken) else { return }
         let candidateURL = URL(string: url)
         if let candidateURL,
            shouldSuppressDuplicateLiveRadioLoad(
@@ -363,6 +366,8 @@ extension PlayerController {
             )
             return
         }
+        guard NowPlaying.shared.allowsAddonRecoveryDispatch(videoId: videoId,
+            generation: intentGeneration ?? NowPlaying.shared.playbackGeneration, token: addonRecoveryToken) else { return }
         guard PlaybackIntentGuard.isLatest(
             serial: requestSerial, latestSerial: playRequestSerial
         ) else {
@@ -435,7 +440,7 @@ extension PlayerController {
             // A station is a continuous live session: no intro skip or
             // saved playback position may be applied to it.
             var playbackStart = isLiveRadio ? 0 : (startAt > 0 ? startAt : skipStart)
-            if !isLiveRadio, startAt == 0,
+            if !isLiveRadio, startAt == 0, addonRecoveryToken == nil,
                let recovery = NowPlaying.shared.failureResumePosition(
                    for: videoId, duration: duration ?? NowPlaying.shared.duration
                ) {
@@ -443,7 +448,7 @@ extension PlayerController {
                 // be within the final five seconds of a recording.
                 playbackStart = recovery
                 Log.player.info("FAILURE_RESUME applying gen=\(traceGeneration) position=\(String(format: "%.3f", recovery))")
-            } else if !isLiveRadio, startAt == 0,
+            } else if !isLiveRadio, startAt == 0, addonRecoveryToken == nil,
                let resume = NowPlaying.shared.takeResumePosition(for: videoId),
                resume > 5,
                resume < (duration ?? .greatestFiniteMagnitude) - 5 {
@@ -536,7 +541,8 @@ extension PlayerController {
             apoloNeedsResume = false
         }
         guard currentlyPaused != paused || forceBackendCommand
-                || apoloNeedsResume || explicitInterruptionRecovered else {
+                || apoloNeedsResume || explicitInterruptionRecovered
+                || (!paused && !systemRecovery && NowPlaying.shared.hasPendingAddonFailure) else {
             // During a new selection's pending resolution the previous backend
             // may already be .paused while the new song's button says Pause.
             // Keep the displayed intent in sync even when no backend command
@@ -568,6 +574,9 @@ extension PlayerController {
             pendingAudioSessionResume = nil
         }
         guard apoloIsActive, let backend = apoloBackend else {
+            // Explicit Play on a failed add-on is a new bounded resolver attempt,
+            // not a command to an absent backend. System recovery cannot start one.
+            if !paused, !systemRecovery { NowPlaying.shared.retryAddonFailureExplicitly() }
             // Preserve the intent for a pending source, never publish phantom Play.
             if paused { playState.send(.paused) }
             NowPlaying.shared.isPlaying = false
@@ -1155,7 +1164,8 @@ extension PlayerController {
         }
         guard isBackendAlignedWithSelection else {
             var info = nowPlayingInfo
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = 0
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] =
+                np.failureResumePosition(for: np.videoId, duration: np.duration) ?? 0
             info[MPNowPlayingInfoPropertyPlaybackRate] = 0
             info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = np.queueIndex
             info[MPNowPlayingInfoPropertyPlaybackQueueCount] = np.queueSongs.count
@@ -2111,6 +2121,9 @@ extension PlayerController {
             NowPlaying.shared.rememberInterruptedPlayback(
                 position, for: videoId, generation: NowPlaying.shared.playbackGeneration
             )
+        }
+        if apoloIsActive, apoloSelectionGeneration == NowPlaying.shared.playbackGeneration {
+            NowPlaying.shared.markAddonFailure(videoId: videoId)
         }
         let previousTracking = apoloTrackingTask
         deactivateApoloPlayback()
