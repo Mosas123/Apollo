@@ -750,17 +750,30 @@ actor MusicAddonClient {
 // A conservative process-wide ceiling for Eclipse stream resolution.
 // Cancellation never releases an active slot before its operation returns.
 actor EclipseStreamGate {
+    enum Priority: Int, Sendable { case background, normal, urgent }
+    enum AdmissionError: Error { case queueFull }
     static let shared = EclipseStreamGate()
     private let limit: Int
+    private let maxQueued: Int
+    private let urgentReserve: Int
     private var active = 0
-    private var waiters: [(UUID, CheckedContinuation<Void, Error>)] = []
+    private struct Waiter {
+        let id: UUID
+        let priority: Priority
+        let continuation: CheckedContinuation<Void, Error>
+    }
+    private var waiters: [Waiter] = []
+    private var priorityStreak = 0
 
-    init(limit: Int = 3) {
+    init(limit: Int = 3, maxQueued: Int = 128, urgentReserve: Int = 8) {
         self.limit = max(1, limit)
+        self.maxQueued = max(1, maxQueued)
+        self.urgentReserve = min(max(0, urgentReserve), max(1, maxQueued) - 1)
     }
 
-    func run<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
-        try await acquire()
+    func run<T: Sendable>(priority: Priority = .normal,
+                          _ operation: @Sendable () async throws -> T) async throws -> T {
+        try await acquire(priority: priority)
         defer { release() }
         try Task.checkCancellation()
         let result = try await operation()
@@ -768,12 +781,11 @@ actor EclipseStreamGate {
         return result
     }
 
-    // Numeric state only: no provider URL, track ID or credentials.
     func snapshot() -> (active: Int, queued: Int, limit: Int) {
         (active, waiters.count, limit)
     }
 
-    private func acquire() async throws {
+    private func acquire(priority: Priority) async throws {
         try Task.checkCancellation()
         if active < limit && waiters.isEmpty {
             active += 1
@@ -784,8 +796,10 @@ actor EclipseStreamGate {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 if Task.isCancelled {
                     continuation.resume(throwing: CancellationError())
+                } else if waiters.count >= (priority == .urgent ? maxQueued : maxQueued - urgentReserve) {
+                    continuation.resume(throwing: AdmissionError.queueFull)
                 } else {
-                    waiters.append((id, continuation))
+                    waiters.append(Waiter(id: id, priority: priority, continuation: continuation))
                 }
             }
         } onCancel: {
@@ -794,18 +808,25 @@ actor EclipseStreamGate {
     }
 
     private func cancel(_ id: UUID) {
-        guard let index = waiters.firstIndex(where: { $0.0 == id }) else { return }
-        let waiter = waiters.remove(at: index)
-        waiter.1.resume(throwing: CancellationError())
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 
     private func release() {
-        if waiters.isEmpty {
+        guard !waiters.isEmpty else {
             active -= 1
-        } else {
-            // Transfer the occupied slot before waking the next waiter.
-            let waiter = waiters.removeFirst()
-            waiter.1.resume()
+            priorityStreak = 0
+            return
         }
+        // After four priority overtakes, serve the oldest waiter.
+        // FIFO within a priority; never preempt an active operation.
+        var index = 0
+        if priorityStreak < 4 {
+            for i in waiters.indices where waiters[i].priority.rawValue > waiters[index].priority.rawValue {
+                index = i
+            }
+        }
+        priorityStreak = index == 0 ? 0 : priorityStreak + 1
+        waiters.remove(at: index).continuation.resume()
     }
 }
