@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
         with:
-          ref: 856b30f31396b7c9138659c5ad6d27a40b69cb30
+          ref: 30f18d8f9faf9e574e5c1c7621f1524ccf4a101c
           persist-credentials: false
       - name: Compile and exercise final authorization
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 856b30f31396b7c9138659c5ad6d27a40b69cb30
+          test "$(git rev-parse HEAD)" = 30f18d8f9faf9e574e5c1c7621f1524ccf4a101c
           mkdir -p "$RUNNER_TEMP/e6-final"
           swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/FinalSourceAuthorization.swift tests/Playback/FinalSourceAuthorizationChecks.swift -o "$RUNNER_TEMP/final"
           "$RUNNER_TEMP/final" | tee "$RUNNER_TEMP/e6-final/final.txt"
@@ -26,6 +26,9 @@ jobs:
           swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/FinalSourceAuthorization.swift tests/Playback/FinalSourceLifecycleChecks.swift -o "$RUNNER_TEMP/lifecycle"
           "$RUNNER_TEMP/lifecycle" | tee "$RUNNER_TEMP/e6-final/lifecycle.txt"
           grep -Fx 'FINAL_SOURCE_LIFECYCLE_PASS cases=9862' "$RUNNER_TEMP/e6-final/lifecycle.txt"
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/FinalSourceAuthorization.swift tests/Playback/FinalSourceDispatchOwner.swift tests/Playback/FinalSourceDispatchOwnerChecks.swift -o "$RUNNER_TEMP/actor-owner"
+          "$RUNNER_TEMP/actor-owner" | tee "$RUNNER_TEMP/e6-final/actor-owner.txt"
+          grep -Fx 'FINAL_SOURCE_ACTOR_OWNER_PASS cases=2056' "$RUNNER_TEMP/e6-final/actor-owner.txt"
           swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$RUNNER_TEMP/history"
           "$RUNNER_TEMP/history" | tee "$RUNNER_TEMP/e6-final/history.txt"
           grep -Fx 'CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=3072' "$RUNNER_TEMP/e6-final/history.txt"
