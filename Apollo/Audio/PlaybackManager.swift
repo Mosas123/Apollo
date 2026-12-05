@@ -1837,7 +1837,7 @@ actor PlaybackManager {
         let preparedSong = await queueSong(for: videoId)
         if let song = preparedSong,
            song.contentKind != .episode, song.contentKind != .podcast,
-           song.recordingPreference != .musicVideo, !song.isVideo,
+           song.recordingPreference != .musicVideo, song.isVideo != true,
            !MusicPlaybackIdentity.isExternal(videoId),
            let local = await StreamPrebuffer.shared.completedResult(for: videoId),
            CompletedPrebufferPolicy.mayReuse(
