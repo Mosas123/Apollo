@@ -156,6 +156,15 @@ final class PlayerController {
     /// serial token. Older async operations cannot publish onto a new load.
     private var playRequestSerial: UInt64 = 0
     private var confirmedSourceHistory = ConfirmedSourceHistory(capacity: 100)
+
+    // Only stable provider identities participate; generic add-on labels
+    // cannot distinguish independent resolvers.
+    func confirmedRecallEntry(for identity: String, intent: Int) -> ConfirmedSourceHistory.Entry? {
+        guard NowPlaying.shared.playbackGeneration == intent else { return nil }
+        return confirmedSourceHistory.entries.first {
+            $0.identity == identity && ["qobuz", "jiosaavn"].contains($0.provider)
+        }
+    }
     private var sourceEvidenceSeekEpoch: UInt64 = 0
     private var sourceEvidenceSeeksInFlight = 0
     private var apoloMonitorTask: Task<Void, Never>?
