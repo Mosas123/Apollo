@@ -1725,7 +1725,9 @@ actor PlaybackManager {
             sourceMIMEType: result.mimeType,
             isAtmos: result.audioQuality.lowercased().contains("atmos"),
             bypassSponsorBlock: true,
-            addonRecoveryToken: ticket.token
+            addonRecoveryToken: ticket.token,
+            confirmedSourceProvider: result.clientName,
+            confirmedSourceQuality: result.audioQuality
         )
         let name = sourceName(for: result, videoId: ticket.videoId)
         return await MainActor.run {
@@ -1846,7 +1848,9 @@ actor PlaybackManager {
                 qualityLabel: Self.qualityLabel(result),
                 intentGeneration: intentGeneration,
                 sourceMIMEType: result.mimeType,
-                isAtmos: result.audioQuality.lowercased().contains("atmos")
+                isAtmos: result.audioQuality.lowercased().contains("atmos"),
+                confirmedSourceProvider: result.clientName,
+                confirmedSourceQuality: result.audioQuality
             )
             let externalSourceName = sourceName(for: result, videoId: videoId)
             if await isCurrentIntent(intentGeneration) {
@@ -2541,7 +2545,9 @@ actor PlaybackManager {
                 || !SponsorBlockSkipPolicy.allowsSource(clientName: audioResult.clientName)
                 || audioResult.videoId != videoId
                 || queueSong?.contentKind == .episode
-                || queueSong?.contentKind == .podcast
+                || queueSong?.contentKind == .podcast,
+            confirmedSourceProvider: audioResult.clientName,
+            confirmedSourceQuality: audioResult.audioQuality
         )
         let sourceName = sourceName(for: audioResult, videoId: videoId)
         await MainActor.run {

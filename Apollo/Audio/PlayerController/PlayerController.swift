@@ -289,7 +289,9 @@ extension PlayerController {
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false,
         bypassSponsorBlock: Bool = false,
-        addonRecoveryToken: UUID? = nil
+        addonRecoveryToken: UUID? = nil,
+        confirmedSourceProvider: String? = nil,
+        confirmedSourceQuality: String? = nil
     ) async {
         if let intentGeneration,
            intentGeneration != NowPlaying.shared.playbackGeneration {
@@ -457,6 +459,12 @@ extension PlayerController {
                resume < (duration ?? .greatestFiniteMagnitude) - 5 {
                 playbackStart = resume
             }
+            let sourceEntry: ConfirmedSourceHistory.Entry? = {
+                guard intentGeneration == NowPlaying.shared.playbackGeneration,
+                      let videoId, let provider = confirmedSourceProvider,
+                      let quality = confirmedSourceQuality else { return nil }
+                return .init(identity: videoId, provider: provider, quality: .declared(quality))
+            }()
             await playWithApolo(
                 url: url,
                 videoId: videoId,
@@ -467,7 +475,8 @@ extension PlayerController {
                 sourceMIMEType: sourceMIMEType,
                 isAtmos: isAtmos,
                 isLiveRadio: isLiveRadio,
-                selectionGeneration: traceGeneration
+                selectionGeneration: traceGeneration,
+                confirmedSourceEntry: sourceEntry
             )
             return
         }
@@ -1682,7 +1691,8 @@ extension PlayerController {
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false,
         isLiveRadio: Bool = false,
-        selectionGeneration: Int? = nil
+        selectionGeneration: Int? = nil,
+        confirmedSourceEntry: ConfirmedSourceHistory.Entry? = nil
     ) async {
         let oldId = sharedState.withLock { $0.currentVideoId }
         let isNewSong = oldId != nil && oldId != videoId
@@ -1757,7 +1767,8 @@ extension PlayerController {
         monitorApolo(
             url: url, videoId: videoId,
             generation: generation, isLiveRadio: isLiveRadio,
-            selectionGeneration: selectionGeneration
+            selectionGeneration: selectionGeneration,
+            confirmedSourceEntry: confirmedSourceEntry
         )
         Log.player.info(
             "APOLO_BETA begin videoId=\(videoId ?? "nil") kind=\(NowPlaying.shared.playbackKind) source=\(Self.apoloSource(url))"
@@ -1903,7 +1914,8 @@ extension PlayerController {
         videoId: String?,
         generation: UInt64,
         isLiveRadio: Bool,
-        selectionGeneration: Int? = nil
+        selectionGeneration: Int? = nil,
+        confirmedSourceEntry: ConfirmedSourceHistory.Entry? = nil
     ) {
         apoloMonitorTask?.cancel()
         let evidenceSerial = playRequestSerial
@@ -1938,10 +1950,8 @@ extension PlayerController {
                     if evidence.observe(eligible: eligible, seekEpoch: self.sourceEvidenceSeekEpoch,
                         commandEpoch: self.playbackCommandGeneration, position: backend.currentTime) {
                         Log.player.info("CONFIRMED_SOURCE_EVIDENCE gen=\(generation) serial=\(evidenceSerial) notAcousticProof")
-                        if let id = videoId, let result = NowPlaying.shared.currentResult,
-                           result.streamUrl == url.absoluteString {
-                            let quality = ConfirmedSourceHistory.Quality.declared(result.audioQuality)
-                            self.confirmedSourceHistory.record(.init(identity: id, provider: result.clientName, quality: quality), confirmed: true)
+                        if let entry = confirmedSourceEntry, entry.identity == videoId {
+                            self.confirmedSourceHistory.record(entry, confirmed: true)
                         }
                     }
                 } else {
