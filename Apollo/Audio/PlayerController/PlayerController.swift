@@ -155,6 +155,7 @@ final class PlayerController {
     /// Every explicit source load, not only queue-owned intents, receives a
     /// serial token. Older async operations cannot publish onto a new load.
     private var playRequestSerial: UInt64 = 0
+    private var confirmedSourceHistory = ConfirmedSourceHistory(capacity: 100)
     private var sourceEvidenceSeekEpoch: UInt64 = 0
     private var sourceEvidenceSeeksInFlight = 0
     private var apoloMonitorTask: Task<Void, Never>?
@@ -1937,6 +1938,11 @@ extension PlayerController {
                     if evidence.observe(eligible: eligible, seekEpoch: self.sourceEvidenceSeekEpoch,
                         commandEpoch: self.playbackCommandGeneration, position: backend.currentTime) {
                         Log.player.info("CONFIRMED_SOURCE_EVIDENCE gen=\(generation) serial=\(evidenceSerial) notAcousticProof")
+                        if let id = videoId, let result = NowPlaying.shared.currentResult,
+                           result.streamUrl.absoluteString == url.absoluteString {
+                            let quality = ConfirmedSourceHistory.Quality.declared(result.audioQuality)
+                            self.confirmedSourceHistory.record(.init(identity: id, provider: result.clientName, quality: quality), confirmed: true)
+                        }
                     }
                 } else {
                     evidence.reset()

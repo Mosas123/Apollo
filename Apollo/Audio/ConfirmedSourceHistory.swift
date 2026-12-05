@@ -1,6 +1,15 @@
 // Pure experimental policy; no URLs or provider credentials retained.
 struct ConfirmedSourceHistory {
     enum Quality: CaseIterable { case unknown, lossy, cd, hiRes, atmos
+        static func declared(_ raw: String) -> Self {
+            switch raw.lowercased() {
+            case "qobuz-cd", "addon-cd": return .cd
+            case "qobuz-hi-res", "addon-hi-res": return .hiRes
+            case "addon-atmos": return .atmos
+            case "jiosaavn-320", "addon-aac-320": return .lossy
+            default: return .unknown
+            }
+        }
         func preserves(_ previous: Self) -> Bool {
             switch previous {
             case .unknown: return false

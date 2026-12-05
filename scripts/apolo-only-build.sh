@@ -23,7 +23,8 @@ git diff --exit-code 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo Apo
     ':(exclude)Apollo/Audio/InterruptedPlaybackPosition.swift' \
     ':(exclude)Apollo/Audio/AddonFailureRecovery.swift' \
     ':(exclude)Apollo/Audio/PreviousSelectionFailurePolicy.swift' \
-    ':(exclude)Apollo/Audio/ConfirmedSourceEvidence.swift'
+    ':(exclude)Apollo/Audio/ConfirmedSourceEvidence.swift' \
+    ':(exclude)Apollo/Audio/ConfirmedSourceHistory.swift'
 git diff --stat 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo > "$REPORT/candidate-source-diff.txt"
 swiftc -swift-version 6 Apollo/Audio/CompletedPrebufferPolicy.swift tests/Playback/CompletedPrebufferChecks.swift -o "$REPORT/../completed-prebuffer-checks"
 "$REPORT/../completed-prebuffer-checks" | tee "$REPORT/completed-prebuffer-checks.txt"
@@ -37,7 +38,7 @@ swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceEvidence.swift tests/Playbac
 "$REPORT/../confirmed-source-evidence-checks" | tee "$REPORT/confirmed-source-evidence-checks.txt"
 swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceEvidence.swift tests/Playback/ConfirmedSourceSamplerChecks.swift -o "$REPORT/../confirmed-source-sampler-checks"
 "$REPORT/../confirmed-source-sampler-checks" | tee "$REPORT/confirmed-source-sampler-checks.txt"
-swiftc -swift-version 6 tests/Playback/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$REPORT/../confirmed-source-history-checks"
+swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$REPORT/../confirmed-source-history-checks"
 "$REPORT/../confirmed-source-history-checks" | tee "$REPORT/confirmed-source-history-checks.txt"
 test "$(git hash-object "$PBX")" = bf5e33b05d9f68eaab169cf11f5a5c8b6eab0607
 test "$(git hash-object "$LOCK")" = e0f03c99685f8064950c1d5997fb6cd52f7b60fd
