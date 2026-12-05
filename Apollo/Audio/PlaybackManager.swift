@@ -895,6 +895,23 @@ actor PlaybackManager {
                 url: $0, mimeType: result.mimeType, clientName: result.clientName
             )
         } ?? false
+        if !required,
+           CompletedPrebufferPolicy.mayJoin(
+               client: result.clientName, quality: result.audioQuality,
+               duration: Double(result.duration ?? 0)
+           ) {
+            let started = PlaybackPerf.now()
+            let local = await StreamPrebuffer.shared.waitForExistingLocalURL(
+                for: videoId, result: result, timeoutSeconds: CompletedPrebufferPolicy.waitSeconds
+            )
+            if let generation {
+                PlaybackPerf.step(
+                    generation: generation, "localFileWait", videoId: videoId,
+                    stepMs: PlaybackPerf.elapsedMs(since: started), detail: "hit=\(local != nil) joinOnly=true"
+                )
+            }
+            return (local, false)
+        }
         guard required else { return (nil, false) }
 
         let started = PlaybackPerf.now()
@@ -1814,6 +1831,48 @@ actor PlaybackManager {
             upgradeResultCache[videoId] = nil
         }
 
+        // Claude ed59c3d: a completed file is still useful after its URL expires.
+        // E6.5.1a is deliberately limited to the existing High/Auto JioSaavn
+        // policy; never replace a requested lossless/Atmos lookup with this.
+        let preparedSong = await queueSong(for: videoId)
+        if let song = preparedSong,
+           song.contentKind != .episode, song.contentKind != .podcast,
+           song.recordingPreference != .musicVideo, !song.isVideo,
+           !MusicPlaybackIdentity.isExternal(videoId),
+           let local = await StreamPrebuffer.shared.completedResult(for: videoId),
+           CompletedPrebufferPolicy.mayReuse(
+               mode: SettingsStore.shared.activeStreamingMode.rawValue,
+               hasAddonPreference: addonPreference != nil,
+               prefers320: prefers320Lossy,
+               client: local.result.clientName,
+               quality: local.result.audioQuality,
+               age: local.age
+           ),
+           let file = await StreamPrebuffer.shared.localURL(for: videoId, expectedSourceURL: local.result.streamUrl) {
+            guard await isCurrentIntent(intentGeneration), !Task.isCancelled else { throw CancellationError() }
+            if CompletedPrebufferPolicy.mayReuse(
+                mode: SettingsStore.shared.activeStreamingMode.rawValue,
+                hasAddonPreference: addonPreference != nil,
+                prefers320: prefers320Lossy,
+                client: local.result.clientName,
+                quality: local.result.audioQuality,
+                age: local.age
+            ), FileManager.default.fileExists(atPath: file.path) {
+                PlaybackPerf.step(
+                    generation: intentGeneration, "prebufferedHit", videoId: videoId,
+                    stepMs: 0, detail: "client=jiosaavn ageSec=\(Int(local.age))"
+                )
+                do {
+                    try await playNetworkResult(local.result, videoId: videoId,
+                                                intentGeneration: intentGeneration, completedLocalURL: file)
+                    scheduleUpgradePrefetch(videoId: videoId)
+                    return local.result
+                } catch is CompletedPrebufferUnavailable {
+                    // Cache changed before dispatch; resolve a fresh source below.
+                }
+            }
+        }
+
         // Fast path: if YouTube's stream is already cached (and either no addon
         // cold probe is needed or mid-track upgrades can swap seamlessly later),
         // play immediately without pausing the outgoing track.
@@ -2292,7 +2351,8 @@ actor PlaybackManager {
     private func playNetworkResult(
         _ result: PlaybackResult,
         videoId: String,
-        intentGeneration: Int
+        intentGeneration: Int,
+        completedLocalURL: URL? = nil
     ) async throws -> PlaybackResult {
         let snapshot: (isCurrent: Bool, song: SongItem?) = await MainActor.run {
             let np = NowPlaying.shared
@@ -2354,12 +2414,25 @@ actor PlaybackManager {
         let usableResultTitle = (!resultTitle.isEmpty && resultTitle != videoId)
             ? result.title : nil
         let rawTitle = usableQueueTitle ?? usableResultTitle ?? queueSong?.title ?? result.title ?? ""
-        let localCheck = await localM4AURLIfRequired(
-            for: videoId,
-            result: audioResult,
-            timeoutSeconds: 5.0,
-            generation: intentGeneration
-        )
+        let localCheck: (url: URL?, required: Bool)
+        if let completedLocalURL {
+            // Never fall through to the expired remote URL from this path.
+            guard completedLocalURL.isFileURL,
+                  FileManager.default.fileExists(atPath: completedLocalURL.path),
+                  audioResult.streamUrl == result.streamUrl,
+                  CompletedPrebufferPolicy.mayReuse(
+                      mode: SettingsStore.shared.activeStreamingMode.rawValue,
+                      hasAddonPreference: addonPreference != nil,
+                      prefers320: prefers320Lossy,
+                      client: result.clientName, quality: result.audioQuality, age: 0
+                  ) else { throw CompletedPrebufferUnavailable() }
+            localCheck = (completedLocalURL, false)
+        } else {
+            localCheck = await localM4AURLIfRequired(
+                for: videoId, result: audioResult, timeoutSeconds: 5.0, generation: intentGeneration
+            )
+        }
+        guard await isCurrentIntent(intentGeneration), !Task.isCancelled else { throw CancellationError() }
         let prebufferedURL = localCheck.url
         let needsLocalM4A = localCheck.required
         if prebufferedURL == nil, needsLocalM4A {

@@ -14,7 +14,13 @@ SP=/Volumes/ApolloBuild/apolo-only-packages
 export REPORT DD SP ENGINE_SHA A2_SHA FFMPEG_KIT_TAG=v9.0.2
 mkdir -p "$REPORT"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-git diff --exit-code 4965e994635446fdbb4d4c26abcf7dcb4eccb9ea HEAD -- Apollo ApolloTube "$PBX" "$LOCK" build_ipa.sh
+git diff --exit-code 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo ApolloTube "$PBX" "$LOCK" build_ipa.sh \
+    ':(exclude)Apollo/Audio/PlaybackManager.swift' \
+    ':(exclude)Apollo/Audio/StreamPrebuffer.swift' \
+    ':(exclude)Apollo/Audio/CompletedPrebufferPolicy.swift'
+git diff --stat 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo > "$REPORT/candidate-source-diff.txt"
+swiftc -swift-version 6 Apollo/Audio/CompletedPrebufferPolicy.swift tests/Playback/CompletedPrebufferChecks.swift -o "$REPORT/../completed-prebuffer-checks"
+"$REPORT/../completed-prebuffer-checks" | tee "$REPORT/completed-prebuffer-checks.txt"
 test "$(git hash-object "$PBX")" = bf5e33b05d9f68eaab169cf11f5a5c8b6eab0607
 test "$(git hash-object "$LOCK")" = e0f03c99685f8064950c1d5997fb6cd52f7b60fd
 test "$(git hash-object build_ipa.sh)" = 005a0213e555c996dbc1c32d68bdf65446e2bc9f

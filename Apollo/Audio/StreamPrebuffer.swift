@@ -11,6 +11,8 @@ actor StreamPrebuffer {
         let localURL: URL
         let sourceURL: String
         let clientName: String
+        let result: PlaybackResult
+        let storedAt: TimeInterval
         var lastTouched: TimeInterval
     }
 
@@ -20,7 +22,7 @@ actor StreamPrebuffer {
 
     private let cacheDirectory: URL?
     private var entries: [String: Entry] = [:]
-    private var inflight: [String: (sourceURL: String, task: Task<Void, Never>)] = [:]
+    private var inflight: [String: (sourceURL: String, token: UUID, task: Task<Void, Never>)] = [:]
     private var currentTaskVideoId: String?
 
     private init() {
@@ -46,6 +48,46 @@ actor StreamPrebuffer {
         entry.lastTouched = ProcessInfo.processInfo.systemUptime
         entries[videoId] = entry
         return entry.localURL
+    }
+
+    /// A complete file is independent of the lifetime of its remote URL.
+    /// Do not reuse an older entry while a different source is replacing it.
+    func completedResult(for videoId: String) -> (result: PlaybackResult, age: TimeInterval)? {
+        guard var entry = entries[videoId],
+              inflight[videoId] == nil,
+              FileManager.default.fileExists(atPath: entry.localURL.path) else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        entry.lastTouched = now
+        entries[videoId] = entry
+        return (entry.result, now - entry.storedAt)
+    }
+
+    /// Join only an already-running exact-source download. Never start a new
+    /// transfer or cancel a shared transfer to accelerate a playback request.
+    func waitForExistingLocalURL(
+        for videoId: String, result: PlaybackResult, timeoutSeconds: Double
+    ) async -> URL? {
+        guard !Task.isCancelled else { return nil }
+        if let existing = localURL(for: videoId, expectedSourceURL: result.streamUrl) { return existing }
+        guard let active = inflight[videoId], active.sourceURL == result.streamUrl else { return nil }
+        let race = WaitRace()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let waiter = Task {
+                    await active.task.value
+                    race.finish()
+                }
+                let timer = Task {
+                    try? await Task.sleep(for: .seconds(timeoutSeconds))
+                    race.finish()
+                }
+                race.attach(continuation, tasks: [waiter, timer])
+            }
+        } onCancel: {
+            race.finish()
+        }
+        guard !Task.isCancelled else { return nil }
+        return localURL(for: videoId, expectedSourceURL: result.streamUrl)
     }
 
     /// Pre-downloads `result.streamUrl` for `videoId` in the background.
@@ -149,31 +191,38 @@ actor StreamPrebuffer {
         currentTaskVideoId = videoId
 
         let ext = Self.preferredExtension(for: mime, remoteURL: remoteURL)
-        let destination = dir.appendingPathComponent("\(Self.safeFilename(videoId)).\(ext)")
+        let token = UUID()
+        let destination = dir.appendingPathComponent("\(Self.safeFilename(videoId))-\(token.uuidString).\(ext)")
         let sourceURL = result.streamUrl
         let clientName = result.clientName
+        let source = result
 
         let task = Task.detached(priority: .utility) { [weak self] in
             let outcome = await Self.downloadAudio(
                 from: remoteURL,
                 to: destination
             )
-            if let outcome, !Task.isCancelled {
-                await self?.store(
+            if let outcome, !Task.isCancelled, let self {
+                await self.store(
                     videoId: videoId,
+                    token: token,
                     entry: Entry(
                         localURL: destination,
                         sourceURL: sourceURL,
                         clientName: clientName,
+                        result: source,
+                        storedAt: ProcessInfo.processInfo.systemUptime,
                         lastTouched: ProcessInfo.processInfo.systemUptime
                     ),
                     bytes: outcome.bytes,
                     elapsedMs: outcome.elapsedMs
                 )
+            } else {
+                try? FileManager.default.removeItem(at: destination)
             }
-            await self?.clearInflight(videoId: videoId, sourceURL: sourceURL)
+            await self?.clearInflight(videoId: videoId, token: token)
         }
-        inflight[videoId] = (sourceURL, task)
+        inflight[videoId] = (sourceURL, token, task)
         return task
     }
 
@@ -197,13 +246,12 @@ actor StreamPrebuffer {
             let (tempURL, response) = try await URLSession.shared.download(for: req)
             defer { try? FileManager.default.removeItem(at: tempURL) }
             guard !Task.isCancelled else { return nil }
-            if let http = response as? HTTPURLResponse,
-               !(200..<300).contains(http.statusCode) {
-                return nil
-            }
+            // A 206 or an incomplete body is not a completed whole file.
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             let attrs = try? FileManager.default.attributesOfItem(atPath: tempURL.path)
             let bytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-            guard bytes >= minFileBytes, bytes <= maxFileBytes else { return nil }
+            guard bytes >= minFileBytes, bytes <= maxFileBytes,
+                  response.expectedContentLength < 0 || response.expectedContentLength == bytes else { return nil }
 
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: tempURL, to: destination)
@@ -213,17 +261,21 @@ actor StreamPrebuffer {
         }
     }
 
-    private func clearInflight(videoId: String, sourceURL: String) {
-        if inflight[videoId]?.sourceURL == sourceURL {
-            inflight.removeValue(forKey: videoId)
-        }
-        if currentTaskVideoId == videoId {
-            currentTaskVideoId = nil
-        }
+    private func clearInflight(videoId: String, token: UUID) {
+        guard inflight[videoId]?.token == token else { return }
+        inflight.removeValue(forKey: videoId)
+        if currentTaskVideoId == videoId { currentTaskVideoId = nil }
     }
 
-    private func store(videoId: String, entry: Entry, bytes: Int64, elapsedMs: Int) {
-        entries[videoId] = entry
+    private func store(videoId: String, token: UUID, entry: Entry, bytes: Int64, elapsedMs: Int) {
+        guard inflight[videoId]?.token == token else {
+            try? FileManager.default.removeItem(at: entry.localURL)
+            return
+        }
+        let replaced = entries.updateValue(entry, forKey: videoId)
+        if let replaced, replaced.localURL != entry.localURL {
+            try? FileManager.default.removeItem(at: replaced.localURL)
+        }
         evictIfNeeded(keeping: videoId)
         Log.perf.info(
             "PERF_PREBUFFER_READY videoId=\(videoId) client=\(entry.clientName) kb=\(bytes / 1024) ms=\(elapsedMs)"
