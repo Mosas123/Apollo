@@ -9,31 +9,44 @@ struct FinalSourceAuthorization {
         let requestSerial: UInt64
     }
     private(set) var pending: Ticket?
-    private var rejectedURL: String?
+    private var rejectedURLs: Set<String> = []
+    private var rejectionOverflow = false
     private var selection: Int?
+    private var highestStagedRevision: UInt64 = 0
+    static let rejectionCapacity = 64
 
+    // Revisions must originate from one monotonic owner for this gate's lifetime.
+    // Older events must never disturb a newer selection or pending ticket.
     mutating func begin(intent: Int) {
-        if selection != intent {
-            selection = intent
-            rejectedURL = nil
-        }
+        guard intent >= 0, selection.map({ intent > $0 }) ?? true else { return }
+        selection = intent
+        rejectedURLs.removeAll(keepingCapacity: true)
+        rejectionOverflow = false
         pending = nil
     }
 
     mutating func reject(url: String, intent: Int) {
-        guard selection == intent else { return }
+        guard selection == intent, !url.isEmpty else { return }
         pending = nil
-        rejectedURL = url
+        if rejectedURLs.contains(url) { return }
+        guard rejectedURLs.count < Self.rejectionCapacity else {
+            rejectionOverflow = true
+            return
+        }
+        rejectedURLs.insert(url)
     }
 
     func allowsFallback(url: String, intent: Int) -> Bool {
-        selection == intent && !url.isEmpty && rejectedURL != url
+        selection == intent && !url.isEmpty && !rejectionOverflow && !rejectedURLs.contains(url)
     }
 
     mutating func stage(_ ticket: Ticket, intent: Int) {
-        pending = nil
         guard selection == intent, ticket.receipt.intent == intent,
-              ticket.receipt.reachable, ticket.cacheRevision > 0,
+              ticket.receipt.candidate.revision > highestStagedRevision else { return }
+        highestStagedRevision = ticket.receipt.candidate.revision
+        pending = nil
+        guard ticket.receipt.reachable, ticket.cacheRevision > 0,
+              ticket.requestSerial > 0,
               allowsFallback(url: ticket.receipt.candidate.url, intent: intent) else { return }
         pending = ticket
     }
