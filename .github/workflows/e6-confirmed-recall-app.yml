@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
         with:
-          ref: f0840a2d95ae229a0fb5bf4f82d7a51ea078c436
+          ref: 8d66079832a54f1bb14ab1d8c3078e5fe6880041
           fetch-depth: 0
           persist-credentials: false
       - uses: maxim-lobanov/setup-xcode@v1.7.0
@@ -25,7 +25,7 @@ jobs:
           mkdir -p build/apolo-only-report
           exec > >(tee build/apolo-only-report/preflight.log) 2>&1
           trap 'echo "E6_PREFLIGHT_FAILURE line=$LINENO exit=$?" >&2' ERR
-          expected=f0840a2d95ae229a0fb5bf4f82d7a51ea078c436
+          expected=8d66079832a54f1bb14ab1d8c3078e5fe6880041
           actual="$(git rev-parse HEAD)"
           printf 'E6_CHECKOUT actual=%s expected=%s event=%s\n' "$actual" "$expected" "$GITHUB_SHA"
           test "$actual" = "$expected"
