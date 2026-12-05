@@ -1,0 +1,50 @@
+name: Apollo Experimental IPA
+on:
+  push:
+    branches:
+      - experimental/apolo-only-20261204
+    paths:
+      - .github/workflows/apolo-experimental-ipa.yml
+      - scripts/apolo-experimental-ipa.sh
+permissions:
+  contents: read
+concurrency:
+  group: apolo-experimental-ipa
+  cancel-in-progress: false
+jobs:
+  ipa:
+    name: Single-engine unsigned experimental IPA
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: '26.6'
+      - name: Validate scripts
+        run: |
+          bash -n scripts/apolo-experimental-ipa.sh
+          python3 -m py_compile scripts/apolo-only-audit.py
+      - name: Build, audit and package
+        run: bash scripts/apolo-experimental-ipa.sh
+      - name: Upload experimental IPA
+        if: success()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-Experimental-unsigned
+          path: build/Apollo-Experimental.ipa
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve technical reports
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-Experimental-reports
+          path: build/apolo-only-report/
+          if-no-files-found: warn
+      - name: No stable IPA
+        if: always()
+        run: test ! -e build/Apollo.ipa
