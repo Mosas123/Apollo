@@ -1,0 +1,35 @@
+name: E6 exact source ownership checks
+on:
+  push:
+    branches: [lab/e6-source-ownership-pin-20261205]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ownership:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: 538baf9498b425f280abea8fe07957e4257b06d5
+          persist-credentials: false
+      - name: Verify exact revision and execute policy checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 538baf9498b425f280abea8fe07957e4257b06d5
+          test "$(git hash-object Apollo/Audio/ConfirmedSourceHistory.swift)" = 29a15eba9a7c9963f8129cac8cb406b7c0b8453f
+          test "$(git hash-object tests/Playback/ConfirmedSourceHistoryChecks.swift)" = c08c9a0466e525558292438d398dcc65844f6dab
+          echo "EXACT_CHECKOUT=$(git rev-parse HEAD)"
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$RUNNER_TEMP/ownership-checks"
+          "$RUNNER_TEMP/ownership-checks" | tee "$RUNNER_TEMP/ownership-report.txt"
+          grep -Fx 'CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=3072' "$RUNNER_TEMP/ownership-report.txt"
+          grep -Fx 'CONFIRMED_SOURCE_BOUND_RECALL_PASS cases=1792' "$RUNNER_TEMP/ownership-report.txt"
+          grep -Fx 'CONFIRMED_SOURCE_DISPATCH_PASS cases=396' "$RUNNER_TEMP/ownership-report.txt"
+          grep -Fx 'CONFIRMED_SOURCE_HISTORY_PASS cases=6406' "$RUNNER_TEMP/ownership-report.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-source-ownership
+          path: ${{ runner.temp }}/ownership-report.txt
+          if-no-files-found: error
