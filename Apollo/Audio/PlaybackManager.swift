@@ -35,6 +35,7 @@ actor PlaybackManager {
 
     // Experimental receipt issuance. Not yet used to authorize playback.
     private var sourceCandidateOwner = SourceCandidateOwner()
+    private var recallDispatchPermit: RecallDispatchPermit?
 
     private func verifyOwnedCandidate(entry: ConfirmedSourceHistory.Entry, url: String,
                                       intent: Int) async -> ConfirmedSourceHistory.CandidateReceipt? {
@@ -359,6 +360,8 @@ actor PlaybackManager {
     // an outstanding recall, including replacement with identical fields.
     private var recallCacheEpoch: UInt64 = 0
     private func advanceRecallCacheEpoch() {
+        recallDispatchPermit?.revoke()
+        recallDispatchPermit = nil
         if recallCacheEpoch < UInt64.max { recallCacheEpoch += 1 }
     }
     private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:] {
@@ -468,7 +471,7 @@ actor PlaybackManager {
     // Recall is intentionally restricted to the same cached resolver result.
     // A generic addon provider is not a stable source identity.
     private struct RecallProbeRejected: Error {}
-    private func recallCandidate(videoId: String, intent: Int) async throws -> PlaybackResult? {
+    private func recallCandidate(videoId: String, intent: Int) async throws -> (result: PlaybackResult, permit: RecallDispatchPermit)? {
         guard let previous = await PlayerController.shared.confirmedRecallEntry(for: videoId, intent: intent),
               let cached = cachedUpgrade(videoId: videoId),
               cached.result.videoId == videoId,
@@ -476,6 +479,8 @@ actor PlaybackManager {
               ConfirmedSourceHistory.Quality.declared(cached.result.audioQuality).preserves(previous.quality),
               cached.age.isFinite, cached.age >= 0 else { return nil }
         guard recallCacheEpoch < UInt64.max else { throw RecallProbeRejected() }
+        recallDispatchPermit?.revoke()
+        recallDispatchPermit = nil
         let epoch = recallCacheEpoch
         let entry = ConfirmedSourceHistory.Entry(identity: videoId, provider: cached.result.clientName,
                                                quality: .declared(cached.result.audioQuality))
@@ -496,7 +501,10 @@ actor PlaybackManager {
                                  now: ProcessInfo.processInfo.systemUptime, maxAge: 2,
                                  cancelled: Task.isCancelled) else { throw RecallProbeRejected() }
         sourceCandidateOwner.invalidate()
-        return latest.result
+        let remaining = upgradeTTL(for: latest.result) - latest.age
+        let permit = RecallDispatchPermit(receipt: receipt, deadline: ProcessInfo.processInfo.systemUptime + remaining)
+        recallDispatchPermit = permit
+        return (latest.result, permit)
     }
 
     private func prefetchedUpgrade(videoId: String) -> PlaybackResult? {
@@ -1929,9 +1937,10 @@ actor PlaybackManager {
         if let recalled = try await recallCandidate(videoId: videoId, intent: intentGeneration) {
             guard await isCurrentIntent(intentGeneration), !Task.isCancelled else { throw CancellationError() }
             PlaybackPerf.step(generation: intentGeneration, "confirmedSourceRecall", videoId: videoId)
-            try await playNetworkResult(recalled, videoId: videoId, intentGeneration: intentGeneration)
+            defer { recalled.permit.revoke() }
+            let played = try await playNetworkResult(recalled.result, videoId: videoId, intentGeneration: intentGeneration, recallPermit: recalled.permit)
             scheduleUpgradePrefetch(videoId: videoId)
-            return recalled
+            return played
         }
         guard await isCurrentIntent(intentGeneration), !Task.isCancelled else { throw CancellationError() }
         if let cached = cachedUpgrade(videoId: videoId) {
@@ -2482,7 +2491,8 @@ actor PlaybackManager {
         _ result: PlaybackResult,
         videoId: String,
         intentGeneration: Int,
-        completedLocalURL: URL? = nil
+        completedLocalURL: URL? = nil,
+        recallPermit: RecallDispatchPermit? = nil
     ) async throws -> PlaybackResult {
         let snapshot: (isCurrent: Bool, song: SongItem?) = await MainActor.run {
             let np = NowPlaying.shared
@@ -2492,6 +2502,7 @@ actor PlaybackManager {
             return (true, np.queueSongs.first { $0.videoId == videoId })
         }
         guard snapshot.isCurrent else {
+            if recallPermit != nil { throw CancellationError() }
             Log.player.info(
                 "PLAY_INTENT drop result gen=\(intentGeneration) videoId=\(videoId)"
             )
@@ -2584,13 +2595,23 @@ actor PlaybackManager {
             ?? proxyInfo?.url.absoluteString
             ?? audioResult.streamUrl
         let bypassApoloForExtensionlessM4A = prebufferedURL == nil && needsLocalM4A
+        if recallPermit != nil {
+            guard playbackURL == result.streamUrl, !bypassApoloForExtensionlessM4A,
+                  audioResult.videoId == result.videoId,
+                  audioResult.clientName == result.clientName,
+                  audioResult.audioQuality == result.audioQuality,
+                  let latest = cachedUpgrade(videoId: videoId), latest.age.isFinite, latest.age >= 0,
+                  latest.result.streamUrl == result.streamUrl,
+                  latest.result.clientName == result.clientName,
+                  latest.result.audioQuality == result.audioQuality else { throw RecallProbeRejected() }
+        }
         PlaybackPerf.step(
             generation: intentGeneration,
             "dispatchToPlayerController",
             videoId: videoId,
             detail: "client=\(audioResult.clientName) quality=\(Self.qualityLabel(audioResult) ?? audioResult.audioQuality) prebuffered=\(prebufferedURL != nil) proxy=\(proxyInfo?.warmedChunk0 == true ? "warm" : (proxyInfo != nil ? "cold" : "off"))"
         )
-        await PlayerController.shared.play(
+        let recallAccepted = await PlayerController.shared.play(
             url: playbackURL,
             title: cleanedTitle(rawTitle, artist: artistName),
             artist: artistName,
@@ -2615,8 +2636,10 @@ actor PlaybackManager {
                 || queueSong?.contentKind == .episode
                 || queueSong?.contentKind == .podcast,
             confirmedSourceProvider: audioResult.clientName,
-            confirmedSourceQuality: audioResult.audioQuality
+            confirmedSourceQuality: audioResult.audioQuality,
+            recallPermit: recallPermit
         )
+        if recallPermit != nil, !recallAccepted { throw RecallProbeRejected() }
         let sourceName = sourceName(for: audioResult, videoId: videoId)
         await MainActor.run {
             let np = NowPlaying.shared
