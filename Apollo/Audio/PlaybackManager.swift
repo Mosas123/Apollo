@@ -455,6 +455,35 @@ actor PlaybackManager {
         return (cached.result, age)
     }
 
+    // Recall is intentionally restricted to the same cached resolver result.
+    // A generic addon provider is not a stable source identity.
+    private func recallCandidate(videoId: String, intent: Int) async throws -> PlaybackResult? {
+        guard let previous = await PlayerController.shared.confirmedRecallEntry(for: videoId, intent: intent),
+              let cached = cachedUpgrade(videoId: videoId),
+              cached.result.videoId == videoId,
+              cached.result.clientName == previous.provider,
+              ConfirmedSourceHistory.Quality.declared(cached.result.audioQuality).preserves(previous.quality),
+              cached.age.isFinite, cached.age >= 0 else { return nil }
+        let entry = ConfirmedSourceHistory.Entry(identity: videoId, provider: cached.result.clientName,
+                                               quality: .declared(cached.result.audioQuality))
+        guard let receipt = await verifyOwnedCandidate(entry: entry, url: cached.result.streamUrl, intent: intent),
+              await isCurrentIntent(intent), !Task.isCancelled,
+              let current = sourceCandidateOwner.current,
+              let latest = cachedUpgrade(videoId: videoId),
+              latest.result.videoId == videoId,
+              latest.result.clientName == entry.provider,
+              latest.result.streamUrl == current.url,
+              latest.result.audioQuality == cached.result.audioQuality,
+              latest.age.isFinite, latest.age >= 0,
+              receipt.authorizes(current, intent: intent, currentIntent: intent,
+                                 now: ProcessInfo.processInfo.systemUptime, maxAge: 2,
+                                 cancelled: Task.isCancelled) else { return nil }
+        // This is a fresh reachability check, not a new recording match.
+        // Do not let a later async operation reuse the receipt.
+        sourceCandidateOwner.invalidate()
+        return latest.result
+    }
+
     private func prefetchedUpgrade(videoId: String) -> PlaybackResult? {
         cachedUpgrade(videoId: videoId)?.result
     }
@@ -1882,6 +1911,14 @@ actor PlaybackManager {
 
         // A prefetched lossless/high stream means the track can start right in
         // the better source instead of resolving YouTube first.
+        if let recalled = try await recallCandidate(videoId: videoId, intent: intentGeneration) {
+            guard await isCurrentIntent(intentGeneration), !Task.isCancelled else { throw CancellationError() }
+            PlaybackPerf.step(generation: intentGeneration, "confirmedSourceRecall", videoId: videoId)
+            try await playNetworkResult(recalled, videoId: videoId, intentGeneration: intentGeneration)
+            scheduleUpgradePrefetch(videoId: videoId)
+            return recalled
+        }
+        guard await isCurrentIntent(intentGeneration), !Task.isCancelled else { throw CancellationError() }
         if let cached = cachedUpgrade(videoId: videoId) {
             let upgrade = cached.result
             // Prefetch already verified a fresh URL; skipping the extra Range
