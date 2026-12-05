@@ -22,13 +22,6 @@ struct LiveSongInfo: Equatable {
     var artwork: UIImage?
 }
 
-/// Last known position while a failed network stream is being re-resolved.
-private struct InterruptedPlaybackPosition {
-    let videoId: String
-    let position: TimeInterval
-    let expiresAt: Date
-}
-
 /// What is currently playing, used to route metadata and label the UI.
 enum PlaybackKind: Sendable {
     case music
@@ -221,14 +214,31 @@ final class NowPlaying {
     /// Keep the last audible position across an Apolo failure and source re-resolution
     /// recovery, without allowing it to resume a different song or a later
     /// user-initiated play.
-    func rememberInterruptedPlayback(_ position: TimeInterval, for videoId: String?) {
-        guard let videoId, self.videoId == videoId,
-              position.isFinite, position > 1 else { return }
+    func rememberInterruptedPlayback(_ position: TimeInterval, for videoId: String?, generation: Int) {
+        guard let videoId, self.videoId == videoId, playbackGeneration == generation,
+              InterruptedPlaybackPosition.valid(position, duration: duration) else { return }
         interruptedPlayback = InterruptedPlaybackPosition(
-            videoId: videoId,
-            position: position,
-            expiresAt: Date().addingTimeInterval(45)
+            videoId: videoId, generation: generation, position: position,
+            capturedAt: ProcessInfo.processInfo.systemUptime
         )
+        Log.nowPlaying.info("FAILURE_RESUME captured gen=\(generation) position=\(String(format: "%.3f", position))")
+    }
+
+    func failureResumePosition(for videoId: String?, duration: TimeInterval) -> TimeInterval? {
+        interruptedPlayback?.target(videoId: videoId, generation: playbackGeneration,
+            now: ProcessInfo.processInfo.systemUptime, duration: duration)
+    }
+
+    func confirmFailureResume(for videoId: String?, generation: Int, observed: TimeInterval) {
+        guard interruptedPlayback?.confirmed(videoId: videoId, generation: generation,
+            now: ProcessInfo.processInfo.systemUptime, duration: duration, observed: observed) == true
+        else { return }
+        interruptedPlayback = nil
+        Log.nowPlaying.info("FAILURE_RESUME confirmed gen=\(generation) observed=\(String(format: "%.3f", observed))")
+    }
+
+    func clearFailureResume() {
+        interruptedPlayback = nil
     }
 
     /// Save a podcast's persisted position while the correct episode is
@@ -243,7 +253,8 @@ final class NowPlaying {
         )
     }
 
-    /// Consumes a transient recovery position or the saved launch position.
+    /// Consumes an explicit podcast resume or the saved launch position.
+    /// Failure recovery has its own non-consuming, generation-bound checkpoint.
     func takeResumePosition(for videoId: String?) -> TimeInterval? {
         guard let videoId, videoId == self.videoId else { return nil }
         if let request = requestedPodcastResume,
@@ -251,10 +262,6 @@ final class NowPlaying {
            request.generation == playbackGeneration {
             requestedPodcastResume = nil
             return request.position
-        }
-        if let recovery = interruptedPlayback, recovery.videoId == videoId {
-            interruptedPlayback = nil
-            if recovery.expiresAt > Date() { return recovery.position }
         }
         guard let position = pendingResumePosition,
               let savedAt = pendingResumeAt,
@@ -709,6 +716,7 @@ final class NowPlaying {
     func beginTransition(to videoId: String) {
         guard self.videoId != videoId else { return }
         let previous = self.videoId
+        clearFailureResume()
         artworkLoadTask?.cancel()
         enrichTask?.cancel()
         liveResolveTask?.cancel()
@@ -1611,7 +1619,7 @@ final class NowPlaying {
         if playbackKind != .radio {
             currentTime = (!isResolvingNext && PlayerController.shared.isBackendAlignedWithSelection)
                 ? PlayerController.shared.currentTime
-                : 0
+                : (failureResumePosition(for: videoId, duration: duration) ?? 0)
         }
         // `duration` arrives via mpv property events and
         // `updateNowPlayingProgress`; polling it every tick doubled the

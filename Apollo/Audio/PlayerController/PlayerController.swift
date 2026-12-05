@@ -150,6 +150,8 @@ final class PlayerController {
     private var apoloBackend: ApoloAudioBackend?
     private var apoloIsActive = false
     private var apoloGeneration: UInt64 = 0
+    private var apoloSelectionGeneration: Int?
+    private var apoloLastObservedPosition: TimeInterval?
     /// Every explicit source load, not only queue-owned intents, receives a
     /// serial token. Older async operations cannot publish onto a new load.
     private var playRequestSerial: UInt64 = 0
@@ -434,6 +436,14 @@ extension PlayerController {
             // saved playback position may be applied to it.
             var playbackStart = isLiveRadio ? 0 : (startAt > 0 ? startAt : skipStart)
             if !isLiveRadio, startAt == 0,
+               let recovery = NowPlaying.shared.failureResumePosition(
+                   for: videoId, duration: duration ?? NowPlaying.shared.duration
+               ) {
+                // Failure recovery is not a persisted resume: it may legitimately
+                // be within the final five seconds of a recording.
+                playbackStart = recovery
+                Log.player.info("FAILURE_RESUME applying gen=\(traceGeneration) position=\(String(format: "%.3f", recovery))")
+            } else if !isLiveRadio, startAt == 0,
                let resume = NowPlaying.shared.takeResumePosition(for: videoId),
                resume > 5,
                resume < (duration ?? .greatestFiniteMagnitude) - 5 {
@@ -461,6 +471,8 @@ extension PlayerController {
     func seek(to time: TimeInterval) {
         // A live station is nonseekable, on all supported routes.
         guard NowPlaying.shared.playbackKind != .radio else { return }
+        NowPlaying.shared.clearFailureResume()
+        apoloLastObservedPosition = nil
         pendingSeek = (time, Date().addingTimeInterval(1.5))
         NowPlaying.shared.currentTime = time
         if apoloIsActive {
@@ -1311,6 +1323,8 @@ extension PlayerController {
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
         apoloGeneration &+= 1
+        apoloSelectionGeneration = nil
+        apoloLastObservedPosition = nil
         apoloMonitorTask?.cancel()
         apoloMonitorTask = nil
         apoloTrackingTask?.cancel()
@@ -1594,6 +1608,8 @@ extension PlayerController {
 
         apoloGeneration &+= 1
         let newGeneration = apoloGeneration
+        apoloSelectionGeneration = intentGeneration
+        apoloLastObservedPosition = nil
         apoloMonitorTask?.cancel()
         apoloBackend = staged
         outgoing.stop()
@@ -1656,6 +1672,7 @@ extension PlayerController {
         let pending = pendingMetadata
         deactivateApoloPlayback()
         apoloIsActive = true
+        apoloSelectionGeneration = selectionGeneration ?? NowPlaying.shared.playbackGeneration
         switch NowPlaying.shared.playbackKind {
         case .radio: NowPlaying.shared.activePlaybackEngine = "ApoloEngine (Radio Beta)"
         case .podcast: NowPlaying.shared.activePlaybackEngine = "ApoloEngine (Podcast Beta)"
@@ -1993,6 +2010,18 @@ extension PlayerController {
                         return
                     }
                 case .playing:
+                    if !isLiveRadio, self.isBackendAlignedWithSelection,
+                       self.apoloSelectionGeneration == NowPlaying.shared.playbackGeneration,
+                       self.pendingSeek == nil {
+                        let observed = backend.currentTime
+                        if InterruptedPlaybackPosition.valid(observed, duration: NowPlaying.shared.duration) {
+                            self.apoloLastObservedPosition = observed
+                            NowPlaying.shared.confirmFailureResume(
+                                for: videoId, generation: NowPlaying.shared.playbackGeneration,
+                                observed: observed
+                            )
+                        }
+                    }
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
                     if isLiveRadio {
@@ -2072,8 +2101,16 @@ extension PlayerController {
 
     private func finishApoloOnlyFailure(videoId: String?) {
         guard NowPlaying.shared.videoId == videoId else { return }
-        if NowPlaying.shared.playbackKind != .radio, apoloIsActive {
-            NowPlaying.shared.rememberInterruptedPlayback(currentTime, for: videoId)
+        if NowPlaying.shared.playbackKind != .radio, apoloIsActive,
+           apoloSelectionGeneration == NowPlaying.shared.playbackGeneration,
+           let position = InterruptedPlaybackPosition.capture(
+               raw: apoloBackend?.currentTime, observed: apoloLastObservedPosition,
+               aligned: isBackendAlignedWithSelection, seekPending: pendingSeek != nil,
+               duration: NowPlaying.shared.duration
+           ) {
+            NowPlaying.shared.rememberInterruptedPlayback(
+                position, for: videoId, generation: NowPlaying.shared.playbackGeneration
+            )
         }
         let previousTracking = apoloTrackingTask
         deactivateApoloPlayback()
