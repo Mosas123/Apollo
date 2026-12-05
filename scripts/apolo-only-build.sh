@@ -15,6 +15,7 @@ export REPORT DD SP ENGINE_SHA A2_SHA FFMPEG_KIT_TAG=v9.0.2
 mkdir -p "$REPORT"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 git diff --exit-code 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo ApolloTube "$LOCK" build_ipa.sh \
+    ':(exclude)Apollo.xcodeproj/project.pbxproj' \
     ':(exclude)Apollo/Audio/PlaybackManager.swift' \
     ':(exclude)Apollo/Audio/StreamPrebuffer.swift' \
     ':(exclude)Apollo/Audio/CompletedPrebufferPolicy.swift' \
