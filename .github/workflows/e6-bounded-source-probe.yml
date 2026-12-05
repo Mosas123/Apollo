@@ -1,0 +1,30 @@
+name: E6 bounded source probe
+on:
+  push:
+    branches: [lab/e6-bounded-probe-20261205]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: b5335801701009f644adfd04750c34757d6f8995
+          persist-credentials: false
+      - name: Compile and validate strict probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b5335801701009f644adfd04750c34757d6f8995
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/StrictSourceProbeChecks.swift -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe" | tee "$RUNNER_TEMP/probe.txt"
+          grep -Fx 'STRICT_SOURCE_PROBE_PASS cases=2065' "$RUNNER_TEMP/probe.txt"
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$RUNNER_TEMP/history"
+          "$RUNNER_TEMP/history" | tee "$RUNNER_TEMP/history.txt"
+          grep -Fx 'CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=3072' "$RUNNER_TEMP/history.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-source-probe
+          path: ${{ runner.temp }}/*.txt
