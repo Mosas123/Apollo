@@ -1939,7 +1939,7 @@ extension PlayerController {
                         commandEpoch: self.playbackCommandGeneration, position: backend.currentTime) {
                         Log.player.info("CONFIRMED_SOURCE_EVIDENCE gen=\(generation) serial=\(evidenceSerial) notAcousticProof")
                         if let id = videoId, let result = NowPlaying.shared.currentResult,
-                           result.streamUrl.absoluteString == url.absoluteString {
+                           result.streamUrl == url.absoluteString {
                             let quality = ConfirmedSourceHistory.Quality.declared(result.audioQuality)
                             self.confirmedSourceHistory.record(.init(identity: id, provider: result.clientName, quality: quality), confirmed: true)
                         }
