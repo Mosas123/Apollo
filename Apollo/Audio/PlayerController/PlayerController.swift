@@ -459,12 +459,10 @@ extension PlayerController {
                resume < (duration ?? .greatestFiniteMagnitude) - 5 {
                 playbackStart = resume
             }
-            let sourceEntry: ConfirmedSourceHistory.Entry? = {
-                guard intentGeneration == NowPlaying.shared.playbackGeneration,
-                      let videoId, let provider = confirmedSourceProvider,
-                      let quality = confirmedSourceQuality else { return nil }
-                return .init(identity: videoId, provider: provider, quality: .declared(quality))
-            }()
+            let sourceEntry = ConfirmedSourceHistory.dispatchEntry(
+                intent: intentGeneration, currentGeneration: NowPlaying.shared.playbackGeneration,
+                identity: videoId, provider: confirmedSourceProvider, rawQuality: confirmedSourceQuality
+            )
             await playWithApolo(
                 url: url,
                 videoId: videoId,

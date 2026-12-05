@@ -25,6 +25,14 @@ struct ConfirmedSourceHistory {
         let provider: String
         let quality: Quality
     }
+    static func dispatchEntry(intent: Int?, currentGeneration: Int, identity: String?,
+                              provider: String?, rawQuality: String?) -> Entry? {
+        guard intent == currentGeneration, let identity, !identity.isEmpty,
+              let provider, !provider.isEmpty, let rawQuality else { return nil }
+        let quality = Quality.declared(rawQuality)
+        guard quality != .unknown else { return nil }
+        return .init(identity: identity, provider: provider, quality: quality)
+    }
     enum Decision: Equatable { case reject, resolveFresh, verifyURL, reuseCandidate }
     private(set) var entries: [Entry] = []
     let capacity: Int
