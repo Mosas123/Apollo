@@ -11,6 +11,69 @@ actor Meter {
 
 @main
 struct Checks {
+    static func waitFor(_ gate: EclipseStreamGate, active: Int, queued: Int) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while clock.now < deadline {
+            let state = await gate.snapshot()
+            if state.active == active && state.queued == queued { return }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        throw CheckFailure.timeout
+    }
+
+    enum CheckFailure: Error { case timeout }
+
+    static func deterministicCancellation() async throws {
+        for _ in 0..<32 {
+            let gate = EclipseStreamGate(limit: 1)
+            let latch = Latch()
+            let holder = Task {
+                try await gate.run {
+                    await latch.wait()
+                    return 1
+                }
+            }
+            try await waitFor(gate, active: 1, queued: 0)
+            let cancelled = Task {
+                try await gate.run { () -> Int in fatalError("Queued cancellation executed") }
+            }
+            try await waitFor(gate, active: 1, queued: 1)
+            let next = Task {
+                try await gate.run { await latch.markNext(); return 2 }
+            }
+            try await waitFor(gate, active: 1, queued: 2)
+            let last = Task {
+                try await gate.run {
+                    await latch.markLast()
+                    return 3
+                }
+            }
+            try await waitFor(gate, active: 1, queued: 3)
+            cancelled.cancel()
+            do {
+                _ = try await cancelled.value
+                fatalError("Expected queued cancellation")
+            } catch is CancellationError {}
+            try await waitFor(gate, active: 1, queued: 2)
+            holder.cancel()
+            // The holder ignores cancellation until the explicit latch opens.
+            // Its slot must stay occupied throughout this interval.
+            try await waitFor(gate, active: 1, queued: 2)
+            await latch.open()
+            do {
+                _ = try await holder.value
+                fatalError("Cancelled active result escaped")
+            } catch is CancellationError {}
+            let second = try await next.value
+            let third = try await last.value
+            precondition(second == 2 && third == 3)
+            let order = await latch.order
+            precondition(order == [2, 3])
+            try await waitFor(gate, active: 0, queued: 0)
+        }
+    }
+
     static func main() async throws {
         let gate = EclipseStreamGate(limit: 3)
         let meter = Meter()
@@ -58,5 +121,25 @@ struct Checks {
         let next = try await single.run { 42 }
         precondition(next == 42)
         print("ECLIPSE_GATE_PASS operations=120 peak=\(result.1) cancellation=pass errorRelease=pass")
+        try await deterministicCancellation()
+        print("ECLIPSE_GATE_DETERMINISTIC_PASS rounds=32 queuedCancellation=32 activeCancellation=32 fifo=32 drained=32")
+
     }
+}
+
+actor Latch {
+    private var opened = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var order: [Int] = []
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func open() {
+        opened = true
+        continuation?.resume()
+        continuation = nil
+    }
+    func markNext() { order.append(2) }
+    func markLast() { order.append(3) }
 }
