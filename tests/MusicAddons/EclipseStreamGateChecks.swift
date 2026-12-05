@@ -42,7 +42,7 @@ struct Checks {
         }
         while await meter.snapshot().0 == 0 { await Task.yield() }
         let cancelled = Task {
-            try await single.run { fatalError("Cancelled waiter executed") as Int }
+            try await single.run { () -> Int in fatalError("Cancelled waiter executed") }
         }
         cancelled.cancel()
         do {
