@@ -166,7 +166,13 @@ enum StrictSourceProbe {
     // scope exit. Do not retain a redirected signed URL or log credentials.
     static func reachable(_ raw: String) async -> Bool {
         guard !Task.isCancelled, let url = validURL(raw) else { return false }
-        let config = URLSessionConfiguration.ephemeral
+        return await perform(url, configuration: .ephemeral)
+    }
+
+    // Internal transport seam for an isolated loopback fixture. The public
+    // recall entry point always applies the HTTPS policy above.
+    static func perform(_ url: URL, configuration config: URLSessionConfiguration) async -> Bool {
+        guard !Task.isCancelled else { return false }
         config.timeoutIntervalForRequest = 8
         config.timeoutIntervalForResource = 8
         config.urlCache = nil
