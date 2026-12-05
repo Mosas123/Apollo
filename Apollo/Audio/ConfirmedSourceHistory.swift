@@ -237,3 +237,27 @@ final class RecallDispatchPermit: @unchecked Sendable {
             currentIntent: generation, now: now, maxAge: 2, cancelled: cancelled)
     }
 }
+
+
+// Dispatch outcome is independent of audible playback confirmation.
+// Once the controller owns recovery, the resolver must not publish the
+// failed result or initiate a second failure path.
+enum PlaybackDispatchOutcome: CaseIterable, Sendable {
+    case accepted
+    case rejected
+    case superseded
+    case failureHandled
+
+    enum RecallAction: Equatable {
+        case publish
+        case reject
+        case stop
+    }
+    var recallAction: RecallAction {
+        switch self {
+        case .accepted: return .publish
+        case .rejected: return .reject
+        case .superseded, .failureHandled: return .stop
+        }
+    }
+}
