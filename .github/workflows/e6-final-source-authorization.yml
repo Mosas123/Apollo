@@ -1,0 +1,37 @@
+name: E6 final source authorization
+on:
+  push:
+    branches: [lab/e6-bounded-probe-20261205]
+    paths: ['.github/workflows/e6-final-source-authorization.yml']
+permissions:
+  contents: read
+jobs:
+  authorization:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: c5cc4a42592dfca25661752f9c6c86101ef714af
+          persist-credentials: false
+      - name: Compile and exercise final authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c5cc4a42592dfca25661752f9c6c86101ef714af
+          mkdir -p "$RUNNER_TEMP/e6-final"
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/FinalSourceAuthorization.swift tests/Playback/FinalSourceAuthorizationChecks.swift -o "$RUNNER_TEMP/final"
+          "$RUNNER_TEMP/final" | tee "$RUNNER_TEMP/e6-final/final.txt"
+          grep -Fx 'FINAL_SOURCE_AUTHORIZATION_PASS cases=49194' "$RUNNER_TEMP/e6-final/final.txt"
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$RUNNER_TEMP/history"
+          "$RUNNER_TEMP/history" | tee "$RUNNER_TEMP/e6-final/history.txt"
+          grep -Fx 'CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=3072' "$RUNNER_TEMP/e6-final/history.txt"
+          grep -Fx 'CONFIRMED_SOURCE_BOUND_RECALL_PASS cases=1792' "$RUNNER_TEMP/e6-final/history.txt"
+          grep -Fx 'CONFIRMED_SOURCE_DISPATCH_PASS cases=396' "$RUNNER_TEMP/e6-final/history.txt"
+          grep -Fx 'CONFIRMED_SOURCE_HISTORY_PASS cases=6406' "$RUNNER_TEMP/e6-final/history.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-source-authorization-report
+          path: ${{ runner.temp }}/e6-final/
+          if-no-files-found: error
