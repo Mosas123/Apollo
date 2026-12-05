@@ -32,6 +32,8 @@ swiftc -swift-version 6 Apollo/Audio/AddonFailureRecovery.swift tests/Playback/A
 "$REPORT/../addon-recovery-checks" | tee "$REPORT/addon-recovery-checks.txt"
 swiftc -swift-version 6 Apollo/Audio/PreviousSelectionFailurePolicy.swift tests/Playback/PreviousSelectionFailureChecks.swift -o "$REPORT/../previous-selection-failure-checks"
 "$REPORT/../previous-selection-failure-checks" | tee "$REPORT/previous-selection-failure-checks.txt"
+swiftc -swift-version 6 tests/Playback/ConfirmedSourceEvidence.swift tests/Playback/ConfirmedSourceEvidenceChecks.swift -o "$REPORT/../confirmed-source-evidence-checks"
+"$REPORT/../confirmed-source-evidence-checks" | tee "$REPORT/confirmed-source-evidence-checks.txt"
 test "$(git hash-object "$PBX")" = bf5e33b05d9f68eaab169cf11f5a5c8b6eab0607
 test "$(git hash-object "$LOCK")" = e0f03c99685f8064950c1d5997fb6cd52f7b60fd
 test "$(git hash-object build_ipa.sh)" = 005a0213e555c996dbc1c32d68bdf65446e2bc9f
