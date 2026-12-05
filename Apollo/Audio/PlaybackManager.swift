@@ -478,6 +478,16 @@ actor PlaybackManager {
               cached.result.clientName == previous.provider,
               ConfirmedSourceHistory.Quality.declared(cached.result.audioQuality).preserves(previous.quality),
               cached.age.isFinite, cached.age >= 0 else { return nil }
+        // The strict recall experiment only authorizes an unchanged remote
+        // URL. Preserve the ordinary prebuffer/proxy path before probing,
+        // rather than rejecting a legitimate transformed result afterwards.
+        guard cached.result.clientName.lowercased() == "qobuz",
+              let remoteURL = StrictSourceProbe.validURL(cached.result.streamUrl),
+              !MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+                  url: remoteURL, mimeType: cached.result.mimeType, clientName: cached.result.clientName),
+              !LocalAudioProxy.shouldProxyChunks(mimeType: cached.result.mimeType, remoteURL: remoteURL) else {
+            return nil
+        }
         guard recallCacheEpoch < UInt64.max else { throw RecallProbeRejected() }
         recallDispatchPermit?.revoke()
         recallDispatchPermit = nil
@@ -2556,7 +2566,19 @@ actor PlaybackManager {
             ? result.title : nil
         let rawTitle = usableQueueTitle ?? usableResultTitle ?? queueSong?.title ?? result.title ?? ""
         let localCheck: (url: URL?, required: Bool)
-        if let completedLocalURL {
+        if recallPermit != nil {
+            // Only direct remote Qobuz enters strict recall. Do not discover
+            // or wait for a local representation after a remote-only receipt.
+            // Ordinary playback retains all existing prebuffer behavior.
+            guard completedLocalURL == nil,
+                  audioResult.clientName.lowercased() == "qobuz",
+                  let remoteURL = StrictSourceProbe.validURL(audioResult.streamUrl),
+                  !MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+                      url: remoteURL, mimeType: audioResult.mimeType, clientName: audioResult.clientName),
+                  !LocalAudioProxy.shouldProxyChunks(mimeType: audioResult.mimeType, remoteURL: remoteURL)
+            else { throw RecallProbeRejected() }
+            localCheck = (nil, false)
+        } else if let completedLocalURL {
             // Never fall through to the expired remote URL from this path.
             guard completedLocalURL.isFileURL,
                   FileManager.default.fileExists(atPath: completedLocalURL.path),
