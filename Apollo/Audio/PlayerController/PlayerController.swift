@@ -303,16 +303,16 @@ extension PlayerController {
         confirmedSourceProvider: String? = nil,
         confirmedSourceQuality: String? = nil,
         recallPermit: RecallDispatchPermit? = nil
-    ) async -> Bool {
+    ) async -> PlaybackDispatchOutcome {
         if let intentGeneration,
            intentGeneration != NowPlaying.shared.playbackGeneration {
             Log.player.info(
                 "PLAY_INTENT drop gen=\(intentGeneration) current=\(NowPlaying.shared.playbackGeneration) videoId=\(videoId ?? "nil")"
             )
-            return false
+            return .superseded
         }
         guard NowPlaying.shared.allowsAddonRecoveryDispatch(videoId: videoId,
-            generation: intentGeneration ?? NowPlaying.shared.playbackGeneration, token: addonRecoveryToken) else { return false }
+            generation: intentGeneration ?? NowPlaying.shared.playbackGeneration, token: addonRecoveryToken) else { return .superseded }
         let candidateURL = URL(string: url)
         if let candidateURL,
            shouldSuppressDuplicateLiveRadioLoad(
@@ -320,13 +320,13 @@ extension PlayerController {
                videoId: videoId,
                bypassApolo: bypassApolo
            ) {
-            return false
+            return .superseded
         }
         playRequestSerial &+= 1
         let requestSerial = playRequestSerial
         guard let url = candidateURL else {
             Log.player.error("Invalid playback source URL")
-            return false
+            return .rejected
         }
         let currentSelectionGeneration = NowPlaying.shared.playbackGeneration
         let traceGeneration = intentGeneration ?? currentSelectionGeneration
@@ -380,17 +380,17 @@ extension PlayerController {
             Log.player.info(
                 "PLAY_INTENT drop post-await gen=\(intentGeneration) current=\(NowPlaying.shared.playbackGeneration) videoId=\(videoId ?? "nil")"
             )
-            return false
+            return .superseded
         }
         guard NowPlaying.shared.allowsAddonRecoveryDispatch(videoId: videoId,
-            generation: intentGeneration ?? NowPlaying.shared.playbackGeneration, token: addonRecoveryToken) else { return false }
+            generation: intentGeneration ?? NowPlaying.shared.playbackGeneration, token: addonRecoveryToken) else { return .superseded }
         guard PlaybackIntentGuard.isLatest(
             serial: requestSerial, latestSerial: playRequestSerial
         ) else {
             Log.player.info(
                 "PLAY_INTENT drop superseded source request videoId=\(videoId ?? "nil") serial=\(requestSerial)"
             )
-            return false
+            return .superseded
         }
         if let videoId, let title, videoId != NowPlaying.shared.videoId {
             NowPlaying.shared.beginTransition(to: videoId)
@@ -403,7 +403,7 @@ extension PlayerController {
             )
             NowPlaying.shared.videoId = videoId
         }
-        guard NowPlaying.shared.videoId == videoId else { return false }
+        guard NowPlaying.shared.videoId == videoId else { return .superseded }
         if ForegroundInterruptionRecoveryPolicy.matchesExplicitSelection(
             expectedID: explicitRecoverySelection?.id,
             expectedGeneration: explicitRecoverySelection?.generation,
@@ -492,7 +492,7 @@ extension PlayerController {
         // No second playback engine. Source recovery remains owned by NowPlaying.
         Log.player.error("APOLO_ONLY unsupported source or engine bypass requested")
         finishApoloOnlyFailure(videoId: videoId)
-        return false
+        return .failureHandled
     }
 
     func seek(to time: TimeInterval) {
@@ -1704,11 +1704,11 @@ extension PlayerController {
         selectionGeneration: Int? = nil,
         confirmedSourceEntry: ConfirmedSourceHistory.Entry? = nil,
         recallPermit: RecallDispatchPermit? = nil
-    ) async -> Bool {
+    ) async -> PlaybackDispatchOutcome {
         if let recallPermit {
             guard !isLiveRadio, recallPermit.consume(url: url.absoluteString,
                 entry: confirmedSourceEntry, generation: NowPlaying.shared.playbackGeneration,
-                now: ProcessInfo.processInfo.systemUptime, cancelled: Task.isCancelled) else { return false }
+                now: ProcessInfo.processInfo.systemUptime, cancelled: Task.isCancelled) else { return .rejected }
         }
         let oldId = sharedState.withLock { $0.currentVideoId }
         let isNewSong = oldId != nil && oldId != videoId
@@ -1734,7 +1734,7 @@ extension PlayerController {
         }
         assertAudioSession()
         guard apoloIsActive, apoloGeneration == generation,
-              NowPlaying.shared.videoId == videoId else { return false }
+              NowPlaying.shared.videoId == videoId else { return .superseded }
 
         // Initialize the player state once, before audio starts. `update`
         // starts the timer and requests this song's artwork; `isPlaying`
@@ -1823,11 +1823,11 @@ extension PlayerController {
                 stepMs: loadMs
             )
             guard apoloIsActive, apoloGeneration == generation,
-                  NowPlaying.shared.videoId == videoId else { return false }
+                  NowPlaying.shared.videoId == videoId else { return .superseded }
             if let failedMessage = apoloFailedMessage(from: backend.state) {
                 Log.player.error("APOLO_BETA load ended in failed state: \(failedMessage)")
                 reportApoloFailure(url: url, videoId: videoId, generation: generation)
-                return false
+                return .failureHandled
             }
             // Live streams have no seekable timeline or resume position.
             if !isLiveRadio, startAt > 0 {
@@ -1841,11 +1841,11 @@ extension PlayerController {
                     detail: "startAt=\(String(format: "%.2f", startAt))"
                 )
                 guard apoloIsActive, apoloGeneration == generation,
-                      NowPlaying.shared.videoId == videoId else { return false }
+                      NowPlaying.shared.videoId == videoId else { return .superseded }
                 if let failedMessage = apoloFailedMessage(from: backend.state) {
                     Log.player.error("APOLO_BETA seek ended in failed state: \(failedMessage)")
                     reportApoloFailure(url: url, videoId: videoId, generation: generation)
-                    return false
+                    return .failureHandled
                 }
             }
             sharedState.withLock {
@@ -1896,12 +1896,12 @@ extension PlayerController {
                 "APOLO_BETA active kind=\(isLiveRadio ? "radio" : "audio") videoId=\(videoId ?? "nil")"
             )
         } catch {
-            guard apoloIsActive, apoloGeneration == generation else { return false }
+            guard apoloIsActive, apoloGeneration == generation else { return .superseded }
             Log.player.error("APOLO_BETA load failed: \(error)")
             reportApoloFailure(url: url, videoId: videoId, generation: generation)
-            return false
+            return .failureHandled
         }
-        return true
+        return .accepted
     }
 
     /// Playback must not wait for the history service: load first, then book the play. The generation guard keeps a
