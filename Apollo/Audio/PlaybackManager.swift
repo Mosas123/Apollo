@@ -33,6 +33,22 @@ actor PlaybackManager {
         }
     }
 
+    // Experimental receipt issuance. Not yet used to authorize playback.
+    private var sourceCandidateOwner = SourceCandidateOwner()
+
+    private func verifyOwnedCandidate(entry: ConfirmedSourceHistory.Entry, url: String,
+                                      intent: Int) async -> ConfirmedSourceHistory.CandidateReceipt? {
+        guard await isCurrentIntent(intent), !Task.isCancelled,
+              let candidate = sourceCandidateOwner.issue(entry: entry, url: url) else { return nil }
+        let reachable = await StrictSourceProbe.reachable(url)
+        let checkedAt = ProcessInfo.processInfo.systemUptime
+        let current = await isCurrentIntent(intent)
+        guard current else { return nil }
+        return sourceCandidateOwner.receipt(for: candidate, intent: intent, currentIntent: intent,
+                                            checkedAt: checkedAt, reachable: reachable,
+                                            cancelled: Task.isCancelled)
+    }
+
     private init() {}
 
     /// Audius uses its own full-track streaming endpoint and never passes a
