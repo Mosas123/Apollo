@@ -1,0 +1,102 @@
+name: E6 consolidated experimental IPA
+on:
+  push:
+    branches: [lab/e6-bounded-probe-20261205]
+    paths: ['.github/workflows/e6-experimental-ipa.yml']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: 8d66079832a54f1bb14ab1d8c3078e5fe6880041
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: '26.6'
+      - name: Build exact application candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/apolo-only-report
+          exec > >(tee build/apolo-only-report/preflight.log) 2>&1
+          trap 'echo "E6_PREFLIGHT_FAILURE line=$LINENO exit=$?" >&2' ERR
+          expected=8d66079832a54f1bb14ab1d8c3078e5fe6880041
+          actual="$(git rev-parse HEAD)"
+          printf 'E6_CHECKOUT actual=%s expected=%s event=%s\n' "$actual" "$expected" "$GITHUB_SHA"
+          test "$actual" = "$expected"
+          git cat-file -e '0f5df2939adfd17947f66667a97f9d2d7da76f0e^{commit}'
+          git merge-base --is-ancestor 0f5df2939adfd17947f66667a97f9d2d7da76f0e "$expected"
+          echo E6_BASE_AVAILABLE=1
+          bash -n scripts/apolo-only-build.sh
+          echo E6_SCRIPT_SYNTAX=1
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/PlaybackDispatchOutcomeChecks.swift -o "$RUNNER_TEMP/dispatch-outcome"
+          "$RUNNER_TEMP/dispatch-outcome" | tee build/apolo-only-report/dispatch-outcome.txt
+          grep -Fx 'PLAYBACK_DISPATCH_OUTCOME_PASS cases=5' build/apolo-only-report/dispatch-outcome.txt
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/RecallDispatchPermitChecks.swift -o "$RUNNER_TEMP/recall-permit"
+          "$RUNNER_TEMP/recall-permit" | tee build/apolo-only-report/recall-permit.txt
+          grep -Fx 'RECALL_DISPATCH_PERMIT_PASS cases=25090' build/apolo-only-report/recall-permit.txt
+          GITHUB_SHA="$expected" bash scripts/apolo-only-build.sh
+          grep -Fx 'CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=3072' build/apolo-only-report/confirmed-source-history-checks.txt
+          test -z "$(find . -name '*.ipa' -type f -print -quit)"
+      - name: Package audited unsigned application
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$PWD"
+          export DD=/Volumes/ApolloBuild/apolo-only-dd
+          export SP=/Volumes/ApolloBuild/apolo-only-packages
+          export REPORT="$ROOT/build/apolo-only-report"
+          ORIGINAL="$DD/Build/Products/Release-iphoneos/Apollo.app"
+          STAGE=/Volumes/ApolloBuild/e6-ipa-stage
+          test ! -e "$STAGE"
+          mkdir -p "$STAGE/Payload" "$ROOT/build/experimental-ipa"
+          ditto "$ORIGINAL" "$STAGE/Payload/Apollo.app"
+          APP="$STAGE/Payload/Apollo.app"
+          codesign --remove "$APP" 2>/dev/null || true
+          rm -rf "$APP/_CodeSignature" "$APP/embedded.mobileprovision"
+          # Preserve the audited executable and frameworks; no strip or repair.
+          export ORIGINAL APP
+          python3 - <<'PY'
+          import hashlib, pathlib, os, plistlib
+          a=pathlib.Path(os.environ['ORIGINAL']); b=pathlib.Path(os.environ['APP'])
+          for bundle in [a]+sorted((a/'Frameworks').glob('*.framework')):
+              exe=plistlib.loads((bundle/'Info.plist').read_bytes())['CFBundleExecutable']
+              p=bundle/exe
+              assert hashlib.sha256(p.read_bytes()).digest()==hashlib.sha256((b/p.relative_to(a)).read_bytes()).digest()
+          PY
+          IPA="$ROOT/build/experimental-ipa/Apollo-experimental-8d66079.ipa"
+          (cd "$STAGE" && zip -qry -y "$IPA" Payload)
+          unzip -tq "$IPA"
+          mkdir "$STAGE/extracted"
+          ditto -x -k "$IPA" "$STAGE/extracted"
+          export APP="$STAGE/extracted/Payload/Apollo.app"
+          export REPORT="$ROOT/build/apolo-only-report/packaged"
+          mkdir -p "$REPORT"
+          python3 scripts/apolo-only-audit.py
+          python3 - <<'PY'
+          import json, os, pathlib, hashlib
+          r=pathlib.Path(os.environ['REPORT'])
+          a=json.loads((r.parent/'binary-audit.json').read_text())
+          b=json.loads((r/'binary-audit.json').read_text())
+          assert {x['relative']:x['sha256'] for x in a}=={x['relative']:x['sha256'] for x in b}
+          print('E6_IPA_BINARY_IDENTITY=PASS')
+          PY
+          shasum -a 256 "$IPA" | tee "$ROOT/build/experimental-ipa/SHA256SUMS.txt"
+          du -h "$IPA"
+          echo E6_EXPERIMENTAL_IPA_COMPLETE=1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Apollo-experimental-8d66079
+          path: build/experimental-ipa/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: confirmed-recall-app-report
+          path: build/apolo-only-report/
+          if-no-files-found: error
