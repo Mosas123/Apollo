@@ -76,6 +76,27 @@ struct ConfirmedSourceHistoryChecks {
                 }
             }
         }
+        var ownershipCount = 0
+        let candidate = H.Candidate(entry: .init(identity: "A", provider: "P", quality: .hiRes), url: "https://example.invalid/audio", revision: 1)
+        for mask in 0..<512 {
+            for now in [9.0, 10, 11, 12, .nan, .infinity] {
+                let changed = H.Candidate(entry: .init(identity: mask & 1 == 0 ? "A" : "B",
+                    provider: mask & 2 == 0 ? "P" : "Q", quality: mask & 4 == 0 ? .hiRes : .cd),
+                    url: mask & 8 == 0 ? candidate.url : "https://example.invalid/other",
+                    revision: mask & 16 == 0 ? 1 : 2)
+                let receipt = H.CandidateReceipt(candidate: changed,
+                    intent: mask & 32 == 0 ? 7 : 6, checkedAt: 10, reachable: mask & 64 == 0)
+                let current = mask & 128 == 0 ? 7 : 8
+                let cancelled = mask & 256 != 0
+                let expected: H.Decision = cancelled || current != 7 ? .reject :
+                    (mask == 0 && (now == 10 || now == 11) ? .reuseCandidate : .verifyURL)
+                precondition(h.candidateDecision(candidate, preferenceAllows: true, age: 0, ttl: 240,
+                    intent: 7, currentIntent: current, now: now, maxAge: 2,
+                    cancelled: cancelled, receipt: receipt) == expected)
+                ownershipCount += 1
+            }
+        }
+        print("CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=\(ownershipCount)")
         print("CONFIRMED_SOURCE_BOUND_RECALL_PASS cases=\(boundCount)")
         print("CONFIRMED_SOURCE_DISPATCH_PASS cases=\(dispatchCount)")
         print("CONFIRMED_SOURCE_HISTORY_PASS cases=\(count)")
