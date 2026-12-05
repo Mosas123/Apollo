@@ -1,0 +1,37 @@
+name: E6 strict probe transport
+on:
+  push:
+    branches: [lab/e6-bounded-probe-20261205]
+    paths: ['.github/workflows/e6-strict-probe-transport.yml']
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: 4adb9fbb973009ca3428324ea545e9f92c2f5e58
+          persist-credentials: false
+      - name: Real loopback HTTP tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4adb9fbb973009ca3428324ea545e9f92c2f5e58
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/StrictProbeTransportChecks.swift -o "$RUNNER_TEMP/transport"
+          python3 tests/Playback/strict_probe_fixture.py "$RUNNER_TEMP/port" "$RUNNER_TEMP/redirect-hit" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            test ! -s "$RUNNER_TEMP/port" || break
+            sleep 0.1
+          done
+          test -s "$RUNNER_TEMP/port"
+          "$RUNNER_TEMP/transport" "http://127.0.0.1:$(cat "$RUNNER_TEMP/port")" | tee "$RUNNER_TEMP/transport.txt"
+          test ! -e "$RUNNER_TEMP/redirect-hit"
+          grep -Fx 'STRICT_PROBE_TRANSPORT_PASS cases=12' "$RUNNER_TEMP/transport.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-probe-transport
+          path: ${{ runner.temp }}/transport.txt
