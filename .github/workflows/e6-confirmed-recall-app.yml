@@ -13,19 +13,28 @@ jobs:
       - uses: actions/checkout@v6.0.2
         with:
           ref: 8fded0de26f10b5376a4d95d54cea0312f79af2e
+          fetch-depth: 0
           persist-credentials: false
       - uses: maxim-lobanov/setup-xcode@v1.7.0
         with:
           xcode-version: '26.6'
       - name: Build exact application candidate
         shell: bash
-        env:
-          GITHUB_SHA: 8fded0de26f10b5376a4d95d54cea0312f79af2e
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 8fded0de26f10b5376a4d95d54cea0312f79af2e
+          mkdir -p build/apolo-only-report
+          exec > >(tee build/apolo-only-report/preflight.log) 2>&1
+          trap 'echo "E6_PREFLIGHT_FAILURE line=$LINENO exit=$?" >&2' ERR
+          expected=8fded0de26f10b5376a4d95d54cea0312f79af2e
+          actual="$(git rev-parse HEAD)"
+          printf 'E6_CHECKOUT actual=%s expected=%s event=%s\n' "$actual" "$expected" "$GITHUB_SHA"
+          test "$actual" = "$expected"
+          git cat-file -e '0f5df2939adfd17947f66667a97f9d2d7da76f0e^{commit}'
+          git merge-base --is-ancestor 0f5df2939adfd17947f66667a97f9d2d7da76f0e "$expected"
+          echo E6_BASE_AVAILABLE=1
           bash -n scripts/apolo-only-build.sh
-          bash scripts/apolo-only-build.sh
+          echo E6_SCRIPT_SYNTAX=1
+          GITHUB_SHA="$expected" bash scripts/apolo-only-build.sh
           grep -Fx 'CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=3072' build/apolo-only-report/confirmed-source-history-checks.txt
           test -z "$(find . -name '*.ipa' -type f -print -quit)"
       - uses: actions/upload-artifact@v4
@@ -33,3 +42,4 @@ jobs:
         with:
           name: confirmed-recall-app-report
           path: build/apolo-only-report/
+          if-no-files-found: error
