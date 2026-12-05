@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
         with:
-          ref: 0924195a112caa6ebf311d25105427ac71df850e
+          ref: e05f3b0c3e9ecdaf5f3034effd9f21caa2d1933c
           fetch-depth: 0
           persist-credentials: false
       - uses: maxim-lobanov/setup-xcode@v1.7.0
@@ -25,7 +25,7 @@ jobs:
           mkdir -p build/apolo-only-report
           exec > >(tee build/apolo-only-report/preflight.log) 2>&1
           trap 'echo "E6_PREFLIGHT_FAILURE line=$LINENO exit=$?" >&2' ERR
-          expected=0924195a112caa6ebf311d25105427ac71df850e
+          expected=e05f3b0c3e9ecdaf5f3034effd9f21caa2d1933c
           actual="$(git rev-parse HEAD)"
           printf 'E6_CHECKOUT actual=%s expected=%s event=%s\n' "$actual" "$expected" "$GITHUB_SHA"
           test "$actual" = "$expected"
@@ -34,6 +34,12 @@ jobs:
           echo E6_BASE_AVAILABLE=1
           bash -n scripts/apolo-only-build.sh
           echo E6_SCRIPT_SYNTAX=1
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/PlaybackDispatchOutcomeChecks.swift -o "$RUNNER_TEMP/dispatch-outcome"
+          "$RUNNER_TEMP/dispatch-outcome" | tee build/apolo-only-report/dispatch-outcome.txt
+          grep -Fx 'PLAYBACK_DISPATCH_OUTCOME_PASS cases=5' build/apolo-only-report/dispatch-outcome.txt
+          swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/RecallDispatchPermitChecks.swift -o "$RUNNER_TEMP/recall-permit"
+          "$RUNNER_TEMP/recall-permit" | tee build/apolo-only-report/recall-permit.txt
+          grep -Fx 'RECALL_DISPATCH_PERMIT_PASS cases=25090' build/apolo-only-report/recall-permit.txt
           GITHUB_SHA="$expected" bash scripts/apolo-only-build.sh
           grep -Fx 'CONFIRMED_SOURCE_CANDIDATE_OWNERSHIP_PASS cases=3072' build/apolo-only-report/confirmed-source-history-checks.txt
           test -z "$(find . -name '*.ipa' -type f -print -quit)"
