@@ -74,6 +74,44 @@ struct Checks {
         }
     }
 
+    static func priorityAdmission() async throws {
+        for _ in 0..<32 {
+            let gate = EclipseStreamGate(limit: 1, maxQueued: 7, urgentReserve: 1)
+            let latch = Latch()
+            let holder = Task { try await gate.run { await latch.wait(); return 0 } }
+            try await waitFor(gate, active: 1, queued: 0)
+            var tasks: [Task<Int, Error>] = []
+            let priorities: [EclipseStreamGate.Priority] = [.background, .urgent, .urgent, .urgent, .urgent, .urgent, .urgent]
+            for (index, priority) in priorities.enumerated() {
+                let value = index + 1
+                let task = Task {
+                    try await gate.run(priority: priority) {
+                        await latch.mark(value)
+                        return value
+                    }
+                }
+                tasks.append(task)
+                try await waitFor(gate, active: 1, queued: value)
+                if value == 6 {
+                    do {
+                        _ = try await gate.run(priority: .normal) { () -> Int in fatalError("Reserve violated") }
+                        fatalError("Expected reserved admission rejection")
+                    } catch EclipseStreamGate.AdmissionError.queueFull {}
+                }
+            }
+            do {
+                _ = try await gate.run(priority: .urgent) { () -> Int in fatalError("Queue overflow executed") }
+                fatalError("Expected queueFull")
+            } catch EclipseStreamGate.AdmissionError.queueFull {}
+            await latch.open()
+            _ = try await holder.value
+            for task in tasks { _ = try await task.value }
+            let order = await latch.order
+            precondition(order == [2, 3, 4, 5, 1, 6, 7])
+            try await waitFor(gate, active: 0, queued: 0)
+        }
+    }
+
     static func main() async throws {
         let gate = EclipseStreamGate(limit: 3)
         let meter = Meter()
@@ -121,6 +159,8 @@ struct Checks {
         let next = try await single.run { 42 }
         precondition(next == 42)
         print("ECLIPSE_GATE_PASS operations=120 peak=\(result.1) cancellation=pass errorRelease=pass")
+        try await priorityAdmission()
+        print("ECLIPSE_GATE_PRIORITY_PASS rounds=32 reserve=32 overflow=32 fairness=32 drained=32")
         try await deterministicCancellation()
         print("ECLIPSE_GATE_DETERMINISTIC_PASS rounds=32 queuedCancellation=32 activeCancellation=32 fifo=32 drained=32")
 
@@ -140,6 +180,7 @@ actor Latch {
         continuation?.resume()
         continuation = nil
     }
+    func mark(_ value: Int) { order.append(value) }
     func markNext() { order.append(2) }
     func markLast() { order.append(3) }
 }
