@@ -37,6 +37,8 @@ swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceEvidence.swift tests/Playbac
 "$REPORT/../confirmed-source-evidence-checks" | tee "$REPORT/confirmed-source-evidence-checks.txt"
 swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceEvidence.swift tests/Playback/ConfirmedSourceSamplerChecks.swift -o "$REPORT/../confirmed-source-sampler-checks"
 "$REPORT/../confirmed-source-sampler-checks" | tee "$REPORT/confirmed-source-sampler-checks.txt"
+swiftc -swift-version 6 tests/Playback/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$REPORT/../confirmed-source-history-checks"
+"$REPORT/../confirmed-source-history-checks" | tee "$REPORT/confirmed-source-history-checks.txt"
 test "$(git hash-object "$PBX")" = bf5e33b05d9f68eaab169cf11f5a5c8b6eab0607
 test "$(git hash-object "$LOCK")" = e0f03c99685f8064950c1d5997fb6cd52f7b60fd
 test "$(git hash-object build_ipa.sh)" = 005a0213e555c996dbc1c32d68bdf65446e2bc9f
