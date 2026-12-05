@@ -207,3 +207,33 @@ enum StrictSourceProbe {
         }
     }
 }
+
+
+// Shared, revocable one-shot handoff. No lock is held across an await.
+// The final controller checks this at the synchronous load boundary.
+final class RecallDispatchPermit: @unchecked Sendable {
+    private let lock = NSLock()
+    private var valid = true
+    private let receipt: ConfirmedSourceHistory.CandidateReceipt
+    private let deadline: Double
+    init(receipt: ConfirmedSourceHistory.CandidateReceipt, deadline: Double) {
+        self.receipt = receipt
+        self.deadline = deadline
+    }
+    func revoke() {
+        lock.lock()
+        defer { lock.unlock() }
+        valid = false
+    }
+    func consume(url: String, entry: ConfirmedSourceHistory.Entry?, generation: Int,
+                 now: Double, cancelled: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard valid else { return false }
+        valid = false
+        guard let entry, entry == receipt.candidate.entry,
+              url == receipt.candidate.url, deadline.isFinite, now < deadline else { return false }
+        return receipt.authorizes(receipt.candidate, intent: generation,
+            currentIntent: generation, now: now, maxAge: 2, cancelled: cancelled)
+    }
+}
