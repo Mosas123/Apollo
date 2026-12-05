@@ -162,6 +162,8 @@ final class NowPlaying {
     /// Bumped whenever the user starts/changes playback, so deferred autoplay
     /// work can abort instead of hijacking the new track.
     private(set) var playbackGeneration = 0
+    // A manual Previous selection owns its direction until a newer intent.
+    @ObservationIgnored private var previousSelectionGeneration: Int?
     var sleepTimerEndsAt: Date?
     @ObservationIgnored private var sleepTimerTask: Task<Void, Never>?
     @ObservationIgnored private var artworkLoadTask: Task<Void, Never>?
@@ -498,6 +500,7 @@ final class NowPlaying {
         RadioSession.shared.noteTrackStarted()
         playbackGeneration += 1
         let intent = playbackGeneration
+        previousSelectionGeneration = logContext == "playPrevious" ? intent : nil
         let song = queueSongs[queueIndex]
         let tapStart = inheritedStart ?? PlaybackPerf.now()
         PlaybackPerf.begin(
@@ -1053,11 +1056,16 @@ final class NowPlaying {
         }
         consecutiveFailures += 1
         let mayRecover = PlayerController.shared.canRecoverAfterSourceFailure
-        let canSkip = QueueAdvancePolicy.allowsSourceFailureSkip(
+        let existingPolicyAllowsSkip = QueueAdvancePolicy.allowsSourceFailureSkip(
             hasNext: hasNext,
             consecutiveFailures: consecutiveFailures,
             failureLimit: Self.maxConsecutiveFailures,
             canRecoverSelection: mayRecover
+        )
+        let canSkip = PreviousSelectionFailurePolicy.allowsForwardSkip(
+            existingPolicyAllows: existingPolicyAllowsSkip,
+            previousSelectionGeneration: previousSelectionGeneration,
+            currentGeneration: playbackGeneration
         )
         Log.nowPlaying.info(
             "QUEUE_RECOVERY unavailable videoId=\(failedVideoId) gen=\(playbackGeneration) "
