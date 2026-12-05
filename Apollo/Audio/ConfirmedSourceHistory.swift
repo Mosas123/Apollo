@@ -58,6 +58,42 @@ struct ConfirmedSourceHistory {
                         verified: verification?.matches(url: url, intent: intent, identity: identity,
                             now: now, maxAge: verificationMaxAge) == true)
     }
+    // A reachability probe is not proof of recording identity. Bind its receipt
+    // to the exact resolver candidate and recheck ownership after suspension.
+    struct Candidate: Equatable {
+        let entry: Entry
+        let url: String
+        let revision: UInt64
+    }
+    struct CandidateReceipt {
+        let candidate: Candidate
+        let intent: Int
+        let checkedAt: Double
+        let reachable: Bool
+
+        func authorizes(_ current: Candidate, intent: Int, currentIntent: Int,
+                        now: Double, maxAge: Double, cancelled: Bool) -> Bool {
+            guard !cancelled, reachable, self.intent == intent,
+                  intent == currentIntent, candidate == current,
+                  !current.entry.identity.isEmpty, !current.entry.provider.isEmpty,
+                  current.entry.quality != .unknown, !current.url.isEmpty,
+                  checkedAt.isFinite, now.isFinite, maxAge.isFinite,
+                  checkedAt >= 0, now >= checkedAt, maxAge > 0 else { return false }
+            return now - checkedAt < maxAge
+        }
+    }
+    func candidateDecision(_ candidate: Candidate, preferenceAllows: Bool,
+                           age: Double, ttl: Double, intent: Int, currentIntent: Int,
+                           now: Double, maxAge: Double, cancelled: Bool,
+                           receipt: CandidateReceipt?) -> Decision {
+        guard !cancelled, intent == currentIntent, !candidate.url.isEmpty else { return .reject }
+        return decision(identity: candidate.entry.identity, provider: candidate.entry.provider,
+                        quality: candidate.entry.quality, preferenceAllows: preferenceAllows,
+                        age: age, ttl: ttl,
+                        verified: receipt?.authorizes(candidate, intent: intent,
+                            currentIntent: currentIntent, now: now, maxAge: maxAge,
+                            cancelled: cancelled) == true)
+    }
     enum Decision: Equatable { case reject, resolveFresh, verifyURL, reuseCandidate }
     private(set) var entries: [Entry] = []
     let capacity: Int
