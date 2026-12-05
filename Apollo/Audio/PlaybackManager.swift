@@ -2639,7 +2639,13 @@ actor PlaybackManager {
             confirmedSourceQuality: audioResult.audioQuality,
             recallPermit: recallPermit
         )
-        if recallPermit != nil, !recallAccepted { throw RecallProbeRejected() }
+        if recallPermit != nil {
+            switch recallAccepted.recallAction {
+            case .publish: break
+            case .reject: throw RecallProbeRejected()
+            case .stop: throw CancellationError()
+            }
+        }
         let sourceName = sourceName(for: audioResult, videoId: videoId)
         await MainActor.run {
             let np = NowPlaying.shared
