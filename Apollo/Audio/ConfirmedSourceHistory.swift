@@ -33,6 +33,31 @@ struct ConfirmedSourceHistory {
         guard quality != .unknown else { return nil }
         return .init(identity: identity, provider: provider, quality: quality)
     }
+    // Ephemeral verification receipt, never stored in history.
+    struct Verification {
+        let url: String
+        let intent: Int
+        let identity: String
+        let checkedAt: Double
+        let succeeded: Bool
+        func matches(url: String, intent: Int, identity: String, now: Double, maxAge: Double) -> Bool {
+            guard succeeded, !url.isEmpty, !identity.isEmpty,
+                  self.url == url, self.intent == intent, self.identity == identity,
+                  checkedAt.isFinite, now.isFinite, maxAge.isFinite,
+                  checkedAt >= 0, now >= checkedAt, maxAge > 0 else { return false }
+            return now - checkedAt < maxAge
+        }
+    }
+    func boundDecision(identity: String, provider: String, quality: Quality,
+                       preferenceAllows: Bool, age: Double, ttl: Double,
+                       url: String, intent: Int, currentIntent: Int,
+                       now: Double, verificationMaxAge: Double, verification: Verification?) -> Decision {
+        guard intent == currentIntent, !url.isEmpty else { return .reject }
+        return decision(identity: identity, provider: provider, quality: quality,
+                        preferenceAllows: preferenceAllows, age: age, ttl: ttl,
+                        verified: verification?.matches(url: url, intent: intent, identity: identity,
+                            now: now, maxAge: verificationMaxAge) == true)
+    }
     enum Decision: Equatable { case reject, resolveFresh, verifyURL, reuseCandidate }
     private(set) var entries: [Entry] = []
     let capacity: Int

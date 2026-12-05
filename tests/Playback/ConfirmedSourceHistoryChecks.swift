@@ -55,6 +55,28 @@ struct ConfirmedSourceHistoryChecks {
                 }
             }
         }
+        var boundCount = 0
+        for mask in 0..<64 {
+            for checkedAt in [-1.0, 0, 9, 10, 11, .nan, .infinity] {
+                for age in [0.0, 239, 240, .nan] {
+                    let receipt = H.Verification(url: mask & 1 == 0 ? "url-A" : "url-B",
+                        intent: mask & 2 == 0 ? 7 : 6, identity: mask & 4 == 0 ? "A" : "B",
+                        checkedAt: checkedAt, succeeded: mask & 8 == 0)
+                    let current = mask & 16 == 0 ? 7 : 8
+                    let url = mask & 32 == 0 ? "url-A" : ""
+                    let expected: H.Decision
+                    if current != 7 || url.isEmpty { expected = .reject }
+                    else if !age.isFinite || age >= 240 { expected = .resolveFresh }
+                    else if mask == 0 && (checkedAt == 9 || checkedAt == 10) { expected = .reuseCandidate }
+                    else { expected = .verifyURL }
+                    precondition(h.boundDecision(identity: "A", provider: "P", quality: .hiRes,
+                        preferenceAllows: true, age: age, ttl: 240, url: url, intent: 7,
+                        currentIntent: current, now: 10, verificationMaxAge: 2, verification: receipt) == expected)
+                    boundCount += 1
+                }
+            }
+        }
+        print("CONFIRMED_SOURCE_BOUND_RECALL_PASS cases=\(boundCount)")
         print("CONFIRMED_SOURCE_DISPATCH_PASS cases=\(dispatchCount)")
         print("CONFIRMED_SOURCE_HISTORY_PASS cases=\(count)")
     }
