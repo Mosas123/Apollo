@@ -52,14 +52,31 @@ python3 - <<'PY'
 import hashlib,json,os,plistlib
 from pathlib import Path
 r=Path(os.environ['REPORT']); app=Path(os.environ['STAGE'])/'Payload/Apollo.app'
-d=plistlib.loads((app/'Info.plist').read_bytes())
+plist=app/'Info.plist'
+before=plist.read_bytes()
+d=plistlib.loads(before)
 assert d['CFBundleIdentifier']=='com.cl0udly.Apollo.experimental',d['CFBundleIdentifier']
 assert d['CFBundleDisplayName']=='Apollo Experimental'
 assert d.get('CFBundleExecutable')=='Apollo'
 assert 'audio' in d.get('UIBackgroundModes',[])
-assert d.get('UIFileSharingEnabled') is True
-assert not (app/'embedded.mobileprovision').exists()
-assert not (app/'_CodeSignature').exists()
+assert not (app/'embedded.mobileprovision').exists(), 'unexpected provisioning profile'
+assert not (app/'_CodeSignature').exists(), 'unexpected root signature'
+# The source enables file sharing. Normalize only this key in the unsigned
+# staged bundle, recording Xcode's original value/type before any mutation.
+source=plistlib.loads(Path('Apollo/Resources/Info.plist').read_bytes())
+assert source.get('UIFileSharingEnabled') is True, 'source permission changed'
+observed=d.get('UIFileSharingEnabled')
+changed=observed is not True
+if changed:
+    d['UIFileSharingEnabled']=True
+    plist.write_bytes(plistlib.dumps(d,fmt=plistlib.FMT_BINARY,sort_keys=False))
+after=plist.read_bytes()
+actual=plistlib.loads(after)
+assert actual.get('UIFileSharingEnabled') is True
+assert {k:v for k,v in actual.items() if k!='UIFileSharingEnabled'}=={k:v for k,v in plistlib.loads(before).items() if k!='UIFileSharingEnabled'}
+permission={'before_present':'UIFileSharingEnabled' in plistlib.loads(before),'before_type':type(observed).__name__,'before_repr':repr(observed),'changed':changed,'after':True,'before_sha256':hashlib.sha256(before).hexdigest(),'after_sha256':hashlib.sha256(after).hexdigest()}
+(r/'ipa-file-sharing.json').write_text(json.dumps(permission,indent=2))
+print('APOLO_EXPERIMENTAL_FILE_SHARING',json.dumps(permission),flush=True)
 summary=json.loads((r/'summary.json').read_text())
 assert summary['frameworks']==17 and summary['mach_o']==18
 assert summary['confirmed_a2_imports']==49 and summary['app_local_overlap']==0 and not summary['errors']
@@ -98,6 +115,9 @@ with zipfile.ZipFile(ipa) as z:
     assert all(n=='Payload/' or n.startswith(prefix) for n in names)
     d=plistlib.loads(z.read(prefix+'Info.plist'))
     assert d['CFBundleIdentifier']=='com.cl0udly.Apollo.experimental'
+    assert d['CFBundleDisplayName']=='Apollo Experimental'
+    assert d.get('UIFileSharingEnabled') is True
+    assert 'audio' in d.get('UIBackgroundModes',[])
     assert z.getinfo(prefix+'Apollo').external_attr>>16 & 0o111
     rows=json.loads((r/'binary-audit.json').read_text())
     for row in rows:
