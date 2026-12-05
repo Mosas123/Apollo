@@ -155,6 +155,8 @@ final class PlayerController {
     /// Every explicit source load, not only queue-owned intents, receives a
     /// serial token. Older async operations cannot publish onto a new load.
     private var playRequestSerial: UInt64 = 0
+    private var sourceEvidenceSeekEpoch: UInt64 = 0
+    private var sourceEvidenceSeeksInFlight = 0
     private var apoloMonitorTask: Task<Void, Never>?
     private var apoloTrackingTask: Task<Void, Never>?
     var isApoloActive: Bool { apoloIsActive }
@@ -476,14 +478,18 @@ extension PlayerController {
     func seek(to time: TimeInterval) {
         // A live station is nonseekable, on all supported routes.
         guard NowPlaying.shared.playbackKind != .radio else { return }
+        sourceEvidenceSeekEpoch &+= 1
         NowPlaying.shared.clearFailureResume()
         apoloLastObservedPosition = nil
         pendingSeek = (time, Date().addingTimeInterval(1.5))
         NowPlaying.shared.currentTime = time
         if apoloIsActive {
             let generation = apoloGeneration
+            sourceEvidenceSeeksInFlight += 1
             Task { @MainActor [weak self] in
-                guard let self, self.apoloIsActive,
+                guard let self else { return }
+                defer { self.sourceEvidenceSeeksInFlight -= 1 }
+                guard self.apoloIsActive,
                       self.apoloGeneration == generation else { return }
                 await self.apoloBackend?.seek(to: time)
                 self.updateNowPlayingProgress()
@@ -1899,9 +1905,12 @@ extension PlayerController {
         selectionGeneration: Int? = nil
     ) {
         apoloMonitorTask?.cancel()
+        let evidenceSerial = playRequestSerial
+        let evidenceSelection = apoloSelectionGeneration
         apoloMonitorTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let begun = Date()
+            var evidence = ConfirmedSourceSampler()
             var loggedPlaying = false
             var firstObservedPlayingAt: Date?
             var liveRadioWatchdog = ApoloLiveRadioWatchdog()
@@ -1913,6 +1922,25 @@ extension PlayerController {
                       self.apoloGeneration == generation,
                       NowPlaying.shared.videoId == videoId,
                       let backend = self.apoloBackend else { return }
+                // Diagnostic only: no URL is cached and no playback state is changed.
+                if !isLiveRadio, NowPlaying.shared.playbackKind == .music {
+                    let playing: Bool
+                    if case .playing = backend.state { playing = true } else { playing = false }
+                    let eligible = evidenceSelection != nil
+                        && evidenceSelection == self.apoloSelectionGeneration
+                        && evidenceSelection == NowPlaying.shared.playbackGeneration
+                        && videoId != nil && self.playRequestSerial == evidenceSerial
+                        && NowPlaying.shared.currentStreamURL == url.absoluteString
+                        && playing && self.wantsPlayback && self.isBackendAlignedWithSelection
+                        && self.pendingSeek == nil && self.sourceEvidenceSeeksInFlight == 0
+                        && !self.apoloAudioInterruptionActive
+                    if evidence.observe(eligible: eligible, seekEpoch: self.sourceEvidenceSeekEpoch,
+                        commandEpoch: self.playbackCommandGeneration, position: backend.currentTime) {
+                        Log.player.info("CONFIRMED_SOURCE_EVIDENCE gen=\(generation) serial=\(evidenceSerial) notAcousticProof")
+                    }
+                } else {
+                    evidence.reset()
+                }
                 // Sample transitions while an interruption trace is active.
                 // This is observer-only: no backend state is modified.
                 if self.recoveryBegin != nil {
