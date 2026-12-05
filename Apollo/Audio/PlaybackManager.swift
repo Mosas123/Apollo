@@ -355,8 +355,18 @@ actor PlaybackManager {
     // MARK: - Automatic lossless upgrade
 
     /// Prefetched FLAC resolutions keyed by the YouTube videoId they upgrade.
-    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]
-    private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    // Conservative epoch: any mutation of either resolver cache invalidates
+    // an outstanding recall, including replacement with identical fields.
+    private var recallCacheEpoch: UInt64 = 0
+    private func advanceRecallCacheEpoch() {
+        if recallCacheEpoch < UInt64.max { recallCacheEpoch += 1 }
+    }
+    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:] {
+        didSet { advanceRecallCacheEpoch() }
+    }
+    private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:] {
+        didSet { advanceRecallCacheEpoch() }
+    }
     private var upgradePrefetchInFlight: Set<String> = []
     private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
@@ -457,6 +467,7 @@ actor PlaybackManager {
 
     // Recall is intentionally restricted to the same cached resolver result.
     // A generic addon provider is not a stable source identity.
+    private struct RecallProbeRejected: Error {}
     private func recallCandidate(videoId: String, intent: Int) async throws -> PlaybackResult? {
         guard let previous = await PlayerController.shared.confirmedRecallEntry(for: videoId, intent: intent),
               let cached = cachedUpgrade(videoId: videoId),
@@ -464,10 +475,16 @@ actor PlaybackManager {
               cached.result.clientName == previous.provider,
               ConfirmedSourceHistory.Quality.declared(cached.result.audioQuality).preserves(previous.quality),
               cached.age.isFinite, cached.age >= 0 else { return nil }
+        guard recallCacheEpoch < UInt64.max else { throw RecallProbeRejected() }
+        let epoch = recallCacheEpoch
         let entry = ConfirmedSourceHistory.Entry(identity: videoId, provider: cached.result.clientName,
                                                quality: .declared(cached.result.audioQuality))
-        guard let receipt = await verifyOwnedCandidate(entry: entry, url: cached.result.streamUrl, intent: intent),
-              await isCurrentIntent(intent), !Task.isCancelled,
+        let receipt = await verifyOwnedCandidate(entry: entry, url: cached.result.streamUrl, intent: intent)
+        guard await isCurrentIntent(intent), !Task.isCancelled else { throw CancellationError() }
+        // A failed attempted recall must not become a legacy fast-cache hit.
+        // Fail closed for this experimental attempt; ordinary non-recall misses
+        // remain unchanged. Recovery policy is deliberately a separate gate.
+        guard let receipt, recallCacheEpoch == epoch,
               let current = sourceCandidateOwner.current,
               let latest = cachedUpgrade(videoId: videoId),
               latest.result.videoId == videoId,
@@ -477,9 +494,7 @@ actor PlaybackManager {
               latest.age.isFinite, latest.age >= 0,
               receipt.authorizes(current, intent: intent, currentIntent: intent,
                                  now: ProcessInfo.processInfo.systemUptime, maxAge: 2,
-                                 cancelled: Task.isCancelled) else { return nil }
-        // This is a fresh reachability check, not a new recording match.
-        // Do not let a later async operation reuse the receipt.
+                                 cancelled: Task.isCancelled) else { throw RecallProbeRejected() }
         sourceCandidateOwner.invalidate()
         return latest.result
     }
