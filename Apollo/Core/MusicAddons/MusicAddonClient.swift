@@ -456,7 +456,11 @@ actor MusicAddonClient {
         requireLossless: Bool = false
     ) async throws -> AddonStream {
         if eclipseMode {
-            return try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
+            // Shared across client instances, including preload and recovery.
+            // Do not occupy a slot for catalogue calls or media byte ranges.
+            return try await EclipseStreamGate.shared.run {
+                try await self.eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
+            }
         }
         return try await stremioStream(
             type: type, id: id, preferAtmos: preferAtmos,
@@ -738,6 +742,63 @@ actor MusicAddonClient {
         case "m4a", "mp4": return (tier, "audio/mp4", bitrate)
         case "ogg", "opus": return (tier, "audio/ogg", bitrate)
         default: return (tier, "audio/mpeg", bitrate)
+        }
+    }
+}
+
+
+// A conservative process-wide ceiling for Eclipse stream resolution.
+// Cancellation never releases an active slot before its operation returns.
+actor EclipseStreamGate {
+    static let shared = EclipseStreamGate()
+    private let limit: Int
+    private var active = 0
+    private var waiters: [(UUID, CheckedContinuation<Void, Error>)] = []
+
+    init(limit: Int = 3) {
+        self.limit = max(1, limit)
+    }
+
+    func run<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
+        try await acquire()
+        defer { release() }
+        try Task.checkCancellation()
+        return try await operation()
+    }
+
+    private func acquire() async throws {
+        try Task.checkCancellation()
+        if active < limit && waiters.isEmpty {
+            active += 1
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    waiters.append((id, continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.0 == id }) else { return }
+        let waiter = waiters.remove(at: index)
+        waiter.1.resume(throwing: CancellationError())
+    }
+
+    private func release() {
+        if waiters.isEmpty {
+            active -= 1
+        } else {
+            // Transfer the occupied slot before waking the next waiter.
+            let waiter = waiters.removeFirst()
+            waiter.1.resume()
         }
     }
 }
