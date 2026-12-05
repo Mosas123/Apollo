@@ -763,7 +763,14 @@ actor EclipseStreamGate {
         try await acquire()
         defer { release() }
         try Task.checkCancellation()
-        return try await operation()
+        let result = try await operation()
+        try Task.checkCancellation()
+        return result
+    }
+
+    // Numeric state only: no provider URL, track ID or credentials.
+    func snapshot() -> (active: Int, queued: Int, limit: Int) {
+        (active, waiters.count, limit)
     }
 
     private func acquire() async throws {
