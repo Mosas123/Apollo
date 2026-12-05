@@ -112,3 +112,92 @@ struct ConfirmedSourceHistory {
         return verified ? .reuseCandidate : .verifyURL
     }
 }
+
+import Foundation
+
+// One outstanding candidate per playback actor. Receipts cannot survive
+// replacement, even if a resolver returns the same URL again.
+struct SourceCandidateOwner {
+    private(set) var current: ConfirmedSourceHistory.Candidate?
+    private var revision: UInt64 = 0
+
+    mutating func issue(entry: ConfirmedSourceHistory.Entry, url: String) -> ConfirmedSourceHistory.Candidate? {
+        current = nil
+        guard revision < UInt64.max, !entry.identity.isEmpty, !entry.provider.isEmpty,
+              entry.quality != .unknown, StrictSourceProbe.validURL(url) != nil else { return nil }
+        revision += 1
+        let candidate = ConfirmedSourceHistory.Candidate(entry: entry, url: url, revision: revision)
+        current = candidate
+        return candidate
+    }
+
+    mutating func invalidate() { current = nil }
+
+    func receipt(for candidate: ConfirmedSourceHistory.Candidate, intent: Int,
+                 currentIntent: Int, checkedAt: Double, reachable: Bool,
+                 cancelled: Bool) -> ConfirmedSourceHistory.CandidateReceipt? {
+        guard !cancelled, intent == currentIntent, current == candidate,
+              reachable, checkedAt.isFinite, checkedAt >= 0 else { return nil }
+        return .init(candidate: candidate, intent: intent, checkedAt: checkedAt, reachable: true)
+    }
+}
+
+// Strict recall probe only. Legacy resolver behavior is deliberately unchanged.
+enum StrictSourceProbe {
+    static func validURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw), let host = url.host, !host.isEmpty,
+              url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443 else { return nil }
+        return url
+    }
+
+    static func accepts(status: Int, type: String?, range: String?, encoding: String?, count: Int) -> Bool {
+        guard status == 206, count == 2,
+              encoding == nil || encoding?.lowercased() == "identity",
+              let mime = type?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased(),
+              mime.hasPrefix("audio/") || ["application/octet-stream", "application/flac", "video/mp4"].contains(mime),
+              let range, range.hasPrefix("bytes 0-1/") else { return false }
+        let total = range.dropFirst("bytes 0-1/".count)
+        return !total.isEmpty && total.utf8.allSatisfy { (48...57).contains($0) }
+            && (UInt64(total) ?? 0) >= 2
+    }
+
+    // Use an ephemeral session and cancel the body after a third byte or on
+    // scope exit. Do not retain a redirected signed URL or log credentials.
+    static func reachable(_ raw: String) async -> Bool {
+        guard !Task.isCancelled, let url = validURL(raw) else { return false }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 8
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: url)
+        request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  http.url == url,
+                  accepts(status: http.statusCode, type: http.value(forHTTPHeaderField: "Content-Type"),
+                          range: http.value(forHTTPHeaderField: "Content-Range"),
+                          encoding: http.value(forHTTPHeaderField: "Content-Encoding"), count: 2) else { return false }
+            var count = 0
+            for try await _ in bytes {
+                count += 1
+                guard count <= 2, !Task.isCancelled else { return false }
+            }
+            return count == 2 && !Task.isCancelled
+        } catch { return false }
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+}
