@@ -608,7 +608,18 @@ jobs:
                   if let result {
                       check(try Data(contentsOf: result) == expected)
                       check(result.lastPathComponent == name)
-                      check(result.deletingLastPathComponent().deletingLastPathComponent() == exports)
+                      let actualRoot = result.deletingLastPathComponent().deletingLastPathComponent()
+                      let actualPath = actualRoot.standardizedFileURL.resolvingSymlinksInPath().path
+                      let expectedPath = exports.standardizedFileURL.resolvingSymlinksInPath().path
+                      FileHandle.standardError.write(Data("ECLIPSE_PUBLICATION_ROOT urlEqual=\(actualRoot == exports) pathEqual=\(actualPath == expectedPath)\n".utf8))
+                      check(actualPath == expectedPath)
+                      let actualAttributes = try fm.attributesOfItem(atPath: actualPath)
+                      let expectedAttributes = try fm.attributesOfItem(atPath: expectedPath)
+                      let actualDevice = actualAttributes[.systemNumber] as? NSNumber
+                      let expectedDevice = expectedAttributes[.systemNumber] as? NSNumber
+                      let actualInode = actualAttributes[.systemFileNumber] as? NSNumber
+                      let expectedInode = expectedAttributes[.systemFileNumber] as? NSNumber
+                      check(actualDevice != nil && actualInode != nil && actualDevice == expectedDevice && actualInode == expectedInode)
                       if mode == "repeat" {
                           let second = try publish(source, root: root, name: name, fault: .none)
                           check(second != result)
