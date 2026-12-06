@@ -176,7 +176,19 @@ public enum StreamFallback: Sendable {
             max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
         }
 
-        if request.policy.useCache, let cached = await cache.get(videoId: request.videoId) {
+        // Do not cache downloads or explicitly token-bound requests.
+        let cacheScope: StreamCache.ScopeKey? = !request.options.forDownload &&
+            request.options.poToken == nil && request.options.streamingDataPoToken == nil
+            ? .init(videoId: request.videoId, session: originalScope,
+                    audioQuality: String(describing: request.options.audioQuality),
+                    downloadQuality: String(describing: request.options.downloadQuality),
+                    videoQuality: String(describing: request.options.videoQuality),
+                    preferredItag: request.options.preferredFormat?.itag,
+                    chain: request.chain, validateStreams: request.policy.validateStreams,
+                    preferAAC: request.policy.preferAAC)
+            : nil
+
+        if request.policy.useCache, let cacheScope, let cached = await cache.get(scope: cacheScope) {
             try await checkScope()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
@@ -271,9 +283,10 @@ public enum StreamFallback: Sendable {
                         }
                         continue
                     }
-                } else if request.policy.storeInCache {
+                } else if request.policy.storeInCache, let cacheScope,
+                          options.poToken == nil, options.streamingDataPoToken == nil {
                     try await checkScope()
-                    await cache.set(videoId: request.videoId, result: result)
+                    await cache.set(scope: cacheScope, result: result, startedAt: resolveStart)
                     try await checkScope()
                 }
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
@@ -311,8 +324,8 @@ public enum StreamFallback: Sendable {
             return fallback
         }
 
-        if request.policy.expiredCacheFallback, !accessWasRestricted,
-           let expired = await cache.getExpired(videoId: request.videoId) {
+        if request.policy.expiredCacheFallback, !accessWasRestricted, let cacheScope,
+           let expired = await cache.get(scope: cacheScope) {
             try await checkScope()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=expiredCache totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
