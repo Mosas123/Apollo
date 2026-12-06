@@ -40,3 +40,28 @@ jobs:
           "$tmp/expiry"
           grep -Fq 'entry.match.stream.isFresh(at: now)' Apollo/Core/MusicAddons/AddonSourceResolver.swift
           grep -Fq 'guard match.stream.isFresh()' Apollo/Core/MusicAddons/AddonSourceResolver.swift
+      - name: Automatic rejection diagnostic vocabulary
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'struct AddonStreamQualityPolicy {'; sed -n '/^    enum Rejection: String, Sendable {/,/^    }/p' Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift; echo '}'; sed -n '/^enum AddonAutomaticRejectionDiagnostic {/,/^}$/p' Apollo/Core/MusicAddons/AddonSourceResolver.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let cases: [(AddonStreamQualityPolicy.Rejection?, String)] = [
+              (.atmosDisabled, "atmos_disabled"), (.hiResDisabled, "hires_disabled"),
+              (.cdBitDepth, "cd_bit_depth"), (.cdSampleRate, "cd_sample_rate"),
+              (.losslessRequired, "lossless_required"), (.highCapsLossless, "high_caps_lossless"),
+              (nil, "unknown")
+          ]
+          for (reason, expected) in cases {
+              precondition(AddonAutomaticRejectionDiagnostic.lossless(encrypted: false, rejection: reason) == "ADDON_AUTO_REJECT route=lossless reason=" + expected)
+              precondition(AddonAutomaticRejectionDiagnostic.lossless(encrypted: true, rejection: reason) == "ADDON_AUTO_REJECT route=lossless reason=encrypted")
+          }
+          precondition(AddonAutomaticRejectionDiagnostic.lossy(encrypted: false) == "ADDON_AUTO_REJECT route=lossy reason=quality_mismatch")
+          precondition(AddonAutomaticRejectionDiagnostic.lossy(encrypted: true) == "ADDON_AUTO_REJECT route=lossy reason=encrypted")
+          print("ECLIPSE_AUTO_REJECTION_PASS cases=16 exactVocabulary=16")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/diagnostic"
+          "$tmp/diagnostic"
+          grep -Fq 'Log.player.info(AddonAutomaticRejectionDiagnostic.lossy(encrypted: stream.isEncrypted))' Apollo/Core/MusicAddons/AddonSourceResolver.swift
+          grep -Fq 'Log.player.info(AddonAutomaticRejectionDiagnostic.lossless(encrypted: stream.isEncrypted, rejection: policy.rejection(stream)))' Apollo/Core/MusicAddons/AddonSourceResolver.swift
