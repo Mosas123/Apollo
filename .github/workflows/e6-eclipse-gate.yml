@@ -960,6 +960,75 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/retention-checks"
           "$tmp/retention-checks" "$tmp"
+      - name: Integrated FileLog snapshot checks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^final class FileLog:/,/^}$/p' Apollo/Utilities/Log.swift; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          old = '''FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
+                      .first?
+                      .appendingPathComponent("log.txt")'''
+          assert s.count(old) == 1
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!).appendingPathComponent("log.txt")')
+          old = 'fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)'
+          assert s.count(old) == 1
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!).appendingPathComponent("exports").appendingPathComponent(UUID().uuidString, isDirectory: true)')
+          p.write_text(s)
+          PY
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let file = FileLog.shared
+          let fm = FileManager.default
+          let current = file.fileURL!
+          let root = current.deletingLastPathComponent()
+          let previous = root.appendingPathComponent("log.previous.txt")
+          let music = root.appendingPathComponent("Downloads/sample.bin")
+          try fm.createDirectory(at: music.deletingLastPathComponent(), withIntermediateDirectories: true)
+          try fm.createDirectory(at: root.appendingPathComponent("exports"), withIntermediateDirectories: false)
+          let musicBytes = Data([1, 2, 3, 255])
+          try musicBytes.write(to: music)
+          let original = Data("status=503 token=SYNTHETIC_OLD\n".utf8)
+          let expected = Data("status=503 <secret-redacted>\n".utf8)
+          var checks = 0
+          @MainActor func check(_ value: Bool, line: UInt = #line) {
+              precondition(value, "snapshot check failed", line: line)
+              checks += 1
+          }
+          for (source, prior) in [(current, false), (previous, true)] {
+              try original.write(to: source)
+              let a = try await file.exportSnapshot(previous: prior)
+              let b = try await file.exportSnapshot(previous: prior)
+              check(a.path != source.path && b.path != source.path)
+              check(a.path != b.path)
+              check(a.lastPathComponent == source.lastPathComponent)
+              check(try Data(contentsOf: a) == expected)
+              check(try Data(contentsOf: b) == expected)
+              check(try Data(contentsOf: source) == original)
+              try Data("replacement".utf8).write(to: source)
+              check(try Data(contentsOf: a) == expected)
+              try fm.removeItem(at: source)
+              do {
+                  _ = try await file.exportSnapshot(previous: prior)
+                  preconditionFailure("missing source unexpectedly exported")
+              } catch { checks += 1 }
+              try fm.createSymbolicLink(at: source, withDestinationURL: music)
+              do {
+                  _ = try await file.exportSnapshot(previous: prior)
+                  preconditionFailure("symlink unexpectedly exported")
+              } catch { checks += 1 }
+              try fm.removeItem(at: source)
+              check(try Data(contentsOf: music) == musicBytes)
+          }
+          print("ECLIPSE_INTEGRATED_SNAPSHOT_PASS checks=\(checks)")
+          SWIFT
+          mkdir "$tmp/documents"
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/integrated-checks"
+          FILELOG_TEST_DIR="$tmp/documents" "$tmp/integrated-checks"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
