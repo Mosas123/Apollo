@@ -310,6 +310,19 @@ jobs:
           let sanitized = LogRedaction.history(historic)
           precondition(String(decoding: sanitized, as: UTF8.self) == "line1\nurl=<url>\nline3\n")
           precondition(LogRedaction.history(sanitized) == sanitized)
+          let multilineHistory = [
+              ("before status=503\nAuthorization: Bearer\n SYNTHETIC_OLD\nafter status=200\n", "before status=503\n<header-redacted>\nafter status=200\n"),
+              ("before\npassword=\"first\nSYNTHETIC_OLD\"\nafter\n", "before\n<secret-redacted>\nafter\n"),
+              ("before\r\nAuthorization: Bearer\r\n\tSYNTHETIC_OLD\r\nafter\r\n", "before\n<header-redacted>\nafter\n"),
+              ("before\n{\"token\":\"first\nSYNTHETIC_OLD\"}\nafter\n", "before\n{<secret-redacted>}\nafter\n")
+          ]
+          for (raw, expected) in multilineHistory {
+              let result = LogRedaction.history(Data(raw.utf8))
+              precondition(Array(result) == Array(expected.utf8))
+              precondition(!String(decoding: result, as: UTF8.self).contains("SYNTHETIC_OLD"))
+              precondition(LogRedaction.history(result) == result)
+          }
+          print("ECLIPSE_HISTORY_MULTILINE_PASS cases=\(multilineHistory.count) checks=\(multilineHistory.count * 3)")
           print("ECLIPSE_HISTORY_PRIVACY_PASS checks=2")
           print("ECLIPSE_FILELOG_PERSISTENCE_PASS checks=10")
           SWIFT
