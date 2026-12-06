@@ -284,11 +284,13 @@ actor PlaybackManager {
                 || recoveryQuality?.requiresLossless == true
         )
         guard !stream.isEncrypted, policy.accepts(stream) else {
+            let reason = stream.isEncrypted ? "encrypted" : (policy.rejection(stream)?.rawValue ?? "unknown")
             Log.player.info(
-                "ADDON_QUALITY_REJECT mode=\(policy.mode.rawValue) " +
+                "ADDON_QUALITY_REJECT reason=\(reason) mode=\(policy.mode.rawValue) " +
                 "hiresAllowed=\(policy.allowHiRes) atmosAllowed=\(policy.allowAtmos) " +
-                "tier=\(stream.qualityTier) bitDepth=\(stream.bitDepth ?? 0) " +
-                "sampleRate=\(stream.sampleRateHz ?? 0)"
+                "isHiRes=\(AddonStreamQualityPolicy.isHiRes(stream)) " +
+                "isAtmos=\(AddonStreamQualityPolicy.isAtmos(stream)) " +
+                "bitDepth=\(stream.bitDepth ?? 0) sampleRate=\(stream.sampleRateHz ?? 0)"
             )
             throw MusicCatalogError.unavailableTrack
         }
