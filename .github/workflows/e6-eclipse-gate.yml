@@ -61,6 +61,48 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: S5 finite clocks and bounded Range retry
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Audio/PlaybackIntentGuard.swift").read_text()
+          start = s.index("enum PlaybackClockPolicy {")
+          end = s.index("\n}", start) + 2
+          p = Path("Apollo/Audio/LocalAudioProxy.swift").read_text()
+          a = p.index("    private nonisolated static func shouldRetryRange(")
+          b = p.index("\n    }", a) + len("\n    }")
+          retry = p[a:b].replace("private nonisolated static func", "static func")
+          Path(sys.argv[1]).write_text("import Foundation\n" + s[start:end] + "\nenum RangePolicy {\n" + retry + "\n}\n" + '''
+          let durations: [(Double, Double, Double)] = [(100,200,100),(0,200,200),(.nan,200,200),(.infinity,200,200),(-1,-2,0),(0,.nan,0)]
+          for (media,published,expected) in durations { precondition(PlaybackClockPolicy.duration(media: media,published: published) == expected) }
+          let positions: [(Double,Double,Double,Double)] = [(0,99,100,0),(101,0,100,100),(.nan,20,100,20),(.infinity,-1,100,0),(-1,30,100,30),(80,0,0,80),(10,0,.nan,10),(.nan,200,100,100)]
+          for (raw,fallback,duration,expected) in positions { precondition(PlaybackClockPolicy.position(raw: raw,fallback: fallback,duration: duration) == expected) }
+          precondition(PlaybackClockPolicy.seekTarget(.nan,duration: 100) == nil)
+          precondition(PlaybackClockPolicy.seekTarget(.infinity,duration: 100) == nil)
+          precondition(PlaybackClockPolicy.seekTarget(-1,duration: 100) == nil)
+          precondition(PlaybackClockPolicy.seekTarget(0,duration: 100) == 0)
+          precondition(PlaybackClockPolicy.seekTarget(110,duration: 100) == 100)
+          precondition(PlaybackClockPolicy.seekTarget(110,duration: 0) == 110)
+          for status in 100...599 { precondition(RangePolicy.shouldRetryRange(status: status) == [502,503,504].contains(status)) }
+          print("ECLIPSE_FINITE_CLOCK_PASS duration=6 position=8 seek=6")
+          print("ECLIPSE_RANGE_RETRY_POLICY_PASS statuses=500")
+          ''')
+          c = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          assert "PlaybackClockPolicy.seekTarget(requestedTime, duration: duration)" in c
+          assert "PlaybackClockPolicy.duration(media: backend.duration" in c
+          assert "PlaybackClockPolicy.position(raw: aligned && apoloIsActive" in c
+          assert "for attempt in 0..<2" in p
+          assert "attempt == 0, shouldRetryRange(status: http.statusCode)" in p
+          assert "Task.sleep(for: .milliseconds(150))" in p
+          assert "end < Int64.max, !Task.isCancelled" in p
+          print("ECLIPSE_S5_CLOCK_RANGE_WIRING_PASS checks=7")
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/clock"
+          "$tmp/clock"
       - name: S5 terminal clock evidence regression
         run: |
           set -euo pipefail
