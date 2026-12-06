@@ -87,21 +87,27 @@ struct StreamFallbackTests {
     @Test("Cache hit returns without network")
     func cacheHit() async throws {
         let cache = StreamCache()
-        await cache.set(videoId: "cached-v", result: cachedResult(videoId: "cached-v"))
         let client = InnerTubeClient(config: .youtube)
         let request = StreamResolveRequest(videoId: "cached-v", chain: [], policy: .playback)
+        let session = await client.requestScope
+        let key = try #require(StreamFallback.cacheKey(request, session: session))
+        let generation = await cache.generation()
+        await cache.set(scope: key, result: cachedResult(videoId: "cached-v"), startedAt: ProcessInfo.processInfo.systemUptime, generation: generation)
         let result = try await StreamFallback.resolveFirstValid(request, using: client, cache: cache)
         #expect(result.itag == 251)
     }
 
-    @Test("Expired-cache fallback works with empty chain")
+    @Test("Fresh scoped-cache fallback works with empty chain")
     func expiredFallback() async throws {
         let cache = StreamCache()
-        await cache.set(videoId: "expired-v", result: cachedResult(videoId: "expired-v"))
         let client = InnerTubeClient(config: .youtube)
         var policy = FallbackPolicy.playback
         policy.useCache = false
         let request = StreamResolveRequest(videoId: "expired-v", chain: [], policy: policy)
+        let session = await client.requestScope
+        let key = try #require(StreamFallback.cacheKey(request, session: session))
+        let generation = await cache.generation()
+        await cache.set(scope: key, result: cachedResult(videoId: "expired-v"), startedAt: ProcessInfo.processInfo.systemUptime, generation: generation)
         let result = try await StreamFallback.resolveFirstValid(request, using: client, cache: cache)
         #expect(result.videoId == "expired-v")
     }
