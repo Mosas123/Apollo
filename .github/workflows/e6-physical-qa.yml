@@ -1,0 +1,79 @@
+name: E6 physical QA IPA
+on:
+  push:
+    branches: [lab/e6-eclipse-hardening-20261205]
+    paths: ['.github/workflows/e6-physical-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: e6-physical-qa
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-v9.0.2-arm64+sim-openssl-${{ runner.os }}
+      - name: Verify approved runtime and build unsigned IPA
+        env:
+          FFMPEG_KIT_TAG: v9.0.2
+          CURRENT_PROJECT_VERSION: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only ce6e202a524fe5818e7b6172c6264ff2d86fd0b3 HEAD)" = ".github/workflows/e6-physical-qa.yml"
+          bash build_ipa.sh
+          test -s build/Apollo.ipa
+          root=/Volumes/ApolloBuild/DerivedDataApp/SourcePackages/checkouts
+          engine="$(git -C "$root/ApoloEngine" rev-parse HEAD)"
+          ffmpeg="$(git -C "$root/ApoloFFmpeg" rev-parse HEAD)"
+          test "$engine" = ce6d6c32a87435a9e0cfdf3ddddc84257685d86a
+          test "$ffmpeg" = 1888b40e32b236b471a87d82595c14e7a9c96287
+          printf 'Apollo=%s\nApoloEngine=%s\nApoloFFmpeg=%s\n' "$GITHUB_SHA" "$engine" "$ffmpeg" > build/E6-QA-pins.txt
+          shasum -a 256 build/Apollo.ipa | tee build/E6-QA-sha256.txt
+      - name: Inspect actual packaged IPA
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          ditto -x -k build/Apollo.ipa "$tmp"
+          python3 - "$tmp/Payload/Apollo.app" <<'PY'
+          import pathlib, plistlib, re, subprocess, sys
+          root = pathlib.Path(sys.argv[1])
+          assert root.is_dir()
+          info = plistlib.loads((root / "Info.plist").read_bytes())
+          print("E6_QA_APP", info["CFBundleIdentifier"], info["CFBundleVersion"])
+          forbidden = re.compile(r'(^|[/_.-])(libmpv|mpvkit|mpv)([/. _-]|$)', re.I)
+          binaries = 0
+          aether = 0
+          for p in sorted(root.rglob("*")):
+              assert not forbidden.search(str(p.relative_to(root))), p
+              if not p.is_file() or p.is_symlink():
+                  continue
+              if "Mach-O" not in subprocess.check_output(["file", "-b", str(p)], text=True):
+                  continue
+              binaries += 1
+              deps = subprocess.check_output(["otool", "-L", str(p)], text=True)
+              assert not forbidden.search(deps), deps
+              symbols = subprocess.check_output(["nm", "-g", str(p)], text=True, stderr=subprocess.STDOUT)
+              assert not re.search(r"\b_?mpv_[A-Za-z0-9_]+", symbols), p
+              if p.name.startswith("Aether"):
+                  aether += 1
+              print("E6_QA_MACHO", p.relative_to(root))
+          assert binaries == 18 and aether == 9, (binaries, aether)
+          print("E6_QA_PACKAGE_PASS", binaries, aether)
+          PY
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-E6-Physical-QA
+          path: |
+            build/Apollo.ipa
+            build/E6-QA-pins.txt
+            build/E6-QA-sha256.txt
+          if-no-files-found: error
+          retention-days: 7
