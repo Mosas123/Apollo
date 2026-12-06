@@ -352,6 +352,7 @@ jobs:
               if protected { protectedCount += 1 }
               print("REDACTION_CHARACTERIZATION \(name) protected=\(protected)")
           }
+          precondition(protectedCount == cases.count, "Adversarial privacy regression")
           let controls = cases.suffix(6)
           precondition(controls.allSatisfy { !LogRedaction.message($0.1).contains("SYNTHETIC_MARKER") })
           print("ECLIPSE_ADVERSARIAL_CHARACTERIZATION cases=\(cases.count) protected=\(protectedCount) residual=\(cases.count-protectedCount)")
