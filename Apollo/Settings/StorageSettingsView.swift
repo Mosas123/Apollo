@@ -10,6 +10,7 @@ struct StorageSettingsView: View {
     @State private var didLoad = false
     @State private var exportingLog = false
     @State private var exportFailed = false
+    @State private var legacyWarning = false
 
     var body: some View {
         List {
@@ -35,6 +36,10 @@ struct StorageSettingsView: View {
                 Text("Diagnostics")
             } footer: {
                 Text("Share a sanitized copy, or choose Save to Files. Review the file before sending it.")
+                if legacyWarning {
+                    Text("Older diagnostics could not be migrated safely. Logs may be unavailable until the conflict is resolved.")
+                        .foregroundStyle(.orange)
+                }
             }
             .disabled(exportingLog)
 
@@ -90,6 +95,7 @@ struct StorageSettingsView: View {
         } catch {
             exportFailed = true
         }
+        legacyWarning = await FileLog.shared.hasLegacyDiagnosticWarning()
     }
 
     private func clear() async {
@@ -108,6 +114,7 @@ struct StorageSettingsView: View {
 
     private func refresh() async {
         sizes = await Task.detached(priority: .utility) { Self.computeSizes() }.value
+        legacyWarning = await FileLog.shared.hasLegacyDiagnosticWarning()
     }
 
     // MARK: - Sizes
@@ -137,7 +144,12 @@ struct StorageSettingsView: View {
         result.metadata = fileSize(caches.appendingPathComponent("metadata-cache.json"))
             + fileSize(caches.appendingPathComponent("album-covers.json"))
         result.http = Int64(URLCache.shared.currentDiskUsage)
-        result.logs = fileSize(documents.appendingPathComponent("log.txt"))
+        if let current = FileLog.shared.fileURL {
+            result.logs = fileSize(current) + fileSize(current.deletingLastPathComponent().appendingPathComponent("log.previous.txt"))
+        }
+        // Count residual legacy files without deleting or sharing them.
+        result.logs += fileSize(documents.appendingPathComponent("log.txt"))
+            + fileSize(documents.appendingPathComponent("log.previous.txt"))
         result.diagnostics = directorySize(documents.appendingPathComponent("sync-debug"))
         result.downloads = directorySize(documents.appendingPathComponent("Downloads"))
         return result
