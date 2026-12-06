@@ -61,6 +61,61 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: Renderer event ownership regression
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          start = s.index("    nonisolated static func ownsRendererEvent(")
+          end = s.index("\n    }", start) + len("\n    }")
+          monitor = s.split("private func monitorApolo(",1)[1].split("private func finishApoloOnlyFailure(",1)[0]
+          tracking = s.split("private func scheduleApoloTracking(",1)[1].split("nonisolated static func ownsRendererEvent(",1)[0]
+          failure = s.split("private func reportApoloFailure(",1)[1]
+          assert monitor.index("guard Self.ownsRendererEvent(") < monitor.index("switch backend.state")
+          assert "eventSelection: evidenceSelection" in monitor
+          assert tracking.count("Self.ownsRendererEvent(") == 2
+          assert tracking.index("await PlaybackStateService.shared.stopTracking()") < tracking.rindex("Self.ownsRendererEvent(") < tracking.index("await PlaybackStateService.shared.startTracking(")
+          assert failure.index("Self.ownsRendererEvent(") < failure.index("finishApoloOnlyFailure(")
+          assert s.count("Self.ownsRendererEvent(") == 5
+          print("ECLIPSE_RENDERER_EVENT_WIRING_PASS checks=6")
+          Path(sys.argv[1]).write_text("enum Policy {\n" + s[start:end] + "\n}\n" + '''
+          let ids: [String?] = [nil, "A", "B"]
+          let selections: [Int?] = [nil, 10, 11]
+          var checks = 0
+          var accepted = 0
+          for active in [false, true] {
+              for cancelled in [false, true] {
+                  for eventID in ids {
+                      for selectedID in ids {
+                          for eventEpoch in [UInt64(1), 2] {
+                              for rendererEpoch in [UInt64(1), 2] {
+                                  for eventSelection in selections {
+                                      for loadedSelection in selections {
+                                          for selectedGeneration in [10, 11] {
+                                              let actual = Policy.ownsRendererEvent(active: active, cancelled: cancelled, eventID: eventID, selectedID: selectedID, eventEpoch: eventEpoch, rendererEpoch: rendererEpoch, eventSelection: eventSelection, loadedSelection: loadedSelection, selectedGeneration: selectedGeneration)
+                                              let expected = active && !cancelled && eventID != nil && eventID == selectedID && eventEpoch == rendererEpoch && eventSelection == loadedSelection && eventSelection == selectedGeneration
+                                              precondition(actual == expected)
+                                              checks += 1
+                                              if actual { accepted += 1 }
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          precondition(checks == 2592 && accepted == 8)
+          print("ECLIPSE_RENDERER_EVENT_PASS checks=\\(checks) accepted=\\(accepted)")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/renderer-events"
+          "$tmp/renderer-events"
       - name: Outgoing backend ownership behavioral characterization
         run: |
           set -euo pipefail
