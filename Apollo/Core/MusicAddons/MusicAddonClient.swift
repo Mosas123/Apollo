@@ -114,6 +114,12 @@ struct AddonStream: Sendable {
     var isHiRes: Bool = false
     /// Declared file size, when the addon reports it.
     var sizeBytes: Int? = nil
+    // Absolute expiry supplied by Eclipse, never inferred from a URL.
+    var expiresAt: Date? = nil
+
+    func isFresh(at now: Date = Date()) -> Bool {
+        expiresAt.map { $0 > now } ?? true
+    }
 }
 
 /// Short-lived cache for addon search/album responses. Stream URLs are never
@@ -499,6 +505,16 @@ actor MusicAddonClient {
               streamURL.user == nil, streamURL.password == nil else {
             throw MusicAddonClientError.noStream
         }
+        let expiresAt: Date?
+        if let rawExpiry = root["expiresAt"], !(rawExpiry is NSNull) {
+            guard let seconds = rawExpiry as? Double,
+                  seconds.isFinite, seconds > Date().timeIntervalSince1970 else {
+                throw MusicAddonClientError.noStream
+            }
+            expiresAt = Date(timeIntervalSince1970: seconds)
+        } else {
+            expiresAt = nil
+        }
         let format = ((root["format"] as? String) ?? (root["codec"] as? String) ?? "")
             .lowercased()
         let quality = ((root["quality"] as? String) ?? "").lowercased()
@@ -521,7 +537,8 @@ actor MusicAddonClient {
                 isEncrypted: encrypted,
                 sampleRateHz: sampleRate,
                 bitDepth: bitDepth,
-                sizeBytes: size
+                sizeBytes: size,
+                expiresAt: expiresAt
             )
         }
         if haystack.contains("flac") || haystack.contains("lossless") || haystack.contains("hires") || haystack.contains("hi-res") {
@@ -534,7 +551,8 @@ actor MusicAddonClient {
                 sampleRateHz: sampleRate,
                 bitDepth: bitDepth,
                 isHiRes: hiRes,
-                sizeBytes: size
+                sizeBytes: size,
+                expiresAt: expiresAt
             )
         }
         let ext = streamURL.pathExtension.lowercased()
@@ -561,7 +579,8 @@ actor MusicAddonClient {
                 isEncrypted: encrypted,
                 sampleRateHz: sampleRate,
                 bitDepth: bitDepth,
-                sizeBytes: size
+                sizeBytes: size,
+                expiresAt: expiresAt
             )
         }
         return AddonStream(
@@ -572,7 +591,8 @@ actor MusicAddonClient {
             isEncrypted: encrypted,
             sampleRateHz: sampleRate,
             bitDepth: bitDepth,
-            sizeBytes: size
+            sizeBytes: size,
+            expiresAt: expiresAt
         )
     }
 
