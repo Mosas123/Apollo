@@ -189,6 +189,37 @@ struct Checks {
         print("ECLIPSE_PREPARATION_LIFECYCLE_PASS resumed=16 cancelled=16 slotReleased=32 unrelatedProgress=32 drained=32")
     }
 
+    static func diagnosticChecks() {
+        struct SensitiveError: Error, CustomStringConvertible {
+            var description: String { "https://example.invalid/private?token=SECRET_SENTINEL" }
+        }
+        let cases: [(Error, String)] = [
+            (CancellationError(), "cancelled"),
+            (URLError(.cancelled), "cancelled"),
+            (URLError(.timedOut), "transport"),
+            (EclipseStreamGate.AdmissionError.queueFull, "queue_full"),
+            (EclipsePreparationPolicy.Failure.preparationExhausted, "preparation_exhausted"),
+            (MusicAddonClientError.expiredStream, "expired"),
+            (MusicAddonClientError.invalidExpiry, "invalid_expiry"),
+            (MusicAddonClientError.invalidURL, "invalid_url"),
+            (MusicAddonClientError.noStream, "invalid_response"),
+            (MusicAddonClientError.noResults, "invalid_response"),
+            (MusicAddonClientError.unsupportedProtocol, "invalid_response"),
+            (EclipsePreparationPolicy.Failure.http(400), "http status=400"),
+            (EclipsePreparationPolicy.Failure.http(429), "http status=429"),
+            (EclipsePreparationPolicy.Failure.http(503), "http status=503"),
+            (EclipsePreparationPolicy.Failure.http(999), "http status=unknown"),
+            (SensitiveError(), "other")
+        ]
+        for (error, expected) in cases {
+            let message = EclipseResolutionDiagnostic.classify(error).message
+            precondition(message == "ECLIPSE_RESOLVE outcome=" + expected)
+            precondition(!message.contains("SECRET_SENTINEL"))
+            precondition(!message.contains("https://"))
+        }
+        print("ECLIPSE_DIAGNOSTIC_PASS cases=16 privacy=16")
+    }
+
     static func main() async throws {
         let gate = EclipseStreamGate(limit: 3)
         let meter = Meter()
@@ -236,6 +267,7 @@ struct Checks {
         let next = try await single.run { 42 }
         precondition(next == 42)
         print("ECLIPSE_GATE_PASS operations=120 peak=\(result.1) cancellation=pass errorRelease=pass")
+        diagnosticChecks()
         try await preparationChecks()
         try await preparationCancellationChecks()
         try await priorityAdmission()
