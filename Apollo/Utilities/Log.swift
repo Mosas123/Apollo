@@ -43,6 +43,8 @@ final class FileLog: @unchecked Sendable {
     private var migrationBlocked = false
     private var migrationAttempted = false
     private var migrationReady = false
+    // A fresh, isolated session must never overwrite unresolved migration evidence.
+    private var recoveryLogURL: URL?
 
     func hasLegacyDiagnosticWarning() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -120,7 +122,7 @@ final class FileLog: @unchecked Sendable {
     func beginNewLaunch() {
         queue.sync {
             guard let url = self.fileURL else { return }
-            _ = self.prepareLaunchFileIfNeeded(url)
+            _ = self.prepareLaunchFileIfNeeded(url) || self.prepareRecoverySession(url)
         }
     }
 
@@ -130,6 +132,7 @@ final class FileLog: @unchecked Sendable {
     /// relaunch without mixing old messages into the fresh log.
     /// Never append to stale log data if the reset failed.
     private func prepareLaunchFileIfNeeded(_ url: URL) -> Bool {
+        guard recoveryLogURL == nil else { return false }
         guard !launchPrepared else { return true }
         let root = url.deletingLastPathComponent()
         do { try preparePrivateRoot(root) } catch {
@@ -181,6 +184,25 @@ final class FileLog: @unchecked Sendable {
         }
     }
 
+    // Queue confined. Use a unique private directory for a blocked migration.
+    // Never rotate or truncate the two canonical files in this mode.
+    private func prepareRecoverySession(_ canonical: URL) -> Bool {
+        if recoveryLogURL != nil { return true }
+        let root = canonical.deletingLastPathComponent()
+        do {
+            try preparePrivateRoot(root)
+            let directory = root.appendingPathComponent("recovery-" + UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            let destination = directory.appendingPathComponent("log.txt")
+            try Data().write(to: destination, options: .withoutOverwriting)
+            recoveryLogURL = destination
+            currentSize = 0
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // Prefer privacy over retaining a potentially unsanitized legacy backup.
     // Never recursively remove a directory occupying the backup path.
     private func writeSanitizedBackup(_ data: Data, to url: URL) {
@@ -203,9 +225,15 @@ final class FileLog: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
-                    guard !self.migrationBlocked, let current = self.fileURL else { throw ExportError.unavailable }
+                    guard let current = self.fileURL else { throw ExportError.unavailable }
                     let name = previous ? "log.previous.txt" : "log.txt"
-                    let source = current.deletingLastPathComponent().appendingPathComponent(name)
+                    let source: URL
+                    if let recovery = self.recoveryLogURL, !previous {
+                        source = recovery
+                    } else {
+                        guard !self.migrationBlocked else { throw ExportError.unavailable }
+                        source = current.deletingLastPathComponent().appendingPathComponent(name)
+                    }
                     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                     guard values.isRegularFile == true, values.isSymbolicLink != true else {
                         throw ExportError.invalidSource
@@ -234,8 +262,11 @@ final class FileLog: @unchecked Sendable {
 
     func append(_ category: String, _ level: String, _ message: String) {
         queue.async { [weak self] in
-            guard let self, let url = self.fileURL,
-                  self.prepareLaunchFileIfNeeded(url) else { return }
+            guard let self, let canonical = self.fileURL else { return }
+            if self.recoveryLogURL == nil {
+                guard self.prepareLaunchFileIfNeeded(canonical) || self.prepareRecoverySession(canonical) else { return }
+            }
+            let url = self.recoveryLogURL ?? canonical
             let stamp = Self.formatter.string(from: Date())
             let line = "\(stamp) [\(level)][\(category)] \(LogRedaction.message(message))\n"
             guard let data = line.data(using: .utf8) else { return }
