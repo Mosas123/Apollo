@@ -929,6 +929,37 @@ actor PlaybackManager {
         return result
     }
 
+    // A delayed failure must not evict another source resolved for the same track.
+    nonisolated static func ownsFailedCandidate(
+        selectedID: String, failedID: String, failedURL: String, failedClient: String,
+        failedQuality: String, cachedID: String, cachedURL: String,
+        cachedClient: String, cachedQuality: String
+    ) -> Bool {
+        selectedID == failedID && failedID == cachedID
+            && !failedURL.isEmpty && failedURL == cachedURL
+            && failedClient == cachedClient && failedQuality == cachedQuality
+    }
+
+    private func invalidateFailedUpgrade(_ result: PlaybackResult, for videoId: String) {
+        guard !Task.isCancelled else { return }
+        if let cached = upgradeResultCache[videoId]?.result,
+           Self.ownsFailedCandidate(selectedID: videoId, failedID: result.videoId,
+               failedURL: result.streamUrl, failedClient: result.clientName,
+               failedQuality: result.audioQuality, cachedID: cached.videoId,
+               cachedURL: cached.streamUrl, cachedClient: cached.clientName,
+               cachedQuality: cached.audioQuality) {
+            upgradeResultCache[videoId] = nil
+        }
+        if let cached = searchWarmLossyCache[videoId]?.result,
+           Self.ownsFailedCandidate(selectedID: videoId, failedID: result.videoId,
+               failedURL: result.streamUrl, failedClient: result.clientName,
+               failedQuality: result.audioQuality, cachedID: cached.videoId,
+               cachedURL: cached.streamUrl, cachedClient: cached.clientName,
+               cachedQuality: cached.audioQuality) {
+            searchWarmLossyCache[videoId] = nil
+        }
+    }
+
     private func cacheUpgradeResult(_ result: PlaybackResult, for videoId: String) {
         if upgradeResultCache.count >= 100 {
             upgradeResultCache.removeAll(keepingCapacity: true)
@@ -1138,7 +1169,7 @@ actor PlaybackManager {
                 playbackURL = proxyInfo.url.absoluteString
             } else {
                 guard await Self.verifyStream(result.streamUrl) else {
-                    upgradeResultCache[videoId] = nil
+                    invalidateFailedUpgrade(result, for: videoId)
                     return false
                 }
                 playbackURL = proxyInfo?.url.absoluteString ?? result.streamUrl
@@ -1152,7 +1183,7 @@ actor PlaybackManager {
         } else {
             // Never cut the current audio for a stream that can't even serve bytes.
             guard await Self.verifyStream(result.streamUrl) else {
-                upgradeResultCache[videoId] = nil
+                invalidateFailedUpgrade(result, for: videoId)
                 return false
             }
             playbackURL = result.streamUrl
@@ -1274,7 +1305,7 @@ actor PlaybackManager {
         }
 
         // Didn't start: roll back to the previous stream, audible again.
-        upgradeResultCache[videoId] = nil
+        invalidateFailedUpgrade(result, for: videoId)
         await MainActor.run { PlayerController.shared.setVolumeOverride(targetVolume) }
         if let oldURL {
             await PlayerController.shared.play(
@@ -2061,7 +2092,7 @@ actor PlaybackManager {
                 scheduleUpgradePrefetch(videoId: videoId)
                 return upgrade
             }
-            upgradeResultCache[videoId] = nil
+            invalidateFailedUpgrade(upgrade, for: videoId)
         }
 
         // Claude ed59c3d: a completed file is still useful after its URL expires.
@@ -2129,7 +2160,7 @@ actor PlaybackManager {
                     scheduleUpgradePrefetch(videoId: videoId)
                     return upgrade
                 }
-                upgradeResultCache[videoId] = nil
+                invalidateFailedUpgrade(upgrade, for: videoId)
             }
             if allowsFastLossyStart,
                prefers320FastStart,
@@ -2304,7 +2335,7 @@ actor PlaybackManager {
                     scheduleUpgradePrefetch(videoId: videoId)
                     return upgrade
                 }
-                upgradeResultCache[videoId] = nil
+                invalidateFailedUpgrade(upgrade, for: videoId)
             }
             // Cache can hold the video's transport response; still apply
             // album-audio verification when the selected row is a song.
@@ -2396,8 +2427,8 @@ actor PlaybackManager {
                 scheduleUpgradePrefetch(videoId: videoId)
                 return upgrade
             }
-            // Dead cached URL (origin rotated/expired): drop it, use YouTube.
-            upgradeResultCache[videoId] = nil
+            // Drop only the failed candidate, not a newer resolution.
+            invalidateFailedUpgrade(upgrade, for: videoId)
         }
         let played = try await playNetworkResult(
             result, videoId: videoId, intentGeneration: intentGeneration
