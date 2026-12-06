@@ -22,13 +22,30 @@ swiftc -swift-version 6 -emit-library -emit-module -module-name ApolloTube \
   -emit-module-path "$temp_dir/ApolloTube.swiftmodule" \
   -o "$temp_dir/libApolloTube.dylib"
 
+# Compile the actual implementation with only its two filesystem roots
+# redirected. Never touch real Documents or Application Support.
+python3 - "$temp_dir/Log.swift" <<'PY'
+import pathlib, sys
+s = pathlib.Path("Apollo/Utilities/Log.swift").read_text()
+old = '''FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("Diagnostics", isDirectory: true)'''
+assert s.count(old) == 1
+s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true).appendingPathComponent("Diagnostics", isDirectory: true)')
+old = 'FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first'
+assert s.count(old) == 1
+s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true).appendingPathComponent("legacy", isDirectory: true)')
+pathlib.Path(sys.argv[1]).write_text(s)
+PY
 swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library \
   -I "$temp_dir" -L "$temp_dir" -lApolloTube \
-  Apollo/Utilities/Log.swift tests/Logging/FileLogLaunchChecks.swift \
+  "$temp_dir/Log.swift" tests/Logging/FileLogLaunchChecks.swift \
   -o "$temp_dir/file-log-launch-checks"
 
-DYLD_LIBRARY_PATH="$temp_dir" "$temp_dir/file-log-launch-checks" --explicit
-DYLD_LIBRARY_PATH="$temp_dir" "$temp_dir/file-log-launch-checks" --implicit
+for mode in explicit implicit; do
+  mkdir -p "$temp_dir/$mode/Diagnostics" "$temp_dir/$mode/legacy"
+  FILELOG_TEST_DIR="$temp_dir/$mode" DYLD_LIBRARY_PATH="$temp_dir" "$temp_dir/file-log-launch-checks" "--$mode"
+done
 
 # Ensure startup owns the reset, not scenePhase or foreground notifications.
 grep -Fq 'FileLog.shared.beginNewLaunch()' Apollo/ApolloApp.swift
