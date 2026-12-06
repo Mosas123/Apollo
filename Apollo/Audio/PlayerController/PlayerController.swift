@@ -403,8 +403,7 @@ extension PlayerController {
             )
             NowPlaying.shared.videoId = videoId
         }
-        guard NowPlaying.shared.videoId == videoId,
-                  apoloSelectionGeneration == NowPlaying.shared.playbackGeneration else { return .superseded }
+        guard NowPlaying.shared.videoId == videoId else { return .superseded }
         if ForegroundInterruptionRecoveryPolicy.matchesExplicitSelection(
             expectedID: explicitRecoverySelection?.id,
             expectedGeneration: explicitRecoverySelection?.generation,
