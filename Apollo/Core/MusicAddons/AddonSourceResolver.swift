@@ -266,9 +266,11 @@ enum AddonSourceResolver {
                   id: top.id,
                   preferAtmos: false,
                   quality: .high
-              ),
-              !stream.isEncrypted,
-              stream.qualityTier == "High" else { return nil }
+              ) else { return nil }
+        guard !stream.isEncrypted, stream.qualityTier == "High" else {
+            Log.player.info("ADDON_AUTO_REJECT route=lossy reason=" + (stream.isEncrypted ? "encrypted" : "quality_mismatch"))
+            return nil
+        }
         return Match(track: top, stream: stream)
     }
 
@@ -481,8 +483,12 @@ enum AddonSourceResolver {
                       quality: policy.requestedQuality,
                       allowHiRes: policy.allowHiRes,
                       requireLossless: true
-                  ),
-                  !stream.isEncrypted, policy.accepts(stream) else { continue }
+                  ) else { continue }
+            guard !stream.isEncrypted, policy.accepts(stream) else {
+                let reason = stream.isEncrypted ? "encrypted" : (policy.rejection(stream)?.rawValue ?? "unknown")
+                Log.player.info("ADDON_AUTO_REJECT route=lossless reason=" + reason)
+                continue
+            }
             return (Match(track: track, stream: stream), policy.rank(stream))
         }
         return nil
