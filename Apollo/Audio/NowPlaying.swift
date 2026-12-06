@@ -634,8 +634,8 @@ final class NowPlaying {
                 isResolvingNext = false
             }
             afterResolve?()
-            if let failed {
-                Log.nowPlaying.error("\(logContext) failed for \(song.videoId): \(failed)")
+            if failed != nil {
+                Log.nowPlaying.error("\(logContext) failed for current selection")
                 isPlaying = false
                 handlePlaybackFailure(failedVideoId: song.videoId)
             } else if !wasCancelled {
@@ -1207,10 +1207,10 @@ final class NowPlaying {
             } catch is CancellationError {
                 return
             } catch {
-                Log.nowPlaying.error("Mid-play recovery failed: \(error)")
-                if self.videoId == videoId {
-                    isPlaying = false
-                }
+                guard PlaybackIntentGuard.owns(expectedGeneration: intent, expectedVideoId: videoId,
+                    generation: self.playbackGeneration, videoId: self.videoId), !Task.isCancelled else { return }
+                Log.nowPlaying.error("Mid-play recovery failed for current selection")
+                isPlaying = false
             }
         }
     }
