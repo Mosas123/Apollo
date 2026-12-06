@@ -298,7 +298,7 @@ actor PlaybackManager {
             || stream.mimeType.lowercased().contains("eac3")
             || stream.mimeType.lowercased().contains("ec+3")
         Log.player.info(
-            "ADDON_STREAM quality=\(stream.qualityTier) mime=\(stream.mimeType) atmos=\(isAtmosStream) requested=\(policy.allowAtmos)"
+            "ADDON_STREAM lossless=\(stream.qualityTier.caseInsensitiveCompare("Lossless") == .orderedSame) hires=\(AddonStreamQualityPolicy.isHiRes(stream)) atmos=\(isAtmosStream) requested=\(policy.allowAtmos)"
         )
         resolvedSourceNames[videoId] = installation.manifest.name
 
