@@ -403,7 +403,8 @@ extension PlayerController {
             )
             NowPlaying.shared.videoId = videoId
         }
-        guard NowPlaying.shared.videoId == videoId else { return .superseded }
+        guard NowPlaying.shared.videoId == videoId,
+                  apoloSelectionGeneration == NowPlaying.shared.playbackGeneration else { return .superseded }
         if ForegroundInterruptionRecoveryPolicy.matchesExplicitSelection(
             expectedID: explicitRecoverySelection?.id,
             expectedGeneration: explicitRecoverySelection?.generation,
@@ -518,6 +519,14 @@ extension PlayerController {
         }
     }
 
+    nonisolated static func ownsResumeSelection(
+        selected: String?, active: String?, pending: String?,
+        selectedGeneration: Int, loadedGeneration: Int?
+    ) -> Bool {
+        guard let selected, pending == nil else { return false }
+        return active == selected && loadedGeneration == selectedGeneration
+    }
+
     func setPaused(
         _ paused: Bool,
         forceBackendCommand: Bool = false,
@@ -537,19 +546,21 @@ extension PlayerController {
                 "PLAYBACK_INTENT userCommand=\(paused ? "pause" : "play") gen=\(NowPlaying.shared.playbackGeneration)"
             )
         }
-        // A direct addon selection may fail before dispatch, leaving the old
-        // backend alive. Never resume that unrelated backend on Play.
-        // Pending loads still own the explicit intent recorded above.
-        if !paused, let selected = NowPlaying.shared.videoId,
-           MusicPlaybackIdentity.isAddon(selected),
-           let active = currentVideoId, active != selected {
+        // Play is authorized by the loaded selection, not the provider type.
+        // A pending load consumes the intent when its own generation completes.
+        if !paused, apoloIsActive,
+           !Self.ownsResumeSelection(
+                selected: NowPlaying.shared.videoId,
+                active: currentVideoId, pending: pendingVideoId,
+                selectedGeneration: NowPlaying.shared.playbackGeneration,
+                loadedGeneration: apoloSelectionGeneration) {
             playbackCommandGeneration &+= 1
             sharedState.withLock { $0.desiredPlaying = true }
             apoloBackend?.pause()
             playState.send(.paused)
             NowPlaying.shared.isPlaying = false
             updateNowPlayingProgress()
-            Log.player.info("ADDON_PLAY_DEFER_UNALIGNED gen=\(NowPlaying.shared.playbackGeneration)")
+            Log.player.info("PLAY_DEFER_UNALIGNED gen=\(NowPlaying.shared.playbackGeneration)")
             return
         }
         if !paused { traceRecovery("playRequested") }
@@ -1749,7 +1760,8 @@ extension PlayerController {
         }
         assertAudioSession()
         guard apoloIsActive, apoloGeneration == generation,
-              NowPlaying.shared.videoId == videoId else { return .superseded }
+              NowPlaying.shared.videoId == videoId,
+                  apoloSelectionGeneration == NowPlaying.shared.playbackGeneration else { return .superseded }
 
         // Initialize the player state once, before audio starts. `update`
         // starts the timer and requests this song's artwork; `isPlaying`
@@ -1838,7 +1850,8 @@ extension PlayerController {
                 stepMs: loadMs
             )
             guard apoloIsActive, apoloGeneration == generation,
-                  NowPlaying.shared.videoId == videoId else { return .superseded }
+                  NowPlaying.shared.videoId == videoId,
+                  apoloSelectionGeneration == NowPlaying.shared.playbackGeneration else { return .superseded }
             if let failedMessage = apoloFailedMessage(from: backend.state) {
                 Log.player.error("APOLO_BETA load ended in failed state: \(failedMessage)")
                 reportApoloFailure(url: url, videoId: videoId, generation: generation)
@@ -1856,7 +1869,8 @@ extension PlayerController {
                     detail: "startAt=\(String(format: "%.2f", startAt))"
                 )
                 guard apoloIsActive, apoloGeneration == generation,
-                      NowPlaying.shared.videoId == videoId else { return .superseded }
+                      NowPlaying.shared.videoId == videoId,
+                  apoloSelectionGeneration == NowPlaying.shared.playbackGeneration else { return .superseded }
                 if let failedMessage = apoloFailedMessage(from: backend.state) {
                     Log.player.error("APOLO_BETA seek ended in failed state: \(failedMessage)")
                     reportApoloFailure(url: url, videoId: videoId, generation: generation)
