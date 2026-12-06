@@ -554,7 +554,10 @@ jobs:
           let fm = FileManager.default
           let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
           var checks = 0
-          @MainActor func check(_ value: Bool) { precondition(value); checks += 1 }
+          @MainActor func check(_ value: Bool, line: UInt = #line) {
+              precondition(value, "publication check failed at caller line \(line), completed=\(checks)", line: line)
+              checks += 1
+          }
           for name in ["log.txt", "log.previous.txt"] {
               for mode in ["normal", "repeat", "read", "write", "root-link", "root-file", "source-link", "source-missing", "invalid-name"] {
                   let box = base.appendingPathComponent(name + "-" + mode)
@@ -587,7 +590,14 @@ jobs:
                   let requestedName = mode == "invalid-name" ? "../Downloads/sample.bin" : name
                   let fault: Fault = mode == "read" ? .read : mode == "write" ? .write : .none
                   let before = try fm.contentsOfDirectory(atPath: exports.path).sorted()
-                  let result = try? publish(source, root: root, name: requestedName, fault: fault)
+                  FileHandle.standardError.write(Data("ECLIPSE_PUBLICATION_BEGIN file=\(name) mode=\(mode)\n".utf8))
+                  let result: URL?
+                  do {
+                      result = try publish(source, root: root, name: requestedName, fault: fault)
+                  } catch {
+                      FileHandle.standardError.write(Data("ECLIPSE_PUBLICATION_ERROR file=\(name) mode=\(mode) error=\(error)\n".utf8))
+                      result = nil
+                  }
                   let succeeds = mode == "normal" || mode == "repeat"
                   check((result != nil) == succeeds)
                   check(try Data(contentsOf: music) == musicBytes)
