@@ -899,18 +899,19 @@ final class NowPlaying {
         PlayerController.shared.setNowPlayingMetadata()
     }
 
-    func stopped(videoId: String?, isEof: Bool = true) {
+    func stopped(videoId: String?, isEof: Bool = true, terminal: PlaybackEndEvidence.Snapshot? = nil) {
         guard self.videoId == videoId else { return }
-        let decoderPosition = PlayerController.shared.currentTime
-        let early = isEof && PlaybackEndEvidence.isMateriallyEarly(
-            decoderPosition: decoderPosition, expectedDuration: duration
-        )
+        let decoderPosition = terminal?.position ?? PlayerController.shared.currentTime
+        let early = isEof && (terminal?.classification == .materiallyEarly
+            || (terminal == nil && PlaybackEndEvidence.isMateriallyEarly(
+                decoderPosition: decoderPosition, expectedDuration: duration)))
+        let evidence = terminal?.classification.rawValue ?? "legacy"
         Log.nowPlaying.info(
             "PLAYBACK_END received reason=\(isEof ? "eof" : "failure") "
                 + "videoId=\(videoId ?? "nil") gen=\(playbackGeneration) "
                 + "decoderPosition=\(String(format: "%.3f", decoderPosition)) "
                 + "publishedDuration=\(String(format: "%.3f", duration)) "
-                + "early=\(early) kind=\(String(describing: playbackKind))"
+                + "early=\(early) evidence=\(evidence) kind=\(String(describing: playbackKind))"
         )
         if playbackKind == .radio {
             // Radio is an indefinite station, never a completed queue song.
@@ -933,6 +934,9 @@ final class NowPlaying {
         if sinceLoad < 2 {
             Log.nowPlaying.debug("Ignoring spurious EOF \(String(format: "%.2f", sinceLoad))s after load")
             return
+        }
+        if let terminalDuration = terminal?.duration, duration <= 0 || !duration.isFinite {
+            duration = terminalDuration
         }
         currentTime = duration
         if BrainSignals.shared.learns {
