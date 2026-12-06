@@ -199,6 +199,41 @@ jobs:
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/message-checks"
           "$tmp/message-checks"
           grep -Fq 'LogRedaction.message(message)' Apollo/Utilities/Log.swift
+      - name: Compound addon identifier privacy
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let payload = Data(#"{"i":"synthetic:track:1","k":"https://example.invalid/SYNTHETIC_PRIVATE/manifest.json","t":"track"}"#.utf8).base64EncodedString()
+          let urlSafe = payload.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+          let variants = ["addon:" + payload, "addon:" + urlSafe, "ADDON:" + urlSafe, "addon%3A" + urlSafe, "addon:malformed_SYNTHETIC_PRIVATE"]
+          let templates = ["videoId=%@ totalMs=120", "resolvedId=%@ outcome=ok", "previous=%@ gen=5", "Playback failed for %@: http(404)", "localURL: no DB entity for %@", "id=\"%@\" rate=1", "(%@) status=206"]
+          var checks = 0
+          for variant in variants {
+              for template in templates {
+                  let raw = String(format: template, variant)
+                  let expected = String(format: template, "<addon-redacted>")
+                  // The error separator is intentionally consumed with the opaque ID.
+                  let adjusted = template.hasPrefix("Playback failed") ? expected.replacingOccurrences(of: ">: http", with: "> http") : expected
+                  let actual = LogRedaction.message(raw)
+                  precondition(actual == adjusted)
+                  precondition(LogRedaction.message(actual) == actual)
+                  let history = Data(("first\n" + raw + "\nlast\n").utf8)
+                  let safe = LogRedaction.history(history)
+                  precondition(String(decoding: safe, as: UTF8.self) == "first\n" + adjusted + "\nlast\n")
+                  precondition(LogRedaction.history(safe) == safe)
+                  checks += 4
+              }
+          }
+          let clean = "ADDON_STREAM lossless=true hires=false atmos=false requested=false"
+          precondition(LogRedaction.message(clean) == clean)
+          precondition(LogRedaction.message("videoId=abc123 gen=5") == "videoId=abc123 gen=5")
+          print("ECLIPSE_COMPOUND_PRIVACY_PASS variants=\(variants.count) templates=\(templates.count) checks=\(checks + 2)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/compound-checks"
+          "$tmp/compound-checks"
       - name: OSLog sink redaction wiring
         run: |
           set -euo pipefail
