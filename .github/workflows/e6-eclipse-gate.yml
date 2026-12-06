@@ -423,6 +423,101 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/export-checks"
           "$tmp/export-checks" "$tmp"
+      - name: Private diagnostic migration candidate
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          // Experimental filesystem policy, not the runtime FileLog implementation.
+          enum Outcome: Equatable { case migrated, absent, conflict, readFailed, writeFailed, cleanupFailed }
+          enum Fault { case none, read, write, remove }
+          func migrate(_ source: URL, _ destination: URL, fault: Fault) -> Outcome {
+              let fm = FileManager.default
+              guard fm.fileExists(atPath: source.path) else { return .absent }
+              let raw: Data
+              do {
+                  if fault == .read { throw CocoaError(.fileReadNoPermission) }
+                  let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                  guard values.isRegularFile == true, values.isSymbolicLink != true else { return .readFailed }
+                  raw = try Data(contentsOf: source)
+              } catch { return .readFailed }
+              let safe = LogRedaction.history(raw)
+              do {
+                  if fm.fileExists(atPath: destination.path) {
+                      guard try Data(contentsOf: destination) == safe else { return .conflict }
+                  } else {
+                      if fault == .write { throw CocoaError(.fileWriteUnknown) }
+                      try safe.write(to: destination, options: .atomic)
+                  }
+                  guard try Data(contentsOf: destination) == safe else { return .writeFailed }
+              } catch { return .writeFailed }
+              do {
+                  if fault == .remove { throw CocoaError(.fileWriteNoPermission) }
+                  try fm.removeItem(at: source)
+              } catch { return .cleanupFailed }
+              return .migrated
+          }
+          let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+          let fm = FileManager.default
+          let raw = Data("status=503 token=SYNTHETIC_OLD\n".utf8)
+          let safe = Data("status=503 <secret-redacted>\n".utf8)
+          let download = Data([0, 1, 2, 255])
+          var checks = 0
+          func check(_ value: Bool) { precondition(value); checks += 1 }
+          for name in ["log.txt", "log.previous.txt"] {
+              for mode in ["normal", "read", "write", "remove", "conflict", "absent", "symlink"] {
+                  let sandbox = root.appendingPathComponent(name + "-" + mode)
+                  let docs = sandbox.appendingPathComponent("Documents")
+                  let privateDir = sandbox.appendingPathComponent("Application Support/Diagnostics")
+                  let downloads = docs.appendingPathComponent("Downloads")
+                  try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
+                  try fm.createDirectory(at: privateDir, withIntermediateDirectories: true)
+                  let music = downloads.appendingPathComponent("sample.bin")
+                  try download.write(to: music)
+                  let source = docs.appendingPathComponent(name)
+                  let destination = privateDir.appendingPathComponent(name)
+                  if mode == "symlink" {
+                      try fm.createSymbolicLink(at: source, withDestinationURL: music)
+                  } else if mode != "absent" {
+                      try raw.write(to: source)
+                  }
+                  if mode == "conflict" { try Data("existing private history\n".utf8).write(to: destination) }
+                  let fault: Fault = mode == "read" ? .read : mode == "write" ? .write : mode == "remove" ? .remove : .none
+                  let result = migrate(source, destination, fault: fault)
+                  let expected: Outcome = mode == "normal" ? .migrated : mode == "absent" ? .absent : mode == "read" || mode == "symlink" ? .readFailed : mode == "write" ? .writeFailed : mode == "remove" ? .cleanupFailed : .conflict
+                  check(result == expected)
+                  check(try Data(contentsOf: music) == download)
+                  switch mode {
+                  case "normal":
+                      check(!fm.fileExists(atPath: source.path))
+                      check(try Data(contentsOf: destination) == safe)
+                      check(migrate(source, destination, fault: .none) == .absent)
+                  case "remove":
+                      check(try Data(contentsOf: source) == raw)
+                      check(try Data(contentsOf: destination) == safe)
+                      check(migrate(source, destination, fault: .none) == .migrated)
+                      check(!fm.fileExists(atPath: source.path))
+                  case "conflict":
+                      check(try Data(contentsOf: source) == raw)
+                      check(try Data(contentsOf: destination) == Data("existing private history\n".utf8))
+                  case "read", "write":
+                      check(try Data(contentsOf: source) == raw)
+                      check(!fm.fileExists(atPath: destination.path))
+                  case "symlink":
+                      check(fm.fileExists(atPath: source.path))
+                      check(!fm.fileExists(atPath: destination.path))
+                  default:
+                      check(!fm.fileExists(atPath: destination.path))
+                  }
+                  print("ECLIPSE_MIGRATION_CASE file=\(name) mode=\(mode) outcome=\(result)")
+              }
+          }
+          print("ECLIPSE_PRIVATE_MIGRATION_CANDIDATE_PASS cases=14 checks=\(checks)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/migration-checks"
+          "$tmp/migration-checks" "$tmp"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
