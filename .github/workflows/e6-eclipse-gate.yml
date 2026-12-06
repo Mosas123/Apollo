@@ -612,7 +612,7 @@ jobs:
           cp ApolloTube/ApolloTube/Streaming/StreamCache.swift "$tmp/Cache.swift"
           cat > "$tmp/Test.swift" <<'SWIFT'
           import Foundation
-          struct PlaybackResult: Sendable {
+          public struct PlaybackResult: Sendable {
               let videoId: String
               let expiresInSeconds: Int
               let marker: Int
