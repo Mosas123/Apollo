@@ -549,6 +549,24 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/tube"
           "$tmp/tube"
+      - name: ApolloTube response and cancellation safeguards
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("ApolloTube/ApolloTube/Streaming/StreamResolver.swift").read_text()
+          assert 'guard playabilityStatus.status == "OK" else {' in s
+          assert "client.skipPlayerResponseValidation" not in s
+          assert "FallbackFailureKind.classify(error).rawValue" in s
+          assert "streamUrl.prefix(" not in s
+          assert "videoDetails?.videoId == nil || videoDetails?.videoId == videoId" in s
+          assert "try Task.checkCancellation()\n        let httpStart" in s
+          assert "try Task.checkCancellation()\n        let httpMs" in s
+          assert "try Task.checkCancellation()\n        let handlerStart" in s
+          assert "try Task.checkCancellation()\n        let handlerMs" in s
+          assert "guard !Task.isCancelled else { return false }\n            let valid" in s
+          print("ECLIPSE_TUBE_RESPONSE_GUARDS_PASS checks=10")
+          PY
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
