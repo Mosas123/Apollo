@@ -564,7 +564,7 @@ jobs:
           let tiny = ["", "\n", "\r\n", "\r", "\t", "\u{2028}", "\u{2029}", "\u{0}", "🎵\n", rawBlock, safeBlock]
           for raw in tiny {
               let bytes = Data(raw.utf8)
-              precondition(HistoryCandidate.history(bytes) == LogRedaction.history(bytes))
+              precondition(LogRedaction.history(bytes) == HistoryReference.history(bytes))
           }
           print("ECLIPSE_HISTORY_CANDIDATE_EDGE_PASS cases=\(tiny.count)")
           let records = ["", "12:00:00 [INFO][player] HTTP status=503", "12:00:01 [INFO][player] Authorization: Bearer\n SYNTHETIC_OLD", "password=\"first\nSYNTHETIC_OLD\"", #"{"token":"SYNTHETIC_OLD"}"#, "token=SYNTHETIC_OLD", "https://example.invalid/SYNTHETIC_OLD", "🎵 e\u{301} 日本語", "password=\"unterminated", "  continuation", "<secret-redacted>", "12:00:02 [INFO][player] PCM channels=8"]
@@ -576,14 +576,15 @@ jobs:
               for second in records {
                   for separator in separators {
                       let raw = Data((first + separator + second + "\n").utf8)
-                      let expected = LogRedaction.history(raw)
-                      let actual = HistoryCandidate.history(raw)
+                      let expected = HistoryReference.history(raw)
+                      let actual = LogRedaction.history(raw)
                       if actual == expected { matches += 1 } else { mismatches += 1 }
-                      if HistoryCandidate.history(actual) != LogRedaction.history(expected) { secondMismatches += 1 }
+                      if LogRedaction.history(actual) != HistoryReference.history(expected) { secondMismatches += 1 }
                   }
               }
           }
           precondition(matches + mismatches == records.count * records.count * separators.count)
+          precondition(mismatches == 0 && secondMismatches == 0, "History equivalence regression")
           print("ECLIPSE_HISTORY_EXTENDED_CHARACTERIZATION inputs=\(matches+mismatches) matches=\(matches) mismatches=\(mismatches) secondMismatches=\(secondMismatches)")
 
           for target in [4096, 65536, 262144, 1000000] {
@@ -595,7 +596,7 @@ jobs:
               for round in 0..<3 {
                   for optimized in (round.isMultiple(of: 2) ? [false, true] : [true, false]) {
                       let start = ProcessInfo.processInfo.systemUptime
-                      let actual = optimized ? HistoryCandidate.history(raw) : LogRedaction.history(raw)
+                      let actual = optimized ? LogRedaction.history(raw) : HistoryReference.history(raw)
                       let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
                       precondition(actual == expected)
                       precondition(!String(decoding: actual, as: UTF8.self).contains("SYNTHETIC_OLD"))
@@ -607,21 +608,65 @@ jobs:
               print("ECLIPSE_HISTORY_CANDIDATE_PASS bytes=\(raw.count) checks=12 baselineMs=\(baseline[1]) candidateMs=\(candidate[1])")
           }
           SWIFT
-          python3 - "$tmp/main.swift" <<'PY'
-          from pathlib import Path
-          import sys
-          p = Path(sys.argv[1])
-          s = p.read_text()
-          original = s.split("enum LogRedaction {",1)[1].split("\n}\n",1)[0]
-          old = 'return Data(sanitized.components(separatedBy: "\\n").map { message($0) }.joined(separator: "\\n").utf8)'
-          assert original.count(old) == 1
-          new = r'''for (regex, replacement) in rules.dropLast() {
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          enum HistoryReference {
+              // Defense in depth for free-form disk logs, not a complete secret detector.
+              private static let urlPattern = #"(?i)\bhttps?://[^\s<>\"']+"#
+              private static let headerPattern = #"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*"#
+              private static let secretPattern = #"(?i)\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)"#
+              // Quoted structured fields and folded credentials require conservative
+              // handling before the ordinary single-line patterns.
+              private static let structuredSecretPattern = #"(?i)["'](?:authorization|proxy-authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)["']\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,}]+)"#
+              private static let quotedSecretPattern = #"(?i)\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#
+              private static let foldedHeaderPattern = #"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)+"#
+              private static let bearerPattern = #"(?i)\bbearer[ \t]+[^\s,;"'<>]+"#
+              private static let encodedURLPattern = #"(?i)\bhttps?%3a%2f%2f[^\s<>\"']+"#
+              private static let escapedURLPattern = #"(?i)\bhttps?:\\/\\/[^\s<>\"']+"#
+              private static let rules: [(NSRegularExpression, String)] = [
+                  (try! NSRegularExpression(pattern: structuredSecretPattern), "<secret-redacted>"),
+                  (try! NSRegularExpression(pattern: quotedSecretPattern), "<secret-redacted>"),
+                  (try! NSRegularExpression(pattern: foldedHeaderPattern), "<header-redacted>"),
+                  (try! NSRegularExpression(pattern: encodedURLPattern), "<url>"),
+                  (try! NSRegularExpression(pattern: escapedURLPattern), "<url>"),
+                  (try! NSRegularExpression(pattern: urlPattern), "<url>"),
+                  (try! NSRegularExpression(pattern: headerPattern), "<header-redacted>"),
+                  (try! NSRegularExpression(pattern: secretPattern), "<secret-redacted>"),
+                  (try! NSRegularExpression(pattern: bearerPattern), "<secret-redacted>"),
+                  (try! NSRegularExpression(pattern: #"[\p{Cc}\p{Zl}\p{Zp}]"#), " ")
+              ]
+          
+              static func message(_ raw: String) -> String {
+                  var result = raw
+                  for (regex, replacement) in rules {
+                      result = regex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: replacement)
+                  }
+                  return result
+              }
+          
+              // Decode legacy text defensively, preserving LF-delimited records.
+              static func history(_ data: Data) -> Data {
+                  let text = String(decoding: data, as: UTF8.self)
+                  let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+                  // Run credential rules across the entire history before sanitizing
+                  // individual lines. Preserve line boundaries outside matched secrets.
+                  var sanitized = normalized
+                  for (regex, replacement) in rules.dropLast() {
                       sanitized = regex.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: replacement)
                   }
-                  let controls = try! NSRegularExpression(pattern: #"[\p{Cc}\p{Zl}\p{Zp}&&[^\n]]"#)
-                  let result = controls.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: " ")
-                  return Data(result.utf8)'''
-          p.write_text(s + "\nenum HistoryCandidate {" + original.replace(old,new) + "\n}\n")
-          PY
+                  return Data(sanitized.components(separatedBy: "\n").map { message($0) }.joined(separator: "\n").utf8)
+              }
+          
+              /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
+              static func url(_ raw: String) -> String {
+                  guard let components = URLComponents(string: raw) else { return "<url>" }
+                  guard let scheme = components.scheme?.lowercased(),
+                        scheme == "http" || scheme == "https",
+                        let host = components.host, !host.isEmpty else { return "<url>" }
+                  // Credentials may live in path segments as well as query parameters.
+                  // Keep only the scheme and a fixed marker; even a hostname can be private.
+                  return "\(scheme)://<redacted>"
+              }
+          }
+          SWIFT
           swiftc -O -swift-version 6 "$tmp/main.swift" -o "$tmp/history-cost"
           "$tmp/history-cost"
