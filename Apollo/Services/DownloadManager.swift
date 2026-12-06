@@ -802,8 +802,11 @@ extension DownloadManager {
                 preferAtmos: offlinePreferAtmos,
                 quality: quality
             )
-            guard !stream.isEncrypted,
-                  stream.qualityTier != "Atmos" else {
+            let offlinePolicy = AddonStreamQualityPolicy(
+                mode: quality == .high ? .high : .auto,
+                preferHiRes: quality == .hires, preferAtmos: false
+            )
+            guard !stream.isEncrypted, offlinePolicy.accepts(stream) else {
                 throw MusicCatalogError.unavailableTrack
             }
             switch stream.kind {
