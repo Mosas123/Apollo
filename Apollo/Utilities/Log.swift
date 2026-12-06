@@ -482,7 +482,12 @@ enum LogRedaction {
     private static let bearerPattern = #"(?i)\bbearer[ \t]+[^\s,;"'<>]+"#
     private static let encodedURLPattern = #"(?i)\bhttps?%3a%2f%2f[^\s<>\"']+"#
     private static let escapedURLPattern = #"(?i)\bhttps?:\\/\\/[^\s<>\"']+"#
+    // Addon identifiers carry opaque provider configuration, including private
+    // manifest URLs. Do not decode, hash, or retain any part of their payload.
+    // Match literal and percent-encoded separators, including malformed IDs.
+    private static let addonPattern = #"(?i)\baddon(?::|%3a)[^\s<>"',;()\[\]{}]+"#
     private static let rules: [(NSRegularExpression, String)] = [
+        (try! NSRegularExpression(pattern: addonPattern), "<addon-redacted>"),
         (try! NSRegularExpression(pattern: structuredSecretPattern), "<secret-redacted>"),
         (try! NSRegularExpression(pattern: quotedSecretPattern), "<secret-redacted>"),
         (try! NSRegularExpression(pattern: foldedHeaderPattern), "<header-redacted>"),
@@ -534,7 +539,7 @@ enum LogRedaction {
 }
 
 /// High-resolution, lock-guarded timing tracer for skip/playback latency.
-/// Emits unredacted `PERF_*` lines both to OSLog (`category=Perf`) and `Documents/log.txt`.
+/// Emits centrally sanitized `PERF_*` lines to OSLog and private diagnostics.
 enum PlaybackPerf {
     private struct Trace: Sendable {
         let startedAt: TimeInterval
