@@ -163,3 +163,39 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/url-checks"
           "$tmp/url-checks"
+      - name: Central disk message privacy regression
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let cases: [(String, String)] = [
+              ("PERF_STEP gen=1 totalMs=120 stepMs=30", "PERF_STEP gen=1 totalMs=120 stepMs=30"),
+              ("HTTP status=400 bytes=120", "HTTP status=400 bytes=120"),
+              ("url=https://example.invalid/SYNTHETIC?token=SYNTHETIC", "url=<url>"),
+              ("URL HTTP://example.invalid/SYNTHETIC", "URL <url>"),
+              ("Authorization: Bearer SYNTHETIC", "<header-redacted>"),
+              ("Cookie: session=SYNTHETIC; other=SYNTHETIC", "<header-redacted>"),
+              ("proxy-authorization=Basic SYNTHETIC", "<header-redacted>"),
+              ("Set-Cookie: session=SYNTHETIC", "<header-redacted>"),
+              ("status=400 token=SYNTHETIC bytes=9", "status=400 <secret-redacted> bytes=9"),
+              ("api_key: \"SYNTHETIC value\"", "<secret-redacted>"),
+              ("refresh-token='SYNTHETIC value'", "<secret-redacted>"),
+              ("password=SYNTHETIC", "<secret-redacted>"),
+              ("line1\nline2\rline3", "line1 line2 line3"),
+              ("line1\u{2028}line2", "line1 line2"),
+              ("line1\tline2", "line1 line2"),
+              ("ADDON_STREAM lossless=true hires=false atmos=false requested=false", "ADDON_STREAM lossless=true hires=false atmos=false requested=false")
+          ]
+          for (input, expected) in cases {
+              let actual = LogRedaction.message(input)
+              precondition(actual == expected)
+              precondition(!actual.contains("SYNTHETIC"))
+              precondition(LogRedaction.message(actual) == actual)
+          }
+          print("ECLIPSE_DISK_MESSAGE_PRIVACY_PASS cases=\(cases.count)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/message-checks"
+          "$tmp/message-checks"
+          grep -Fq 'LogRedaction.message(message)' Apollo/Utilities/Log.swift
