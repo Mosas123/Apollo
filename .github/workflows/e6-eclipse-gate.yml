@@ -389,6 +389,57 @@ jobs:
           assert s.count("cachedUpgrade(videoId: videoId)?.result.streamUrl == upgrade.streamUrl") == 4
           print("ECLIPSE_DIRECT_CACHED_QUALITY_WIRING_PASS checks=9")
           PY
+      - name: Failed source candidate ownership
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Audio/PlaybackManager.swift").read_text()
+          start = s.index("    nonisolated static func ownsFailedCandidate(")
+          end = s.index("\n    }", start) + len("\n    }")
+          assert s.count("invalidateFailedUpgrade(result, for: videoId)") == 3
+          assert s.count("invalidateFailedUpgrade(upgrade, for: videoId)") == 4
+          body = s.split("private func invalidateFailedUpgrade(",1)[1].split("private func cacheUpgradeResult(",1)[0]
+          assert "guard !Task.isCancelled else { return }" in body
+          assert body.count("Self.ownsFailedCandidate(") == 2
+          assert "upgradeResultCache[videoId] = nil" in body
+          assert "searchWarmLossyCache[videoId] = nil" in body
+          print("ECLIPSE_FAILED_CANDIDATE_WIRING_PASS checks=6")
+          Path(sys.argv[1]).write_text("enum Policy {\n" + s[start:end] + "\n}\n" + '''
+          var count = 0
+          var accepted = 0
+          for selected in ["a", "b"] {
+              for failed in ["a", "b"] {
+                  for cached in ["a", "b"] {
+                      for url in ["", "u1", "u2"] {
+                          for cachedURL in ["", "u1", "u2"] {
+                              for client in ["addon", "jiosaavn"] {
+                                  for cachedClient in ["addon", "jiosaavn"] {
+                                      for quality in ["cd", "atmos"] {
+                                          for cachedQuality in ["cd", "atmos"] {
+                                              let actual = Policy.ownsFailedCandidate(selectedID: selected, failedID: failed, failedURL: url, failedClient: client, failedQuality: quality, cachedID: cached, cachedURL: cachedURL, cachedClient: cachedClient, cachedQuality: cachedQuality)
+                                              let expected = Set([selected, failed, cached]).count == 1 && url != "" && url == cachedURL && client == cachedClient && quality == cachedQuality
+                                              precondition(actual == expected)
+                                              count += 1
+                                              if actual { accepted += 1 }
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          precondition(count == 1152 && accepted == 16)
+          print("ECLIPSE_FAILED_CANDIDATE_PASS checks=\(count) accepted=\(accepted)")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/ownership"
+          "$tmp/ownership"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
