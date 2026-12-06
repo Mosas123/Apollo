@@ -14,12 +14,15 @@ import UIKit
 /// Pass `afterDismiss` when the sheet must close first (presentation is then
 /// deferred slightly so the dismiss animation wins the window).
 @MainActor
-func presentShareSheet(items: [Any], afterDismiss dismiss: (() -> Void)? = nil) {
+func presentShareSheet(items: [Any], onCompletion: (@Sendable () -> Void)? = nil, afterDismiss dismiss: (() -> Void)? = nil) {
     guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
           let window = scene.windows.first(where: { $0.isKeyWindow }),
-          let root = window.rootViewController else { return }
+          let root = window.rootViewController else { onCompletion?(); return }
     let present = {
         let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let onCompletion {
+            activityVC.completionWithItemsHandler = { _, _, _, _ in onCompletion() }
+        }
         if let popover = activityVC.popoverPresentationController {
             popover.sourceView = window
             popover.sourceRect = CGRect(x: window.bounds.midX, y: window.bounds.midY, width: 0, height: 0)
