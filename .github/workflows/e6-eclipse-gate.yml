@@ -379,6 +379,50 @@ jobs:
           mkdir "$tmp/double-failure" "$tmp/empty-double-failure"
           FILELOG_TEST_DIR="$tmp/double-failure" FILELOG_TEST_FAILURE=double-failure "$tmp/filelog-checks"
           FILELOG_TEST_DIR="$tmp/empty-double-failure" FILELOG_TEST_FAILURE=empty-double-failure "$tmp/filelog-checks"
+      - name: Diagnostic export boundary characterization
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          p = plistlib.loads(Path("Apollo/Resources/Info.plist").read_bytes())
+          assert p["UIFileSharingEnabled"] is True
+          assert p["LSSupportsOpeningDocumentsInPlace"] is True
+          project = Path("Apollo.xcodeproj/project.pbxproj").read_text()
+          assert "Add UIFileSharingEnabled bool true" in project
+          source = Path("Apollo/Utilities/Log.swift").read_text()
+          assert ".documentDirectory" in source and 'appendingPathComponent("log.previous.txt")' in source
+          print("ECLIPSE_EXPORT_BOUNDARY_CHARACTERIZATION sharing=true inPlace=true legacyDocuments=true")
+          PY
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          // Candidate only: return an immutable sanitized snapshot, never a raw source URL.
+          func candidateSnapshot(_ read: () throws -> Data) -> Data? {
+              guard let raw = try? read() else { return nil }
+              return LogRedaction.history(raw)
+          }
+          let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+          let old = root.appendingPathComponent("legacy.txt")
+          let raw = Data("before status=503\nAuthorization: Bearer\n SYNTHETIC_OLD\nafter status=200\n".utf8)
+          let expected = Data("before status=503\n<header-redacted>\nafter status=200\n".utf8)
+          try raw.write(to: old)
+          let snapshot = candidateSnapshot { try Data(contentsOf: old) }
+          precondition(snapshot == expected)
+          precondition(!(String(decoding: snapshot!, as: UTF8.self).contains("SYNTHETIC_OLD")))
+          precondition(try! Data(contentsOf: old) == raw)
+          try Data("replacement token=SYNTHETIC_NEW\n".utf8).write(to: old)
+          precondition(snapshot == expected)
+          precondition(candidateSnapshot { throw CocoaError(.fileReadNoPermission) } == nil)
+          precondition(candidateSnapshot { try Data(contentsOf: root.appendingPathComponent("missing")) } == nil)
+          precondition(candidateSnapshot { try Data(contentsOf: root) } == nil)
+          precondition(candidateSnapshot { Data() } == Data())
+          precondition(candidateSnapshot { expected } == expected)
+          print("ECLIPSE_EXPORT_SNAPSHOT_CANDIDATE_PASS checks=9 sourcePreserved=true immutableSnapshot=true")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/export-checks"
+          "$tmp/export-checks" "$tmp"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
