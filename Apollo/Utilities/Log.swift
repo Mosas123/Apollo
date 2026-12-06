@@ -9,11 +9,8 @@ import OSLog
 import Synchronization
 @preconcurrency import ApolloTube
 
-/// Appends log lines to Documents/log.txt (exposed as Apollo/log.txt in the
-/// Files app) so issues that only show up on-device can be diagnosed without
-/// attaching to Xcode. Users can share this file when reporting bugs. The
-/// log starts empty once per app process launch, retains one prior session in
-/// log.previous.txt for crash recovery, and rotates at ~1 MB.
+/// Private diagnostic logs; share sanitized snapshots through Settings.
+/// Retain one prior session and rotate the current log at ~1 MB.
 final class FileLog: @unchecked Sendable {
     static let shared = FileLog()
 
@@ -27,10 +24,85 @@ final class FileLog: @unchecked Sendable {
     // first append also prepares the session if startup has not done so yet.
     private var launchPrepared = false
 
-    var fileURL: URL? {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
+    private var privateRoot: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?
-            .appendingPathComponent("log.txt")
+            .appendingPathComponent("Diagnostics", isDirectory: true)
+    }
+
+    private var legacyRoot: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+
+    var fileURL: URL? {
+        privateRoot?.appendingPathComponent("log.txt")
+    }
+
+    // Queue-confined. Do not rotate over unresolved migration evidence.
+    private var legacyWarning = false
+    private var migrationBlocked = false
+
+    func hasLegacyDiagnosticWarning() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.legacyWarning) }
+        }
+    }
+
+    private func regularFile(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+        return values.isRegularFile == true && values.isSymbolicLink != true
+    }
+
+    private func exists(_ url: URL) throws -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return true
+        } catch let error as NSError {
+            if error.domain == NSCocoaErrorDomain && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
+                return false
+            }
+            throw error
+        }
+    }
+
+    private func preparePrivateRoot(_ root: URL) throws {
+        let fm = FileManager.default
+        if !(try exists(root)) {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+        let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else { throw ExportError.invalidDestination }
+    }
+
+    // A verified copy must exist before deleting any legacy file.
+    // On failure preserve evidence and retry on the next launch/append.
+    private func migrateLegacy(to root: URL) -> Bool {
+        guard let legacyRoot else { legacyWarning = true; return false }
+        let fm = FileManager.default
+        legacyWarning = false
+        for name in ["log.txt", "log.previous.txt"] {
+            let source = legacyRoot.appendingPathComponent(name)
+            let destination = root.appendingPathComponent(name)
+            do {
+                guard try exists(source) else { continue }
+                guard regularFile(source) else { throw ExportError.invalidSource }
+                let safe = LogRedaction.history(try Data(contentsOf: source))
+                if try exists(destination) {
+                    guard regularFile(destination), try Data(contentsOf: destination) == safe else {
+                        throw ExportError.invalidDestination
+                    }
+                } else {
+                    try safe.write(to: destination, options: .withoutOverwriting)
+                }
+                guard regularFile(destination), try Data(contentsOf: destination) == safe else {
+                    throw ExportError.invalidDestination
+                }
+                try fm.removeItem(at: source)
+            } catch {
+                legacyWarning = true
+            }
+        }
+        return !legacyWarning
     }
 
     private init() {}
@@ -53,6 +125,28 @@ final class FileLog: @unchecked Sendable {
     /// Never append to stale log data if the reset failed.
     private func prepareLaunchFileIfNeeded(_ url: URL) -> Bool {
         guard !launchPrepared else { return true }
+        let root = url.deletingLastPathComponent()
+        do { try preparePrivateRoot(root) } catch {
+            legacyWarning = true
+            migrationBlocked = true
+            return false
+        }
+        migrationBlocked = !migrateLegacy(to: root)
+        guard !migrationBlocked else { return false }
+        // Reject symlinks before rotation. Retain existing backup-directory
+        // failure semantics, where a failed backup does not block startup.
+        for name in ["log.txt", "log.previous.txt"] {
+            let target = root.appendingPathComponent(name)
+            do {
+                if try exists(target) {
+                    let values = try target.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
+                    guard values.isSymbolicLink != true,
+                          values.isRegularFile == true || values.isDirectory == true else {
+                        legacyWarning = true; migrationBlocked = true; return false
+                    }
+                }
+            } catch { legacyWarning = true; migrationBlocked = true; return false }
+        }
         try? handle?.close()
         handle = nil
 
@@ -98,7 +192,7 @@ final class FileLog: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
-                    guard let current = self.fileURL else { throw ExportError.unavailable }
+                    guard !self.migrationBlocked, let current = self.fileURL else { throw ExportError.unavailable }
                     let name = previous ? "log.previous.txt" : "log.txt"
                     let source = current.deletingLastPathComponent().appendingPathComponent(name)
                     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
