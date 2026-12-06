@@ -16,20 +16,51 @@ jobs:
           { echo 'import Foundation'; sed -n '/^enum MusicAddonClientError:/,/^}$/p' Apollo/Core/MusicAddons/MusicAddonClient.swift; sed -n '/^actor EclipseStreamGate {/,$p' Apollo/Core/MusicAddons/MusicAddonClient.swift; } > "$tmp/Gate.swift"
           swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library "$tmp/Gate.swift" tests/MusicAddons/EclipseStreamGateChecks.swift -o "$tmp/checks"
           "$tmp/checks"
-      - name: Addon selection ownership regression inventory
+      - name: Resume selection ownership regression
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
           from pathlib import Path
+          import sys
           s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          start = s.index("    nonisolated static func ownsResumeSelection(")
+          end = s.index("\n    }", start) + len("\n    }")
           body = s.split("func setPaused(",1)[1].split("func togglePlayPause()",1)[0]
-          fence = body.split("if !paused, let selected = NowPlaying.shared.videoId,",1)[1].split('if !paused { traceRecovery("playRequested") }',1)[0]
-          for required in ["MusicPlaybackIdentity.isAddon(selected)", "let active = currentVideoId, active != selected", "playbackCommandGeneration &+= 1", "$0.desiredPlaying = true", "apoloBackend?.pause()", "playState.send(.paused)", "NowPlaying.shared.isPlaying = false", "updateNowPlayingProgress()", "return"]:
+          fence = body.split("if !paused, apoloIsActive,",1)[1].split('if !paused { traceRecovery("playRequested") }',1)[0]
+          for required in ["!Self.ownsResumeSelection(", "active: currentVideoId, pending: pendingVideoId", "loadedGeneration: apoloSelectionGeneration", "playbackCommandGeneration &+= 1", "$0.desiredPlaying = true", "apoloBackend?.pause()", "playState.send(.paused)", "NowPlaying.shared.isPlaying = false", "updateNowPlayingProgress()", "return"]:
               assert required in fence, required
-          assert body.index("ADDON_PLAY_DEFER_UNALIGNED") < body.index("else { backend.play() }")
-          assert body.index("explicitlyPausedSelectionGeneration = paused") < body.index("ADDON_PLAY_DEFER_UNALIGNED")
-          print("ECLIPSE_ADDON_SELECTION_FENCE_WIRING_PASS checks=11")
+          assert body.index("PLAY_DEFER_UNALIGNED") < body.index("else { backend.play() }")
+          assert body.index("explicitlyPausedSelectionGeneration = paused") < body.index("PLAY_DEFER_UNALIGNED")
+          assert s.count("apoloSelectionGeneration == NowPlaying.shared.playbackGeneration else { return .superseded }") == 3
+          print("ECLIPSE_RESUME_SELECTION_WIRING_PASS checks=13")
+          Path(sys.argv[1]).write_text("enum Policy {\n" + s[start:end] + "\n}\n" + '''
+          let ids: [String?] = [nil, "A", "B"]
+          let generations: [Int?] = [nil, 10, 11]
+          var checks = 0
+          var allowed = 0
+          for selected in ids {
+              for active in ids {
+                  for pending in ids {
+                      for selectedGeneration in [10, 11] {
+                          for loadedGeneration in generations {
+                              let actual = Policy.ownsResumeSelection(selected: selected, active: active, pending: pending, selectedGeneration: selectedGeneration, loadedGeneration: loadedGeneration)
+                              let expected = selected != nil && selected == active && pending == nil && loadedGeneration == selectedGeneration
+                              precondition(actual == expected)
+                              checks += 1
+                              if actual { allowed += 1 }
+                          }
+                      }
+                  }
+              }
+          }
+          precondition(checks == 162 && allowed == 4)
+          print("ECLIPSE_RESUME_SELECTION_PASS checks=\\(checks) allowed=\\(allowed)")
+          ''')
           PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
+          "$tmp/resume"
       - name: Outgoing backend ownership behavioral characterization
         run: |
           set -euo pipefail
