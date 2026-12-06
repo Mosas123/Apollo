@@ -743,6 +743,67 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/legacy-checks"
           "$tmp/legacy-checks" "$tmp"
+      - name: Sync JSON diagnostic characterization
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("ApolloTube/ApolloTube/Sync/PlaylistDetailService.swift").read_text()
+          a = s.index("    static func dumpDiagnosticJSON(")
+          b = s.index("    static func diagnoseNoShelf(", a)
+          body = s[a:b]
+          old = 'FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first\n                ?? FileManager.default.temporaryDirectory'
+          assert body.count(old) == 1
+          body = body.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["SYNC_JSON_TEST_DIR"]!, isDirectory: true)')
+          # Deterministic clock only; retain actual naming and serialization.
+          old = 'Int(Date().timeIntervalSince1970) * 1000'
+          assert body.count(old) == 1
+          body = body.replace(old, 'Int(1_700_000_000) * 1000')
+          assert 'data.prefix(1_048_576).write' in body
+          assert 'guard !json.isEmpty else { return nil }' in body
+          assert 'Self.dumpDiagnosticJSON(playlistId: playlistId, json: firstPage ?? [:])' in s
+          Path(sys.argv[1]).write_text('import Foundation\nenum ApolloTubeLog { static func debug(_ message: String) {} }\nenum Writer {\n' + body + '\n}\n')
+          PY
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let fm = FileManager.default
+          let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SYNC_JSON_TEST_DIR"]!, isDirectory: true)
+          let dir = root.appendingPathComponent("sync-debug")
+          let marker = "SYNTHETIC_ONLY"
+          precondition(Writer.dumpDiagnosticJSON(playlistId: "SYNTHETIC_PLAYLIST", json: [:]) == nil)
+          let first = Writer.dumpDiagnosticJSON(playlistId: "SYNTHETIC_PLAYLIST", json: ["responseContext": ["token": marker], "contents": ["title": "Synthetic playlist"]])!
+          let bytes = try Data(contentsOf: URL(fileURLWithPath: first))
+          let parsed = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+          let residual = (parsed["responseContext"] as? [String: Any])?["token"] as? String == marker
+          let identifierInName = URL(fileURLWithPath: first).lastPathComponent.contains("SYNTHETIC_PLAYLIST")
+          print("ECLIPSE_SYNC_JSON_CONTENT_CHARACTERIZATION syntheticResidual=\(residual) identifierInName=\(identifierInName)")
+          let second = Writer.dumpDiagnosticJSON(playlistId: "SYNTHETIC_PLAYLIST", json: ["status": "replacement"])!
+          let secondBytes = try Data(contentsOf: URL(fileURLWithPath: second))
+          let collision = first == second && bytes != secondBytes
+          print("ECLIPSE_SYNC_JSON_NAME_CHARACTERIZATION sameSecondCollision=\(collision)")
+          let large = Writer.dumpDiagnosticJSON(playlistId: "SYNTHETIC_LARGE", json: ["payload": String(repeating: "x", count: 1_100_000)])!
+          let largeBytes = try Data(contentsOf: URL(fileURLWithPath: large))
+          precondition(largeBytes.count <= 1_048_576)
+          let valid = (try? JSONSerialization.jsonObject(with: largeBytes)) != nil
+          print("ECLIPSE_SYNC_JSON_LIMIT_CHARACTERIZATION bytes=\(largeBytes.count) validJSON=\(valid)")
+          let downloads = root.appendingPathComponent("Downloads")
+          try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
+          let music = downloads.appendingPathComponent("sample.bin")
+          let musicBytes = Data([0, 1, 2, 255])
+          try musicBytes.write(to: music)
+          for i in 0..<7 {
+              precondition(Writer.dumpDiagnosticJSON(playlistId: "SYNTHETIC_\(i)", json: ["status": i]) != nil)
+          }
+          let count = try fm.contentsOfDirectory(atPath: dir.path).count
+          precondition(try! Data(contentsOf: music) == musicBytes)
+          print("ECLIPSE_SYNC_JSON_RETENTION_CHARACTERIZATION filesBeforeStartupPrune=\(count)")
+          print("ECLIPSE_SYNC_JSON_CHARACTERIZATION_COMPLETE")
+          SWIFT
+          mkdir "$tmp/documents"
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/sync-json-checks"
+          SYNC_JSON_TEST_DIR="$tmp/documents" "$tmp/sync-json-checks"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
