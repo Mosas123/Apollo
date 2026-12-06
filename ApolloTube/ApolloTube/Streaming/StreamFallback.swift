@@ -156,6 +156,29 @@ enum FallbackFailureKind: String {
 
 /// Shared fallback loops (player wiring stays in apps).
 public enum StreamFallback: Sendable {
+    static func cacheKey(_ request: StreamResolveRequest, session: UUID) -> StreamCache.ScopeKey? {
+        // Do not cache downloads or explicitly token-bound requests.
+        return !request.options.forDownload &&
+            request.options.poToken == nil && request.options.streamingDataPoToken == nil
+            ? .init(videoId: request.videoId, session: session,
+                    audioQuality: String(describing: request.options.audioQuality),
+                    downloadQuality: String(describing: request.options.downloadQuality),
+                    videoQuality: String(describing: request.options.videoQuality),
+                    preferredItag: request.options.preferredFormat?.itag,
+                    chain: request.chain, validateStreams: request.policy.validateStreams,
+                    preferAAC: request.policy.preferAAC)
+            : nil
+    }
+
+    /// Cache-only lookup with the exact same contract as resolution.
+    public static func cachedResult(_ request: StreamResolveRequest, using innerTube: InnerTubeClient, cache: StreamCache = .shared) async -> PlaybackResult? {
+        guard request.policy.useCache, !Task.isCancelled else { return nil }
+        let session = await innerTube.requestScope
+        guard let key = cacheKey(request, session: session), let result = await cache.get(scope: key),
+              await innerTube.requestScope == session, !Task.isCancelled else { return nil }
+        return result
+    }
+
     /// First valid stream across the chain. PoTokens minted lazily.
     public static func resolveFirstValid(
         _ request: StreamResolveRequest,
@@ -176,17 +199,7 @@ public enum StreamFallback: Sendable {
             max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
         }
 
-        // Do not cache downloads or explicitly token-bound requests.
-        let cacheScope: StreamCache.ScopeKey? = !request.options.forDownload &&
-            request.options.poToken == nil && request.options.streamingDataPoToken == nil
-            ? .init(videoId: request.videoId, session: originalScope,
-                    audioQuality: String(describing: request.options.audioQuality),
-                    downloadQuality: String(describing: request.options.downloadQuality),
-                    videoQuality: String(describing: request.options.videoQuality),
-                    preferredItag: request.options.preferredFormat?.itag,
-                    chain: request.chain, validateStreams: request.policy.validateStreams,
-                    preferAAC: request.policy.preferAAC)
-            : nil
+        let cacheScope = cacheKey(request, session: originalScope)
 
         if request.policy.useCache, let cacheScope, let cached = await cache.get(scope: cacheScope) {
             try await checkScope()
