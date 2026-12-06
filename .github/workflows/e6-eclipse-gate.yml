@@ -61,22 +61,56 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
-      - name: S5 serialized user seek ownership
+      - name: S5 bounded user seek coalescing
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
           from pathlib import Path
+          import sys
+          policy = Path("Apollo/Audio/PlaybackIntentGuard.swift").read_text()
+          a = policy.index("struct LatestSeekSlot<Value> {")
+          b = policy.index("\n}",a)+2
+          Path(sys.argv[1]).write_text(policy[a:b]+'''
+          var checks = 0
+          for burst in [1,2,10,100,1000,10000] {
+              var slot = LatestSeekSlot<Int>()
+              precondition(!slot.hasPending); checks += 1
+              slot.submit(0)
+              precondition(slot.take() == 0); checks += 1
+              for n in 1...burst {
+                  slot.submit(n)
+                  precondition(slot.hasPending); checks += 1
+              }
+              precondition(slot.take() == burst); checks += 1
+              precondition(slot.take() == nil); checks += 1
+              slot.submit(42)
+              slot.clear()
+              precondition(!slot.hasPending); checks += 1
+              precondition(slot.take() == nil); checks += 1
+          }
+          print("ECLIPSE_LATEST_SEEK_SLOT_PASS bursts=6 checks=\\(checks)")
+          ''')
           s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
-          seek = s.split("func seek(to requestedTime: TimeInterval)",1)[1].split("nonisolated static func ownsResumeSelection(",1)[0]
-          assert "private var latestUserSeekTask: Task<Void, Never>?" in s
-          assert seek.index("let previousSeek = latestUserSeekTask") < seek.index("latestUserSeekTask = Task")
-          assert seek.index("await previousSeek?.value") < seek.index("guard self.sourceEvidenceSeekEpoch == seekEpoch") < seek.index("await self.apoloBackend?.seek(to: time)")
+          seek = s.split("func seek(to requestedTime: TimeInterval)",1)[1].split("private func invalidateUserSeekWorker()",1)[0]
+          assert "private var userSeekSlot = LatestSeekSlot<UserSeekCommand>()" in s
+          assert seek.index("userSeekSlot.submit(") < seek.index("guard latestUserSeekTask == nil")
+          assert seek.index("guard latestUserSeekTask == nil") < seek.index("latestUserSeekTask = Task")
+          assert seek.index("let command = self.userSeekSlot.take()") < seek.index("guard self.sourceEvidenceSeekEpoch == seekEpoch")
           assert seek.count("self.sourceEvidenceSeekEpoch == seekEpoch") == 2
-          assert "defer { self.sourceEvidenceSeeksInFlight -= 1 }" in seek
-          deactivate = s.split("private func deactivateApoloPlayback() {",1)[1].split("\n    }",1)[0]
-          assert "latestUserSeekTask = nil" in deactivate
-          print("ECLIPSE_SERIAL_USER_SEEK_WIRING_PASS checks=6")
+          assert "while !Task.isCancelled, self.userSeekWorkerID == workerID" in seek
+          assert "if self.userSeekWorkerID == workerID" in seek
+          assert "self.sourceEvidenceSeeksInFlight -= 1" in seek
+          reset = s.split("private func invalidateUserSeekWorker() {",1)[1].split("\n    }",1)[0]
+          assert "userSeekSlot.clear()" in reset and "latestUserSeekTask?.cancel()" in reset
+          assert "userSeekWorkerID &+= 1" in reset and "latestUserSeekTask = nil" in reset
+          assert s.count("invalidateUserSeekWorker()") == 3
+          assert "apoloGeneration &+= 1\n        invalidateUserSeekWorker()" in s
+          print("ECLIPSE_LATEST_SEEK_WIRING_PASS checks=12")
           PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/seek"
+          "$tmp/seek"
       - name: S5 upstream byte range integrity
         run: |
           set -euo pipefail
