@@ -23,7 +23,7 @@ jobs:
       - name: Verify approved runtime and build unsigned IPA
         env:
           FFMPEG_KIT_TAG: v9.0.2
-          CURRENT_PROJECT_VERSION: ${{ github.run_id }}
+          CURRENT_PROJECT_VERSION: "1100"
         run: |
           set -euo pipefail
           test "$(git diff --name-only ce6e202a524fe5818e7b6172c6264ff2d86fd0b3 HEAD)" = ".github/workflows/e6-physical-qa.yml"
