@@ -41,6 +41,8 @@ final class FileLog: @unchecked Sendable {
     // Queue-confined. Do not rotate over unresolved migration evidence.
     private var legacyWarning = false
     private var migrationBlocked = false
+    private var migrationAttempted = false
+    private var migrationReady = false
 
     func hasLegacyDiagnosticWarning() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -75,14 +77,16 @@ final class FileLog: @unchecked Sendable {
     }
 
     // A verified copy must exist before deleting any legacy file.
-    // On failure preserve evidence and retry on the next launch/append.
+    // On failure preserve evidence and retry on the next process launch.
     private func migrateLegacy(to root: URL) -> Bool {
-        guard let legacyRoot else { legacyWarning = true; return false }
+        guard let legacyRoot else { legacyWarning = true; migrationBlocked = true; return false }
         let fm = FileManager.default
         legacyWarning = false
+        migrationBlocked = false
         for name in ["log.txt", "log.previous.txt"] {
             let source = legacyRoot.appendingPathComponent(name)
             let destination = root.appendingPathComponent(name)
+            var verified = false
             do {
                 guard try exists(source) else { continue }
                 guard regularFile(source) else { throw ExportError.invalidSource }
@@ -97,9 +101,11 @@ final class FileLog: @unchecked Sendable {
                 guard regularFile(destination), try Data(contentsOf: destination) == safe else {
                     throw ExportError.invalidDestination
                 }
+                verified = true
                 try fm.removeItem(at: source)
             } catch {
                 legacyWarning = true
+                if !verified { migrationBlocked = true }
             }
         }
         return !legacyWarning
@@ -131,8 +137,13 @@ final class FileLog: @unchecked Sendable {
             migrationBlocked = true
             return false
         }
-        migrationBlocked = !migrateLegacy(to: root)
-        guard !migrationBlocked else { return false }
+        if !migrationAttempted {
+            migrationReady = migrateLegacy(to: root)
+            migrationAttempted = true
+        }
+        // Even a verified-but-unremoved legacy file prevents rotation,
+        // so a subsequent launch can retry without losing the matching copy.
+        guard migrationReady else { return false }
         // Reject symlinks before rotation. Retain existing backup-directory
         // failure semantics, where a failed backup does not block startup.
         for name in ["log.txt", "log.previous.txt"] {
