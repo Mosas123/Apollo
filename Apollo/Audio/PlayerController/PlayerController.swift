@@ -167,6 +167,7 @@ final class PlayerController {
     }
     private var sourceEvidenceSeekEpoch: UInt64 = 0
     private var sourceEvidenceSeeksInFlight = 0
+    private var latestUserSeekTask: Task<Void, Never>?
     private var apoloMonitorTask: Task<Void, Never>?
     private var apoloTrackingTask: Task<Void, Never>?
     var isApoloActive: Bool { apoloIsActive }
@@ -517,7 +518,10 @@ extension PlayerController {
         pendingSeek = (time, Date().addingTimeInterval(1.5))
         NowPlaying.shared.currentTime = time
         sourceEvidenceSeeksInFlight += 1
-        Task { @MainActor [weak self] in
+        let previousSeek = latestUserSeekTask
+        latestUserSeekTask = Task { @MainActor [weak self] in
+            // Serialize user seeks; superseded queued commands fail the epoch guard.
+            await previousSeek?.value
             guard let self else { return }
             defer { self.sourceEvidenceSeeksInFlight -= 1 }
             guard self.sourceEvidenceSeekEpoch == seekEpoch,
@@ -1413,6 +1417,7 @@ extension PlayerController {
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
         apoloGeneration &+= 1
+        latestUserSeekTask = nil
         apoloSelectionGeneration = nil
         apoloLastObservedPosition = nil
         apoloMonitorTask?.cancel()
