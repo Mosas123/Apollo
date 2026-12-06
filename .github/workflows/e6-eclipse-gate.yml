@@ -241,6 +241,36 @@ jobs:
           let file = FileLog.shared
           let url = file.fileURL!
           let previous = url.deletingLastPathComponent().appendingPathComponent("log.previous.txt")
+          if ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] == "reset" {
+              try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+              file.append("player", "INFO", "DROPPED_BEFORE_RESET")
+              file.beginNewLaunch()
+              var directory: ObjCBool = false
+              precondition(FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue)
+              try FileManager.default.removeItem(at: url)
+              try Data("old status=503 token=SYNTHETIC_OLD\n".utf8).write(to: url)
+              file.append("player", "INFO", "RECOVERED status=200")
+              file.beginNewLaunch()
+              let current = try String(contentsOf: url, encoding: .utf8)
+              precondition(current.contains("RECOVERED status=200"))
+              precondition(!current.contains("DROPPED_BEFORE_RESET") && !current.contains("old status=503"))
+              precondition(try! String(contentsOf: previous, encoding: .utf8) == "old status=503 <secret-redacted>\n")
+              print("ECLIPSE_FILELOG_RESET_FAILURE_PASS checks=4")
+              exit(0)
+          }
+          if ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] == "backup" {
+              try FileManager.default.createDirectory(at: previous, withIntermediateDirectories: false)
+              try Data("old status=503 token=SYNTHETIC_OLD\n".utf8).write(to: url)
+              file.append("player", "INFO", "STARTED status=200")
+              file.beginNewLaunch()
+              let current = try String(contentsOf: url, encoding: .utf8)
+              precondition(current.contains("STARTED status=200"))
+              precondition(!current.contains("SYNTHETIC_OLD") && !current.contains("old status=503"))
+              var directory: ObjCBool = false
+              precondition(FileManager.default.fileExists(atPath: previous.path, isDirectory: &directory) && directory.boolValue)
+              print("ECLIPSE_FILELOG_BACKUP_FAILURE_PASS checks=3")
+              exit(0)
+          }
           if ProcessInfo.processInfo.environment["FILELOG_TEST_RECOVERY"] == "1" {
               try Data().write(to: url)
               try Data("old status=503\nAuthorization: Bearer SYNTHETIC_OLD\n".utf8).write(to: previous)
@@ -287,3 +317,6 @@ jobs:
           "$tmp/filelog-checks"
           mkdir "$tmp/recovery"
           FILELOG_TEST_DIR="$tmp/recovery" FILELOG_TEST_RECOVERY=1 "$tmp/filelog-checks"
+          mkdir "$tmp/reset-failure" "$tmp/backup-failure"
+          FILELOG_TEST_DIR="$tmp/reset-failure" FILELOG_TEST_FAILURE=reset "$tmp/filelog-checks"
+          FILELOG_TEST_DIR="$tmp/backup-failure" FILELOG_TEST_FAILURE=backup "$tmp/filelog-checks"
