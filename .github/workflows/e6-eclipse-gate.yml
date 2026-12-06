@@ -206,7 +206,7 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/ownership"
           "$tmp/ownership"
-      - name: Atmos independent stereo policy characterization
+      - name: Atmos independent stereo policy regression
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
@@ -218,8 +218,7 @@ jobs:
           Path(sys.argv[1]).write_text(fixture)
           PY
           cat >> "$tmp/main.swift" <<'SWIFT'
-          // Characterize the actual production policy against the proposed
-          // independent Atmos contract, not a replacement implementation.
+          // Enforce the independent Atmos contract on the actual production policy.
           let streams = [
               AddonStream(qualityTier: "Atmos", mimeType: "audio/mp4"),
               AddonStream(qualityTier: "High", mimeType: "audio/eac3"),
@@ -269,8 +268,8 @@ jobs:
               }
           }
           precondition(configurations == 384 && comparisons == 2304)
-          precondition(stereoMismatches == 0)
-          print("ECLIPSE_ATMOS_CONTRACT_BASELINE configurations=\(configurations) comparisons=\(comparisons) mismatches=\(mismatches) atmos=\(atmosphereMismatches) stereo=\(stereoMismatches)")
+          precondition(stereoMismatches == 0 && atmosphereMismatches == 0 && mismatches == 0)
+          print("ECLIPSE_ATMOS_CONTRACT_PASS configurations=\(configurations) comparisons=\(comparisons) mismatches=\(mismatches) atmos=\(atmosphereMismatches) stereo=\(stereoMismatches)")
           let qualities: [AddonStreamQuality] = [.high, .lossless, .hires, .max]
           var stremioChecks = 0
           var stremioMismatches = 0
@@ -285,7 +284,8 @@ jobs:
                   }
               }
           }
-          print("ECLIPSE_STREMIO_ATMOS_BASELINE comparisons=\(stremioChecks) mismatches=\(stremioMismatches)")
+          precondition(stremioChecks == 32 && stremioMismatches == 0)
+          print("ECLIPSE_STREMIO_ATMOS_PASS comparisons=\(stremioChecks) mismatches=\(stremioMismatches)")
           SWIFT
           swiftc -swift-version 6 Apollo/Settings/MusicQualityMode.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift "$tmp/main.swift" -o "$tmp/atmos-contract"
           "$tmp/atmos-contract"
