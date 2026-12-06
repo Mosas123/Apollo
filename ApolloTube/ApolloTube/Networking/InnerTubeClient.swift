@@ -252,6 +252,11 @@ public actor InnerTubeClient {
         // retry policies retain their existing independent execution.
         guard endpoint == "player", auth.cookies.isEmpty, auth.sapisid == nil,
               auth.dataSyncId == nil,
+              retryPolicy.maxAttempts == RetryPolicy.innerTube.maxAttempts,
+              retryPolicy.baseDelay == RetryPolicy.innerTube.baseDelay,
+              retryPolicy.factor == RetryPolicy.innerTube.factor,
+              retryPolicy.maxDelay == RetryPolicy.innerTube.maxDelay,
+              retryPolicy.jitter == RetryPolicy.innerTube.jitter,
               let key = PlayerRequestKey(request: request, scope: requestScope) else {
             return try await operation()
         }
