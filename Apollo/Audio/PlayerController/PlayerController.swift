@@ -1924,7 +1924,13 @@ extension PlayerController {
                 "APOLO_BETA active kind=\(isLiveRadio ? "radio" : "audio") videoId=\(videoId ?? "nil")"
             )
         } catch {
-            guard apoloIsActive, apoloGeneration == generation else { return .superseded }
+            guard Self.ownsRendererEvent(
+                active: apoloIsActive, cancelled: Task.isCancelled,
+                eventID: videoId, selectedID: NowPlaying.shared.videoId,
+                eventEpoch: generation, rendererEpoch: apoloGeneration,
+                eventSelection: apoloSelectionGeneration, loadedSelection: apoloSelectionGeneration,
+                selectedGeneration: NowPlaying.shared.playbackGeneration
+            ) else { return .superseded }
             Log.player.error("APOLO_BETA load failed: \(error)")
             reportApoloFailure(url: url, videoId: videoId, generation: generation)
             return .failureHandled
@@ -1940,12 +1946,25 @@ extension PlayerController {
         generation: UInt64
     ) {
         apoloTrackingTask?.cancel()
+        let trackingSelection = apoloSelectionGeneration
         apoloTrackingTask = Task { @MainActor [weak self] in
-            guard let self, self.apoloGeneration == generation else { return }
+            guard let self, Self.ownsRendererEvent(
+                active: self.apoloIsActive, cancelled: Task.isCancelled,
+                eventID: videoId, selectedID: NowPlaying.shared.videoId,
+                eventEpoch: generation, rendererEpoch: self.apoloGeneration,
+                eventSelection: trackingSelection, loadedSelection: self.apoloSelectionGeneration,
+                selectedGeneration: NowPlaying.shared.playbackGeneration
+            ) else { return }
             if isNewSong {
                 await PlaybackStateService.shared.stopTracking()
             }
-            guard self.apoloGeneration == generation else { return }
+            guard Self.ownsRendererEvent(
+                active: self.apoloIsActive, cancelled: Task.isCancelled,
+                eventID: videoId, selectedID: NowPlaying.shared.videoId,
+                eventEpoch: generation, rendererEpoch: self.apoloGeneration,
+                eventSelection: trackingSelection, loadedSelection: self.apoloSelectionGeneration,
+                selectedGeneration: NowPlaying.shared.playbackGeneration
+            ) else { return }
             if let videoId {
                 await PlaybackStateService.shared.startTracking(
                     videoId: videoId,
@@ -1953,6 +1972,20 @@ extension PlayerController {
                 )
             }
         }
+    }
+
+    // Renderer epoch and catalog selection epoch are independent. Re-selecting
+    // the same ID must not grant an old monitor authority over the new intent.
+    nonisolated static func ownsRendererEvent(
+        active: Bool, cancelled: Bool, eventID: String?, selectedID: String?,
+        eventEpoch: UInt64, rendererEpoch: UInt64,
+        eventSelection: Int?, loadedSelection: Int?, selectedGeneration: Int
+    ) -> Bool {
+        guard active, !cancelled, let eventID, eventID == selectedID,
+              let eventSelection else { return false }
+        return eventEpoch == rendererEpoch
+            && eventSelection == loadedSelection
+            && eventSelection == selectedGeneration
     }
 
     private func monitorApolo(
@@ -1977,10 +2010,13 @@ extension PlayerController {
             while !Task.isCancelled {
                 let pollMs = loggedPlaying ? 300 : 60
                 try? await Task.sleep(for: .milliseconds(pollMs))
-                guard !Task.isCancelled, self.apoloIsActive,
-                      self.apoloGeneration == generation,
-                      NowPlaying.shared.videoId == videoId,
-                      let backend = self.apoloBackend else { return }
+                guard Self.ownsRendererEvent(
+                    active: self.apoloIsActive, cancelled: Task.isCancelled,
+                    eventID: videoId, selectedID: NowPlaying.shared.videoId,
+                    eventEpoch: generation, rendererEpoch: self.apoloGeneration,
+                    eventSelection: evidenceSelection, loadedSelection: self.apoloSelectionGeneration,
+                    selectedGeneration: NowPlaying.shared.playbackGeneration
+                ), let backend = self.apoloBackend else { return }
                 // Diagnostic only: no URL is cached and no playback state is changed.
                 if !isLiveRadio, NowPlaying.shared.playbackKind == .music {
                     let playing: Bool
@@ -2246,8 +2282,13 @@ extension PlayerController {
     }
 
     private func reportApoloFailure(url: URL, videoId: String?, generation: UInt64) {
-        guard apoloIsActive, apoloGeneration == generation,
-              NowPlaying.shared.videoId == videoId else { return }
+        guard Self.ownsRendererEvent(
+            active: apoloIsActive, cancelled: Task.isCancelled,
+            eventID: videoId, selectedID: NowPlaying.shared.videoId,
+            eventEpoch: generation, rendererEpoch: apoloGeneration,
+            eventSelection: apoloSelectionGeneration, loadedSelection: apoloSelectionGeneration,
+            selectedGeneration: NowPlaying.shared.playbackGeneration
+        ) else { return }
         Log.player.error("APOLO_ONLY playback failed; no alternate engine")
         finishApoloOnlyFailure(videoId: videoId)
     }
