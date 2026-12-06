@@ -20,7 +20,7 @@ public actor InnerTubeClient {
 
     // Only identical player POSTs on this transport may share network work.
     private var playerRequests: [PlayerRequestKey: Task<Data, Error>] = [:]
-    private var requestScope = UUID()
+    private(set) var requestScope = UUID()
 
     public init(config: ApolloTubeConfig, auth: AuthState = .guest) {
         self.config = config
@@ -260,6 +260,14 @@ public actor InnerTubeClient {
               let key = PlayerRequestKey(request: request, scope: requestScope) else {
             return try await operation()
         }
+        return try await sharePlayerRequest(key, operation: operation)
+    }
+
+    // Injectable operation for deterministic concurrency tests without network.
+    func sharePlayerRequest(_ key: PlayerRequestKey,
+                            operation: @escaping @Sendable () async throws -> Data) async throws -> Data {
+        try Task.checkCancellation()
+        guard key.scope == requestScope else { throw CancellationError() }
         if let existing = playerRequests[key] {
             let data = try await existing.value
             try Task.checkCancellation()
