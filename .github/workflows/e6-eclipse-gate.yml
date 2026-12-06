@@ -567,6 +567,25 @@ jobs:
               precondition(HistoryCandidate.history(bytes) == LogRedaction.history(bytes))
           }
           print("ECLIPSE_HISTORY_CANDIDATE_EDGE_PASS cases=\(tiny.count)")
+          let records = ["", "12:00:00 [INFO][player] HTTP status=503", "12:00:01 [INFO][player] Authorization: Bearer\n SYNTHETIC_OLD", "password=\"first\nSYNTHETIC_OLD\"", #"{"token":"SYNTHETIC_OLD"}"#, "token=SYNTHETIC_OLD", "https://example.invalid/SYNTHETIC_OLD", "🎵 e\u{301} 日本語", "password=\"unterminated", "  continuation", "<secret-redacted>", "12:00:02 [INFO][player] PCM channels=8"]
+          let separators = ["\n", "\r\n", "\n\n", "\r", "\u{2028}", "\t"]
+          var matches = 0
+          var mismatches = 0
+          var secondMismatches = 0
+          for first in records {
+              for second in records {
+                  for separator in separators {
+                      let raw = Data((first + separator + second + "\n").utf8)
+                      let expected = LogRedaction.history(raw)
+                      let actual = HistoryCandidate.history(raw)
+                      if actual == expected { matches += 1 } else { mismatches += 1 }
+                      if HistoryCandidate.history(actual) != LogRedaction.history(expected) { secondMismatches += 1 }
+                  }
+              }
+          }
+          precondition(matches + mismatches == records.count * records.count * separators.count)
+          print("ECLIPSE_HISTORY_EXTENDED_CHARACTERIZATION inputs=\(matches+mismatches) matches=\(matches) mismatches=\(mismatches) secondMismatches=\(secondMismatches)")
+
           for target in [4096, 65536, 262144, 1000000] {
               let copies = max(1, target / rawBlock.utf8.count)
               let raw = Data(String(repeating: rawBlock, count: copies).utf8)
