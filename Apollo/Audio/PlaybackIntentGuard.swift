@@ -179,3 +179,17 @@ enum PlaybackClockPolicy {
         return position(raw: requested, fallback: 0, duration: duration)
     }
 }
+
+ // One pending value, overwritten by the latest user intent. All access is
+ // serialized by the owning MainActor; the slot itself has no async work.
+struct LatestSeekSlot<Value> {
+    private var pending: Value?
+    var hasPending: Bool { pending != nil }
+    mutating func submit(_ value: Value) { pending = value }
+    mutating func take() -> Value? {
+        let value = pending
+        pending = nil
+        return value
+    }
+    mutating func clear() { pending = nil }
+}
