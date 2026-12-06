@@ -62,9 +62,9 @@ final class FileLog: @unchecked Sendable {
         // the shareable backup. If the current session is empty, sanitize the
         // existing backup instead. A backup failure must not block startup.
         if let oldLog = try? Data(contentsOf: url), !oldLog.isEmpty {
-            try? LogRedaction.history(oldLog).write(to: previousURL, options: .atomic)
+            writeSanitizedBackup(oldLog, to: previousURL)
         } else if let previous = try? Data(contentsOf: previousURL), !previous.isEmpty {
-            try? LogRedaction.history(previous).write(to: previousURL, options: .atomic)
+            writeSanitizedBackup(previous, to: previousURL)
         }
         do {
             try Data().write(to: url, options: .atomic)
@@ -73,6 +73,20 @@ final class FileLog: @unchecked Sendable {
             return true
         } catch {
             return false
+        }
+    }
+
+    // Prefer privacy over retaining a potentially unsanitized legacy backup.
+    // Never recursively remove a directory occupying the backup path.
+    private func writeSanitizedBackup(_ data: Data, to url: URL) {
+        do {
+            try LogRedaction.history(data).write(to: url, options: .atomic)
+        } catch {
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory),
+               !directory.boolValue {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
     }
 
