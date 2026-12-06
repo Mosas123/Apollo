@@ -561,6 +561,48 @@ jobs:
               times.sort()
               print("ECLIPSE_HISTORY_SCALE_PASS target=\(target) actualBytes=\(raw.count) blocks=\(copies) rounds=3 checks=9 medianMs=\(times[1])")
           }
+          let tiny = ["", "\n", "\r\n", "\r", "\t", "\u{2028}", "\u{2029}", "\u{0}", "🎵\n", rawBlock, safeBlock]
+          for raw in tiny {
+              let bytes = Data(raw.utf8)
+              precondition(HistoryCandidate.history(bytes) == LogRedaction.history(bytes))
+          }
+          print("ECLIPSE_HISTORY_CANDIDATE_EDGE_PASS cases=\(tiny.count)")
+          for target in [4096, 65536, 262144, 1000000] {
+              let copies = max(1, target / rawBlock.utf8.count)
+              let raw = Data(String(repeating: rawBlock, count: copies).utf8)
+              let expected = LogRedaction.history(raw)
+              var baseline: [Double] = []
+              var candidate: [Double] = []
+              for round in 0..<3 {
+                  for optimized in (round.isMultiple(of: 2) ? [false, true] : [true, false]) {
+                      let start = ProcessInfo.processInfo.systemUptime
+                      let actual = optimized ? HistoryCandidate.history(raw) : LogRedaction.history(raw)
+                      let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                      precondition(actual == expected)
+                      precondition(!String(decoding: actual, as: UTF8.self).contains("SYNTHETIC_OLD"))
+                      if optimized { candidate.append(ms) } else { baseline.append(ms) }
+                  }
+              }
+              baseline.sort()
+              candidate.sort()
+              print("ECLIPSE_HISTORY_CANDIDATE_PASS bytes=\(raw.count) checks=12 baselineMs=\(baseline[1]) candidateMs=\(candidate[1])")
+          }
           SWIFT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          original = s.split("enum LogRedaction {",1)[1].split("\n}\n",1)[0]
+          old = 'return Data(sanitized.components(separatedBy: "\\n").map { message($0) }.joined(separator: "\\n").utf8)'
+          assert original.count(old) == 1
+          new = r'''for (regex, replacement) in rules.dropLast() {
+                      sanitized = regex.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: replacement)
+                  }
+                  let controls = try! NSRegularExpression(pattern: #"[\p{Cc}\p{Zl}\p{Zp}&&[^\n]]"#)
+                  let result = controls.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: " ")
+                  return Data(result.utf8)'''
+          p.write_text(s + "\nenum HistoryCandidate {" + original.replace(old,new) + "\n}\n")
+          PY
           swiftc -O -swift-version 6 "$tmp/main.swift" -o "$tmp/history-cost"
           "$tmp/history-cost"
