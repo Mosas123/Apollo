@@ -148,6 +148,40 @@ struct AddonQualityPolicyChecks {
         precondition(stremioAuto.accepts(high) && stremioAuto.accepts(cd))
         precondition(!stremioAuto.accepts(hiRes) && !stremioAuto.accepts(atmos))
 
+        precondition(defaults.rejection(atmos) == .atmosDisabled)
+        precondition(defaults.rejection(hiRes) == .hiResDisabled)
+        precondition(cdOnly.rejection(AddonStream(qualityTier: "Lossless", mimeType: "audio/flac", bitDepth: 20)) == .cdBitDepth)
+        precondition(cdOnly.rejection(notCD) == .cdSampleRate)
+        precondition(flacOnly.rejection(high) == .losslessRequired)
+        precondition(highOnly.rejection(cd) == .highCapsLossless)
+        precondition(defaults.rejection(cd) == nil)
+        var comparisons = 0
+        for mode: MusicQualityMode in [.auto, .off, .cd, .lossless, .high] {
+            for hi in [false, true] {
+                for dolby in [false, true] {
+                    let policy = AddonStreamQualityPolicy(mode: mode, preferHiRes: hi, preferAtmos: dolby)
+                    for stream in [cd, exactCD, notCD, hiRes, metadataHiRes, highRateHiRes, atmos, eac3, high, standard] {
+                        let isAtmos = AddonStreamQualityPolicy.isAtmos(stream)
+                        let isHiRes = AddonStreamQualityPolicy.isHiRes(stream)
+                        let lossless = stream.qualityTier.caseInsensitiveCompare("Lossless") == .orderedSame
+                        let expected: Bool
+                        if isAtmos { expected = policy.allowAtmos }
+                        else if isHiRes && !policy.allowHiRes { expected = false }
+                        else {
+                            switch mode {
+                            case .cd: expected = lossless && !isHiRes && (stream.bitDepth == nil || stream.bitDepth == 16) && (stream.sampleRateHz == nil || stream.sampleRateHz == 44_100)
+                            case .lossless: expected = lossless
+                            case .high: expected = !lossless
+                            case .auto, .off: expected = true
+                            }
+                        }
+                        precondition(policy.accepts(stream) == expected)
+                        comparisons += 1
+                    }
+                }
+            }
+        }
+        print("ECLIPSE_QUALITY_REASON_PASS reasons=7 compatibility=\(comparisons)")
         print("Independent Hi-Res / Dolby addon quality policy checks passed")
     }
 }
