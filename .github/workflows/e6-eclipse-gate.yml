@@ -881,6 +881,85 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/structured-sync-checks"
           "$tmp/structured-sync-checks" "$tmp"
+      - name: Bounded structured diagnostic retention candidate
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/main.swift" <<'SWIFT'
+          import Foundation
+          // Candidate policy: only regular UUID-named JSON files in a dedicated root.
+          // Serial fixture; production serialization and failure recovery remain separate.
+          func managed(_ root: URL) throws -> [URL] {
+              let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+              return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys)).filter { url in
+                  guard url.pathExtension == "json", UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil,
+                        let values = try? url.resourceValues(forKeys: keys) else { return false }
+                  return values.isRegularFile == true && values.isSymbolicLink != true
+              }.sorted { a, b in
+                  let ad = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                  let bd = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                  return ad == bd ? a.lastPathComponent > b.lastPathComponent : ad > bd
+              }
+          }
+          func prune(_ root: URL, remove: (URL) throws -> Void) throws -> Bool {
+              let files = try managed(root)
+              for file in files.dropFirst(5) { try remove(file) }
+              return try managed(root).count <= 5
+          }
+          let fm = FileManager.default
+          let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+          let reports = root.appendingPathComponent("reports")
+          let downloads = root.appendingPathComponent("Downloads")
+          for dir in [reports, downloads] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+          let music = downloads.appendingPathComponent("sample.bin")
+          let original = Data([0, 1, 2, 255])
+          try original.write(to: music)
+          let foreign = reports.appendingPathComponent("user-note.json")
+          try original.write(to: foreign)
+          let link = reports.appendingPathComponent(UUID().uuidString + ".json")
+          try fm.createSymbolicLink(at: link, withDestinationURL: music)
+          let directory = reports.appendingPathComponent(UUID().uuidString + ".json")
+          try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+          let bytes = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "reason": "missingPlaylistShelf"])
+          var checks = 0
+          @MainActor func check(_ value: Bool, line: UInt = #line) {
+              precondition(value, "retention check failed", line: line)
+              checks += 1
+          }
+          var newest: [URL] = []
+          for i in 0..<32 {
+              let url = reports.appendingPathComponent(UUID().uuidString + ".json")
+              try bytes.write(to: url, options: .withoutOverwriting)
+              try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(1700000000 + i))], ofItemAtPath: url.path)
+              newest.insert(url, at: 0)
+              newest = Array(newest.prefix(5))
+              check(try prune(reports, remove: { try fm.removeItem(at: $0) }))
+              let remaining = try managed(reports)
+              check(remaining.map(\.lastPathComponent) == newest.map(\.lastPathComponent))
+              check(remaining.count <= 5)
+              check(remaining.allSatisfy { (try? Data(contentsOf: $0)) == bytes })
+              check(try Data(contentsOf: music) == original)
+              check(try Data(contentsOf: foreign) == original)
+              check(try fm.destinationOfSymbolicLink(atPath: link.path) == music.path)
+              check(try directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+          }
+          let extra = reports.appendingPathComponent(UUID().uuidString + ".json")
+          try bytes.write(to: extra, options: .withoutOverwriting)
+          try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1600000000)], ofItemAtPath: extra.path)
+          var failureObserved = false
+          do {
+              _ = try prune(reports, remove: { _ in throw CocoaError(.fileWriteNoPermission) })
+          } catch { failureObserved = true }
+          check(failureObserved)
+          check(try managed(reports).count == 6)
+          check(try prune(reports, remove: { try fm.removeItem(at: $0) }))
+          check(try managed(reports).count == 5)
+          check(try Data(contentsOf: music) == original)
+          print("ECLIPSE_SYNC_RETENTION_CANDIDATE_PASS writes=32 maxManaged=5 checks=\(checks) failureObserved=\(failureObserved)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/retention-checks"
+          "$tmp/retention-checks" "$tmp"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
