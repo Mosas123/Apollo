@@ -106,11 +106,12 @@ struct AddonQualityPolicyChecks {
         let highOnly = AddonStreamQualityPolicy(
             mode: .high, preferHiRes: true, preferAtmos: true
         )
-        precondition(!highOnly.allowHiRes && !highOnly.allowAtmos)
+        precondition(!highOnly.allowHiRes && highOnly.allowAtmos)
         precondition(highOnly.requestedQuality == .high)
         precondition(highOnly.accepts(high) && highOnly.accepts(standard))
         precondition(!highOnly.accepts(cd) && !highOnly.accepts(hiRes))
-        precondition(!highOnly.accepts(atmos))
+        precondition(highOnly.accepts(atmos) && highOnly.accepts(eac3))
+        precondition(highOnly.rank(atmos) > highOnly.rank(high))
 
         let flacOnly = AddonStreamQualityPolicy(
             mode: .lossless, preferHiRes: false, preferAtmos: false
@@ -126,19 +127,26 @@ struct AddonQualityPolicyChecks {
         )
         precondition(stremioAtmosOnly.accepts(atmos))
         precondition(!stremioAtmosOnly.accepts(hiRes))
-        let stremioCD = AddonStreamQualityPolicy.stremio(
+        let stremioLosslessAtmos = AddonStreamQualityPolicy.stremio(
             requested: .lossless, preferAtmos: true, allowHiRes: true,
             requireLossless: true
         )
-        precondition(stremioCD.accepts(cd))
-        precondition(!stremioCD.accepts(hiRes))
-        precondition(!stremioCD.accepts(atmos))
+        precondition(stremioLosslessAtmos.accepts(cd))
+        precondition(!stremioLosslessAtmos.accepts(hiRes))
+        precondition(stremioLosslessAtmos.accepts(atmos))
+        let stremioStrictStereo = AddonStreamQualityPolicy.stremio(
+            requested: .lossless, preferAtmos: false, allowHiRes: false,
+            requireLossless: true
+        )
+        precondition(stremioStrictStereo.accepts(cd))
+        precondition(!stremioStrictStereo.accepts(atmos) && !stremioStrictStereo.accepts(high) && !stremioStrictStereo.accepts(hiRes))
         let stremioHigh = AddonStreamQualityPolicy.stremio(
             requested: .high, preferAtmos: true, allowHiRes: true,
             requireLossless: false
         )
         precondition(!stremioHigh.accepts(cd))
-        precondition(stremioHigh.accepts(high))
+        precondition(stremioHigh.accepts(high) && stremioHigh.accepts(atmos))
+        precondition(!stremioHigh.accepts(hiRes))
 
         // Auto may fall back to High; Best FLAC only accepts FLAC.
         let stremioAuto = AddonStreamQualityPolicy.stremio(
@@ -165,7 +173,7 @@ struct AddonQualityPolicyChecks {
                         let isHiRes = AddonStreamQualityPolicy.isHiRes(stream)
                         let lossless = stream.qualityTier.caseInsensitiveCompare("Lossless") == .orderedSame
                         let expected: Bool
-                        if isAtmos { expected = policy.allowAtmos }
+                        if isAtmos { expected = dolby && (mode == .high || mode == .auto || mode == .lossless) }
                         else if isHiRes && !policy.allowHiRes { expected = false }
                         else {
                             switch mode {
