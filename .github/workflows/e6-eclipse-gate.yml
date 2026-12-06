@@ -804,6 +804,83 @@ jobs:
           mkdir "$tmp/documents"
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/sync-json-checks"
           SYNC_JSON_TEST_DIR="$tmp/documents" "$tmp/sync-json-checks"
+      - name: Structured sync diagnostic candidate
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/main.swift" <<'SWIFT'
+          import Foundation
+          // Candidate: fixed schema, no arbitrary server strings or keys.
+          func summary(_ json: [String: Any]) throws -> Data? {
+              guard !json.isEmpty else { return nil }
+              let known = ["contents", "responseContext", "header", "continuationContents", "alerts"]
+              var presence: [String: Bool] = [:]
+              for key in known { presence[key] = json[key] != nil }
+              let report: [String: Any] = [
+                  "schemaVersion": 1,
+                  "reason": "missingPlaylistShelf",
+                  "topLevelFieldCount": json.count,
+                  "knownFields": presence
+              ]
+              return try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+          }
+          func publish(_ bytes: Data, root: URL) throws -> URL {
+              let url = root.appendingPathComponent(UUID().uuidString + ".json")
+              try bytes.write(to: url, options: .withoutOverwriting)
+              return url
+          }
+          let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+          let fm = FileManager.default
+          let reports = root.appendingPathComponent("reports", isDirectory: true)
+          let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+          for dir in [reports, downloads] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+          let music = downloads.appendingPathComponent("sample.bin")
+          let musicBytes = Data([0, 1, 2, 255])
+          try musicBytes.write(to: music)
+          var checks = 0
+          @MainActor func check(_ value: Bool, line: UInt = #line) {
+              precondition(value, "structured diagnostic check failed", line: line)
+              checks += 1
+          }
+          let marker = "SYNTHETIC_PRIVATE"
+          let inputs: [[String: Any]] = [
+              ["responseContext": ["token": marker]],
+              ["contents": [["title": marker, "url": "https://example.invalid/" + marker]]],
+              [marker: ["nested": marker]],
+              ["alerts": [marker], "header": ["account": marker]],
+              ["continuationContents": ["payload": String(repeating: marker, count: 100_000)]],
+              ["contents": NSNull(), "responseContext": 42, "unknown": marker]
+          ]
+          check(try summary([:]) == nil)
+          var names = Set<String>()
+          for input in inputs {
+              let bytes = try summary(input)!
+              let parsed = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+              check(Set(parsed.keys) == Set(["schemaVersion", "reason", "topLevelFieldCount", "knownFields"]))
+              check(parsed["schemaVersion"] as? Int == 1)
+              check(parsed["reason"] as? String == "missingPlaylistShelf")
+              check(parsed["topLevelFieldCount"] as? Int == input.count)
+              let known = parsed["knownFields"] as! [String: Bool]
+              check(Set(known.keys) == Set(["contents", "responseContext", "header", "continuationContents", "alerts"]))
+              check(known.allSatisfy { $0.value == (input[$0.key] != nil) })
+              check(!String(decoding: bytes, as: UTF8.self).contains(marker))
+              check(bytes.count <= 1024)
+              let first = try publish(bytes, root: reports)
+              let second = try publish(bytes, root: reports)
+              check(names.insert(first.lastPathComponent).inserted)
+              check(names.insert(second.lastPathComponent).inserted)
+              check(try Data(contentsOf: first) == bytes)
+              check(try Data(contentsOf: second) == bytes)
+              check(UUID(uuidString: first.deletingPathExtension().lastPathComponent) != nil)
+              check(UUID(uuidString: second.deletingPathExtension().lastPathComponent) != nil)
+          }
+          check(try fm.contentsOfDirectory(atPath: reports.path).count == 12)
+          check(try Data(contentsOf: music) == musicBytes)
+          print("ECLIPSE_STRUCTURED_SYNC_CANDIDATE_PASS inputs=6 checks=\(checks) reports=12")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/structured-sync-checks"
+          "$tmp/structured-sync-checks" "$tmp"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
