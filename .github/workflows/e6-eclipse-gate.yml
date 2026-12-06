@@ -398,7 +398,29 @@ jobs:
               precondition(!output.contains("SYNTHETIC_MARKER"))
               precondition(LogRedaction.message(output) == output)
           }
+          // Candidate uses the same ordered rules, compiled once.
           let corpus = clean + sensitive
+          for input in corpus {
+              precondition(CompiledRedaction.message(input) == LogRedaction.message(input))
+          }
+          var baseline: [Double] = []
+          var candidate: [Double] = []
+          for round in 0..<5 {
+              for compiled in (round.isMultiple(of: 2) ? [false,true] : [true,false]) {
+                  let start = ProcessInfo.processInfo.systemUptime
+                  var sum = 0
+                  for i in 0..<10000 {
+                      let input = corpus[i % corpus.count]
+                      sum += (compiled ? CompiledRedaction.message(input) : LogRedaction.message(input)).utf8.count
+                  }
+                  precondition(sum > 0)
+                  let us = (ProcessInfo.processInfo.systemUptime - start) * 100
+                  if compiled { candidate.append(us) } else { baseline.append(us) }
+              }
+          }
+          baseline.sort()
+          candidate.sort()
+          print("ECLIPSE_COMPILED_COMPARISON cases=\(corpus.count) messages=100000 baselineUs=\(baseline[2]) candidateUs=\(candidate[2])")
           let count = 10000
           for _ in 0..<100 { _ = LogRedaction.message(corpus[0]) }
           var samples: [Double] = []
@@ -415,5 +437,30 @@ jobs:
           print("ECLIPSE_REDACTION_PRESERVATION_PASS clean=\(clean.count) sensitive=\(sensitive.count)")
           print("ECLIPSE_REDACTION_COST rounds=5 messages=50000 medianUs=\(samples[2]) minUs=\(samples[0]) maxUs=\(samples[4]) checksum=\(checksum)")
           SWIFT
+          python3 - "$tmp/main.swift" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          original = s.split("enum LogRedaction {",1)[1].split("\n}\n",1)[0]
+          definitions = original.split("    static func message",1)[0]
+          import re
+          pairs = re.findall(r'\((\w+Pattern), ("<[^"]+>")\)', original)
+          assert len(pairs) == 9
+          candidate = "enum CompiledRedaction {\n" + definitions
+          candidate += "    private static let rules: [(NSRegularExpression, String)] = [\n"
+          candidate += "".join(f"        (try! NSRegularExpression(pattern: {name}), {replacement}),\n" for name,replacement in pairs)
+          candidate += '        (try! NSRegularExpression(pattern: #"[\\p{Cc}\\p{Zl}\\p{Zp}]"#), " ")\n    ]\n'
+          candidate += """    static func message(_ raw: String) -> String {
+                  var result = raw
+                  for (regex, replacement) in rules {
+                      result = regex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: replacement)
+                  }
+                  return result
+              }
+          }
+          """
+          p.write_text(s + "\n" + candidate)
+          PY
           swiftc -O -swift-version 6 "$tmp/main.swift" -o "$tmp/cost"
           "$tmp/cost"
