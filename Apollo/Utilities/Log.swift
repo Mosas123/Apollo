@@ -301,7 +301,12 @@ enum LogRedaction {
         for (regex, replacement) in rules.dropLast() {
             sanitized = regex.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: replacement)
         }
-        return Data(sanitized.components(separatedBy: "\n").map { message($0) }.joined(separator: "\n").utf8)
+        for (regex, replacement) in rules.dropLast() {
+            sanitized = regex.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: replacement)
+        }
+        let controls = try! NSRegularExpression(pattern: #"[\p{Cc}\p{Zl}\p{Zp}&&[^\n]]"#)
+        let result = controls.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: " ")
+        return Data(result.utf8)
     }
 
     /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
