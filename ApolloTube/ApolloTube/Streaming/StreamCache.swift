@@ -26,6 +26,9 @@ public actor StreamCache {
     private enum Key: Hashable { case legacy(String), scoped(ScopeKey) }
     private var cache: [Key: Entry] = [:]
     private let now: @Sendable () -> TimeInterval
+    // A single bounded generation invalidates outstanding cache writes conservatively.
+    private var writeGeneration = UUID()
+    func generation() -> UUID { writeGeneration }
 
     private struct Entry {
         let result: PlaybackResult
@@ -65,8 +68,8 @@ public actor StreamCache {
         set(key: .legacy(videoId), result: result, startedAt: now())
     }
 
-    func set(scope: ScopeKey, result: PlaybackResult, startedAt: TimeInterval) {
-        guard result.videoId == scope.videoId, !Task.isCancelled else { return }
+    func set(scope: ScopeKey, result: PlaybackResult, startedAt: TimeInterval, generation: UUID) {
+        guard generation == writeGeneration, result.videoId == scope.videoId, !Task.isCancelled else { return }
         set(key: .scoped(scope), result: result, startedAt: startedAt)
     }
 
@@ -87,6 +90,7 @@ public actor StreamCache {
     }
 
     public func remove(videoId: String) {
+        writeGeneration = UUID()
         cache = cache.filter { key, _ in
             switch key {
             case .legacy(let id): return id != videoId
@@ -96,6 +100,7 @@ public actor StreamCache {
     }
 
     public func clear() {
+        writeGeneration = UUID()
         cache.removeAll()
     }
 }
