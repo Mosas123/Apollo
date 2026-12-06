@@ -98,6 +98,35 @@ enum PlaybackPausePolicy {
 /// Not every reported duration is exact; require both a meaningful absolute
 /// and relative gap before flagging a suspicious early finish in device logs.
 enum PlaybackEndEvidence {
+    enum Classification: String {
+        case unknown, nearEnd, materiallyEarly
+    }
+
+    struct Snapshot {
+        let position: TimeInterval?
+        let duration: TimeInterval?
+        let classification: Classification
+    }
+
+    // A renderer may reset its counters when entering finished. Only use a
+    // previous observation belonging to the current, uninterrupted seek epoch.
+    static func snapshot(rawPosition: TimeInterval, mediaDuration: TimeInterval,
+                         publishedDuration: TimeInterval, observedPosition: TimeInterval?,
+                         seekPending: Bool) -> Snapshot {
+        let duration = [mediaDuration, publishedDuration].first { $0.isFinite && $0 > 0 }
+        let raw = rawPosition.isFinite && rawPosition > 0 ? rawPosition : nil
+        let observed = observedPosition.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let position = seekPending ? nil : (raw ?? observed)
+        let classification: Classification
+        if let position, let duration, duration >= 30 {
+            classification = isMateriallyEarly(decoderPosition: position, expectedDuration: duration)
+                ? .materiallyEarly : .nearEnd
+        } else {
+            classification = .unknown
+        }
+        return Snapshot(position: position, duration: duration, classification: classification)
+    }
+
     static func isMateriallyEarly(
         decoderPosition: TimeInterval,
         expectedDuration: TimeInterval
