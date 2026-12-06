@@ -419,6 +419,19 @@ jobs:
               }
           }
           print("ECLIPSE_COMPILED_EXTENDED_PASS inputs=\(prefixes.count * corpus.count * suffixes.count) comparisons=\(comparisons)")
+          let concurrentCorpus = prefixes.flatMap { prefix in corpus.flatMap { input in suffixes.map { prefix + input + $0 } } }
+          let referenceBytes = concurrentCorpus.map { Array(ReferenceRedaction.message($0).utf8) }
+          let secondBytes = concurrentCorpus.map { Array(ReferenceRedaction.message(ReferenceRedaction.message($0)).utf8) }
+          for workers in [1, 2, 4, 8, 16] {
+              DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                  for i in stride(from: worker, to: concurrentCorpus.count, by: workers) {
+                      let actual = LogRedaction.message(concurrentCorpus[i])
+                      precondition(Array(actual.utf8) == referenceBytes[i], "Concurrent first-pass mismatch")
+                      precondition(Array(LogRedaction.message(actual).utf8) == secondBytes[i], "Concurrent second-pass mismatch")
+                  }
+              }
+              print("ECLIPSE_REDACTION_CONCURRENT_PASS workers=\(workers) inputs=\(concurrentCorpus.count) comparisons=\(2 * concurrentCorpus.count)")
+          }
           var baseline: [Double] = []
           var candidate: [Double] = []
           for round in 0..<5 {
