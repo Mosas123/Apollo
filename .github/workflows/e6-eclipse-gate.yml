@@ -636,6 +636,113 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/publication-checks"
           "$tmp/publication-checks" "$tmp"
+      - name: Diagnostic integration and legacy boundary inventory
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          checks = 0
+          def check(value, label):
+              global checks
+              assert value, label
+              checks += 1
+              print("ECLIPSE_INTEGRATION_CONTRACT " + label)
+          log = Path("Apollo/Utilities/Log.swift").read_text()
+          app = Path("Apollo/ApolloApp.swift").read_text()
+          storage = Path("Apollo/Settings/StorageSettingsView.swift").read_text()
+          share = Path("Apollo/Utilities/Share.swift").read_text()
+          sync = Path("ApolloTube/ApolloTube/Sync/PlaylistDetailService.swift").read_text()
+          p = plistlib.loads(Path("Apollo/Resources/Info.plist").read_bytes())
+          check(p["UIFileSharingEnabled"] is True, "fileSharingEnabled")
+          check(p["LSSupportsOpeningDocumentsInPlace"] is True, "openingInPlace")
+          check('Add UIFileSharingEnabled bool true' in Path("Apollo.xcodeproj/project.pbxproj").read_text(), "buildFileSharing")
+          check(".documentDirectory" in log and 'appendingPathComponent("log.txt")' in log, "legacyCurrent")
+          check('appendingPathComponent("log.previous.txt")' in log, "legacyPrevious")
+          check("FileLog.shared.beginNewLaunch()" in app, "startup")
+          check("queue.sync" in log and "queue.async" in log, "fileQueue")
+          check("UIActivityViewController(activityItems: items" in share, "nativeShare")
+          check('fileSize(documents.appendingPathComponent("log.txt"))' in storage, "legacyAccounting")
+          check('directorySize(documents.appendingPathComponent("Downloads"))' in storage, "downloadAccounting")
+          check('appendingPathComponent("sync-debug"' in sync and "JSONSerialization.data(withJSONObject: json" in sync, "separateJSONWriter")
+          check('appendingPathComponent("sync-debug"' in app and "pruneSyncDiagnostics()" in app, "separateJSONPruning")
+          check('removeDirectory(Self.documents.appendingPathComponent("sync-debug"))' in storage, "separateJSONCleanup")
+          print("ECLIPSE_INTEGRATION_INVENTORY_PASS checks=" + str(checks))
+          PY
+      - name: Legacy exposure and sanitized recovery characterization
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          // Compose the validated policies in an isolated fixture, not runtime.
+          // A failed cleanup cannot be reported as a successful privacy migration.
+          let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+          let fm = FileManager.default
+          let raw = Data("status=503 token=SYNTHETIC_OLD\n".utf8)
+          let safe = Data("status=503 <secret-redacted>\n".utf8)
+          let musicBytes = Data([0, 1, 2, 255])
+          var checks = 0
+          @MainActor func check(_ value: Bool, line: UInt = #line) {
+              precondition(value, "legacy integration check failed at line \(line)", line: line)
+              checks += 1
+          }
+          for name in ["log.txt", "log.previous.txt"] {
+              for mode in ["normal", "cleanup-failed", "conflict", "publish-failed"] {
+                  FileHandle.standardError.write(Data("ECLIPSE_LEGACY_BEGIN file=\(name) mode=\(mode)\n".utf8))
+                  let box = base.appendingPathComponent(name + "-" + mode)
+                  let documents = box.appendingPathComponent("Documents")
+                  let downloads = documents.appendingPathComponent("Downloads")
+                  let privateRoot = box.appendingPathComponent("Application Support/Diagnostics")
+                  let exportRoot = documents.appendingPathComponent("Diagnostics")
+                  for dir in [downloads, privateRoot, exportRoot] {
+                      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                  }
+                  let music = downloads.appendingPathComponent("sample.bin")
+                  let legacy = documents.appendingPathComponent(name)
+                  let stored = privateRoot.appendingPathComponent(name)
+                  try musicBytes.write(to: music)
+                  try raw.write(to: legacy)
+                  let snapshot = LogRedaction.history(try Data(contentsOf: legacy))
+                  check(snapshot == safe)
+                  let conflict = mode == "conflict"
+                  let oldPrivate = Data("existing private diagnostic\n".utf8)
+                  if conflict { try oldPrivate.write(to: stored) }
+                  if !conflict {
+                      try snapshot.write(to: stored, options: .atomic)
+                      check(try Data(contentsOf: stored) == snapshot)
+                  }
+                  if !conflict && mode != "cleanup-failed" { try fm.removeItem(at: legacy) }
+                  let residual = fm.fileExists(atPath: legacy.path)
+                  check(residual == (conflict || mode == "cleanup-failed"))
+                  if residual { check(try Data(contentsOf: legacy) == raw) }
+                  // Refuse ambiguous history selection on conflict. On cleanup failure
+                  // a verified safe snapshot can still be shared with a residual warning.
+                  var published: URL?
+                  if !conflict && mode != "publish-failed" {
+                      let dir = exportRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                      try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+                      let file = dir.appendingPathComponent(name)
+                      try LogRedaction.history(Data(contentsOf: stored)).write(to: file, options: .withoutOverwriting)
+                      published = file
+                  }
+                  check((published != nil) == (!conflict && mode != "publish-failed"))
+                  if let published {
+                      check(try Data(contentsOf: published) == safe)
+                      check(published.lastPathComponent == name)
+                  } else {
+                      check(try fm.contentsOfDirectory(atPath: exportRoot.path).isEmpty)
+                  }
+                  check(try Data(contentsOf: music) == musicBytes)
+                  check(try Data(contentsOf: stored) == (conflict ? oldPrivate : safe))
+                  print("ECLIPSE_LEGACY_CASE file=\(name) mode=\(mode) residual=\(residual) published=\(published != nil)")
+              }
+          }
+          print("ECLIPSE_LEGACY_INTEGRATION_CANDIDATE_PASS cases=8 checks=\(checks)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/legacy-checks"
+          "$tmp/legacy-checks" "$tmp"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
