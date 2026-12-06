@@ -370,6 +370,25 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/deadline"
           "$tmp/deadline"
+      - name: Direct and cached addon quality dispatch
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("Apollo/Audio/PlaybackManager.swift").read_text()
+          direct = s.split("private func resolveAddon(videoId:",1)[1].split("// MARK: - Automatic lossless upgrade",1)[0]
+          legacy = s.split("private func resolveLegacyPencari",1)[1].split("private func resolvePodcast",1)[0]
+          assert "currentAddonPolicyMatches(policy)" in direct
+          assert "if isAtmosStream {" in direct
+          assert "AddonStreamQualityPolicy.isHiRes(stream)" in direct
+          assert "addonPreference == preference" in legacy
+          assert "policy.accepts(match.stream)" in legacy
+          assert "AddonStreamQualityPolicy.isAtmos(match.stream)" in legacy
+          assert "cached.result.videoId == videoId" in s
+          assert "age.isFinite, age >= 0, age < upgradeTTL" in s
+          assert s.count("cachedUpgrade(videoId: videoId)?.result.streamUrl == upgrade.streamUrl") == 4
+          print("ECLIPSE_DIRECT_CACHED_QUALITY_WIRING_PASS checks=9")
+          PY
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
