@@ -1751,13 +1751,16 @@ actor PlaybackManager {
         return localResult
     }
 
-    private func pauseOutgoingTrack(for incomingVideoId: String) async {
+    private func pauseOutgoingTrack(for incomingVideoId: String, intentGeneration: Int) async {
         await MainActor.run {
-            guard NowPlaying.shared.isPlaying,
+            // UI playing state is not evidence that the outgoing backend is silent.
+            // A stale resolver must never pause a newer selection.
+            guard NowPlaying.shared.playbackGeneration == intentGeneration,
+                  NowPlaying.shared.videoId == incomingVideoId,
                   let previous = PlayerController.shared.currentVideoId,
                   previous != incomingVideoId else { return }
-            // Internal cross-track pause must not impersonate an explicit user Pause.
-            PlayerController.shared.setPaused(true, systemRecovery: true)
+            // Force the actual pause even if the published state is already paused.
+            PlayerController.shared.setPaused(true, forceBackendCommand: true, systemRecovery: true)
             PlayerController.shared.setVolumeOverride(nil)
         }
     }
@@ -1864,7 +1867,7 @@ actor PlaybackManager {
         // video/audio rematching, even when the music beta is enabled.
         if let episode = await queueSong(for: videoId),
            episode.contentKind == .episode || episode.contentKind == .podcast {
-            await pauseOutgoingTrack(for: videoId)
+            await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
             // RSS podcasts are already direct audio URLs; only true YouTube
             // episode carriers go through the YouTube stream resolver here.
             if MusicPlaybackIdentity.isPodcast(videoId) {
@@ -1894,14 +1897,14 @@ actor PlaybackManager {
             )
         }
         if MusicPlaybackIdentity.isLegacyPencari(videoId) {
-            await pauseOutgoingTrack(for: videoId)
+            await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
             let result = try await resolveLegacyPencari(videoId: videoId)
             try await playNetworkResult(result, videoId: videoId, intentGeneration: intentGeneration)
             scheduleUpgradePrefetch(videoId: videoId)
             return result
         }
         if MusicPlaybackIdentity.isExternal(videoId) {
-            await pauseOutgoingTrack(for: videoId)
+            await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
             let result: PlaybackResult
             if MusicPlaybackIdentity.isQobuz(videoId) {
                 result = try await resolveQobuz(videoId: videoId)
@@ -1962,7 +1965,7 @@ actor PlaybackManager {
             var usable = cached.age < 90
             var verifyMs = 0
             if !usable {
-                await pauseOutgoingTrack(for: videoId)
+                await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 let verifyStart = PlaybackPerf.now()
                 usable = await Self.verifyStream(upgrade.streamUrl)
                 verifyMs = PlaybackPerf.elapsedMs(since: verifyStart)
@@ -2032,7 +2035,7 @@ actor PlaybackManager {
         if fastStartAllowed, let cached = await StreamCache.shared.get(videoId: videoId) {
             if let upgrade = prefetchedUpgrade(videoId: videoId),
                Self.shouldPreferUpgrade(upgrade, over: cached) {
-                await pauseOutgoingTrack(for: videoId)
+                await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 let verifyStart = PlaybackPerf.now()
                 if await Self.verifyStream(upgrade.streamUrl) {
                     PlaybackPerf.step(
@@ -2052,7 +2055,7 @@ actor PlaybackManager {
                prefers320FastStart,
                let warmedHigh = searchWarmLossyCache[videoId],
                Date().timeIntervalSince(warmedHigh.at) < 240 {
-                await pauseOutgoingTrack(for: videoId)
+                await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 PlaybackPerf.step(
                     generation: intentGeneration,
                     "warmLossyFastHit",
@@ -2079,7 +2082,7 @@ actor PlaybackManager {
         }
 
         let pauseStart = PlaybackPerf.now()
-        await pauseOutgoingTrack(for: videoId)
+        await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
         PlaybackPerf.step(
             generation: intentGeneration,
             "pauseOutgoing",
