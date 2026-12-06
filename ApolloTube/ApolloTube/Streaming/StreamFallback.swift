@@ -164,13 +164,20 @@ public enum StreamFallback: Sendable {
         providers: StreamResolveProviders = .none
     ) async throws -> PlaybackResult {
         try Task.checkCancellation()
+        let originalScope = await innerTube.requestScope
+        func checkScope() async throws {
+            try Task.checkCancellation()
+            guard await innerTube.requestScope == originalScope else { throw CancellationError() }
+            try Task.checkCancellation()
+        }
+        try await checkScope()
         let totalStart = ProcessInfo.processInfo.systemUptime
         func msSince(_ start: TimeInterval) -> Int {
             max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
         }
 
         if request.policy.useCache, let cached = await cache.get(videoId: request.videoId) {
-            try Task.checkCancellation()
+            try await checkScope()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
             )
@@ -198,7 +205,7 @@ public enum StreamFallback: Sendable {
         let allowSessionSkips = request.chain.count > 1
 
         for entry in request.chain {
-            try Task.checkCancellation()
+            try await checkScope()
             let clientName = entry.client.clientName
             let healthKey = clientName + "|" + entry.client.clientVersion
             if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(healthKey) {
@@ -223,7 +230,7 @@ public enum StreamFallback: Sendable {
             }
 
             do {
-                try Task.checkCancellation()
+                try await checkScope()
                 let resolveStart = ProcessInfo.processInfo.systemUptime
                 let result = try await StreamResolver.resolve(
                     videoId: request.videoId,
@@ -232,7 +239,7 @@ public enum StreamFallback: Sendable {
                     options: options,
                     providers: providers
                 )
-                try Task.checkCancellation()
+                try await checkScope()
                 let resolveMs = msSince(resolveStart)
 
                 var validateMs = 0
@@ -242,7 +249,7 @@ public enum StreamFallback: Sendable {
                         url: result.streamUrl,
                         onStreamRejection: providers.onStreamRejection
                     )
-                    try Task.checkCancellation()
+                    try await checkScope()
                     validateMs = msSince(valStart)
                     guard valid else {
                         lastError = StreamError.validationFailed(result.clientName)
@@ -265,7 +272,9 @@ public enum StreamFallback: Sendable {
                         continue
                     }
                 } else if request.policy.storeInCache {
+                    try await checkScope()
                     await cache.set(videoId: request.videoId, result: result)
+                    try await checkScope()
                 }
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
                 let valPart = validateMs > 0 ? "+val=\(validateMs)ms" : ""
@@ -273,10 +282,12 @@ public enum StreamFallback: Sendable {
                 ApolloTubeLog.notice(
                     "PERF_TUBE videoId=\(request.videoId) winner=\(result.clientName) itag=\(result.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
                 )
+                try await checkScope()
                 return result
             } catch {
                 let kind = FallbackFailureKind.classify(error)
                 if Task.isCancelled || kind == .cancelled { throw CancellationError() }
+                try await checkScope()
                 lastError = error
                 if kind == .accessRestricted {
                     accessWasRestricted = true
@@ -291,17 +302,18 @@ public enum StreamFallback: Sendable {
             }
         }
 
-        try Task.checkCancellation()
+        try await checkScope()
         if request.policy.preferAAC, !accessWasRestricted, let fallback = nonAACFallback {
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=\(fallback.clientName)(nonAAC) itag=\(fallback.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
             )
+            try await checkScope()
             return fallback
         }
 
         if request.policy.expiredCacheFallback, !accessWasRestricted,
            let expired = await cache.getExpired(videoId: request.videoId) {
-            try Task.checkCancellation()
+            try await checkScope()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=expiredCache totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
             )
