@@ -209,7 +209,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
-          seek = s.split("func seek(to time: TimeInterval)",1)[1].split("nonisolated static func ownsResumeSelection(",1)[0]
+          seek = s.split("func seek(to requestedTime: TimeInterval)",1)[1].split("nonisolated static func ownsResumeSelection(",1)[0]
           assert seek.index("Self.ownsResumeSelection(") < seek.index("NowPlaying.shared.clearFailureResume()")
           assert "isBackendAlignedWithSelection" in seek
           assert seek.count("self.sourceEvidenceSeekEpoch == seekEpoch") == 2
