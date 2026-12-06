@@ -61,6 +61,39 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: S5 upstream byte range integrity
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path("Apollo/Audio/LocalAudioProxy.swift").read_text()
+          a = p.index("    private nonisolated static func validatedRangeTotal(")
+          b = p.index("\n    }", a) + len("\n    }")
+          body = p[a:b].replace("private nonisolated static func", "static func")
+          Path(sys.argv[1]).write_text("import Foundation\n enum Policy {\n" + body + "\n}\n" + '''
+          let cases: [(String?,Int64,Int64,Int,Bool)] = [
+              ("bytes 0-9/100",0,9,10,true),("bytes 10-19/*",10,19,10,true),
+              ("bytes 90-99/100",90,109,10,true),("bytes 1-10/100",0,9,10,false),
+              ("bytes 0-10/100",0,9,11,false),("bytes 0-9/100",0,9,9,false),
+              ("bytes 0-9/9",0,9,10,false),(nil,0,9,10,false),
+              ("items 0-9/100",0,9,10,false),("bytes 0-9/",0,9,10,false),
+              ("bytes 0-9/invalid",0,9,10,false),("bytes 9-0/100",9,19,10,false),
+              ("bytes 0-9/100",-1,9,10,false),("bytes 0-9/100",0,9,0,false),
+              ("bytes 0-9/100",0,Int64.max,10,false)
+          ]
+          for (header,start,end,count,expected) in cases {
+              precondition((Policy.validatedRangeTotal(header,start:start,end:end,count:count) != nil) == expected)
+          }
+          print("ECLIPSE_RANGE_INTEGRITY_PASS cases=15")
+          ''')
+          assert "guard let total = validatedRangeTotal(contentRange, start: start, end: end, count: data.count)" in p
+          print("ECLIPSE_RANGE_INTEGRITY_WIRING_PASS checks=1")
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/range"
+          "$tmp/range"
       - name: S5 finite clocks and bounded Range retry
         run: |
           set -euo pipefail
