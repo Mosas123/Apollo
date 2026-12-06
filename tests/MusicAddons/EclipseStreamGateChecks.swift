@@ -143,6 +143,52 @@ struct Checks {
         print("ECLIPSE_PREPARATION_PASS cases=16")
     }
 
+    static func preparationCancellationChecks() async throws {
+        for cancel in [false, true] {
+            for _ in 0..<16 {
+                let gate = EclipseStreamGate(limit: 1)
+                let script = PreparationScript(statuses: [503, 200], headers: ["1", nil])
+                let latch = Latch()
+                let task = Task {
+                    try await EclipsePreparationPolicy.resolve(
+                        request: { try await gate.run { try await script.next() } },
+                        sleep: { seconds in
+                            await script.recordWait(seconds)
+                            await latch.wait()
+                            try Task.checkCancellation()
+                        }
+                    )
+                }
+                let clock = ContinuousClock()
+                let deadline = clock.now.advanced(by: .seconds(5))
+                while true {
+                    let state = await script.snapshot()
+                    if state.1 == [1] { break }
+                    if clock.now >= deadline { throw CheckFailure.timeout }
+                    try await Task.sleep(for: .milliseconds(1))
+                }
+                try await waitFor(gate, active: 0, queued: 0)
+                let unrelated = try await gate.run { 42 }
+                precondition(unrelated == 42)
+                if cancel { task.cancel() }
+                await latch.open()
+                if cancel {
+                    do {
+                        _ = try await task.value
+                        fatalError("Cancelled preparation returned audio")
+                    } catch is CancellationError {}
+                } else {
+                    let data = try await task.value
+                    precondition(data == Data([200]))
+                }
+                let state = await script.snapshot()
+                precondition(state.0 == (cancel ? 1 : 2))
+                try await waitFor(gate, active: 0, queued: 0)
+            }
+        }
+        print("ECLIPSE_PREPARATION_LIFECYCLE_PASS resumed=16 cancelled=16 slotReleased=32 unrelatedProgress=32 drained=32")
+    }
+
     static func main() async throws {
         let gate = EclipseStreamGate(limit: 3)
         let meter = Meter()
@@ -191,6 +237,7 @@ struct Checks {
         precondition(next == 42)
         print("ECLIPSE_GATE_PASS operations=120 peak=\(result.1) cancellation=pass errorRelease=pass")
         try await preparationChecks()
+        try await preparationCancellationChecks()
         try await priorityAdmission()
         print("ECLIPSE_GATE_PRIORITY_PASS rounds=32 reserve=32 overflow=32 fairness=32 drained=32")
         try await deterministicCancellation()
