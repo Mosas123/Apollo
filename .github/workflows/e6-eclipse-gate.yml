@@ -330,6 +330,46 @@ jobs:
           assert "!atmosOnly || AddonStreamQualityPolicy.isAtmos(cached.stream)" in r
           print("ECLIPSE_HIGH_ATMOS_ROUTE_WIRING_PASS checks=11")
           PY
+      - name: Quality deadline and offline isolation
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Audio/PlaybackManager.swift").read_text()
+          d = Path("Apollo/Services/DownloadManager.swift").read_text()
+          start = s.index("    nonisolated static func highAtmosGrace(")
+          end = s.index("\n    }", start) + len("\n    }")
+          assert "Self.highAtmosGrace(seconds: seconds" in s
+          assert "self.cachedUpgrade(videoId: resolvedId) != nil" in s
+          assert "self.cachedUpgrade(videoId: id)?.result.streamUrl == warmedResult.streamUrl" in s
+          assert s.count("!Task.isCancelled, acceptsCurrentUpgrade(result)") == 2
+          assert "let offlinePreferAtmos = false" in d
+          assert "preferHiRes: quality == .hires, preferAtmos: false" in d
+          assert "offlinePolicy.accepts(stream)" in d
+          assert "OfflineAudioFormatPolicy.isVerifiedFLAC(" in d
+          print("ECLIPSE_QUALITY_DEADLINE_OFFLINE_WIRING_PASS checks=8")
+          Path(sys.argv[1]).write_text("enum Policy {\n" + s[start:end] + "\n}\n" + '''
+          var count = 0
+          for budget in [0.0, 0.01, 0.1, 0.25, 0.42, 0.5, 1.2, 6.0, 12.0, 24.0, 30.0] {
+              for interactive in [false, true] {
+                  for full in [false, true] {
+                      let actual = Policy.highAtmosGrace(seconds: budget, interactive: interactive, fullUpgrade: full)
+                      let expected = min(budget - min(0.25, budget / 2), full ? budget : (interactive ? 0.42 : 1.2))
+                      precondition(abs(actual - expected) < 1e-9)
+                      precondition(actual >= 0 && actual <= budget)
+                      if budget > 0 { precondition(actual < budget) }
+                      count += 1
+                  }
+              }
+          }
+          print("ECLIPSE_HIGH_ATMOS_DEADLINE_PASS checks=\(count)")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/deadline"
+          "$tmp/deadline"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
