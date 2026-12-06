@@ -262,12 +262,30 @@ enum LogRedaction {
     private static let urlPattern = #"(?i)\bhttps?://[^\s<>\"']+"#
     private static let headerPattern = #"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*"#
     private static let secretPattern = #"(?i)\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)"#
+    // Quoted structured fields and folded credentials require conservative
+    // handling before the ordinary single-line patterns.
+    private static let structuredSecretPattern = #"(?i)["'](?:authorization|proxy-authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)["']\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,}]+)"#
+    private static let quotedSecretPattern = #"(?i)\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#
+    private static let foldedHeaderPattern = #"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)+"#
+    private static let bearerPattern = #"(?i)\bbearer[ \t]+[^\s,;"'<>]+"#
+    private static let encodedURLPattern = #"(?i)\bhttps?%3a%2f%2f[^\s<>\"']+"#
+    private static let escapedURLPattern = #"(?i)\bhttps?:\\/\\/[^\s<>\"']+"#
     static func message(_ raw: String) -> String {
         var result = raw
         for (pattern, replacement) in [
+            (structuredSecretPattern, "<secret-redacted>"),
+            (quotedSecretPattern, "<secret-redacted>"),
+            (foldedHeaderPattern, "<header-redacted>"),
+            (encodedURLPattern, "<url>"),
+            (escapedURLPattern, "<url>")
+        ] {
+            result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        for (pattern, replacement) in [
             (urlPattern, "<url>"),
             (headerPattern, "<header-redacted>"),
-            (secretPattern, "<secret-redacted>")
+            (secretPattern, "<secret-redacted>"),
+            (bearerPattern, "<secret-redacted>")
         ] {
             result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
         }
