@@ -45,6 +45,7 @@ final class FileLog: @unchecked Sendable {
     private var migrationReady = false
     // A fresh, isolated session must never overwrite unresolved migration evidence.
     private var recoveryLogURL: URL?
+    private var ownedSnapshots = Set<URL>()
 
     func hasLegacyDiagnosticWarning() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -248,6 +249,7 @@ final class FileLog: @unchecked Sendable {
                         let destination = dir.appendingPathComponent(name)
                         try safe.write(to: destination, options: .withoutOverwriting)
                         guard try Data(contentsOf: destination) == safe else { throw ExportError.invalidDestination }
+                        self.ownedSnapshots.insert(destination)
                         continuation.resume(returning: destination)
                     } catch {
                         try? fm.removeItem(at: dir)
@@ -256,6 +258,29 @@ final class FileLog: @unchecked Sendable {
                 } catch {
                     continuation.resume(throwing: error)
                 }
+            }
+        }
+    }
+
+    /// Only release a snapshot issued by this process, after its share activity
+    /// completes. Never recursively delete arbitrary paths or follow a symlink.
+    func releaseSnapshot(_ snapshot: URL) {
+        queue.async {
+            guard self.ownedSnapshots.contains(snapshot) else { return }
+            let fm = FileManager.default
+            let directory = snapshot.deletingLastPathComponent()
+            guard let values = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink != true,
+                  self.regularFile(snapshot),
+                  let children = try? fm.contentsOfDirectory(atPath: directory.path),
+                  children == [snapshot.lastPathComponent] else { return }
+            do {
+                try fm.removeItem(at: snapshot)
+                self.ownedSnapshots.remove(snapshot)
+                // rmdir only removes an empty directory; never recurse.
+                _ = directory.path.withCString { rmdir($0) }
+            } catch {
+                // Preserve the file if cleanup fails; the OS may purge temp storage.
             }
         }
     }
