@@ -1051,6 +1051,8 @@ jobs:
           mkdir "$tmp/documents"
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/integrated-checks"
           FILELOG_TEST_DIR="$tmp/documents" "$tmp/integrated-checks"
+      - name: Isolated ordinary log session regression
+        run: bash scripts/test-apollo-log-session.sh
       - name: Integrated private diagnostic migration
         run: |
           set -euo pipefail
