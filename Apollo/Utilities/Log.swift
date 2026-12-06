@@ -135,56 +135,62 @@ struct AppLogger {
     }
 
     func debug(_ message: String) {
-        emit("DEBUG", message)
+        let safeMessage = LogRedaction.message(message)
+        emit("DEBUG", safeMessage)
         if redact {
-            logger.debug("\(message, privacy: .private)")
+            logger.debug("\(safeMessage, privacy: .private)")
         } else {
-            logger.debug("\(message)")
+            logger.debug("\(safeMessage)")
         }
     }
 
     func info(_ message: String) {
-        emit("INFO", message)
+        let safeMessage = LogRedaction.message(message)
+        emit("INFO", safeMessage)
         if redact {
-            logger.info("\(message, privacy: .private)")
+            logger.info("\(safeMessage, privacy: .private)")
         } else {
-            logger.info("\(message)")
+            logger.info("\(safeMessage)")
         }
     }
 
     func notice(_ message: String) {
-        emit("NOTICE", message)
+        let safeMessage = LogRedaction.message(message)
+        emit("NOTICE", safeMessage)
         if redact {
-            logger.notice("\(message, privacy: .private)")
+            logger.notice("\(safeMessage, privacy: .private)")
         } else {
-            logger.notice("\(message)")
+            logger.notice("\(safeMessage)")
         }
     }
 
     func warning(_ message: String) {
-        emit("WARNING", message)
+        let safeMessage = LogRedaction.message(message)
+        emit("WARNING", safeMessage)
         if redact {
-            logger.warning("\(message, privacy: .private)")
+            logger.warning("\(safeMessage, privacy: .private)")
         } else {
-            logger.warning("\(message)")
+            logger.warning("\(safeMessage)")
         }
     }
 
     func error(_ message: String) {
-        emit("ERROR", message)
+        let safeMessage = LogRedaction.message(message)
+        emit("ERROR", safeMessage)
         if redact {
-            logger.error("\(message, privacy: .private)")
+            logger.error("\(safeMessage, privacy: .private)")
         } else {
-            logger.error("\(message)")
+            logger.error("\(safeMessage)")
         }
     }
 
     func fault(_ message: String) {
-        emit("FAULT", message)
+        let safeMessage = LogRedaction.message(message)
+        emit("FAULT", safeMessage)
         if redact {
-            logger.fault("\(message, privacy: .private)")
+            logger.fault("\(safeMessage, privacy: .private)")
         } else {
-            logger.fault("\(message)")
+            logger.fault("\(safeMessage)")
         }
     }
 }
@@ -199,17 +205,18 @@ enum Log {
             category: "ApolloTube"
         )
         ApolloTubeLog.handler = { message, level in
+            let safeMessage = LogRedaction.message(message)
             switch level {
             case .debug:
-                logger.debug("\(message, privacy: .private)")
+                logger.debug("\(safeMessage, privacy: .private)")
             case .info:
-                logger.info("\(message, privacy: .private)")
+                logger.info("\(safeMessage, privacy: .private)")
             case .notice:
-                logger.notice("\(message, privacy: .public)")
-                FileLog.shared.append("ApolloTube", "NOTICE", message)
+                logger.notice("\(safeMessage, privacy: .public)")
+                FileLog.shared.append("ApolloTube", "NOTICE", safeMessage)
             case .error:
-                logger.error("\(message, privacy: .public)")
-                FileLog.shared.append("ApolloTube", "ERROR", message)
+                logger.error("\(safeMessage, privacy: .public)")
+                FileLog.shared.append("ApolloTube", "ERROR", safeMessage)
             }
         }
     }
