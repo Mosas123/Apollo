@@ -560,7 +560,7 @@ actor LocalAudioProxy {
         switch http.statusCode {
         case 206:
             let contentRange = http.value(forHTTPHeaderField: "Content-Range")
-            let total = parseContentRangeTotal(contentRange)
+            guard let total = validatedRangeTotal(contentRange, start: start, end: end, count: data.count) else { return nil }
             return (data, total)
         case 200:
             // Upstream ignored Range and sent full payload from byte 0.
@@ -578,11 +578,21 @@ actor LocalAudioProxy {
         status == 502 || status == 503 || status == 504
     }
 
-    private nonisolated static func parseContentRangeTotal(_ header: String?) -> Int64? {
-        guard let header else { return nil }
-        let parts = header.split(separator: "/")
+    // Validate the returned byte coordinates before inserting bytes into a chunk.
+    // Unknown total (*) remains supported; an absent or inconsistent range does not.
+    private nonisolated static func validatedRangeTotal(_ header: String?, start: Int64, end: Int64, count: Int) -> Int64?? {
+        guard let header, start >= 0, end >= start, end < Int64.max, count > 0 else { return nil }
+        let fields = header.split(separator: " ")
+        guard fields.count == 2, fields[0].lowercased() == "bytes" else { return nil }
+        let parts = fields[1].split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2 else { return nil }
-        return Int64(parts[1])
+        let bounds = parts[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard bounds.count == 2, let first = Int64(bounds[0]), let last = Int64(bounds[1]),
+              first == start, last >= first, last <= end,
+              last - first + 1 == Int64(count) else { return nil }
+        if parts[1] == "*" { return .some(nil) }
+        guard let total = Int64(parts[1]), total > last else { return nil }
+        return .some(total)
     }
 
     private nonisolated static func fileExtension(for mime: String, remoteURL: URL) -> String {
