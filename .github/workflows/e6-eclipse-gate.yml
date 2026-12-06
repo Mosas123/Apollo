@@ -403,6 +403,22 @@ jobs:
           for input in corpus {
               precondition(CompiledRedaction.message(input) == LogRedaction.message(input))
           }
+          let prefixes = ["", "status=400 ", "🎵 ", "é ", "e\u{301} ", "日本語 ", "مرحبا ", "\u{2028}", "\t", String(repeating: "x", count: 4096) + " "]
+          let suffixes = ["", " bytes=9", " 🎧", "\r\nnext", "\u{2029}", " [end]"]
+          var comparisons = 0
+          for prefix in prefixes {
+              for input in corpus {
+                  for suffix in suffixes {
+                      let raw = prefix + input + suffix
+                      let expected = LogRedaction.message(raw)
+                      let actual = CompiledRedaction.message(raw)
+                      precondition(Array(actual.utf8) == Array(expected.utf8), "Extended byte equivalence mismatch")
+                      precondition(Array(CompiledRedaction.message(actual).utf8) == Array(LogRedaction.message(expected).utf8), "Second pass equivalence mismatch")
+                      comparisons += 2
+                  }
+              }
+          }
+          print("ECLIPSE_COMPILED_EXTENDED_PASS inputs=\(prefixes.count * corpus.count * suffixes.count) comparisons=\(comparisons)")
           var baseline: [Double] = []
           var candidate: [Double] = []
           for round in 0..<5 {
