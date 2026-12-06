@@ -2096,10 +2096,14 @@ extension PlayerController {
                     let decoderPosition = backend.currentTime
                     let mediaDuration = backend.duration
                     let publishedDuration = NowPlaying.shared.duration
-                    let early = PlaybackEndEvidence.isMateriallyEarly(
-                        decoderPosition: decoderPosition,
-                        expectedDuration: mediaDuration > 0 ? mediaDuration : publishedDuration
+                    let terminal = PlaybackEndEvidence.snapshot(
+                        rawPosition: decoderPosition, mediaDuration: mediaDuration,
+                        publishedDuration: publishedDuration,
+                        observedPosition: self.apoloLastObservedPosition,
+                        seekPending: self.pendingSeek != nil || self.sourceEvidenceSeeksInFlight > 0
+                            || self.apoloAudioInterruptionActive
                     )
+                    let early = terminal.classification == .materiallyEarly
                     let elapsedPlaying = firstObservedPlayingAt.map {
                         String(format: "%.3f", Date().timeIntervalSince($0))
                     } ?? "unconfirmed"
@@ -2108,7 +2112,7 @@ extension PlayerController {
                             + "decoderPosition=\(String(format: "%.3f", decoderPosition)) "
                             + "mediaDuration=\(String(format: "%.3f", mediaDuration)) "
                             + "publishedDuration=\(String(format: "%.3f", publishedDuration)) "
-                            + "elapsedPlaying=\(elapsedPlaying) early=\(early) "
+                            + "elapsedPlaying=\(elapsedPlaying) early=\(early) evidence=\(terminal.classification.rawValue) "
                             + "desired=\(self.wantsPlayback)"
                     )
                     if isLiveRadio {
@@ -2117,7 +2121,7 @@ extension PlayerController {
                         self.reportApoloFailure(url: url, videoId: videoId, generation: generation)
                     } else {
                         self.playState.send(.stopped)
-                        NowPlaying.shared.stopped(videoId: videoId, isEof: true)
+                        NowPlaying.shared.stopped(videoId: videoId, isEof: true, terminal: terminal)
                     }
                     return
                 case .failed(let message):
