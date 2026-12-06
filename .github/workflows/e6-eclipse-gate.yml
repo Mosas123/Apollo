@@ -604,6 +604,57 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/cache"
           "$tmp/cache"
+      - name: ApolloTube identical request isolation
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("ApolloTube/ApolloTube/Networking/InnerTubeClient.swift").read_text()
+          start = s.index("struct PlayerRequestKey: Hashable, Sendable")
+          assert 'guard endpoint == "player", auth.cookies.isEmpty, auth.sapisid == nil' in s
+          assert "retryPolicy.jitter == RetryPolicy.innerTube.jitter" in s
+          assert "guard playerRequests.count < 16" in s
+          assert "if let existing = playerRequests[key]" in s
+          assert s.count("guard key.scope == requestScope else { throw CancellationError() }") == 2
+          assert "defer { playerRequests.removeValue(forKey: key) }" in s
+          assert s.count("requestScope = UUID()") == 3
+          Path(sys.argv[1]).write_text("import Foundation\n" + s[start:] + '''
+          let scope = UUID()
+          var request = URLRequest(url: URL(string: "https://example.invalid/player")!)
+          request.httpMethod = "POST"
+          request.httpBody = Data("test".utf8)
+          request.setValue("value", forHTTPHeaderField: "X-Test")
+          let base = PlayerRequestKey(request: request, scope: scope)
+          precondition(base != nil)
+          precondition(base == PlayerRequestKey(request: request, scope: scope))
+          precondition(base != PlayerRequestKey(request: request, scope: UUID()))
+          var changed = request
+          changed.httpBody = Data("other".utf8)
+          precondition(base != PlayerRequestKey(request: changed, scope: scope))
+          changed = request
+          changed.setValue("other", forHTTPHeaderField: "X-Test")
+          precondition(base != PlayerRequestKey(request: changed, scope: scope))
+          changed = request
+          changed.url = URL(string: "https://example.invalid/other")
+          precondition(base != PlayerRequestKey(request: changed, scope: scope))
+          changed = request
+          changed.setValue("synthetic", forHTTPHeaderField: "Authorization")
+          precondition(PlayerRequestKey(request: changed, scope: scope) == nil)
+          changed = request
+          changed.setValue("synthetic", forHTTPHeaderField: "Cookie")
+          precondition(PlayerRequestKey(request: changed, scope: scope) == nil)
+          changed = request
+          changed.httpMethod = "GET"
+          precondition(PlayerRequestKey(request: changed, scope: scope) == nil)
+          print("ECLIPSE_TUBE_REQUEST_KEY_PASS checks=9")
+          print("ECLIPSE_TUBE_REQUEST_WIRING_PASS checks=7")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/request"
+          "$tmp/request"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
