@@ -77,7 +77,7 @@ final class FileLog: @unchecked Sendable {
             guard let self, let url = self.fileURL,
                   self.prepareLaunchFileIfNeeded(url) else { return }
             let stamp = Self.formatter.string(from: Date())
-            let line = "\(stamp) [\(level)][\(category)] \(message)\n"
+            let line = "\(stamp) [\(level)][\(category)] \(LogRedaction.message(message))\n"
             guard let data = line.data(using: .utf8) else { return }
 
             if self.handle == nil {
@@ -247,6 +247,22 @@ enum Log {
 
 
 enum LogRedaction {
+    // Defense in depth for free-form disk logs, not a complete secret detector.
+    private static let urlPattern = #"(?i)\bhttps?://[^\s<>\"']+"#
+    private static let headerPattern = #"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*"#
+    private static let secretPattern = #"(?i)\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)"#
+    static func message(_ raw: String) -> String {
+        var result = raw
+        for (pattern, replacement) in [
+            (urlPattern, "<url>"),
+            (headerPattern, "<header-redacted>"),
+            (secretPattern, "<secret-redacted>")
+        ] {
+            result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        return result.replacingOccurrences(of: #"[\p{Cc}\p{Zl}\p{Zp}]"#, with: " ", options: .regularExpression)
+    }
+
     /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
     static func url(_ raw: String) -> String {
         guard let components = URLComponents(string: raw) else { return "<url>" }
