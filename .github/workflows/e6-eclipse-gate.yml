@@ -61,6 +61,22 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: S5 serialized user seek ownership
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          seek = s.split("func seek(to requestedTime: TimeInterval)",1)[1].split("nonisolated static func ownsResumeSelection(",1)[0]
+          assert "private var latestUserSeekTask: Task<Void, Never>?" in s
+          assert seek.index("let previousSeek = latestUserSeekTask") < seek.index("latestUserSeekTask = Task")
+          assert seek.index("await previousSeek?.value") < seek.index("guard self.sourceEvidenceSeekEpoch == seekEpoch") < seek.index("await self.apoloBackend?.seek(to: time)")
+          assert seek.count("self.sourceEvidenceSeekEpoch == seekEpoch") == 2
+          assert "defer { self.sourceEvidenceSeeksInFlight -= 1 }" in seek
+          deactivate = s.split("private func deactivateApoloPlayback() {",1)[1].split("\n    }",1)[0]
+          assert "latestUserSeekTask = nil" in deactivate
+          print("ECLIPSE_SERIAL_USER_SEEK_WIRING_PASS checks=6")
+          PY
       - name: S5 upstream byte range integrity
         run: |
           set -euo pipefail
