@@ -518,6 +518,103 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/migration-checks"
           "$tmp/migration-checks" "$tmp"
+      - name: Safe diagnostic publication candidate
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          // Experimental publication into a newly created, uniquely owned directory.
+          // Never replace an existing export or publish the original source URL.
+          enum PublicationError: Error { case invalidSource, invalidRoot, injected, mismatch }
+          enum Fault { case none, read, write }
+          func publish(_ source: URL, root: URL, name: String, fault: Fault) throws -> URL {
+              guard ["log.txt", "log.previous.txt"].contains(name) else { throw PublicationError.invalidSource }
+              let sourceValues = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+              guard sourceValues.isRegularFile == true, sourceValues.isSymbolicLink != true else { throw PublicationError.invalidSource }
+              let rootValues = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+              guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else { throw PublicationError.invalidRoot }
+              if fault == .read { throw PublicationError.injected }
+              let safe = LogRedaction.history(try Data(contentsOf: source))
+              let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+              let fm = FileManager.default
+              try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+              do {
+                  let destination = directory.appendingPathComponent(name)
+                  if fault == .write { throw PublicationError.injected }
+                  try safe.write(to: destination, options: .withoutOverwriting)
+                  guard try Data(contentsOf: destination) == safe else { throw PublicationError.mismatch }
+                  return destination
+              } catch {
+                  try? fm.removeItem(at: directory)
+                  throw error
+              }
+          }
+          let fm = FileManager.default
+          let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+          var checks = 0
+          @MainActor func check(_ value: Bool) { precondition(value); checks += 1 }
+          for name in ["log.txt", "log.previous.txt"] {
+              for mode in ["normal", "repeat", "read", "write", "root-link", "root-file", "source-link", "source-missing", "invalid-name"] {
+                  let box = base.appendingPathComponent(name + "-" + mode)
+                  let documents = box.appendingPathComponent("Documents")
+                  let downloads = documents.appendingPathComponent("Downloads")
+                  let privateDir = box.appendingPathComponent("Private")
+                  let exports = documents.appendingPathComponent("Diagnostics")
+                  for directory in [downloads, privateDir, exports] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
+                  let music = downloads.appendingPathComponent("sample.bin")
+                  let musicBytes = Data([0, 1, 2, 255])
+                  try musicBytes.write(to: music)
+                  let source = privateDir.appendingPathComponent(name)
+                  let original = Data("status=503 token=SYNTHETIC_OLD\n".utf8)
+                  let expected = Data("status=503 <secret-redacted>\n".utf8)
+                  if mode == "source-link" {
+                      try fm.createSymbolicLink(at: source, withDestinationURL: music)
+                  } else if mode != "source-missing" {
+                      try original.write(to: source)
+                  }
+                  let existing = exports.appendingPathComponent("existing.txt")
+                  let existingBytes = Data("existing diagnostic\n".utf8)
+                  try existingBytes.write(to: existing)
+                  var root = exports
+                  if mode == "root-link" {
+                      root = documents.appendingPathComponent("Linked")
+                      try fm.createSymbolicLink(at: root, withDestinationURL: downloads)
+                  } else if mode == "root-file" {
+                      root = existing
+                  }
+                  let requestedName = mode == "invalid-name" ? "../Downloads/sample.bin" : name
+                  let fault: Fault = mode == "read" ? .read : mode == "write" ? .write : .none
+                  let before = try fm.contentsOfDirectory(atPath: exports.path).sorted()
+                  let result = try? publish(source, root: root, name: requestedName, fault: fault)
+                  let succeeds = mode == "normal" || mode == "repeat"
+                  check((result != nil) == succeeds)
+                  check(try Data(contentsOf: music) == musicBytes)
+                  check(try Data(contentsOf: existing) == existingBytes)
+                  if mode != "source-link" && mode != "source-missing" {
+                      check(try Data(contentsOf: source) == original)
+                  }
+                  if let result {
+                      check(try Data(contentsOf: result) == expected)
+                      check(result.lastPathComponent == name)
+                      check(result.deletingLastPathComponent().deletingLastPathComponent() == exports)
+                      if mode == "repeat" {
+                          let second = try publish(source, root: root, name: name, fault: .none)
+                          check(second != result)
+                          check(try Data(contentsOf: second) == expected)
+                          check(try Data(contentsOf: result) == expected)
+                      }
+                  } else {
+                      check(try fm.contentsOfDirectory(atPath: exports.path).sorted() == before)
+                  }
+                  print("ECLIPSE_PUBLICATION_CASE file=\(name) mode=\(mode) success=\(result != nil)")
+              }
+          }
+          print("ECLIPSE_SAFE_PUBLICATION_CANDIDATE_PASS cases=18 checks=\(checks)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/publication-checks"
+          "$tmp/publication-checks" "$tmp"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
