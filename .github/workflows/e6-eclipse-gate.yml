@@ -218,3 +218,52 @@ jobs:
           assert '\\(message' not in section
           print("ECLIPSE_OSLOG_WIRING_PASS appLevels=6 bridgeLevels=4")
           PY
+      - name: FileLog persistence and rotation
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          export FILELOG_TEST_DIR="$tmp"
+          { echo 'import Foundation'; sed -n '/^final class FileLog:/,/^}$/p' Apollo/Utilities/Log.swift; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          old = '''FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
+                      .first?
+                      .appendingPathComponent("log.txt")'''
+          assert s.count(old) == 1
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!).appendingPathComponent("log.txt")')
+          p.write_text(s)
+          PY
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let file = FileLog.shared
+          let url = file.fileURL!
+          let previous = url.deletingLastPathComponent().appendingPathComponent("log.previous.txt")
+          try Data("prior-session\n".utf8).write(to: url)
+          file.append("player", "INFO", "HTTP status=400 token=SYNTHETIC_SECRET bytes=9")
+          file.beginNewLaunch()
+          let first = try String(contentsOf: url, encoding: .utf8)
+          precondition(first.contains("HTTP status=400 <secret-redacted> bytes=9"))
+          precondition(!first.contains("SYNTHETIC_SECRET"))
+          precondition(try! String(contentsOf: previous, encoding: .utf8) == "prior-session\n")
+          file.beginNewLaunch()
+          precondition(try! String(contentsOf: url, encoding: .utf8) == first)
+          file.append("player", "INFO", "https://example.invalid/SYNTHETIC_SECRET")
+          file.beginNewLaunch()
+          precondition(try! String(contentsOf: url, encoding: .utf8).contains("<url>"))
+          file.append("player", "INFO", String(repeating: "x", count: 1_010_000))
+          file.beginNewLaunch()
+          precondition((try! Data(contentsOf: url)).count > 1_000_000)
+          file.append("player", "INFO", "ROTATION_END token=SYNTHETIC_SECRET")
+          file.beginNewLaunch()
+          let final = try String(contentsOf: url, encoding: .utf8)
+          precondition(final.contains("ROTATION_END <secret-redacted>"))
+          precondition(!final.contains("SYNTHETIC_SECRET") && !final.contains("HTTP status=400"))
+          precondition(final.utf8.count < 1024)
+          precondition(try! String(contentsOf: previous, encoding: .utf8) == "prior-session\n")
+          print("ECLIPSE_FILELOG_PERSISTENCE_PASS checks=10")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/filelog-checks"
+          "$tmp/filelog-checks"
