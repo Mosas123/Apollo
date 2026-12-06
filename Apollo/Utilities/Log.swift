@@ -90,6 +90,43 @@ final class FileLog: @unchecked Sendable {
         }
     }
 
+    enum ExportError: Error { case unavailable, invalidSource, invalidDestination }
+
+    /// Export only an immutable sanitized snapshot; never hand the original
+    /// Documents URL to a share activity. Serialize with rotation and appends.
+    func exportSnapshot(previous: Bool) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    guard let current = self.fileURL else { throw ExportError.unavailable }
+                    let name = previous ? "log.previous.txt" : "log.txt"
+                    let source = current.deletingLastPathComponent().appendingPathComponent(name)
+                    let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                    guard values.isRegularFile == true, values.isSymbolicLink != true else {
+                        throw ExportError.invalidSource
+                    }
+                    let safe = LogRedaction.history(try Data(contentsOf: source))
+                    let fm = FileManager.default
+                    // Fresh private temporary directory; user can Save to Files
+                    // through the native share sheet. No writes into Downloads.
+                    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+                    do {
+                        let destination = dir.appendingPathComponent(name)
+                        try safe.write(to: destination, options: .withoutOverwriting)
+                        guard try Data(contentsOf: destination) == safe else { throw ExportError.invalidDestination }
+                        continuation.resume(returning: destination)
+                    } catch {
+                        try? fm.removeItem(at: dir)
+                        throw error
+                    }
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     func append(_ category: String, _ level: String, _ message: String) {
         queue.async { [weak self] in
             guard let self, let url = self.fileURL,
