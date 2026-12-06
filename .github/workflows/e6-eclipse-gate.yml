@@ -254,19 +254,27 @@ jobs:
           let previous = url.deletingLastPathComponent().appendingPathComponent("log.previous.txt")
           if ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] == "reset" {
               try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-              file.append("player", "INFO", "DROPPED_BEFORE_RESET")
+              file.append("player", "INFO", "BEFORE_RESET token=SYNTHETIC_NEW")
               file.beginNewLaunch()
               var directory: ObjCBool = false
               precondition(FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue)
+              let roots = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("recovery-") }
+              precondition(roots.count == 1)
+              let recovery = roots[0].appendingPathComponent("log.txt")
+              let before = try String(contentsOf: recovery, encoding: .utf8)
+              precondition(before.contains("BEFORE_RESET <secret-redacted>") && !before.contains("SYNTHETIC_NEW"))
               try FileManager.default.removeItem(at: url)
-              try Data("old status=503 token=SYNTHETIC_OLD\n".utf8).write(to: url)
+              let old = Data("old status=503 token=SYNTHETIC_OLD\n".utf8)
+              try old.write(to: url)
               file.append("player", "INFO", "RECOVERED status=200")
               file.beginNewLaunch()
-              let current = try String(contentsOf: url, encoding: .utf8)
-              precondition(current.contains("RECOVERED status=200"))
-              precondition(!current.contains("DROPPED_BEFORE_RESET") && !current.contains("old status=503"))
-              precondition(try! String(contentsOf: previous, encoding: .utf8) == "old status=503 <secret-redacted>\n")
-              print("ECLIPSE_FILELOG_RESET_FAILURE_PASS checks=4")
+              let current = try String(contentsOf: recovery, encoding: .utf8)
+              precondition(current.hasPrefix(before) && current.contains("RECOVERED status=200"))
+              precondition(try! Data(contentsOf: url) == old)
+              precondition(!FileManager.default.fileExists(atPath: previous.path))
+              let finalRoots = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("recovery-") }
+              precondition(finalRoots == roots)
+              print("ECLIPSE_FILELOG_RESET_FAILURE_PASS checks=7")
               exit(0)
           }
           if ["existing-backup", "empty-backup"].contains(ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] ?? "") {
