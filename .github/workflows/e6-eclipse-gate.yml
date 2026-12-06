@@ -465,7 +465,7 @@ jobs:
           let safe = Data("status=503 <secret-redacted>\n".utf8)
           let download = Data([0, 1, 2, 255])
           var checks = 0
-          func check(_ value: Bool) { precondition(value); checks += 1 }
+          @MainActor func check(_ value: Bool) { precondition(value); checks += 1 }
           for name in ["log.txt", "log.previous.txt"] {
               for mode in ["normal", "read", "write", "remove", "conflict", "absent", "symlink"] {
                   let sandbox = root.appendingPathComponent(name + "-" + mode)
