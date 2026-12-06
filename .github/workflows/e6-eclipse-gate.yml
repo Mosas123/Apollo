@@ -61,6 +61,142 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: S5 deterministic suspended seek worker
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/Test.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path("Apollo/Audio/PlaybackIntentGuard.swift").read_text()
+          s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          def extract(src, start):
+              a = src.index(start)
+              b = src.index("\n    }", a)+6
+              return src[a:b]
+          a = p.index("struct LatestSeekSlot<Value> {")
+          slot = p[a:p.index("\n}",a)+2]
+          a = s.index("    private struct UserSeekCommand")
+          fields = s[a:s.index("    private var apoloMonitorTask",a)]
+          a = s.index("    func seek(to requestedTime:")
+          methods = s[a:s.index("    func setPaused(",a)]
+          ownership = extract(s,"    nonisolated static func ownsRendererEvent(")
+          a = p.index("enum PlaybackClockPolicy {")
+          clock = p[a:p.index("\n}",a)+2]
+          Path(sys.argv[1]).write_text('import Foundation\n'+slot+'\n'+clock+'''
+          enum Kind { case music, radio }
+          @MainActor final class NowPlaying {
+              static let shared = NowPlaying()
+              var playbackKind = Kind.music
+              var playbackGeneration = 1
+              var videoId: String? = "A"
+              var currentTime = 0.0
+              func clearFailureResume() {}
+          }
+          @MainActor final class Backend {
+              var calls: [Double] = []
+              var waiting: CheckedContinuation<Void,Never>?
+              var arrival: CheckedContinuation<Void,Never>?
+              func seek(to time: Double) async {
+                  calls.append(time)
+                  await withCheckedContinuation { c in
+                      precondition(waiting == nil)
+                      waiting = c
+                      arrival?.resume(); arrival = nil
+                  }
+              }
+              func waitForCall(_ count: Int) async {
+                  if calls.count < count {
+                      await withCheckedContinuation { arrival = $0 }
+                  }
+                  precondition(calls.count == count && waiting != nil)
+              }
+              func release() {
+                  let c = waiting
+                  waiting = nil
+                  precondition(c != nil)
+                  c?.resume()
+              }
+          }
+          @MainActor final class Controller {
+              var duration = 20000.0
+              var apoloIsActive = true
+              var isBackendAlignedWithSelection = true
+              var currentVideoId: String? = "A"
+              var pendingVideoId: String?
+              var apoloGeneration: UInt64 = 1
+              var apoloSelectionGeneration: Int? = 1
+              var apoloLastObservedPosition: Double?
+              var pendingSeek: (target: Double, deadline: Date)?
+              var sourceEvidenceSeekEpoch: UInt64 = 0
+              var sourceEvidenceSeeksInFlight = 0
+              var apoloBackend: Backend? = Backend()
+              var updates = 0
+              func updateNowPlayingProgress() { updates += 1 }
+          '''+fields+methods+ownership+'''
+              func worker() -> Task<Void,Never>? { latestUserSeekTask }
+              func replace() {
+                  apoloGeneration += 1
+                  invalidateUserSeekWorker()
+                  NowPlaying.shared.videoId = "B"
+                  NowPlaying.shared.playbackGeneration += 1
+                  currentVideoId = "B"
+                  apoloSelectionGeneration = NowPlaying.shared.playbackGeneration
+                  apoloBackend = Backend()
+              }
+              func invalidate() { invalidateUserSeekWorker() }
+              var pending: Bool { userSeekSlot.hasPending }
+          }
+          @main struct Test {
+              @MainActor static func main() async {
+                  let c = Controller()
+                  let old = c.apoloBackend!
+                  c.seek(to: 1)
+                  await old.waitForCall(1)
+                  let first = c.worker()!
+                  for n in 2...10001 { c.seek(to: Double(n)) }
+                  precondition(c.sourceEvidenceSeeksInFlight == 1 && c.pending)
+                  precondition(old.calls == [1] && c.updates == 0)
+                  old.release()
+                  await old.waitForCall(2)
+                  precondition(old.calls == [1,10001] && c.updates == 0 && !c.pending)
+                  old.release()
+                  await first.value
+                  precondition(c.updates == 1 && c.worker() == nil && c.sourceEvidenceSeeksInFlight == 0)
+                  c.seek(to: 2)
+                  await old.waitForCall(3)
+                  let obsolete = c.worker()!
+                  c.seek(to: 3)
+                  c.replace()
+                  precondition(!c.pending)
+                  let fresh = c.apoloBackend!
+                  c.seek(to: 4)
+                  await fresh.waitForCall(1)
+                  let current = c.worker()!
+                  old.release()
+                  await obsolete.value
+                  precondition(c.worker() != nil && c.sourceEvidenceSeeksInFlight == 1 && c.updates == 1)
+                  precondition(old.calls == [1,10001,2])
+                  fresh.release()
+                  await current.value
+                  precondition(c.updates == 2 && c.worker() == nil && c.sourceEvidenceSeeksInFlight == 0)
+                  c.seek(to: 5)
+                  await fresh.waitForCall(2)
+                  let cancelled = c.worker()!
+                  c.seek(to: 6)
+                  c.invalidate()
+                  fresh.release()
+                  await cancelled.value
+                  precondition(fresh.calls == [4,5] && !c.pending && c.updates == 2)
+                  precondition(c.worker() == nil && c.sourceEvidenceSeeksInFlight == 0)
+                  print("ECLIPSE_SUSPENDED_SEEK_WORKER_PASS burst=10000 scenarios=3")
+              }
+          }
+          ''')
+          PY
+          swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library "$tmp/Test.swift" -o "$tmp/worker"
+          "$tmp/worker"
       - name: S5 bounded user seek coalescing
         run: |
           set -euo pipefail
