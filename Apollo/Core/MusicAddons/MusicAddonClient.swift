@@ -464,9 +464,7 @@ actor MusicAddonClient {
         if eclipseMode {
             // Shared across client instances, including preload and recovery.
             // Do not occupy a slot for catalogue calls or media byte ranges.
-            return try await EclipseStreamGate.shared.run {
-                try await self.eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
-            }
+            return try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
         }
         return try await stremioStream(
             type: type, id: id, preferAtmos: preferAtmos,
@@ -495,7 +493,8 @@ actor MusicAddonClient {
         ) else {
             throw MusicAddonClientError.invalidURL
         }
-        guard let data = await fetch(url),
+        let data = try await fetchEclipseStream(url)
+        guard
               let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
               let raw = root["url"] as? String,
@@ -696,6 +695,28 @@ actor MusicAddonClient {
         return data
     }
 
+    // Retry only the Eclipse JSON resolution endpoint, never media ranges.
+    private func fetchEclipseStream(_ url: URL) async throws -> Data {
+        try await EclipsePreparationPolicy.resolve { 
+            // Each attempt owns its gate slot only while the HTTP request runs.
+            try await EclipseStreamGate.shared.run {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 15
+                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      data.count <= 8 * 1024 * 1024 else {
+                    throw MusicAddonClientError.noStream
+                }
+                return EclipsePreparationPolicy.Reply(
+                    status: http.statusCode,
+                    retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+                    data: data
+                )
+            }
+        }
+    }
+
     private func fetch(_ url: URL) async -> Data? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -848,5 +869,50 @@ actor EclipseStreamGate {
         }
         priorityStreak = index == 0 ? 0 : priorityStreak + 1
         waiters.remove(at: index).continuation.resume()
+    }
+}
+
+enum EclipsePreparationPolicy {
+    struct Reply: Sendable {
+        let status: Int
+        let retryAfter: String?
+        let data: Data
+    }
+    enum Failure: Error, Equatable {
+        case http(Int)
+        case preparationExhausted
+    }
+
+    // Conservative client limits: at most 2 retries, 30 seconds total
+    // scheduled waiting. Missing or malformed headers do not trigger retry.
+    static func delay(status: Int, header: String?, remaining: Int) -> Int? {
+        guard status == 503, remaining > 0,
+              let header, let seconds = Int(header.trimmingCharacters(in: .whitespaces)),
+              seconds >= 0 else { return nil }
+        let delay = max(1, min(30, seconds))
+        return delay <= remaining ? delay : nil
+    }
+
+    static func resolve(
+        request: @Sendable () async throws -> Reply,
+        sleep: @Sendable (Int) async throws -> Void = { seconds in
+            try await Task.sleep(for: .seconds(seconds))
+        }
+    ) async throws -> Data {
+        var remaining = 30
+        for attempt in 0...2 {
+            try Task.checkCancellation()
+            let reply = try await request()
+            try Task.checkCancellation()
+            if (200..<300).contains(reply.status) { return reply.data }
+            guard reply.status == 503 else { throw Failure.http(reply.status) }
+            guard attempt < 2,
+                  let seconds = delay(status: reply.status, header: reply.retryAfter, remaining: remaining) else {
+                throw Failure.preparationExhausted
+            }
+            remaining -= seconds
+            try await sleep(seconds)
+        }
+        throw Failure.preparationExhausted
     }
 }
