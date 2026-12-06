@@ -167,7 +167,16 @@ final class PlayerController {
     }
     private var sourceEvidenceSeekEpoch: UInt64 = 0
     private var sourceEvidenceSeeksInFlight = 0
+    private struct UserSeekCommand {
+        let time: TimeInterval
+        let seekEpoch: UInt64
+        let generation: UInt64
+        let selection: Int?
+        let videoId: String?
+    }
+    private var userSeekSlot = LatestSeekSlot<UserSeekCommand>()
     private var latestUserSeekTask: Task<Void, Never>?
+    private var userSeekWorkerID: UInt64 = 0
     private var apoloMonitorTask: Task<Void, Never>?
     private var apoloTrackingTask: Task<Void, Never>?
     var isApoloActive: Bool { apoloIsActive }
@@ -517,32 +526,52 @@ extension PlayerController {
         apoloLastObservedPosition = nil
         pendingSeek = (time, Date().addingTimeInterval(1.5))
         NowPlaying.shared.currentTime = time
+        userSeekSlot.submit(UserSeekCommand(time: time, seekEpoch: seekEpoch,
+            generation: generation, selection: selection, videoId: videoId))
+        guard latestUserSeekTask == nil else { return }
+        userSeekWorkerID &+= 1
+        let workerID = userSeekWorkerID
         sourceEvidenceSeeksInFlight += 1
-        let previousSeek = latestUserSeekTask
         latestUserSeekTask = Task { @MainActor [weak self] in
-            // Serialize user seeks; superseded queued commands fail the epoch guard.
-            await previousSeek?.value
             guard let self else { return }
-            defer { self.sourceEvidenceSeeksInFlight -= 1 }
-            guard self.sourceEvidenceSeekEpoch == seekEpoch,
-                  Self.ownsRendererEvent(
-                    active: self.apoloIsActive, cancelled: Task.isCancelled,
-                    eventID: videoId, selectedID: NowPlaying.shared.videoId,
-                    eventEpoch: generation, rendererEpoch: self.apoloGeneration,
-                    eventSelection: selection, loadedSelection: self.apoloSelectionGeneration,
-                    selectedGeneration: NowPlaying.shared.playbackGeneration
-                  ) else { return }
-            await self.apoloBackend?.seek(to: time)
-            guard self.sourceEvidenceSeekEpoch == seekEpoch,
-                  Self.ownsRendererEvent(
-                    active: self.apoloIsActive, cancelled: Task.isCancelled,
-                    eventID: videoId, selectedID: NowPlaying.shared.videoId,
-                    eventEpoch: generation, rendererEpoch: self.apoloGeneration,
-                    eventSelection: selection, loadedSelection: self.apoloSelectionGeneration,
-                    selectedGeneration: NowPlaying.shared.playbackGeneration
-                  ) else { return }
-            self.updateNowPlayingProgress()
+            defer {
+                self.sourceEvidenceSeeksInFlight -= 1
+                if self.userSeekWorkerID == workerID {
+                    self.latestUserSeekTask = nil
+                }
+            }
+            while !Task.isCancelled, self.userSeekWorkerID == workerID,
+                  let command = self.userSeekSlot.take() {
+                let (time, seekEpoch, generation, selection, videoId) =
+                    (command.time, command.seekEpoch, command.generation, command.selection, command.videoId)
+                guard self.sourceEvidenceSeekEpoch == seekEpoch,
+                      Self.ownsRendererEvent(
+                        active: self.apoloIsActive, cancelled: Task.isCancelled,
+                        eventID: videoId, selectedID: NowPlaying.shared.videoId,
+                        eventEpoch: generation, rendererEpoch: self.apoloGeneration,
+                        eventSelection: selection, loadedSelection: self.apoloSelectionGeneration,
+                        selectedGeneration: NowPlaying.shared.playbackGeneration
+                      ) else { continue }
+                await self.apoloBackend?.seek(to: time)
+                guard self.sourceEvidenceSeekEpoch == seekEpoch,
+                      self.userSeekWorkerID == workerID,
+                      Self.ownsRendererEvent(
+                        active: self.apoloIsActive, cancelled: Task.isCancelled,
+                        eventID: videoId, selectedID: NowPlaying.shared.videoId,
+                        eventEpoch: generation, rendererEpoch: self.apoloGeneration,
+                        eventSelection: selection, loadedSelection: self.apoloSelectionGeneration,
+                        selectedGeneration: NowPlaying.shared.playbackGeneration
+                      ) else { continue }
+                self.updateNowPlayingProgress()
+            }
         }
+    }
+
+    private func invalidateUserSeekWorker() {
+        userSeekWorkerID &+= 1
+        userSeekSlot.clear()
+        latestUserSeekTask?.cancel()
+        latestUserSeekTask = nil
     }
 
     nonisolated static func ownsResumeSelection(
@@ -1417,7 +1446,7 @@ extension PlayerController {
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
         apoloGeneration &+= 1
-        latestUserSeekTask = nil
+        invalidateUserSeekWorker()
         apoloSelectionGeneration = nil
         apoloLastObservedPosition = nil
         apoloMonitorTask?.cancel()
@@ -1702,6 +1731,7 @@ extension PlayerController {
         let totalLeadMs = Int(Date().timeIntervalSince(seekStarted) * 1000)
 
         apoloGeneration &+= 1
+        invalidateUserSeekWorker()
         let newGeneration = apoloGeneration
         apoloSelectionGeneration = intentGeneration
         apoloLastObservedPosition = nil
