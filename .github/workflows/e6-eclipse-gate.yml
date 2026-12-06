@@ -320,3 +320,41 @@ jobs:
           mkdir "$tmp/reset-failure" "$tmp/backup-failure"
           FILELOG_TEST_DIR="$tmp/reset-failure" FILELOG_TEST_FAILURE=reset "$tmp/filelog-checks"
           FILELOG_TEST_DIR="$tmp/backup-failure" FILELOG_TEST_FAILURE=backup "$tmp/filelog-checks"
+      - name: Adversarial redaction characterization
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let cases: [(String, String)] = [
+              ("json_token", #"{"token":"SYNTHETIC_MARKER"}"#),
+              ("json_authorization", #"{"Authorization":"Bearer SYNTHETIC_MARKER"}"#),
+              ("json_api_key", #"{"api_key":"SYNTHETIC_MARKER"}"#),
+              ("camel_token", "accessToken=SYNTHETIC_MARKER"),
+              ("standalone_bearer", "Bearer SYNTHETIC_MARKER"),
+              ("folded_header", "Authorization: Bearer\n SYNTHETIC_MARKER"),
+              ("quoted_multiline", "password=\"first\nSYNTHETIC_MARKER\""),
+              ("escaped_quote", #"password="first\"SYNTHETIC_MARKER""#),
+              ("encoded_url", "https%3A%2F%2Fexample.invalid%2FSYNTHETIC_MARKER"),
+              ("escaped_url", #"https:\/\/example.invalid\/SYNTHETIC_MARKER"#),
+              ("plain_token", "token=SYNTHETIC_MARKER"),
+              ("plain_header", "Authorization: Bearer SYNTHETIC_MARKER"),
+              ("plain_url", "https://example.invalid/SYNTHETIC_MARKER"),
+              ("uppercase_key", "API_KEY=SYNTHETIC_MARKER"),
+              ("quoted_value", "password='SYNTHETIC_MARKER value'"),
+              ("multiple_keys", "token=SYNTHETIC_MARKER secret=SYNTHETIC_MARKER")
+          ]
+          var protectedCount = 0
+          for (name, raw) in cases {
+              let output = LogRedaction.message(raw)
+              let protected = !output.contains("SYNTHETIC_MARKER")
+              if protected { protectedCount += 1 }
+              print("REDACTION_CHARACTERIZATION \(name) protected=\(protected)")
+          }
+          let controls = cases.suffix(6)
+          precondition(controls.allSatisfy { !LogRedaction.message($0.1).contains("SYNTHETIC_MARKER") })
+          print("ECLIPSE_ADVERSARIAL_CHARACTERIZATION cases=\(cases.count) protected=\(protectedCount) residual=\(cases.count-protectedCount)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/adversarial"
+          "$tmp/adversarial"
