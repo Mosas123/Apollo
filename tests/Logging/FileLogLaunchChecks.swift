@@ -4,10 +4,10 @@ import Foundation
 struct FileLogLaunchChecks {
     static func main() throws {
         guard let url = FileLog.shared.fileURL else {
-            fatalError("Documents/log.txt unavailable in macOS test runner")
+            fatalError("Private diagnostic log unavailable in macOS test runner")
         }
-        // Only the temporary runner's Documents path is touched; restore any
-        // pre-existing file after checking the actual production FileLog type.
+        // The test script redirects private and legacy roots to a fresh fixture.
+        // Restore any pre-existing fixture after checking the real FileLog type.
         let previousURL = url.deletingLastPathComponent()
             .appendingPathComponent("log.previous.txt")
         let previous = try? Data(contentsOf: url)
