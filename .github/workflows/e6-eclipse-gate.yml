@@ -111,3 +111,27 @@ jobs:
           swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library Apollo/Settings/MusicQualityMode.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift "$tmp/Diagnostic.swift" "$tmp/Checks.swift" -o "$tmp/privacy"
           "$tmp/privacy"
           grep -Fq 'AddonAcceptedStreamDiagnostic.message(stream, atmos: isAtmosStream, requested: policy.allowAtmos)' Apollo/Audio/PlaybackManager.swift
+      - name: Inventory privacy-sensitive logging paths
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re
+          root = pathlib.Path("Apollo")
+          patterns = {
+              "export": r"(?i)export.{0,30}log|log.{0,30}export|OSLogStore|ShareLink",
+              "transport": r"(?i)URLSession|HTTPURLResponse|allHTTPHeaderFields|localizedDescription",
+              "logging": r"\b(?:Log\.\w+\.\w+|NSLog|print|os_log)\s*\(",
+              "sensitive": r"(?i)authorization|bearer|token|credential|api.?key|cookie|streamUrl"
+          }
+          counts = {key: 0 for key in patterns}
+          files = sorted(root.rglob("*.swift"))
+          for path in files:
+              lines = path.read_text(encoding="utf-8").splitlines()
+              hits = {key: [i+1 for i, line in enumerate(lines) if re.search(pattern, line)] for key, pattern in patterns.items()}
+              for key in counts:
+                  counts[key] += len(hits[key])
+              if hits["export"] or (hits["logging"] and (hits["transport"] or hits["sensitive"])):
+                  print("PRIVACY_INVENTORY", path, " ".join(f"{key}={','.join(map(str, hits[key])) or '-'}" for key in patterns))
+          assert files
+          print("PRIVACY_INVENTORY_DONE", "files=" + str(len(files)), " ".join(f"{key}={value}" for key, value in counts.items()))
+          PY
