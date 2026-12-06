@@ -61,6 +61,51 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: S5 terminal clock evidence regression
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Audio/PlaybackIntentGuard.swift").read_text()
+          start = s.index("enum PlaybackEndEvidence {")
+          end = s.index("\n}", start) + 2
+          Path(sys.argv[1]).write_text("import Foundation\n" + s[start:end] + '''
+          let cases: [(Double, Double, Double, Double?, Bool, PlaybackEndEvidence.Classification)] = [
+              (0,0,189.192,188.4,false,.nearEnd),
+              (0,0,189.192,nil,false,.unknown),
+              (0,0,0,nil,false,.unknown),
+              (0,0,189.192,188.4,true,.unknown),
+              (162.786,200,200,nil,false,.materiallyEarly),
+              (189,189.192,190,nil,false,.nearEnd),
+              (.nan,189,190,188,false,.nearEnd),
+              (0,189,190,.infinity,false,.unknown),
+              (5,10,10,nil,false,.unknown),
+              (20,200,200,nil,false,.materiallyEarly),
+              (0,.nan,189,188,false,.nearEnd),
+              (188,189,189,nil,true,.unknown)
+          ]
+          for (raw, media, published, observed, pending, expected) in cases {
+              let snapshot = PlaybackEndEvidence.snapshot(rawPosition: raw, mediaDuration: media, publishedDuration: published, observedPosition: observed, seekPending: pending)
+              precondition(snapshot.classification == expected)
+          }
+          let snapshot = PlaybackEndEvidence.snapshot(rawPosition: 0, mediaDuration: 0, publishedDuration: 189.192, observedPosition: 188.4, seekPending: false)
+          precondition(snapshot.position == 188.4 && snapshot.duration == 189.192)
+          print("ECLIPSE_TERMINAL_EVIDENCE_PASS cases=12 snapshotChecks=2")
+          ''')
+          p = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          n = Path("Apollo/Audio/NowPlaying.swift").read_text()
+          assert "terminal: terminal" in p
+          assert "self.sourceEvidenceSeeksInFlight > 0" in p
+          assert "terminal?.classification" in n
+          assert "duration = terminalDuration" in n
+          assert "guard PlayerController.shared.canAdvanceQueueAutomatically" in n
+          print("ECLIPSE_TERMINAL_EVIDENCE_WIRING_PASS checks=5")
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/eof"
+          "$tmp/eof"
       - name: Renderer event ownership regression
         run: |
           set -euo pipefail
