@@ -30,6 +30,89 @@ jobs:
           assert body.index("explicitlyPausedSelectionGeneration = paused") < body.index("ADDON_PLAY_DEFER_UNALIGNED")
           print("ECLIPSE_ADDON_SELECTION_FENCE_WIRING_PASS checks=11")
           PY
+      - name: Atmos independent stereo policy characterization
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          fixture = Path("tests/MusicAddons/AddonQualityPolicyChecks.swift").read_text().split("@main",1)[0]
+          Path(sys.argv[1]).write_text(fixture)
+          PY
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          // Characterize the actual production policy against the proposed
+          // independent Atmos contract, not a replacement implementation.
+          let streams = [
+              AddonStream(qualityTier: "Atmos", mimeType: "audio/mp4"),
+              AddonStream(qualityTier: "High", mimeType: "audio/eac3"),
+              AddonStream(qualityTier: "Lossless", mimeType: "audio/flac", bitDepth: 16, sampleRateHz: 44_100),
+              AddonStream(qualityTier: "Lossless", mimeType: "audio/flac", isHiRes: true, bitDepth: 24, sampleRateHz: 96_000),
+              AddonStream(qualityTier: "High", mimeType: "audio/mp4"),
+              AddonStream(qualityTier: "Standard", mimeType: "audio/mpeg")
+          ]
+          var configurations = 0
+          var comparisons = 0
+          var mismatches = 0
+          var stereoMismatches = 0
+          var atmosphereMismatches = 0
+          for master in [false, true] {
+              for network in ["wifi", "cellular"] {
+                  for wifi in 0..<4 {
+                      for cellular in 0..<4 {
+                          for dolby in ["off", "automatic", "always"] {
+                              for spatial in [false, true] {
+                                  let selected = network == "wifi" ? wifi : cellular
+                                  let tier = !master && selected >= 2 ? 1 : selected
+                                  let mode: MusicQualityMode = tier < 2 ? .high : (tier == 2 ? .auto : .lossless)
+                                  let wantAtmos = dolby == "always" || (dolby == "automatic" && spatial)
+                                  let policy = AddonStreamQualityPolicy(mode: mode, preferHiRes: tier == 3, preferAtmos: wantAtmos)
+                                  configurations += 1
+                                  for (index, stream) in streams.enumerated() {
+                                      // Preserve strict Best FLAC semantics in this
+                                      // policy-level test; playback fallback is separate.
+                                      let expected: Bool
+                                      switch index {
+                                      case 0, 1: expected = wantAtmos
+                                      case 2: expected = tier >= 2
+                                      case 3: expected = tier == 3
+                                      default: expected = tier < 3
+                                      }
+                                      if policy.accepts(stream) != expected {
+                                          mismatches += 1
+                                          if index < 2 { atmosphereMismatches += 1 }
+                                          else { stereoMismatches += 1 }
+                                      }
+                                      comparisons += 1
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          precondition(configurations == 384 && comparisons == 2304)
+          precondition(stereoMismatches == 0)
+          print("ECLIPSE_ATMOS_CONTRACT_BASELINE configurations=\(configurations) comparisons=\(comparisons) mismatches=\(mismatches) atmos=\(atmosphereMismatches) stereo=\(stereoMismatches)")
+          let qualities: [AddonStreamQuality] = [.high, .lossless, .hires, .max]
+          var stremioChecks = 0
+          var stremioMismatches = 0
+          for quality in qualities {
+              for atmos in [false, true] {
+                  for hi in [false, true] {
+                      for strict in [false, true] {
+                          let policy = AddonStreamQualityPolicy.stremio(requested: quality, preferAtmos: atmos, allowHiRes: hi, requireLossless: strict)
+                          if policy.accepts(streams[0]) != atmos { stremioMismatches += 1 }
+                          stremioChecks += 1
+                      }
+                  }
+              }
+          }
+          print("ECLIPSE_STREMIO_ATMOS_BASELINE comparisons=\(stremioChecks) mismatches=\(stremioMismatches)")
+          SWIFT
+          swiftc -swift-version 6 Apollo/Settings/MusicQualityMode.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift "$tmp/main.swift" -o "$tmp/atmos-contract"
+          "$tmp/atmos-contract"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
