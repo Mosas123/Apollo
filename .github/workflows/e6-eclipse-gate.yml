@@ -604,6 +604,89 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/cache"
           "$tmp/cache"
+      - name: ApolloTube scoped cache behavior
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cp ApolloTube/ApolloTube/Streaming/StreamCache.swift "$tmp/Cache.swift"
+          cat > "$tmp/Test.swift" <<'SWIFT'
+          import Foundation
+          struct PlaybackResult: Sendable {
+              let videoId: String
+              let expiresInSeconds: Int
+              let marker: Int
+          }
+          struct FallbackClient: Hashable, Sendable { let id: Int }
+          final class Clock: @unchecked Sendable {
+              private let lock = NSLock()
+              private var value: Double = 100
+              func now() -> Double { lock.lock(); defer { lock.unlock() }; return value }
+              func set(_ x: Double) { lock.lock(); defer { lock.unlock() }; value = x }
+          }
+          @main struct Test {
+              static func main() async {
+                  let clock = Clock()
+                  let cache = StreamCache(now: { clock.now() })
+                  let session = UUID(), other = UUID()
+                  func key(_ id: String = "x", _ scope: UUID = session, _ quality: String = "auto", _ itag: Int? = nil, _ chain: Int = 1, _ video: String = "auto", _ validate: Bool = true, _ aac: Bool = false, _ download: String = "high") -> StreamCache.ScopeKey {
+                      .init(videoId: id, session: scope, audioQuality: quality, downloadQuality: download, videoQuality: video, preferredItag: itag, chain: [.init(id: chain)], validateStreams: validate, preferAAC: aac)
+                  }
+                  let original = key()
+                  let result = PlaybackResult(videoId: "x", expiresInSeconds: 30, marker: 1)
+                  await cache.set(scope: original, result: result, startedAt: 95)
+                  let hit = await cache.get(scope: original)
+                  precondition(hit?.marker == 1)
+                  let misses = [key("y"),key("x",other),key("x",session,"high"),key("x",session,"auto",140),key("x",session,"auto",nil,2),key("x",session,"auto",nil,1,"720"),key("x",session,"auto",nil,1,"auto",false),key("x",session,"auto",nil,1,"auto",true,true),key("x",session,"auto",nil,1,"auto",true,false,"low")]
+                  for k in misses { let v = await cache.get(scope: k); precondition(v == nil) }
+                  let legacyMiss = await cache.get(videoId: "x")
+                  precondition(legacyMiss == nil)
+                  await cache.set(videoId: "x", result: .init(videoId: "x", expiresInSeconds: 30, marker: 2))
+                  let scopedHit = await cache.get(scope: original)
+                  precondition(scopedHit?.marker == 1)
+                  clock.set(122)
+                  let expired = await cache.get(scope: original)
+                  precondition(expired == nil)
+                  let legacyHit = await cache.get(videoId: "x")
+                  precondition(legacyHit?.marker == 2)
+                  await cache.set(scope: original, result: result, startedAt: 90)
+                  let elapsed = await cache.get(scope: original)
+                  precondition(elapsed == nil)
+                  await cache.set(scope: original, result: .init(videoId: "wrong", expiresInSeconds: 30, marker: 1), startedAt: 122)
+                  let mismatch = await cache.get(scope: original)
+                  precondition(mismatch == nil)
+                  await cache.set(scope: original, result: result, startedAt: 122)
+                  await cache.set(scope: key("x",other), result: result, startedAt: 122)
+                  await cache.remove(videoId: "x")
+                  for k in [original,key("x",other)] { let v = await cache.get(scope: k); precondition(v == nil) }
+                  let removedLegacy = await cache.get(videoId: "x")
+                  precondition(removedLegacy == nil)
+                  for i in 0..<250 {
+                      let id = String(i)
+                      await cache.set(scope: key(id), result: .init(videoId: id, expiresInSeconds: 3600+i, marker: i), startedAt: 122)
+                  }
+                  var count = 0
+                  for i in 0..<250 { if await cache.get(scope: key(String(i))) != nil { count += 1 } }
+                  precondition(count <= 200 && count > 0)
+                  await cache.clear()
+                  let cleared = await cache.get(scope: key("249"))
+                  precondition(cleared == nil)
+                  print("ECLIPSE_TUBE_SCOPED_CACHE_PASS dimensions=9 capacity=\(count) inserted=250")
+              }
+          }
+          SWIFT
+          swiftc -swift-version 6 "$tmp/Cache.swift" "$tmp/Test.swift" -o "$tmp/scoped"
+          "$tmp/scoped"
+          python3 - <<'PY'
+          from pathlib import Path
+          f = Path("ApolloTube/ApolloTube/Streaming/StreamFallback.swift").read_text()
+          assert "cache.get(scope: cacheScope)" in f
+          assert "cache.set(scope: cacheScope, result: result, startedAt: resolveStart)" in f
+          assert "!request.options.forDownload" in f
+          assert "options.poToken == nil, options.streamingDataPoToken == nil" in f
+          assert "chain: request.chain, validateStreams: request.policy.validateStreams" in f
+          print("ECLIPSE_TUBE_SCOPED_CACHE_WIRING_PASS checks=5")
+          PY
       - name: ApolloTube identical request isolation
         run: |
           set -euo pipefail
