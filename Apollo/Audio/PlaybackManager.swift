@@ -531,6 +531,11 @@ actor PlaybackManager {
     ) -> Bool {
         let quality = result.audioQuality.lowercased()
         let mode = SettingsStore.shared.activeStreamingMode
+        guard mode == preference.mode else { return false }
+        if quality.contains("atmos") {
+            return AddonStreamQualityPolicy(mode: mode, preferHiRes: preference.preferHiRes,
+                preferAtmos: preference.preferAtmos).allowAtmos
+        }
         guard MusicRecordingSelectionPolicy.acceptsPrefetchedQuality(
             mode: mode.rawValue, quality: quality
         ) else { return false }
@@ -542,7 +547,6 @@ actor PlaybackManager {
                 mode == .high || qualitySetting == .auto || qualitySetting == .high
             )
         }
-        if quality.contains("atmos") { return preference.preferAtmos }
         guard isLosslessResult(result) else { return false }
         if isHiResResult(result), !preference.preferHiRes { return false }
         if preference.requireCD, isHiResResult(result) { return false }
@@ -568,20 +572,32 @@ actor PlaybackManager {
         }
         if let cached,
            Self.resultMatches(cached, preference: preference),
+           (!preference.preferAtmos || cached.audioQuality.lowercased().contains("atmos")),
            (!preferFullLosslessUpgrade
-               || SettingsStore.shared.activeStreamingMode == .high
+               || preference.mode == .high
                || Self.isLosslessResult(cached)
                || cached.audioQuality.lowercased().contains("atmos")) {
             return cached
         }
-        if SettingsStore.shared.activeStreamingMode == .high {
-            let fallback = await resolveLossyBestWithinBudget(
-                videoId: videoId,
-                seconds: budget ?? (interactive ? 6 : 12)
-            )
-            if let fallback {
-                cacheUpgradeResult(fallback, for: videoId)
+        if preference.mode == .high {
+            let seconds = budget ?? (interactive ? 6 : 12)
+            let started = PlaybackPerf.now()
+            let lossyTask = sharedLossyTask(videoId: videoId)
+            if preference.preferAtmos {
+                let atmosTask = sharedAddonLosslessTask(videoId: videoId, preference: preference)
+                let grace = min(seconds, preferFullLosslessUpgrade ? seconds : (interactive ? 0.42 : 1.2))
+                if let atmos = await awaitWithBudget(atmosTask, seconds: grace),
+                   !Task.isCancelled, addonPreference == preference,
+                   Self.resultMatches(atmos, preference: preference) {
+                    return atmos
+                }
             }
+            let remaining = max(0, seconds - Double(PlaybackPerf.elapsedMs(since: started)) / 1000)
+            guard remaining > 0,
+                  let fallback = await awaitWithBudget(lossyTask, seconds: remaining),
+                  !Task.isCancelled, addonPreference == preference,
+                  Self.resultMatches(fallback, preference: preference) else { return nil }
+            cacheUpgradeResult(fallback, for: videoId)
             return fallback
         }
 
@@ -889,7 +905,8 @@ actor PlaybackManager {
         preference: AddonQualityPreference
     ) async -> PlaybackResult? {
         guard !Task.isCancelled, addonPreference == preference else { return nil }
-        guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
+        guard !MusicPlaybackIdentity.isExternal(videoId),
+              preference.mode != .high || preference.preferAtmos else { return nil }
         recoverableLosslessMisses.remove(videoId)
         guard let song = await enrichedLookupSong(for: videoId) else {
             recoverableLosslessMisses.insert(videoId)
@@ -903,7 +920,8 @@ actor PlaybackManager {
                   for: song,
                   requireCD: preference.requireCD,
                   preferAtmos: preference.preferAtmos,
-                  preferHiRes: preference.preferHiRes
+                  preferHiRes: preference.preferHiRes,
+                  atmosOnly: preference.mode == .high
               ) else {
             // Only retry a clean empty response if track metadata wasn't complete yet.
             if !hadCompleteMetadata {
@@ -1403,9 +1421,9 @@ actor PlaybackManager {
                     var currentRank = await MainActor.run {
                         Self.tierRank(NowPlaying.shared.qualityBadgeLabel)
                     }
-                    if mode != .high,
+                    if mode != .high || self.addonPreference?.preferAtmos == true,
                        self.addonPreference != nil,
-                       currentRank < 2,
+                       currentRank < (self.addonPreference?.preferAtmos == true ? 3 : 2),
                        let inflight = self.inflightLosslessTasks[videoId],
                        inflight.preference == self.addonPreference,
                        let lateResult = await inflight.task.value {
