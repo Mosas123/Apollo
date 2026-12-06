@@ -161,3 +161,21 @@ enum AudioSessionResumePolicy {
             && !explicitlyPaused
     }
 }
+
+/// Shared finite clock contract for UI and seek inputs; zero is a valid position.
+enum PlaybackClockPolicy {
+    static func duration(media: TimeInterval, published: TimeInterval) -> TimeInterval {
+        if media.isFinite, media > 0 { return media }
+        return published.isFinite && published > 0 ? published : 0
+    }
+
+    static func position(raw: TimeInterval, fallback: TimeInterval, duration: TimeInterval) -> TimeInterval {
+        let valid = raw.isFinite && raw >= 0 ? raw : (fallback.isFinite && fallback >= 0 ? fallback : 0)
+        return duration.isFinite && duration > 0 ? min(valid, duration) : valid
+    }
+
+    static func seekTarget(_ requested: TimeInterval, duration: TimeInterval) -> TimeInterval? {
+        guard requested.isFinite, requested >= 0 else { return nil }
+        return position(raw: requested, fallback: 0, duration: duration)
+    }
+}
