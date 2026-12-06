@@ -567,6 +567,43 @@ jobs:
           assert "guard !Task.isCancelled else { return false }\n            let valid" in s
           print("ECLIPSE_TUBE_RESPONSE_GUARDS_PASS checks=10")
           PY
+      - name: ApolloTube cache lifetime safety
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          root = Path("ApolloTube/ApolloTube/Streaming")
+          s = (root / "StreamCache.swift").read_text()
+          f = (root / "StreamFallback.swift").read_text()
+          start = s.index("    nonisolated static func safeTTL(")
+          end = s.index("\n    }", start) + len("\n    }")
+          assert "guard result.videoId == videoId, !Task.isCancelled" in s
+          assert "guard ttl > 0 else { return }" in s
+          assert "getExpired(videoId: String) -> PlaybackResult? {\n        get(videoId: videoId)" in s
+          assert "request.policy.expiredCacheFallback, !accessWasRestricted" in f
+          assert "request.policy.preferAAC, !accessWasRestricted, let fallback" in f
+          Path(sys.argv[1]).write_text("enum Policy {\n" + s[start:end] + "\n}\n" + '''
+          var checks = 0
+          for reported in -10...10000 {
+              let ttl = Policy.safeTTL(reported: reported)
+              precondition(ttl >= 0)
+              if reported <= 0 { precondition(ttl == 0) }
+              else { precondition(ttl < reported) }
+              checks += 1
+          }
+          for (reported, expected) in [(1,0),(2,1),(30,27),(60,54),(61,55),(120,108),(600,540),(3600,3540)] {
+              precondition(Policy.safeTTL(reported: reported) == expected)
+              checks += 1
+          }
+          print("ECLIPSE_TUBE_CACHE_TTL_PASS checks=\(checks)")
+          print("ECLIPSE_TUBE_CACHE_WIRING_PASS checks=5")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/cache"
+          "$tmp/cache"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
