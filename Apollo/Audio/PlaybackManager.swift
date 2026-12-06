@@ -298,7 +298,7 @@ actor PlaybackManager {
             || stream.mimeType.lowercased().contains("eac3")
             || stream.mimeType.lowercased().contains("ec+3")
         Log.player.info(
-            "ADDON_STREAM lossless=\(stream.qualityTier.caseInsensitiveCompare("Lossless") == .orderedSame) hires=\(AddonStreamQualityPolicy.isHiRes(stream)) atmos=\(isAtmosStream) requested=\(policy.allowAtmos)"
+            AddonAcceptedStreamDiagnostic.message(stream, atmos: isAtmosStream, requested: policy.allowAtmos)
         )
         resolvedSourceNames[videoId] = installation.manifest.name
 
@@ -3026,5 +3026,12 @@ actor PlaybackManager {
             using: InnerTubeClient.apolloShared,
             providers: .apolloLive
         )
+    }
+}
+
+// Keep provider-controlled text out of accepted-stream diagnostics.
+enum AddonAcceptedStreamDiagnostic {
+    static func message(_ stream: AddonStream, atmos: Bool, requested: Bool) -> String {
+        "ADDON_STREAM lossless=\(stream.qualityTier.caseInsensitiveCompare("Lossless") == .orderedSame) hires=\(AddonStreamQualityPolicy.isHiRes(stream)) atmos=\(atmos) requested=\(requested)"
     }
 }
