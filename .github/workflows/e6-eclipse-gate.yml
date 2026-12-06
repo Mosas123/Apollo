@@ -289,6 +289,26 @@ jobs:
           SWIFT
           swiftc -swift-version 6 Apollo/Settings/MusicQualityMode.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift "$tmp/main.swift" -o "$tmp/atmos-contract"
           "$tmp/atmos-contract"
+      - name: Quality preference ownership integration
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("Apollo/Audio/PlaybackManager.swift").read_text()
+          shared = s.split("private func sharedAddonLosslessTask(",1)[1].split("private func sharedLossyTask(",1)[0]
+          resolve = s.split("private func resolveAddonLossless(",1)[1].split("private static func isLosslessResult(",1)[0]
+          assert "existing.preference == preference" in shared
+          assert "inflightLosslessTasks[videoId]?.task.cancel()" in shared
+          assert "inflightLosslessTasks[videoId]?.token == token" in shared
+          assert "let mode: MusicQualityMode" in s
+          assert resolve.count("addonPreference == preference") == 3
+          assert "policy.accepts(match.stream)" in resolve
+          assert "AddonStreamQualityPolicy.isAtmos(match.stream)" in resolve
+          assert "AddonStreamQualityPolicy.isHiRes(match.stream)" in resolve
+          assert resolve.index("Self.resultMatches(result, preference: preference)") < resolve.index("cacheUpgradeResult(result")
+          assert "let isAtmosStream = AddonStreamQualityPolicy.isAtmos(stream)" in s
+          print("ECLIPSE_QUALITY_OWNERSHIP_WIRING_PASS checks=10")
+          PY
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
