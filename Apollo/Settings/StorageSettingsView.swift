@@ -8,6 +8,8 @@ struct StorageSettingsView: View {
     @State private var sizes = Breakdown()
     @State private var isClearing = false
     @State private var didLoad = false
+    @State private var exportingLog = false
+    @State private var exportFailed = false
 
     var body: some View {
         List {
@@ -21,6 +23,20 @@ struct StorageSettingsView: View {
             } footer: {
                 Text("Downloads are your saved music and are never removed by clearing the cache.")
             }
+
+            Section {
+                Button("Share Current Log") {
+                    Task { await shareLog(previous: false) }
+                }
+                Button("Share Previous Log") {
+                    Task { await shareLog(previous: true) }
+                }
+            } header: {
+                Text("Diagnostics")
+            } footer: {
+                Text("Share a sanitized copy, or choose Save to Files. Review the file before sending it.")
+            }
+            .disabled(exportingLog)
 
             Section {
                 Button(role: .destructive) {
@@ -37,6 +53,11 @@ struct StorageSettingsView: View {
                     Task { await refresh() }
                 }
             }
+        }
+        .alert("Unable to Export Log", isPresented: $exportFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The log is unavailable or the export could not be created. No original file was shared.")
         }
         .navigationTitle("Storage")
         .navigationBarTitleDisplayMode(.inline)
@@ -55,6 +76,19 @@ struct StorageSettingsView: View {
             Text(Self.format(bytes))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+        }
+    }
+
+    @MainActor
+    private func shareLog(previous: Bool) async {
+        guard !exportingLog else { return }
+        exportingLog = true
+        defer { exportingLog = false }
+        do {
+            let snapshot = try await FileLog.shared.exportSnapshot(previous: previous)
+            presentShareSheet(items: [snapshot])
+        } catch {
+            exportFailed = true
         }
     }
 
