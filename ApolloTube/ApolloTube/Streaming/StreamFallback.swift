@@ -194,6 +194,7 @@ public enum StreamFallback: Sendable {
         var nonAACFallback: PlaybackResult?
         var attempts: [String] = []
         var restrictedClientNames: Set<String> = []
+        var accessWasRestricted = false
         let allowSessionSkips = request.chain.count > 1
 
         for entry in request.chain {
@@ -278,6 +279,7 @@ public enum StreamFallback: Sendable {
                 if Task.isCancelled || kind == .cancelled { throw CancellationError() }
                 lastError = error
                 if kind == .accessRestricted {
+                    accessWasRestricted = true
                     restrictedClientNames.insert(clientName)
                 }
                 if allowSessionSkips && kind == .unsupportedClient {
@@ -290,14 +292,14 @@ public enum StreamFallback: Sendable {
         }
 
         try Task.checkCancellation()
-        if request.policy.preferAAC, let fallback = nonAACFallback {
+        if request.policy.preferAAC, !accessWasRestricted, let fallback = nonAACFallback {
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=\(fallback.clientName)(nonAAC) itag=\(fallback.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
             )
             return fallback
         }
 
-        if request.policy.expiredCacheFallback,
+        if request.policy.expiredCacheFallback, !accessWasRestricted,
            let expired = await cache.getExpired(videoId: request.videoId) {
             try Task.checkCancellation()
             ApolloTubeLog.notice(
