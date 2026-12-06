@@ -401,7 +401,7 @@ jobs:
           // Candidate uses the same ordered rules, compiled once.
           let corpus = clean + sensitive
           for input in corpus {
-              precondition(CompiledRedaction.message(input) == LogRedaction.message(input))
+              precondition(LogRedaction.message(input) == ReferenceRedaction.message(input))
           }
           let prefixes = ["", "status=400 ", "🎵 ", "é ", "e\u{301} ", "日本語 ", "مرحبا ", "\u{2028}", "\t", String(repeating: "x", count: 4096) + " "]
           let suffixes = ["", " bytes=9", " 🎧", "\r\nnext", "\u{2029}", " [end]"]
@@ -410,10 +410,10 @@ jobs:
               for input in corpus {
                   for suffix in suffixes {
                       let raw = prefix + input + suffix
-                      let expected = LogRedaction.message(raw)
-                      let actual = CompiledRedaction.message(raw)
+                      let expected = ReferenceRedaction.message(raw)
+                      let actual = LogRedaction.message(raw)
                       precondition(Array(actual.utf8) == Array(expected.utf8), "Extended byte equivalence mismatch")
-                      precondition(Array(CompiledRedaction.message(actual).utf8) == Array(LogRedaction.message(expected).utf8), "Second pass equivalence mismatch")
+                      precondition(Array(LogRedaction.message(actual).utf8) == Array(ReferenceRedaction.message(expected).utf8), "Second pass equivalence mismatch")
                       comparisons += 2
                   }
               }
@@ -427,7 +427,7 @@ jobs:
                   var sum = 0
                   for i in 0..<10000 {
                       let input = corpus[i % corpus.count]
-                      sum += (compiled ? CompiledRedaction.message(input) : LogRedaction.message(input)).utf8.count
+                      sum += (compiled ? LogRedaction.message(input) : ReferenceRedaction.message(input)).utf8.count
                   }
                   precondition(sum > 0)
                   let us = (ProcessInfo.processInfo.systemUptime - start) * 100
@@ -453,30 +453,60 @@ jobs:
           print("ECLIPSE_REDACTION_PRESERVATION_PASS clean=\(clean.count) sensitive=\(sensitive.count)")
           print("ECLIPSE_REDACTION_COST rounds=5 messages=50000 medianUs=\(samples[2]) minUs=\(samples[0]) maxUs=\(samples[4]) checksum=\(checksum)")
           SWIFT
-          python3 - "$tmp/main.swift" <<'PY'
-          import sys
-          from pathlib import Path
-          p = Path(sys.argv[1])
-          s = p.read_text()
-          original = s.split("enum LogRedaction {",1)[1].split("\n}\n",1)[0]
-          definitions = original.split("    static func message",1)[0]
-          import re
-          pairs = re.findall(r'\((\w+Pattern), ("<[^"]+>")\)', original)
-          assert len(pairs) == 9
-          candidate = "enum CompiledRedaction {\n" + definitions
-          candidate += "    private static let rules: [(NSRegularExpression, String)] = [\n"
-          candidate += "".join(f"        (try! NSRegularExpression(pattern: {name}), {replacement}),\n" for name,replacement in pairs)
-          candidate += '        (try! NSRegularExpression(pattern: #"[\\p{Cc}\\p{Zl}\\p{Zp}]"#), " ")\n    ]\n'
-          candidate += """    static func message(_ raw: String) -> String {
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          enum ReferenceRedaction {
+              // Defense in depth for free-form disk logs, not a complete secret detector.
+              private static let urlPattern = #"(?i)\bhttps?://[^\s<>\"']+"#
+              private static let headerPattern = #"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*"#
+              private static let secretPattern = #"(?i)\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)"#
+              // Quoted structured fields and folded credentials require conservative
+              // handling before the ordinary single-line patterns.
+              private static let structuredSecretPattern = #"(?i)["'](?:authorization|proxy-authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)["']\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,}]+)"#
+              private static let quotedSecretPattern = #"(?i)\b(?:access[_-]?token|refresh[_-]?token|api[_-]?key|token|password|secret|credential)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#
+              private static let foldedHeaderPattern = #"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)+"#
+              private static let bearerPattern = #"(?i)\bbearer[ \t]+[^\s,;"'<>]+"#
+              private static let encodedURLPattern = #"(?i)\bhttps?%3a%2f%2f[^\s<>\"']+"#
+              private static let escapedURLPattern = #"(?i)\bhttps?:\\/\\/[^\s<>\"']+"#
+              static func message(_ raw: String) -> String {
                   var result = raw
-                  for (regex, replacement) in rules {
-                      result = regex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: replacement)
+                  for (pattern, replacement) in [
+                      (structuredSecretPattern, "<secret-redacted>"),
+                      (quotedSecretPattern, "<secret-redacted>"),
+                      (foldedHeaderPattern, "<header-redacted>"),
+                      (encodedURLPattern, "<url>"),
+                      (escapedURLPattern, "<url>")
+                  ] {
+                      result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
                   }
-                  return result
+                  for (pattern, replacement) in [
+                      (urlPattern, "<url>"),
+                      (headerPattern, "<header-redacted>"),
+                      (secretPattern, "<secret-redacted>"),
+                      (bearerPattern, "<secret-redacted>")
+                  ] {
+                      result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+                  }
+                  return result.replacingOccurrences(of: #"[\p{Cc}\p{Zl}\p{Zp}]"#, with: " ", options: .regularExpression)
+              }
+          
+              // Decode legacy text defensively, preserving LF-delimited records.
+              static func history(_ data: Data) -> Data {
+                  let text = String(decoding: data, as: UTF8.self)
+                  let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+                  return Data(normalized.components(separatedBy: "\n").map { message($0) }.joined(separator: "\n").utf8)
+              }
+          
+              /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
+              static func url(_ raw: String) -> String {
+                  guard let components = URLComponents(string: raw) else { return "<url>" }
+                  guard let scheme = components.scheme?.lowercased(),
+                        scheme == "http" || scheme == "https",
+                        let host = components.host, !host.isEmpty else { return "<url>" }
+                  // Credentials may live in path segments as well as query parameters.
+                  // Keep only the scheme and a fixed marker; even a hostname can be private.
+                  return "\(scheme)://<redacted>"
               }
           }
-          """
-          p.write_text(s + "\n" + candidate)
-          PY
+          SWIFT
           swiftc -O -swift-version 6 "$tmp/main.swift" -o "$tmp/cost"
           "$tmp/cost"
