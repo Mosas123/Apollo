@@ -1061,12 +1061,21 @@ actor PlaybackManager {
     /// better stream before fading out, reloads at the live position, and
     /// fades back in smoothly.
     @discardableResult
+    private func acceptsCurrentUpgrade(_ result: PlaybackResult) -> Bool {
+        if let preference = addonPreference {
+            return Self.resultMatches(result, preference: preference)
+        }
+        let quality = result.audioQuality.lowercased()
+        return prefers320FastStart && (quality.contains("jiosaavn") || quality.contains("addon-aac"))
+    }
+
     private func applyUpgradeIfEnabled(
         _ result: PlaybackResult,
         videoId: String,
         ignoreUpgradeSetting: Bool = false
     ) async -> Bool {
-        guard ignoreUpgradeSetting || SettingsStore.shared.upgradeDuringPlayback else { return false }
+        guard !Task.isCancelled, acceptsCurrentUpgrade(result),
+              ignoreUpgradeSetting || SettingsStore.shared.upgradeDuringPlayback else { return false }
         let initialState = await MainActor.run {
             (
                 videoId: NowPlaying.shared.videoId,
@@ -1166,6 +1175,8 @@ actor PlaybackManager {
         )
         let upgradeSourceName = sourceName(for: result, videoId: videoId)
         let apoloActive = await MainActor.run { PlayerController.shared.isApoloActive }
+        guard !Task.isCancelled, acceptsCurrentUpgrade(result),
+              ignoreUpgradeSetting || SettingsStore.shared.upgradeDuringPlayback else { return false }
         if apoloActive {
             let swapped = await PlayerController.shared.crossfadeToApoloUpgrade(
                 urlString: playbackURL,
