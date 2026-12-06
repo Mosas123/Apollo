@@ -65,3 +65,49 @@ jobs:
           "$tmp/diagnostic"
           grep -Fq 'Log.player.info(AddonAutomaticRejectionDiagnostic.lossy(encrypted: stream.isEncrypted))' Apollo/Core/MusicAddons/AddonSourceResolver.swift
           grep -Fq 'Log.player.info(AddonAutomaticRejectionDiagnostic.lossless(encrypted: stream.isEncrypted, rejection: policy.rejection(stream)))' Apollo/Core/MusicAddons/AddonSourceResolver.swift
+      - name: Accepted stream privacy regression
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum AddonAcceptedStreamDiagnostic {/,/^}$/p' Apollo/Audio/PlaybackManager.swift; } > "$tmp/Diagnostic.swift"
+          cat > "$tmp/Checks.swift" <<'SWIFT'
+          import Foundation
+          protocol SettingsOption {}
+          enum AddonStreamQuality: String, Sendable { case max, hires, lossless, high }
+          struct AddonStream: Sendable {
+              let qualityTier: String
+              let mimeType: String
+              var isHiRes = false
+              var bitDepth: Int? = nil
+              var sampleRateHz: Int? = nil
+          }
+          @main struct Checks {
+              static func main() {
+                  let secret = "SYNTHETIC_SECRET_123"
+                  let cases: [(AddonStream, Bool, Bool)] = [
+                      (.init(qualityTier: "Lossless", mimeType: "audio/flac"), true, false),
+                      (.init(qualityTier: "LOSSLESS", mimeType: "audio/flac?token=" + secret, bitDepth: 24), true, true),
+                      (.init(qualityTier: "High", mimeType: "audio/mp4"), false, false),
+                      (.init(qualityTier: secret + "\nFORGED_LOG", mimeType: "https://example.invalid/?token=" + secret), false, false),
+                      (.init(qualityTier: "HiRes " + secret, mimeType: "audio/flac"), false, true),
+                      (.init(qualityTier: "Atmos " + secret, mimeType: "audio/eac3"), false, false)
+                  ]
+                  var count = 0
+                  for (stream, lossless, hires) in cases {
+                      for atmos in [false, true] {
+                          for requested in [false, true] {
+                              let actual = AddonAcceptedStreamDiagnostic.message(stream, atmos: atmos, requested: requested)
+                              precondition(actual == "ADDON_STREAM lossless=\(lossless) hires=\(hires) atmos=\(atmos) requested=\(requested)")
+                              precondition(!actual.contains(secret) && !actual.contains("\n") && !actual.contains("https://"))
+                              count += 1
+                          }
+                      }
+                  }
+                  print("ECLIPSE_ACCEPTED_PRIVACY_PASS cases=\(count)")
+              }
+          }
+          SWIFT
+          swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library Apollo/Settings/MusicQualityMode.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift "$tmp/Diagnostic.swift" "$tmp/Checks.swift" -o "$tmp/privacy"
+          "$tmp/privacy"
+          grep -Fq 'AddonAcceptedStreamDiagnostic.message(stream, atmos: isAtmosStream, requested: policy.allowAtmos)' Apollo/Audio/PlaybackManager.swift
