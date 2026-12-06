@@ -15,7 +15,8 @@ enum AddonSourceResolver {
         duration: Int?,
         requireCD: Bool,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        atmosOnly: Bool = false
     ) -> String {
         // Duration bucket: copies differ by a second or two, versions don't.
         let bucket = (duration ?? 0) / 5
@@ -28,7 +29,8 @@ enum AddonSourceResolver {
             String(bucket),
             requireCD ? "cd" : "any",
             preferAtmos ? "atmos" : "",
-            preferHiRes ? "hires" : ""
+            preferHiRes ? "hires" : "",
+            atmosOnly ? "high-atmos" : ""
         ]
         return components.joined(separator: "|")
     }
@@ -69,8 +71,10 @@ enum AddonSourceResolver {
         for song: SongItem,
         requireCD: Bool = false,
         preferAtmos: Bool = false,
-        preferHiRes: Bool = false
+        preferHiRes: Bool = false,
+        atmosOnly: Bool = false
     ) async -> Match? {
+        guard !atmosOnly || (!requireCD && preferAtmos && !preferHiRes) else { return nil }
         let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
         guard !installations.isEmpty else { return nil }
 
@@ -82,15 +86,17 @@ enum AddonSourceResolver {
             duration: criteria.duration,
             requireCD: requireCD,
             preferAtmos: preferAtmos,
-            preferHiRes: preferHiRes
+            preferHiRes: preferHiRes,
+            atmosOnly: atmosOnly
         )
         let policy = AddonStreamQualityPolicy(
-            mode: requireCD ? .cd : .lossless,
+            mode: atmosOnly ? .high : (requireCD ? .cd : .lossless),
             preferHiRes: preferHiRes, preferAtmos: preferAtmos
         )
         if let cached = await AddonMatchCache.shared.get(cacheKey),
            Self.verified(cached.track, for: criteria),
-           policy.accepts(cached.stream) {
+           policy.accepts(cached.stream),
+           !atmosOnly || AddonStreamQualityPolicy.isAtmos(cached.stream) {
             return cached
         }
 
@@ -103,7 +109,8 @@ enum AddonSourceResolver {
                 criteria: criteria,
                 requireCD: requireCD,
                 preferAtmos: preferAtmos,
-                preferHiRes: preferHiRes
+                preferHiRes: preferHiRes,
+                atmosOnly: atmosOnly
             ) {
                 await AddonMatchCache.shared.store(match, for: cacheKey)
                 return match
@@ -153,7 +160,8 @@ enum AddonSourceResolver {
         criteria: Criteria,
         requireCD: Bool,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        atmosOnly: Bool
     ) async -> Match? {
         let maxRank = preferAtmos ? 5 : (preferHiRes ? 4 : 3)
         guard !installations.isEmpty else { return nil }
@@ -166,7 +174,8 @@ enum AddonSourceResolver {
                         criteria: criteria,
                         requireCD: requireCD,
                         preferAtmos: preferAtmos,
-                        preferHiRes: preferHiRes
+                        preferHiRes: preferHiRes,
+                        atmosOnly: atmosOnly
                     )
                     return (installation.key, result, CFAbsoluteTimeGetCurrent() - started)
                 }
@@ -281,7 +290,8 @@ enum AddonSourceResolver {
         criteria: Criteria,
         requireCD: Bool,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        atmosOnly: Bool
     ) async -> (Match, Int)? {
         guard let client = try? MusicAddonClient(installation: installation) else { return nil }
         // The official Eclipse /resolve endpoint matches the recording
@@ -298,7 +308,8 @@ enum AddonSourceResolver {
                in: client,
                requireCD: requireCD,
                preferAtmos: preferAtmos,
-               preferHiRes: preferHiRes
+               preferHiRes: preferHiRes,
+               atmosOnly: atmosOnly
            ) {
             return exact
         }
@@ -368,7 +379,8 @@ enum AddonSourceResolver {
             in: client,
             requireCD: requireCD,
             preferAtmos: preferAtmos,
-            preferHiRes: preferHiRes
+            preferHiRes: preferHiRes,
+            atmosOnly: atmosOnly
         )
     }
 
@@ -463,7 +475,8 @@ enum AddonSourceResolver {
         in client: MusicAddonClient,
         requireCD: Bool,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        atmosOnly: Bool
     ) async -> (Match, Int)? where C.Element == AddonTrack {
         // Resolving an Eclipse/NullBeat id makes the provider start caching a
         // torrent, so a second successful /stream for another edition of the
@@ -473,7 +486,7 @@ enum AddonSourceResolver {
         // fails, is encrypted or is outside the user's quality limits.
         for track in tracks {
             let policy = AddonStreamQualityPolicy(
-                mode: requireCD ? .cd : .lossless,
+                mode: atmosOnly ? .high : (requireCD ? .cd : .lossless),
                 preferHiRes: preferHiRes, preferAtmos: preferAtmos
             )
             guard let stream = try? await client.resolveStream(
@@ -482,12 +495,13 @@ enum AddonSourceResolver {
                       preferAtmos: policy.allowAtmos,
                       quality: policy.requestedQuality,
                       allowHiRes: policy.allowHiRes,
-                      requireLossless: true
+                      requireLossless: !atmosOnly
                   ) else { continue }
             guard !stream.isEncrypted, policy.accepts(stream) else {
                 Log.player.info(AddonAutomaticRejectionDiagnostic.lossless(encrypted: stream.isEncrypted, rejection: policy.rejection(stream)))
                 continue
             }
+            guard !atmosOnly || AddonStreamQualityPolicy.isAtmos(stream) else { continue }
             return (Match(track: track, stream: stream), policy.rank(stream))
         }
         return nil
