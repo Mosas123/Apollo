@@ -499,6 +499,56 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/identity"
           "$tmp/identity"
+      - name: ApolloTube bounded client cooldown and errors
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          root = Path("ApolloTube/ApolloTube/Streaming")
+          s = (root / "StreamFallback.swift").read_text()
+          start = s.index("final class FallbackSessionHealth:")
+          end = s.index("/// Shared fallback loops", start)
+          error = (root / "StreamError.swift").read_text()
+          assert "try Task.checkCancellation()" in s
+          assert "if Task.isCancelled || kind == .cancelled { throw CancellationError() }" in s
+          assert "markUnsupported(healthKey)" in s
+          assert 'clientName + "|" + entry.client.clientVersion' in s
+          assert 'err(\(kind.rawValue))' in s
+          Path(sys.argv[1]).write_text(error + "\n" + s[start:end] + '''
+          let health = FallbackSessionHealth()
+          health.markUnsupported("client|v1", now: 10)
+          precondition(health.isUnsupported("client|v1", now: 10))
+          precondition(health.isUnsupported("client|v1", now: 309.999))
+          precondition(!health.isUnsupported("client|v2", now: 309.999))
+          precondition(!health.isUnsupported("client|v1", now: 310))
+          for i in 0..<65 { health.markUnsupported("c" + String(i), now: Double(400 + i)) }
+          precondition(!health.isUnsupported("c0", now: 465))
+          precondition(health.isUnsupported("c64", now: 465))
+          let cases: [(Error, FallbackFailureKind)] = [
+              (CancellationError(), .cancelled),
+              (URLError(.cancelled), .cancelled),
+              (URLError(.timedOut), .other),
+              (StreamError.unplayable(reason: "This client is no longer supported"), .unsupportedClient),
+              (StreamError.unplayable(reason: "LOGIN_REQUIRED"), .accessRestricted),
+              (StreamError.unplayable(reason: "Sign in to confirm you're not a bot"), .accessRestricted),
+              (StreamError.unplayable(reason: "Private video"), .accessRestricted),
+              (StreamError.unplayable(reason: "UNPLAYABLE"), .unavailable),
+              (StreamError.noStreams, .noStreams),
+              (StreamError.noSuitableFormat, .noSuitableFormat),
+              (StreamError.noStreamUrl, .noStreamURL),
+              (StreamError.validationFailed("client"), .validationFailed),
+              (StreamError.allClientsFailed, .other)
+          ]
+          for (error, expected) in cases { precondition(FallbackFailureKind.classify(error) == expected) }
+          print("ECLIPSE_TUBE_HEALTH_PASS checks=6")
+          print("ECLIPSE_TUBE_FAILURE_KIND_PASS checks=\(cases.count)")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/tube"
+          "$tmp/tube"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
