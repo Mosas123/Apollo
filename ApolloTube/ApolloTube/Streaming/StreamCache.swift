@@ -29,10 +29,19 @@ public actor StreamCache {
     }
 
     public func getExpired(videoId: String) -> PlaybackResult? {
-        cache[videoId]?.result
+        get(videoId: videoId)
+    }
+
+    // Respect short server lifetimes instead of inventing five extra minutes.
+    nonisolated static func safeTTL(reported: Int) -> Int {
+        guard reported > 0 else { return 0 }
+        return max(0, reported - min(60, max(1, reported / 10)))
     }
 
     public func set(videoId: String, result: PlaybackResult) {
+        guard result.videoId == videoId, !Task.isCancelled else { return }
+        let ttl = Self.safeTTL(reported: result.expiresInSeconds)
+        guard ttl > 0 else { return }
         // Drop already-expired entries and cap the cache so tracks that are
         // never revisited don't stay in memory forever.
         let now = Date()
@@ -41,8 +50,6 @@ public actor StreamCache {
             let keep = cache.sorted { $0.value.expiresAt > $1.value.expiresAt }.prefix(150)
             cache = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
         }
-        let reported = max(result.expiresInSeconds, 0)
-        let ttl = reported > 60 ? max(reported - 60, 60) : 5 * 60
         let entry = Entry(result: result, expiresAt: Date().addingTimeInterval(TimeInterval(ttl)))
         cache[videoId] = entry
         ApolloTubeLog.debug("Cached videoId=\(videoId) expires in \(ttl)s")
