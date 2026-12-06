@@ -270,26 +270,25 @@ enum LogRedaction {
     private static let bearerPattern = #"(?i)\bbearer[ \t]+[^\s,;"'<>]+"#
     private static let encodedURLPattern = #"(?i)\bhttps?%3a%2f%2f[^\s<>\"']+"#
     private static let escapedURLPattern = #"(?i)\bhttps?:\\/\\/[^\s<>\"']+"#
+    private static let rules: [(NSRegularExpression, String)] = [
+        (try! NSRegularExpression(pattern: structuredSecretPattern), "<secret-redacted>"),
+        (try! NSRegularExpression(pattern: quotedSecretPattern), "<secret-redacted>"),
+        (try! NSRegularExpression(pattern: foldedHeaderPattern), "<header-redacted>"),
+        (try! NSRegularExpression(pattern: encodedURLPattern), "<url>"),
+        (try! NSRegularExpression(pattern: escapedURLPattern), "<url>"),
+        (try! NSRegularExpression(pattern: urlPattern), "<url>"),
+        (try! NSRegularExpression(pattern: headerPattern), "<header-redacted>"),
+        (try! NSRegularExpression(pattern: secretPattern), "<secret-redacted>"),
+        (try! NSRegularExpression(pattern: bearerPattern), "<secret-redacted>"),
+        (try! NSRegularExpression(pattern: #"[\p{Cc}\p{Zl}\p{Zp}]"#), " ")
+    ]
+
     static func message(_ raw: String) -> String {
         var result = raw
-        for (pattern, replacement) in [
-            (structuredSecretPattern, "<secret-redacted>"),
-            (quotedSecretPattern, "<secret-redacted>"),
-            (foldedHeaderPattern, "<header-redacted>"),
-            (encodedURLPattern, "<url>"),
-            (escapedURLPattern, "<url>")
-        ] {
-            result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        for (regex, replacement) in rules {
+            result = regex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: replacement)
         }
-        for (pattern, replacement) in [
-            (urlPattern, "<url>"),
-            (headerPattern, "<header-redacted>"),
-            (secretPattern, "<secret-redacted>"),
-            (bearerPattern, "<secret-redacted>")
-        ] {
-            result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
-        }
-        return result.replacingOccurrences(of: #"[\p{Cc}\p{Zl}\p{Zp}]"#, with: " ", options: .regularExpression)
+        return result
     }
 
     // Decode legacy text defensively, preserving LF-delimited records.
