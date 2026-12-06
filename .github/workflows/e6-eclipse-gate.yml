@@ -618,7 +618,7 @@ jobs:
           assert "retryPolicy.jitter == RetryPolicy.innerTube.jitter" in s
           assert "guard playerRequests.count < 16" in s
           assert "if let existing = playerRequests[key]" in s
-          assert s.count("guard key.scope == requestScope else { throw CancellationError() }") == 2
+          assert s.count("guard key.scope == requestScope else { throw CancellationError() }") == 3
           assert "defer { playerRequests.removeValue(forKey: key) }" in s
           assert s.count("requestScope = UUID()") == 3
           Path(sys.argv[1]).write_text("import Foundation\n" + s[start:] + '''
@@ -655,6 +655,78 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/request"
           "$tmp/request"
+      - name: ApolloTube concurrent request sharing
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/Test.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("ApolloTube/ApolloTube/Networking/InnerTubeClient.swift").read_text()
+          start = s.index("    func sharePlayerRequest(")
+          end = s.index("\n    }", start) + len("\n    }")
+          key = s[s.index("struct PlayerRequestKey: Hashable, Sendable"):]
+          assert "return try await sharePlayerRequest(key, operation: operation)" in s
+          Path(sys.argv[1]).write_text("import Foundation\nactor Harness {\n    var playerRequests: [PlayerRequestKey: Task<Data, Error>] = [:]\n    var requestScope = UUID()\n    func scope() -> UUID { requestScope }\n    func rotate() { requestScope = UUID() }\n    func count() -> Int { playerRequests.count }\n" + s[start:end] + "\n}\n" + key + '''
+          actor Fixture {
+              var calls = 0
+              var waiters: [CheckedContinuation<Data, Error>] = []
+              func run() async throws -> Data {
+                  calls += 1
+                  return try await withCheckedThrowingContinuation { waiters.append($0) }
+              }
+              func count() -> Int { calls }
+              func release() {
+                  let pending = waiters
+                  waiters.removeAll()
+                  for waiter in pending { waiter.resume(returning: Data([42])) }
+              }
+          }
+          @main struct Main {
+              static func main() async throws {
+                  let h = Harness()
+                  let f = Fixture()
+                  var req = URLRequest(url: URL(string: "https://example.invalid/player")!)
+                  req.httpMethod = "POST"
+                  req.httpBody = Data([1])
+                  let key = PlayerRequestKey(request: req, scope: await h.scope())!
+                  let tasks = (0..<32).map { _ in
+                      Task { try await h.sharePlayerRequest(key) { try await f.run() } }
+                  }
+                  // Wait for the first operation, then allow joiners to arrive
+                  // while its simulated response remains blocked.
+                  for _ in 0..<1000 {
+                      if await f.count() > 0 { break }
+                      try await Task.sleep(for: .milliseconds(1))
+                  }
+                  try await Task.sleep(for: .milliseconds(100))
+                  let calls = await f.count()
+                  precondition(calls == 1)
+                  tasks[0].cancel()
+                  await f.release()
+                  for (index, task) in tasks.enumerated() {
+                      do {
+                          let data = try await task.value
+                          precondition(index != 0 && data == Data([42]))
+                      } catch is CancellationError {
+                          precondition(index == 0)
+                      }
+                  }
+                  let remaining = await h.count()
+                  precondition(remaining == 0)
+                  await h.rotate()
+                  do {
+                      _ = try await h.sharePlayerRequest(key) { Data([99]) }
+                      fatalError("stale scope accepted")
+                  } catch is CancellationError {}
+                  print("ECLIPSE_TUBE_SHARED_REQUEST_PASS consumers=32 operations=1 cancelled=1 cleanup=0 staleRejected=1")
+              }
+          }
+          ''')
+          PY
+          swiftc -swift-version 6 -parse-as-library "$tmp/Test.swift" -o "$tmp/shared"
+          "$tmp/shared"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
