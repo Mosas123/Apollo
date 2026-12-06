@@ -1360,6 +1360,7 @@ jobs:
               static func message(_ raw: String) -> String {
                   var result = raw
                   for (pattern, replacement) in [
+                      (#"(?i)\baddon(?::|%3a)[^\s<>"',;()\[\]{}]+"#, "<addon-redacted>"),
                       (structuredSecretPattern, "<secret-redacted>"),
                       (quotedSecretPattern, "<secret-redacted>"),
                       (foldedHeaderPattern, "<header-redacted>"),
