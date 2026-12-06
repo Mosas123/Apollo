@@ -230,11 +230,14 @@ jobs:
           import sys
           p = Path(sys.argv[1])
           s = p.read_text()
-          old = '''FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
+          old = '''FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
                       .first?
-                      .appendingPathComponent("log.txt")'''
+                      .appendingPathComponent("Diagnostics", isDirectory: true)'''
           assert s.count(old) == 1
-          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!).appendingPathComponent("log.txt")')
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true)')
+          old = 'FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first'
+          assert s.count(old) == 1
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true).appendingPathComponent("legacy", isDirectory: true)')
           # Inject a thrown error at the actual backup write, not at its caller.
           original = 'try LogRedaction.history(data).write(to: url, options: .atomic)'
           assert s.count(original) == 1
@@ -971,11 +974,14 @@ jobs:
           import sys
           p = Path(sys.argv[1])
           s = p.read_text()
-          old = '''FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
+          old = '''FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
                       .first?
-                      .appendingPathComponent("log.txt")'''
+                      .appendingPathComponent("Diagnostics", isDirectory: true)'''
           assert s.count(old) == 1
-          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!).appendingPathComponent("log.txt")')
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true)')
+          old = 'FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first'
+          assert s.count(old) == 1
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true).appendingPathComponent("legacy", isDirectory: true)')
           old = 'fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)'
           assert s.count(old) == 1
           s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!).appendingPathComponent("exports").appendingPathComponent(UUID().uuidString, isDirectory: true)')
@@ -1029,6 +1035,87 @@ jobs:
           mkdir "$tmp/documents"
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/integrated-checks"
           FILELOG_TEST_DIR="$tmp/documents" "$tmp/integrated-checks"
+      - name: Integrated private diagnostic migration
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^final class FileLog:/,/^}$/p' Apollo/Utilities/Log.swift; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          old = '''FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+                      .first?
+                      .appendingPathComponent("Diagnostics", isDirectory: true)'''
+          assert s.count(old) == 1
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true)')
+          old = 'FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first'
+          assert s.count(old) == 1
+          s = s.replace(old, 'URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILELOG_TEST_DIR"]!, isDirectory: true).appendingPathComponent("legacy", isDirectory: true)')
+          old = 'try fm.removeItem(at: source)'
+          assert s.count(old) == 1
+          s = s.replace(old, 'if ProcessInfo.processInfo.environment["MIGRATION_MODE"] == "cleanup" { throw CocoaError(.fileWriteNoPermission) }; ' + old)
+          p.write_text(s)
+          PY
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let fm = FileManager.default
+          let file = FileLog.shared
+          let current = file.fileURL!
+          let root = current.deletingLastPathComponent()
+          let legacy = root.appendingPathComponent("legacy")
+          let source = legacy.appendingPathComponent("log.txt")
+          let prior = root.appendingPathComponent("log.previous.txt")
+          let music = legacy.appendingPathComponent("Downloads/sample.bin")
+          let mode = ProcessInfo.processInfo.environment["MIGRATION_MODE"]!
+          try fm.createDirectory(at: music.deletingLastPathComponent(), withIntermediateDirectories: true)
+          let raw = Data("status=503 token=SYNTHETIC_OLD\n".utf8)
+          let safe = Data("status=503 <secret-redacted>\n".utf8)
+          let foreign = Data("unrelated diagnostic\n".utf8)
+          try foreign.write(to: music)
+          if mode == "retry" {
+              try safe.write(to: current)
+          } else if mode == "conflict" {
+              try foreign.write(to: current)
+          }
+          if mode == "symlink" {
+              try fm.createSymbolicLink(at: source, withDestinationURL: music)
+          } else {
+              try raw.write(to: source)
+          }
+          file.beginNewLaunch()
+          let warning = await file.hasLegacyDiagnosticWarning()
+          precondition(warning == (mode == "conflict" || mode == "cleanup" || mode == "symlink"))
+          precondition(try! Data(contentsOf: music) == foreign)
+          if mode == "normal" || mode == "retry" {
+              precondition(!fm.fileExists(atPath: source.path))
+              precondition(try! Data(contentsOf: prior) == safe)
+              precondition(try! Data(contentsOf: current).isEmpty)
+              file.append("player", "INFO", "READY")
+              file.beginNewLaunch()
+              precondition(try! String(contentsOf: current, encoding: .utf8).contains("READY"))
+          } else if mode == "cleanup" {
+              precondition(try! Data(contentsOf: source) == raw)
+              precondition(try! Data(contentsOf: current) == safe)
+              let exported = try await file.exportSnapshot(previous: false)
+              precondition(try! Data(contentsOf: exported) == safe)
+              try fm.removeItem(at: exported.deletingLastPathComponent())
+          } else {
+              precondition(fm.fileExists(atPath: source.path))
+              if mode == "conflict" { precondition(try! Data(contentsOf: current) == foreign) }
+              do {
+                  _ = try await file.exportSnapshot(previous: false)
+                  preconditionFailure("unsafe migration export")
+              } catch {}
+          }
+          print("ECLIPSE_INTEGRATED_MIGRATION_PASS mode=\(mode)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/migration-checks"
+          for mode in normal retry conflict cleanup symlink; do
+            mkdir "$tmp/$mode"
+            FILELOG_TEST_DIR="$tmp/$mode" MIGRATION_MODE="$mode" "$tmp/migration-checks"
+          done
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
