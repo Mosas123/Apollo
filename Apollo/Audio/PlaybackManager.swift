@@ -294,9 +294,7 @@ actor PlaybackManager {
             )
             throw MusicCatalogError.unavailableTrack
         }
-        let isAtmosStream = stream.qualityTier.lowercased().contains("atmos")
-            || stream.mimeType.lowercased().contains("eac3")
-            || stream.mimeType.lowercased().contains("ec+3")
+        let isAtmosStream = AddonStreamQualityPolicy.isAtmos(stream)
         Log.player.info(
             AddonAcceptedStreamDiagnostic.message(stream, atmos: isAtmosStream, requested: policy.allowAtmos)
         )
@@ -373,7 +371,7 @@ actor PlaybackManager {
         didSet { advanceRecallCacheEpoch() }
     }
     private var upgradePrefetchInFlight: Set<String> = []
-    private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
+    private var inflightLosslessTasks: [String: (token: UUID, preference: AddonQualityPreference, task: Task<PlaybackResult?, Never>)] = [:]
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var recoverableLosslessMisses: Set<String> = []
     private var resolvedSourceNames: [String: String] = [:]
@@ -416,7 +414,8 @@ actor PlaybackManager {
         return quality == .auto || quality == .high
     }
 
-    private struct AddonQualityPreference: Sendable {
+    private struct AddonQualityPreference: Sendable, Equatable {
+        let mode: MusicQualityMode
         let requireCD: Bool
         let preferHiRes: Bool
         let preferAtmos: Bool
@@ -430,18 +429,21 @@ actor PlaybackManager {
             return nil
         case .cd:
             return AddonQualityPreference(
+                mode: .cd,
                 requireCD: true,
                 preferHiRes: false,
                 preferAtmos: false
             )
         case .lossless:
             return AddonQualityPreference(
+                mode: .lossless,
                 requireCD: false,
                 preferHiRes: SettingsStore.shared.activeStreamingPreferHiRes,
                 preferAtmos: SettingsStore.shared.preferAtmos
             )
         case .auto, .high:
             return AddonQualityPreference(
+                mode: SettingsStore.shared.activeStreamingMode,
                 requireCD: false,
                 preferHiRes: SettingsStore.shared.activeStreamingPreferHiRes,
                 preferAtmos: SettingsStore.shared.preferAtmos
@@ -655,19 +657,22 @@ actor PlaybackManager {
         videoId: String,
         preference: AddonQualityPreference
     ) -> Task<PlaybackResult?, Never> {
-        if let existing = inflightLosslessTasks[videoId] {
-            return existing
+        if let existing = inflightLosslessTasks[videoId], existing.preference == preference {
+            return existing.task
         }
+        inflightLosslessTasks[videoId]?.task.cancel()
+        let token = UUID()
         let task = Task { [self] () -> PlaybackResult? in
             let result = await self.resolveAddonLossless(videoId: videoId, preference: preference)
-            self.clearInflightLossless(videoId: videoId)
+            self.clearInflightLossless(videoId: videoId, token: token)
             return result
         }
-        inflightLosslessTasks[videoId] = task
+        inflightLosslessTasks[videoId] = (token, preference, task)
         return task
     }
 
-    private func clearInflightLossless(videoId: String) {
+    private func clearInflightLossless(videoId: String, token: UUID) {
+        guard inflightLosslessTasks[videoId]?.token == token else { return }
         inflightLosslessTasks.removeValue(forKey: videoId)
     }
 
@@ -883,7 +888,7 @@ actor PlaybackManager {
         videoId: String,
         preference: AddonQualityPreference
     ) async -> PlaybackResult? {
-        guard addonPreference != nil else { return nil }
+        guard !Task.isCancelled, addonPreference == preference else { return nil }
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
         recoverableLosslessMisses.remove(videoId)
         guard let song = await enrichedLookupSong(for: videoId) else {
@@ -906,10 +911,11 @@ actor PlaybackManager {
             }
             return nil
         }
-        guard match.stream.qualityTier == "Lossless"
-                  || (preference.preferAtmos && match.stream.qualityTier == "Atmos") else {
-            return nil
-        }
+        let policy = AddonStreamQualityPolicy(mode: preference.mode,
+            preferHiRes: preference.preferHiRes, preferAtmos: preference.preferAtmos)
+        guard !Task.isCancelled, addonPreference == preference, policy.accepts(match.stream) else { return nil }
+        let atmos = AddonStreamQualityPolicy.isAtmos(match.stream)
+        guard atmos || match.stream.qualityTier == "Lossless" else { return nil }
         guard case .url(let url) = match.stream.kind,
               let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
             // Add-on matched a lossless stream, but the link isn't readable yet (e.g. warming).
@@ -925,9 +931,9 @@ actor PlaybackManager {
             itag: 0,
             mimeType: match.stream.mimeType,
             bitrate: match.stream.bitrate,
-            audioQuality: match.stream.qualityTier == "Atmos"
+            audioQuality: atmos
                 ? "addon-atmos"
-                : (match.stream.isHiRes ? "addon-hi-res" : "addon-cd"),
+                : (AddonStreamQualityPolicy.isHiRes(match.stream) ? "addon-hi-res" : "addon-cd"),
             videoId: videoId,
             title: song.title,
             author: song.artistNamesDisplay,
@@ -939,6 +945,8 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
+        guard !Task.isCancelled, addonPreference == preference,
+              Self.resultMatches(result, preference: preference) else { return nil }
         cacheUpgradeResult(result, for: videoId)
         return result
     }
@@ -1293,6 +1301,7 @@ actor PlaybackManager {
         upgradeResultCache[videoId] = nil
         searchWarmLossyCache[videoId] = nil
         recoverableLosslessMisses.remove(videoId)
+        inflightLosslessTasks[videoId]?.task.cancel()
         inflightLosslessTasks[videoId] = nil
         inflightLossyTasks[videoId] = nil
         upgradePrefetchTask?.cancel()
@@ -1398,7 +1407,8 @@ actor PlaybackManager {
                        self.addonPreference != nil,
                        currentRank < 2,
                        let inflight = self.inflightLosslessTasks[videoId],
-                       let lateResult = await inflight.value {
+                       inflight.preference == self.addonPreference,
+                       let lateResult = await inflight.task.value {
                         guard !Task.isCancelled else {
                             queueWarmTask.cancel()
                             return
