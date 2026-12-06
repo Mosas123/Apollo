@@ -34,6 +34,8 @@ enum MusicAddonClientError: Error, Equatable {
     case invalidURL
     case noResults
     case noStream
+    case expiredStream
+    case invalidExpiry
 }
 
 struct AddonTrack: Sendable, Equatable {
@@ -464,7 +466,15 @@ actor MusicAddonClient {
         if eclipseMode {
             // Shared across client instances, including preload and recovery.
             // Do not occupy a slot for catalogue calls or media byte ranges.
-            return try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
+            do {
+                let stream = try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
+                Log.player.info("ECLIPSE_RESOLVE outcome=success")
+                return stream
+            } catch {
+                let diagnostic = EclipseResolutionDiagnostic.classify(error)
+                Log.player.info(diagnostic.message)
+                throw error
+            }
         }
         return try await stremioStream(
             type: type, id: id, preferAtmos: preferAtmos,
@@ -506,9 +516,11 @@ actor MusicAddonClient {
         }
         let expiresAt: Date?
         if let rawExpiry = root["expiresAt"], !(rawExpiry is NSNull) {
-            guard let seconds = rawExpiry as? Double,
-                  seconds.isFinite, seconds > Date().timeIntervalSince1970 else {
-                throw MusicAddonClientError.noStream
+            guard let seconds = rawExpiry as? Double, seconds.isFinite else {
+                throw MusicAddonClientError.invalidExpiry
+            }
+            guard seconds > Date().timeIntervalSince1970 else {
+                throw MusicAddonClientError.expiredStream
             }
             expiresAt = Date(timeIntervalSince1970: seconds)
         } else {
@@ -914,5 +926,55 @@ enum EclipsePreparationPolicy {
             try await sleep(seconds)
         }
         throw Failure.preparationExhausted
+    }
+}
+
+
+// Only fixed labels and bounded numeric HTTP status are emitted.
+// Never stringify arbitrary errors or include provider data.
+enum EclipseResolutionDiagnostic: Sendable, Equatable {
+    case cancelled, queueFull, preparationExhausted, expired, invalidExpiry
+    case invalidResponse, invalidURL, transport, other
+    case http(Int)
+
+    static func classify(_ error: Error) -> Self {
+        if error is CancellationError { return .cancelled }
+        if let error = error as? URLError {
+            return error.code == .cancelled ? .cancelled : .transport
+        }
+        if error is EclipseStreamGate.AdmissionError { return .queueFull }
+        if let error = error as? EclipsePreparationPolicy.Failure {
+            switch error {
+            case .http(let status): return .http(status)
+            case .preparationExhausted: return .preparationExhausted
+            }
+        }
+        if let error = error as? MusicAddonClientError {
+            switch error {
+            case .expiredStream: return .expired
+            case .invalidExpiry: return .invalidExpiry
+            case .invalidURL: return .invalidURL
+            case .noStream, .noResults, .unsupportedProtocol: return .invalidResponse
+            }
+        }
+        return .other
+    }
+
+    var message: String {
+        let outcome: String
+        switch self {
+        case .cancelled: outcome = "cancelled"
+        case .queueFull: outcome = "queue_full"
+        case .preparationExhausted: outcome = "preparation_exhausted"
+        case .expired: outcome = "expired"
+        case .invalidExpiry: outcome = "invalid_expiry"
+        case .invalidResponse: outcome = "invalid_response"
+        case .invalidURL: outcome = "invalid_url"
+        case .transport: outcome = "transport"
+        case .other: outcome = "other"
+        case .http(let status):
+            outcome = (100...599).contains(status) ? "http status=\(status)" : "http status=unknown"
+        }
+        return "ECLIPSE_RESOLVE outcome=" + outcome
     }
 }
