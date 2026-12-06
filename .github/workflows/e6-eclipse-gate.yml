@@ -30,6 +30,75 @@ jobs:
           assert body.index("explicitlyPausedSelectionGeneration = paused") < body.index("ADDON_PLAY_DEFER_UNALIGNED")
           print("ECLIPSE_ADDON_SELECTION_FENCE_WIRING_PASS checks=11")
           PY
+      - name: Outgoing backend ownership behavioral characterization
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Audio/PlaybackManager.swift").read_text()
+          start = s.index("    private func pauseOutgoingTrack(")
+          end = s.index("\n    }", start) + len("\n    }")
+          body = s[start:end].replace("private func", "func", 1)
+          assert s.count("await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)") == 7
+          assert "guard NowPlaying.shared.isPlaying" not in body
+          Path(sys.argv[1]).write_text('''
+          import Foundation
+          @MainActor final class NowPlaying {
+              static let shared = NowPlaying()
+              var playbackGeneration = 0
+              var videoId: String?
+              var isPlaying = false
+          }
+          @MainActor final class PlayerController {
+              static let shared = PlayerController()
+              var currentVideoId: String?
+              var pauseCount = 0
+              var resetCount = 0
+              var audible = false
+              func setPaused(_ paused: Bool, forceBackendCommand: Bool = false, systemRecovery: Bool = false) {
+                  precondition(paused && forceBackendCommand && systemRecovery)
+                  pauseCount += 1
+                  audible = false
+              }
+              func setVolumeOverride(_ value: Double?) {
+                  precondition(value == nil)
+                  resetCount += 1
+              }
+          }
+          ''' + body + '''
+          var checks = 0
+          for ui in [false, true] {
+              for audible in [false, true] {
+                  for current in [nil, "old", "incoming"] as [String?] {
+                      for selected in [nil, "other", "incoming"] as [String?] {
+                          for generation in [10, 11] {
+                              NowPlaying.shared.isPlaying = ui
+                              NowPlaying.shared.videoId = selected
+                              NowPlaying.shared.playbackGeneration = generation
+                              PlayerController.shared.currentVideoId = current
+                              PlayerController.shared.audible = audible
+                              PlayerController.shared.pauseCount = 0
+                              PlayerController.shared.resetCount = 0
+                              await pauseOutgoingTrack(for: "incoming", intentGeneration: 11)
+                              let expected = generation == 11 && selected == "incoming" && current == "old"
+                              precondition(PlayerController.shared.pauseCount == (expected ? 1 : 0))
+                              precondition(PlayerController.shared.resetCount == (expected ? 1 : 0))
+                              precondition(PlayerController.shared.audible == (audible && !expected))
+                              precondition(NowPlaying.shared.isPlaying == ui)
+                              checks += 4
+                          }
+                      }
+                  }
+              }
+          }
+          print("ECLIPSE_OUTGOING_OWNERSHIP_PASS scenarios=72 checks=\\(checks) callsites=7")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/ownership"
+          "$tmp/ownership"
       - name: Atmos independent stereo policy characterization
         run: |
           set -euo pipefail
