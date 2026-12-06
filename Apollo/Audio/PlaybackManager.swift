@@ -33,6 +33,14 @@ actor PlaybackManager {
         }
     }
 
+    private func requirePlaybackIntent(_ generation: Int, videoId: String) async throws {
+        let owns = await MainActor.run {
+            PlaybackIntentGuard.owns(expectedGeneration: generation, expectedVideoId: videoId,
+                generation: NowPlaying.shared.playbackGeneration, videoId: NowPlaying.shared.videoId)
+        }
+        guard owns, !Task.isCancelled else { throw CancellationError() }
+    }
+
     // Experimental receipt issuance. Not yet used to authorize playback.
     private var sourceCandidateOwner = SourceCandidateOwner()
     private var recallDispatchPermit: RecallDispatchPermit?
@@ -1945,6 +1953,7 @@ actor PlaybackManager {
         } else {
             intentGeneration = await MainActor.run { NowPlaying.shared.playbackGeneration }
         }
+        try await requirePlaybackIntent(intentGeneration, videoId: videoId)
         PlaybackPerf.ensureStarted(generation: intentGeneration, trigger: "resolveAndPlay", videoId: videoId)
         PlaybackPerf.step(generation: intentGeneration, "playbackManagerEnter", videoId: videoId)
         Log.player.info(
@@ -2028,7 +2037,7 @@ actor PlaybackManager {
                 result = try await resolveAudius(videoId: videoId)
             }
             let song = await queueSong(for: videoId)
-            guard await isCurrentIntent(intentGeneration) else { return result }
+            try await requirePlaybackIntent(intentGeneration, videoId: videoId)
             await PlayerController.shared.play(
                 url: result.streamUrl,
                 title: song?.title,
@@ -2045,12 +2054,14 @@ actor PlaybackManager {
                 confirmedSourceProvider: result.clientName,
                 confirmedSourceQuality: result.audioQuality
             )
+            try await requirePlaybackIntent(intentGeneration, videoId: videoId)
             let externalSourceName = sourceName(for: result, videoId: videoId)
-            if await isCurrentIntent(intentGeneration) {
-                await MainActor.run {
-                    NowPlaying.shared.currentSourceName = externalSourceName
-                    NowPlaying.shared.currentResult = result
-                }
+            await MainActor.run {
+                guard PlaybackIntentGuard.owns(expectedGeneration: intentGeneration, expectedVideoId: videoId,
+                    generation: NowPlaying.shared.playbackGeneration, videoId: NowPlaying.shared.videoId),
+                    !Task.isCancelled else { return }
+                NowPlaying.shared.currentSourceName = externalSourceName
+                NowPlaying.shared.currentResult = result
             }
             scheduleUpgradePrefetch(videoId: videoId)
             return result
@@ -2374,11 +2385,16 @@ actor PlaybackManager {
                     videoId: videoId,
                     intentGeneration: intentGeneration
                 )
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
+                try await self.requirePlaybackIntent(intentGeneration, videoId: videoId)
                 // YouTube has no stream: JioSaavn/AAC can still cover it, even
                 // in Standard/Low (only when YouTube failed).
                 if self.lossySourcesAllowed,
                    let lossy = await self.resolveLossyBest(videoId: videoId) {
+                    try await self.requirePlaybackIntent(intentGeneration, videoId: videoId)
+                    guard self.lossySourcesAllowed, lossy.videoId == videoId else { throw error }
                     if self.upgradeResultCache.count >= 100 {
                         self.upgradeResultCache.removeAll(keepingCapacity: true)
                     }
@@ -2629,13 +2645,8 @@ actor PlaybackManager {
             }
             return (true, np.queueSongs.first { $0.videoId == videoId })
         }
-        guard snapshot.isCurrent else {
-            if recallPermit != nil { throw CancellationError() }
-            Log.player.info(
-                "PLAY_INTENT drop result gen=\(intentGeneration) videoId=\(videoId)"
-            )
-            return result
-        }
+        guard snapshot.isCurrent, !Task.isCancelled else { throw CancellationError() }
+        try await requirePlaybackIntent(intentGeneration, videoId: videoId)
         let queueSong = snapshot.song
         let matchStart = PlaybackPerf.now()
         let audioResult = await albumAudioVersion(
@@ -2751,6 +2762,7 @@ actor PlaybackManager {
             videoId: videoId,
             detail: "client=\(audioResult.clientName) quality=\(Self.qualityLabel(audioResult) ?? audioResult.audioQuality) prebuffered=\(prebufferedURL != nil) proxy=\(proxyInfo?.warmedChunk0 == true ? "warm" : (proxyInfo != nil ? "cold" : "off"))"
         )
+        try await requirePlaybackIntent(intentGeneration, videoId: videoId)
         let recallAccepted = await PlayerController.shared.play(
             url: playbackURL,
             title: cleanedTitle(rawTitle, artist: artistName),
@@ -2786,10 +2798,12 @@ actor PlaybackManager {
             case .stop: throw CancellationError()
             }
         }
+        try await requirePlaybackIntent(intentGeneration, videoId: videoId)
         let sourceName = sourceName(for: audioResult, videoId: videoId)
         await MainActor.run {
             let np = NowPlaying.shared
-            guard np.playbackGeneration == intentGeneration else { return }
+            guard PlaybackIntentGuard.owns(expectedGeneration: intentGeneration, expectedVideoId: videoId,
+                generation: np.playbackGeneration, videoId: np.videoId), !Task.isCancelled else { return }
             np.currentSourceName = sourceName
             np.currentResult = audioResult
         }
