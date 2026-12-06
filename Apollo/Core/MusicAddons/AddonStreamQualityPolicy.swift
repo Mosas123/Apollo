@@ -14,7 +14,9 @@ struct AddonStreamQualityPolicy: Sendable {
         self.mode = mode
         let permitsAdvanced = mode == .auto || mode == .lossless
         allowHiRes = permitsAdvanced && preferHiRes
-        allowAtmos = permitsAdvanced && preferAtmos
+        // Atmos is an independent playback opt-in, not a stereo lossless tier.
+        // Explicit CD and disabled addon modes remain unchanged.
+        allowAtmos = (permitsAdvanced || mode == .high) && preferAtmos
     }
 
     /// Ask for CD unless the user explicitly unlocked an advanced tier.
@@ -108,9 +110,9 @@ struct AddonStreamQualityPolicy: Sendable {
         case .hires:
             return .init(mode: mode, preferHiRes: true, preferAtmos: preferAtmos)
         case .lossless:
-            return .init(mode: mode, preferHiRes: false, preferAtmos: false)
+            return .init(mode: mode, preferHiRes: false, preferAtmos: preferAtmos)
         case .high:
-            return .init(mode: .high, preferHiRes: false, preferAtmos: false)
+            return .init(mode: .high, preferHiRes: false, preferAtmos: preferAtmos)
         }
     }
 }
