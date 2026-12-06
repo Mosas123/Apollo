@@ -37,7 +37,7 @@ struct StorageSettingsView: View {
             } footer: {
                 Text("Share a sanitized copy, or choose Save to Files. Review the file before sending it.")
                 if legacyWarning {
-                    Text("Older diagnostics could not be migrated safely. Logs may be unavailable until the conflict is resolved.")
+                    Text("Older diagnostics could not be migrated safely. A new recovery log may be available; older logs may remain unavailable.")
                         .foregroundStyle(.orange)
                 }
             }
@@ -91,7 +91,9 @@ struct StorageSettingsView: View {
         defer { exportingLog = false }
         do {
             let snapshot = try await FileLog.shared.exportSnapshot(previous: previous)
-            presentShareSheet(items: [snapshot])
+            presentShareSheet(items: [snapshot], onCompletion: {
+                FileLog.shared.releaseSnapshot(snapshot)
+            })
         } catch {
             exportFailed = true
         }
@@ -145,7 +147,7 @@ struct StorageSettingsView: View {
             + fileSize(caches.appendingPathComponent("album-covers.json"))
         result.http = Int64(URLCache.shared.currentDiskUsage)
         if let current = FileLog.shared.fileURL {
-            result.logs = fileSize(current) + fileSize(current.deletingLastPathComponent().appendingPathComponent("log.previous.txt"))
+            result.logs = directorySize(current.deletingLastPathComponent())
         }
         // Count residual legacy files without deleting or sharing them.
         result.logs += fileSize(documents.appendingPathComponent("log.txt"))
