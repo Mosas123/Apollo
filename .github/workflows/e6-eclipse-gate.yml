@@ -655,6 +655,21 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/request"
           "$tmp/request"
+      - name: ApolloTube session generation wiring
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("ApolloTube/ApolloTube/Streaming/StreamFallback.swift").read_text()
+          f = s[s.index("    public static func resolveFirstValid("):s.index("    /// Muxed URL or split pair.")]
+          assert "let originalScope = await innerTube.requestScope" in f
+          assert "guard await innerTube.requestScope == originalScope else { throw CancellationError() }" in f
+          assert "try await checkScope()\n            ApolloTubeLog.notice(" in f
+          assert "try await checkScope()\n                return result" in f
+          assert "try await checkScope()\n            return fallback" in f
+          assert "try await checkScope()\n                    await cache.set(" in f
+          assert "if Task.isCancelled || kind == .cancelled { throw CancellationError() }\n                try await checkScope()" in f
+          print("ECLIPSE_TUBE_SESSION_GENERATION_WIRING_PASS checks=7")
+          PY
       - name: ApolloTube concurrent request sharing
         run: |
           set -euo pipefail
