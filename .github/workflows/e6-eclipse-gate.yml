@@ -440,6 +440,26 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/ownership"
           "$tmp/ownership"
+      - name: Cancellation and terminal intent ownership
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("Apollo/Audio/PlaybackManager.swift").read_text()
+          n = Path("Apollo/Audio/NowPlaying.swift").read_text()
+          helper = s.split("private func requirePlaybackIntent(",1)[1].split("\n    }",1)[0]
+          assert "PlaybackIntentGuard.owns" in helper
+          assert "!Task.isCancelled" in helper
+          assert "catch is CancellationError" in s
+          assert "try await self.requirePlaybackIntent(intentGeneration, videoId: videoId)" in s
+          assert "guard self.lossySourcesAllowed, lossy.videoId == videoId" in s
+          assert "guard snapshot.isCurrent, !Task.isCancelled else { throw CancellationError() }" in s
+          assert "try await requirePlaybackIntent(intentGeneration, videoId: videoId)\n        let recallAccepted" in s
+          assert "try await requirePlaybackIntent(intentGeneration, videoId: videoId)\n        let sourceName" in s
+          assert "Mid-play recovery failed for current selection" in n
+          assert "guard PlaybackIntentGuard.owns(expectedGeneration: intent, expectedVideoId: videoId," in n
+          print("ECLIPSE_TERMINAL_INTENT_WIRING_PASS checks=10")
+          PY
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
