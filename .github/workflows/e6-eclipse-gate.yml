@@ -18,3 +18,25 @@ jobs:
           "$tmp/checks"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
+      - name: Eclipse expiry boundary checks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^struct AddonStream: Sendable {/,/^}$/p' Apollo/Core/MusicAddons/MusicAddonClient.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let now = Date(timeIntervalSince1970: 2_000_000_000)
+          var stream = AddonStream(kind: .url(URL(string: "https://example.invalid/audio.flac")!), mimeType: "audio/flac", bitrate: 0, qualityTier: "Lossless")
+          precondition(stream.isFresh(at: now))
+          stream.expiresAt = now.addingTimeInterval(1)
+          precondition(stream.isFresh(at: now))
+          stream.expiresAt = now
+          precondition(!stream.isFresh(at: now))
+          stream.expiresAt = now.addingTimeInterval(-1)
+          precondition(!stream.isFresh(at: now))
+          print("ECLIPSE_EXPIRY_BOUNDARY_PASS cases=4")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/expiry"
+          "$tmp/expiry"
+          grep -Fq 'entry.match.stream.isFresh(at: now)' Apollo/Core/MusicAddons/AddonSourceResolver.swift
+          grep -Fq 'guard match.stream.isFresh()' Apollo/Core/MusicAddons/AddonSourceResolver.swift
