@@ -146,11 +146,19 @@ actor PlaybackManager {
         if let name = await addonName(for: match.track.installationKey) {
             resolvedSourceNames[videoId] = name
         }
+        let policy = AddonStreamQualityPolicy(mode: preference.mode,
+            preferHiRes: preference.preferHiRes, preferAtmos: preference.preferAtmos)
+        guard !Task.isCancelled, addonPreference == preference,
+              !match.stream.isEncrypted, policy.accepts(match.stream) else {
+            throw MusicCatalogError.unavailableTrack
+        }
         let quality: String
-        switch match.stream.qualityTier {
-        case "Atmos": quality = "addon-atmos"
-        case "Lossless": quality = match.stream.isHiRes ? "addon-hi-res" : "addon-cd"
-        default: quality = "addon-\(match.stream.qualityTier.lowercased())"
+        if AddonStreamQualityPolicy.isAtmos(match.stream) {
+            quality = "addon-atmos"
+        } else if match.stream.qualityTier == "Lossless" {
+            quality = AddonStreamQualityPolicy.isHiRes(match.stream) ? "addon-hi-res" : "addon-cd"
+        } else {
+            quality = "addon-\(match.stream.qualityTier.lowercased())"
         }
         return PlaybackResult(
             streamUrl: finalURL.absoluteString,
@@ -253,6 +261,14 @@ actor PlaybackManager {
         return await queueSong(for: videoId)
     }
 
+    private func currentAddonPolicyMatches(_ policy: AddonStreamQualityPolicy) -> Bool {
+        let current = AddonStreamQualityPolicy(mode: SettingsStore.shared.activeStreamingMode,
+            preferHiRes: SettingsStore.shared.activeStreamingPreferHiRes,
+            preferAtmos: SettingsStore.shared.preferAtmos)
+        return current.mode == policy.mode && current.allowAtmos == policy.allowAtmos
+            && current.allowHiRes == policy.allowHiRes
+    }
+
     /// Reads a Stremio music addon: resolves the stream URL and maps its
     /// declared quality into the player badge.
     private func resolveAddon(videoId: String, song fallbackSong: SongItem? = nil,
@@ -283,6 +299,7 @@ actor PlaybackManager {
             requireLossless: policy.mode == .cd || policy.mode == .lossless
                 || recoveryQuality?.requiresLossless == true
         )
+        guard !Task.isCancelled, currentAddonPolicyMatches(policy) else { throw CancellationError() }
         guard !stream.isEncrypted, policy.accepts(stream) else {
             let reason = stream.isEncrypted ? "encrypted" : (policy.rejection(stream)?.rawValue ?? "unknown")
             Log.player.info(
@@ -329,8 +346,10 @@ actor PlaybackManager {
             throw MusicCatalogError.unavailableTrack
         }
         let quality: String
-        if stream.qualityTier == "Lossless" {
-            quality = stream.isHiRes ? "hi-res" : "cd"
+        if isAtmosStream {
+            quality = "atmos"
+        } else if stream.qualityTier == "Lossless" {
+            quality = AddonStreamQualityPolicy.isHiRes(stream) ? "hi-res" : "cd"
         } else {
             quality = stream.qualityTier.lowercased()
         }
@@ -457,9 +476,10 @@ actor PlaybackManager {
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
         let lossyWarmAllowed = prefers320FastStart
         guard let cached = upgradeResultCache[videoId]
-            ?? (lossyWarmAllowed ? searchWarmLossyCache[videoId] : nil) else { return nil }
+            ?? (lossyWarmAllowed ? searchWarmLossyCache[videoId] : nil),
+              cached.result.videoId == videoId else { return nil }
         let age = Date().timeIntervalSince(cached.at)
-        guard age < upgradeTTL(for: cached.result) else { return nil }
+        guard age.isFinite, age >= 0, age < upgradeTTL(for: cached.result) else { return nil }
         let acceptable: Bool
         if let preference = addonPreference {
             acceptable = Self.resultMatches(cached.result, preference: preference)
@@ -2029,7 +2049,7 @@ actor PlaybackManager {
                 usable = await Self.verifyStream(upgrade.streamUrl)
                 verifyMs = PlaybackPerf.elapsedMs(since: verifyStart)
             }
-            if usable {
+            if usable, cachedUpgrade(videoId: videoId)?.result.streamUrl == upgrade.streamUrl {
                 PlaybackPerf.step(
                     generation: intentGeneration,
                     "cachedUpgradeHit",
@@ -2096,7 +2116,8 @@ actor PlaybackManager {
                Self.shouldPreferUpgrade(upgrade, over: cached) {
                 await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 let verifyStart = PlaybackPerf.now()
-                if await Self.verifyStream(upgrade.streamUrl) {
+                if await Self.verifyStream(upgrade.streamUrl),
+                   cachedUpgrade(videoId: videoId)?.result.streamUrl == upgrade.streamUrl {
                     PlaybackPerf.step(
                         generation: intentGeneration,
                         "streamCacheUpgradeVerified",
@@ -2277,7 +2298,8 @@ actor PlaybackManager {
             // A prefetched upgrade can still be better than the cached stream.
             if let upgrade = prefetchedUpgrade(videoId: videoId),
                Self.shouldPreferUpgrade(upgrade, over: cached) {
-                if await Self.verifyStream(upgrade.streamUrl) {
+                if await Self.verifyStream(upgrade.streamUrl),
+                   cachedUpgrade(videoId: videoId)?.result.streamUrl == upgrade.streamUrl {
                     try await playNetworkResult(upgrade, videoId: videoId, intentGeneration: intentGeneration)
                     scheduleUpgradePrefetch(videoId: videoId)
                     return upgrade
@@ -2368,7 +2390,8 @@ actor PlaybackManager {
         // result is local, so this comparison adds no wait.
         if let upgrade = prefetchedUpgrade(videoId: videoId),
            Self.shouldPreferUpgrade(upgrade, over: result) {
-            if await Self.verifyStream(upgrade.streamUrl) {
+            if await Self.verifyStream(upgrade.streamUrl),
+                   cachedUpgrade(videoId: videoId)?.result.streamUrl == upgrade.streamUrl {
                 try await playNetworkResult(upgrade, videoId: videoId, intentGeneration: intentGeneration)
                 scheduleUpgradePrefetch(videoId: videoId)
                 return upgrade
