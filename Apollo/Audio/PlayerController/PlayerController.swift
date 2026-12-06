@@ -188,7 +188,7 @@ final class PlayerController {
 
     var currentTime: TimeInterval {
         guard isBackendAlignedWithSelection else { return 0 }
-        let rawPos = apoloIsActive ? (apoloBackend?.currentTime ?? 0) : 0
+        let rawPos = PlaybackClockPolicy.position(raw: apoloIsActive ? (apoloBackend?.currentTime ?? 0) : 0, fallback: NowPlaying.shared.currentTime, duration: duration)
         if let seek = pendingSeek {
             if Date() < seek.deadline, abs(rawPos - seek.target) > 0.5 {
                 return seek.target
@@ -200,7 +200,7 @@ final class PlayerController {
 
     var duration: TimeInterval {
         guard isBackendAlignedWithSelection else { return NowPlaying.shared.duration }
-        return apoloIsActive ? max(apoloBackend?.duration ?? 0, NowPlaying.shared.duration) : NowPlaying.shared.duration
+        return PlaybackClockPolicy.duration(media: apoloIsActive ? (apoloBackend?.duration ?? 0) : 0, published: NowPlaying.shared.duration)
     }
 
     enum State: Equatable { case stopped, playing, paused }
@@ -496,7 +496,8 @@ extension PlayerController {
         return .failureHandled
     }
 
-    func seek(to time: TimeInterval) {
+    func seek(to requestedTime: TimeInterval) {
+        guard let time = PlaybackClockPolicy.seekTarget(requestedTime, duration: duration) else { return }
         // Never seek an outgoing or still-loading renderer on behalf of a new selection.
         guard NowPlaying.shared.playbackKind != .radio,
               apoloIsActive, isBackendAlignedWithSelection,
@@ -1127,7 +1128,7 @@ extension PlayerController {
 
         let aligned = isBackendAlignedWithSelection
         let liveDur: Double = aligned && apoloIsActive ? (apoloBackend?.duration ?? 0) : 0
-        let duration = liveDur > 0 ? liveDur : np.duration
+        let duration = PlaybackClockPolicy.duration(media: liveDur, published: np.duration)
         if !isLiveRadio, aligned, duration > 0 { np.duration = duration }
 
         let livePos: Double = aligned && apoloIsActive ? (apoloBackend?.currentTime ?? 0) : 0
@@ -1137,7 +1138,7 @@ extension PlayerController {
         } else {
             effectiveLivePos = livePos
         }
-        let elapsed = effectiveLivePos > 0 ? effectiveLivePos : np.currentTime
+        let elapsed = PlaybackClockPolicy.position(raw: aligned && apoloIsActive ? effectiveLivePos : np.currentTime, fallback: np.currentTime, duration: duration)
 
         if isLiveRadio {
             let fields = radioLockScreenFields(for: np)
@@ -1253,12 +1254,13 @@ extension PlayerController {
             return
         }
         guard apoloIsActive, let backend = apoloBackend else { return }
-        var props = (dur: max(backend.duration, np.duration), pos: backend.currentTime)
+        let clockDuration = PlaybackClockPolicy.duration(media: backend.duration, published: np.duration)
+        var props = (dur: clockDuration, pos: PlaybackClockPolicy.position(raw: backend.currentTime, fallback: np.currentTime, duration: clockDuration))
         guard props.dur > 0 else { return }
 
         if let seek = pendingSeek {
             if Date() < seek.deadline, abs(props.pos - seek.target) > 0.5 {
-                props.pos = seek.target
+                props.pos = PlaybackClockPolicy.position(raw: seek.target, fallback: props.pos, duration: props.dur)
             } else {
                 pendingSeek = nil
             }
@@ -2259,7 +2261,7 @@ extension PlayerController {
                         return
                     }
                 }
-                if backend.duration > 0, NowPlaying.shared.duration <= 0 {
+                if backend.duration.isFinite, backend.duration > 0, NowPlaying.shared.duration <= 0 {
                     NowPlaying.shared.duration = backend.duration
                 }
             }
