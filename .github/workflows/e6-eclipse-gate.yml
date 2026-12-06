@@ -238,7 +238,11 @@ jobs:
           # Inject a thrown error at the actual backup write, not at its caller.
           original = 'try LogRedaction.history(data).write(to: url, options: .atomic)'
           assert s.count(original) == 1
-          s = s.replace(original, 'if ["existing-backup", "empty-backup"].contains(ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] ?? "") { throw CocoaError(.fileWriteUnknown) }; ' + original)
+          s = s.replace(original, 'if ["existing-backup", "empty-backup", "double-failure", "empty-double-failure"].contains(ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] ?? "") { throw CocoaError(.fileWriteUnknown) }; ' + original)
+          # Test-only overlay: throw on removal of the backup inside its best-effort path.
+          original = 'try? FileManager.default.removeItem(at: url)'
+          assert s.count(original) == 1
+          s = s.replace(original, 'try? { () throws -> Void in if ["double-failure", "empty-double-failure"].contains(ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] ?? "") { throw CocoaError(.fileWriteNoPermission) }; try FileManager.default.removeItem(at: url) }()')
           p.write_text(s)
           PY
           cat >> "$tmp/main.swift" <<'SWIFT'
@@ -275,6 +279,22 @@ jobs:
               precondition(!residual)
               precondition(!FileManager.default.fileExists(atPath: previous.path))
               print("ECLIPSE_EXISTING_BACKUP_CLEANUP_PASS empty=\(empty) checks=4")
+              exit(0)
+          }
+          if ["double-failure", "empty-double-failure"].contains(ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] ?? "") {
+              let empty = ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] == "empty-double-failure"
+              let legacy = Data("prior backup token=SYNTHETIC_OLD\n".utf8)
+              try legacy.write(to: previous)
+              try Data((empty ? "" : "current prior status=503\n").utf8).write(to: url)
+              file.append("player", "INFO", "STARTED status=200")
+              file.beginNewLaunch()
+              let current = try String(contentsOf: url, encoding: .utf8)
+              precondition(current.contains("STARTED status=200"))
+              precondition(!current.contains("current prior") && !current.contains("SYNTHETIC_OLD"))
+              let retained = try? Data(contentsOf: previous)
+              let exact = retained == legacy
+              let residual = retained.map { String(decoding: $0, as: UTF8.self).contains("SYNTHETIC_OLD") } ?? false
+              print("ECLIPSE_DOUBLE_FAILURE_CHARACTERIZATION empty=\(empty) startup=true residual=\(residual) legacyExact=\(exact) checks=2")
               exit(0)
           }
           if ProcessInfo.processInfo.environment["FILELOG_TEST_FAILURE"] == "backup" {
@@ -356,6 +376,9 @@ jobs:
           FILELOG_TEST_DIR="$tmp/existing-backup-failure" FILELOG_TEST_FAILURE=existing-backup "$tmp/filelog-checks"
           mkdir "$tmp/empty-backup-failure"
           FILELOG_TEST_DIR="$tmp/empty-backup-failure" FILELOG_TEST_FAILURE=empty-backup "$tmp/filelog-checks"
+          mkdir "$tmp/double-failure" "$tmp/empty-double-failure"
+          FILELOG_TEST_DIR="$tmp/double-failure" FILELOG_TEST_FAILURE=double-failure "$tmp/filelog-checks"
+          FILELOG_TEST_DIR="$tmp/empty-double-failure" FILELOG_TEST_FAILURE=empty-double-failure "$tmp/filelog-checks"
       - name: Adversarial redaction characterization
         run: |
           set -euo pipefail
