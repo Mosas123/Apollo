@@ -112,6 +112,37 @@ struct Checks {
         }
     }
 
+    static func preparationChecks() async throws {
+        for status in [400, 401, 403, 404, 429, 500, 502, 504] {
+            let script = PreparationScript(statuses: [status, 200], headers: ["1", nil])
+            do {
+                _ = try await EclipsePreparationPolicy.resolve(request: { try await script.next() }, sleep: { await script.recordWait($0) })
+                fatalError("Unexpected retry")
+            } catch EclipsePreparationPolicy.Failure.http(let actual) {
+                precondition(actual == status)
+            }
+            let result = await script.snapshot()
+            precondition(result.0 == 1 && result.1.isEmpty)
+        }
+        let ready = PreparationScript(statuses: [503, 503, 200], headers: ["2", "3", nil])
+        let data = try await EclipsePreparationPolicy.resolve(request: { try await ready.next() }, sleep: { await ready.recordWait($0) })
+        precondition(data == Data([200]))
+        let readyState = await ready.snapshot()
+        precondition(readyState.0 == 3 && readyState.1 == [2, 3])
+        for headers: [String?] in [[nil], ["invalid"], ["-1"], ["30", "1"], ["1", "1", "1"]] {
+            let script = PreparationScript(statuses: Array(repeating: 503, count: headers.count), headers: headers)
+            do {
+                _ = try await EclipsePreparationPolicy.resolve(request: { try await script.next() }, sleep: { await script.recordWait($0) })
+                fatalError("Expected exhausted")
+            } catch EclipsePreparationPolicy.Failure.preparationExhausted {}
+            let state = await script.snapshot()
+            precondition(state.0 == headers.count && state.1.reduce(0, +) <= 30)
+        }
+        precondition(EclipsePreparationPolicy.delay(status: 503, header: "99", remaining: 30) == 30)
+        precondition(EclipsePreparationPolicy.delay(status: 503, header: "0", remaining: 30) == 1)
+        print("ECLIPSE_PREPARATION_PASS cases=16")
+    }
+
     static func main() async throws {
         let gate = EclipseStreamGate(limit: 3)
         let meter = Meter()
@@ -159,6 +190,7 @@ struct Checks {
         let next = try await single.run { 42 }
         precondition(next == 42)
         print("ECLIPSE_GATE_PASS operations=120 peak=\(result.1) cancellation=pass errorRelease=pass")
+        try await preparationChecks()
         try await priorityAdmission()
         print("ECLIPSE_GATE_PRIORITY_PASS rounds=32 reserve=32 overflow=32 fairness=32 drained=32")
         try await deterministicCancellation()
@@ -183,4 +215,24 @@ actor Latch {
     func mark(_ value: Int) { order.append(value) }
     func markNext() { order.append(2) }
     func markLast() { order.append(3) }
+}
+
+actor PreparationScript {
+    let statuses: [Int]
+    let headers: [String?]
+    var calls = 0
+    var waits: [Int] = []
+    init(statuses: [Int], headers: [String?]) {
+        self.statuses = statuses
+        self.headers = headers
+    }
+    func next() throws -> EclipsePreparationPolicy.Reply {
+        precondition(calls < statuses.count)
+        let status = statuses[calls]
+        let header = headers[calls]
+        calls += 1
+        return .init(status: status, retryAfter: header, data: Data([status == 200 ? 200 : 0]))
+    }
+    func recordWait(_ seconds: Int) { waits.append(seconds) }
+    func snapshot() -> (Int, [Int]) { (calls, waits) }
 }
