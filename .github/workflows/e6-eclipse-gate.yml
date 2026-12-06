@@ -135,3 +135,31 @@ jobs:
           assert files
           print("PRIVACY_INVENTORY_DONE", "files=" + str(len(files)), " ".join(f"{key}={value}" for key, value in counts.items()))
           PY
+      - name: Explicit URL privacy regression
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let cases = [
+              ("https://example.invalid/audio.flac", "https://<redacted>"),
+              ("http://example.invalid/audio", "http://<redacted>"),
+              ("https://synthetic:secret@example.invalid/path?token=secret#secret", "https://<redacted>"),
+              ("https://secret.example.invalid/secret/audio", "https://<redacted>"),
+              ("https://example.invalid/%73ecret", "https://<redacted>"),
+              ("https://[::1]:8443/secret", "https://<redacted>"),
+              ("HTTPS://example.invalid/secret", "https://<redacted>"),
+              ("file:///private/secret", "<url>"),
+              ("custom://secret/path", "<url>"),
+              ("/secret", "<url>"),
+              ("not a URL", "<url>"),
+              ("https:///secret", "<url>")
+          ]
+          for (input, expected) in cases {
+              precondition(LogRedaction.url(input) == expected)
+          }
+          print("ECLIPSE_URL_PRIVACY_PASS cases=\(cases.count)")
+          SWIFT
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/url-checks"
+          "$tmp/url-checks"
