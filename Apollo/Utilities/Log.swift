@@ -250,10 +250,12 @@ enum LogRedaction {
     /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
     static func url(_ raw: String) -> String {
         guard let components = URLComponents(string: raw) else { return "<url>" }
-        let host = components.host ?? ""
-        let path = components.path
-        let suffix = path.count > 60 ? String(path.prefix(60)) + "…" : path
-        return "\(components.scheme ?? "")://\(host)\(suffix)"
+        guard let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty else { return "<url>" }
+        // Credentials may live in path segments as well as query parameters.
+        // Keep only the scheme and a fixed marker; even a hostname can be private.
+        return "\(scheme)://<redacted>"
     }
 }
 
