@@ -118,6 +118,7 @@ public enum StreamResolver: Sendable {
         options: StreamResolveOptions = .default,
         providers: StreamResolveProviders = .none
     ) async throws -> PlaybackResult {
+        try Task.checkCancellation()
         ApolloTubeLog.debug("Resolving videoId=\(videoId) client=\(client.clientName) v\(client.clientVersion)")
         let stepStart = ProcessInfo.processInfo.systemUptime
         func msSince(_ start: TimeInterval) -> Int {
@@ -137,6 +138,7 @@ public enum StreamResolver: Sendable {
             signatureTimestamp = nil
         }
 
+        try Task.checkCancellation()
         let httpStart = ProcessInfo.processInfo.systemUptime
         let response: PlayerResponse = try await innerTube.playerResponse(
             videoId: videoId,
@@ -146,23 +148,21 @@ public enum StreamResolver: Sendable {
                 poToken: options.poToken
             )
         )
+        try Task.checkCancellation()
         let httpMs = msSince(httpStart)
 
         guard let playabilityStatus = response.playabilityStatus else {
             throw StreamError.unplayable(reason: "No playability status in response")
         }
 
-        if playabilityStatus.status != "OK" {
-            let reason = playabilityStatus.reason ?? "Unknown"
-            // Tolerate non-OK clients that still return formats.
-            guard client.skipPlayerResponseValidation else {
-                ApolloTubeLog.error("Not playable: status=\(playabilityStatus.status ?? "?") reason=\(reason)")
-                throw StreamError.unplayable(reason: reason)
-            }
-            ApolloTubeLog.notice("Status=\(playabilityStatus.status ?? "?") (\(reason)) - attempting formats anyway")
-        } else {
-            ApolloTubeLog.debug("Playable: status=OK")
+        // A non-OK response is not permission to use formats bundled with it.
+        guard playabilityStatus.status == "OK" else {
+            let reason = playabilityStatus.reason ?? playabilityStatus.status ?? "Unknown"
+            let error = StreamError.unplayable(reason: reason)
+            ApolloTubeLog.debug("Player response rejected: \(FallbackFailureKind.classify(error).rawValue)")
+            throw error
         }
+        ApolloTubeLog.debug("Playable: status=OK")
 
         guard let streamingData = response.streamingData else {
             throw StreamError.noStreams
@@ -210,7 +210,7 @@ public enum StreamResolver: Sendable {
         var cipherMs = 0
         if let url = selectedFormat.url, !url.isEmpty {
             streamUrl = url
-            ApolloTubeLog.debug("Direct URL: \(streamUrl.prefix(120))...")
+            ApolloTubeLog.debug("Direct stream URL available")
         } else if let cipherText = selectedFormat.signatureCipher ?? selectedFormat.cipher {
             ApolloTubeLog.debug("Format requires cipher deobfuscation")
             let cipherStart = ProcessInfo.processInfo.systemUptime
@@ -220,7 +220,7 @@ public enum StreamResolver: Sendable {
             let playerJsContent = try await playerJs()
             streamUrl = try await cipherURL(cipherText, playerJsContent)
             cipherMs = msSince(cipherStart)
-            ApolloTubeLog.debug("Resolved cipher URL: \(streamUrl.prefix(120))...")
+            ApolloTubeLog.debug("Resolved stream URL available")
         } else {
             throw StreamError.noStreamUrl
         }
@@ -231,7 +231,11 @@ public enum StreamResolver: Sendable {
             ApolloTubeLog.debug("Appended &pot= to stream URL")
         }
 
+        try Task.checkCancellation()
         let videoDetails = response.videoDetails
+        guard videoDetails?.videoId == nil || videoDetails?.videoId == videoId else {
+            throw StreamError.unplayable(reason: "Response identity mismatch")
+        }
         let duration = videoDetails?.lengthSeconds.flatMap(Int.init)
         let musicVideoType = videoDetails?.musicVideoType
 
@@ -272,6 +276,7 @@ public enum StreamResolver: Sendable {
             DurationCache.set(resolvedVideoId, duration)
         }
 
+        try Task.checkCancellation()
         let handlerStart = ProcessInfo.processInfo.systemUptime
         await providers.resolvedFormatHandler?(ResolvedFormatInfo(
             videoId: result.videoId,
@@ -283,6 +288,7 @@ public enum StreamResolver: Sendable {
             loudnessDb: result.loudnessDb,
             playbackUrl: response.playbackTracking?.videostatsPlaybackUrl?.baseUrl
         ))
+        try Task.checkCancellation()
         let handlerMs = msSince(handlerStart)
 
         ApolloTubeLog.notice(
@@ -314,6 +320,7 @@ public enum StreamResolver: Sendable {
         session: URLSession = .shared,
         onStreamRejection: (@Sendable () async -> Void)? = nil
     ) async -> Bool {
+        guard !Task.isCancelled else { return false }
         guard let url = URL(string: url) else {
             ApolloTubeLog.error("Invalid URL for validation")
             return false
@@ -326,6 +333,7 @@ public enum StreamResolver: Sendable {
 
         do {
             let (_, httpResponse) = try await HttpClient.data(for: request, session: session)
+            guard !Task.isCancelled else { return false }
             let valid = (200 ... 299).contains(httpResponse.statusCode)
             if !valid {
                 ApolloTubeLog.debug("Range validation: status=\(httpResponse.statusCode) valid=false")
@@ -335,7 +343,9 @@ public enum StreamResolver: Sendable {
             }
             return valid
         } catch {
-            ApolloTubeLog.error("Range validation failed: \(error.localizedDescription)")
+            if !Task.isCancelled && FallbackFailureKind.classify(error) != .cancelled {
+                ApolloTubeLog.debug("Range validation failed")
+            }
             return false
         }
     }
