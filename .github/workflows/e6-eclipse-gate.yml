@@ -1066,6 +1066,7 @@ jobs:
           let root = current.deletingLastPathComponent()
           let legacy = root.appendingPathComponent("legacy")
           let source = legacy.appendingPathComponent("log.txt")
+          let oldPrevious = legacy.appendingPathComponent("log.previous.txt")
           let prior = root.appendingPathComponent("log.previous.txt")
           let music = legacy.appendingPathComponent("Downloads/sample.bin")
           let mode = ProcessInfo.processInfo.environment["MIGRATION_MODE"]!
@@ -1074,6 +1075,7 @@ jobs:
           let safe = Data("status=503 <secret-redacted>\n".utf8)
           let foreign = Data("unrelated diagnostic\n".utf8)
           try foreign.write(to: music)
+          try raw.write(to: oldPrevious)
           if mode == "retry" {
               try safe.write(to: current)
           } else if mode == "conflict" {
@@ -1090,6 +1092,7 @@ jobs:
           precondition(try! Data(contentsOf: music) == foreign)
           if mode == "normal" || mode == "retry" {
               precondition(!fm.fileExists(atPath: source.path))
+              precondition(!fm.fileExists(atPath: oldPrevious.path))
               precondition(try! Data(contentsOf: prior) == safe)
               precondition(try! Data(contentsOf: current).isEmpty)
               file.append("player", "INFO", "READY")
@@ -1098,16 +1101,29 @@ jobs:
           } else if mode == "cleanup" {
               precondition(try! Data(contentsOf: source) == raw)
               precondition(try! Data(contentsOf: current) == safe)
-              let exported = try await file.exportSnapshot(previous: false)
-              precondition(try! Data(contentsOf: exported) == safe)
-              try fm.removeItem(at: exported.deletingLastPathComponent())
+              precondition(try! Data(contentsOf: oldPrevious) == raw)
+              precondition(try! Data(contentsOf: prior) == safe)
           } else {
               precondition(fm.fileExists(atPath: source.path))
               if mode == "conflict" { precondition(try! Data(contentsOf: current) == foreign) }
-              do {
-                  _ = try await file.exportSnapshot(previous: false)
-                  preconditionFailure("unsafe migration export")
-              } catch {}
+              precondition(!fm.fileExists(atPath: oldPrevious.path))
+              precondition(try! Data(contentsOf: prior) == safe)
+          }
+          if warning {
+              file.append("player", "INFO", "RECOVERY_READY token=SYNTHETIC_NEW")
+              file.beginNewLaunch()
+              let directories = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("recovery-") }
+              precondition(directories.count == 1)
+              let live = directories[0].appendingPathComponent("log.txt")
+              let liveText = try String(contentsOf: live, encoding: .utf8)
+              precondition(liveText.contains("RECOVERY_READY") && !liveText.contains("SYNTHETIC_NEW"))
+              if mode == "conflict" { precondition(try! Data(contentsOf: current) == foreign) }
+              if mode == "cleanup" { precondition(try! Data(contentsOf: current) == safe && Data(contentsOf: source) == raw) }
+              precondition(try! Data(contentsOf: music) == foreign)
+              let exported = try await file.exportSnapshot(previous: false)
+              precondition(try! Data(contentsOf: exported) == Data(liveText.utf8))
+              try fm.removeItem(at: exported.deletingLastPathComponent())
+              print("ECLIPSE_RECOVERY_SESSION_PASS mode=\(mode)")
           }
           print("ECLIPSE_INTEGRATED_MIGRATION_PASS mode=\(mode)")
           SWIFT
