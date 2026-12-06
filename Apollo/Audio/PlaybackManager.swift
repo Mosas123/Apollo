@@ -585,7 +585,7 @@ actor PlaybackManager {
             let lossyTask = sharedLossyTask(videoId: videoId)
             if preference.preferAtmos {
                 let atmosTask = sharedAddonLosslessTask(videoId: videoId, preference: preference)
-                let grace = min(seconds, preferFullLosslessUpgrade ? seconds : (interactive ? 0.42 : 1.2))
+                let grace = Self.highAtmosGrace(seconds: seconds, interactive: interactive, fullUpgrade: preferFullLosslessUpgrade)
                 if let atmos = await awaitWithBudget(atmosTask, seconds: grace),
                    !Task.isCancelled, addonPreference == preference,
                    Self.resultMatches(atmos, preference: preference) {
@@ -608,15 +608,16 @@ actor PlaybackManager {
                 losslessTask,
                 seconds: budget ?? (interactive ? 10 : 12)
             )
-            if let lossless { return lossless }
+            guard !Task.isCancelled, addonPreference == preference else { return nil }
+            if let lossless, Self.resultMatches(lossless, preference: preference) { return lossless }
             if preferFullLosslessUpgrade, allowsFastLossyStart, prefers320FastStart {
                 let fallback = await resolveLossyBestWithinBudget(
                     videoId: videoId,
                     seconds: min(budget ?? 10.0, 10.0)
                 )
-                if let fallback {
-                    cacheUpgradeResult(fallback, for: videoId)
-                }
+                guard let fallback, !Task.isCancelled, addonPreference == preference,
+                      Self.resultMatches(fallback, preference: preference) else { return nil }
+                cacheUpgradeResult(fallback, for: videoId)
                 return fallback
             }
             return nil
@@ -627,18 +628,30 @@ actor PlaybackManager {
         let raceStart = PlaybackPerf.now()
         let lossyTask = sharedLossyTask(videoId: videoId)
         let losslessGrace = interactive ? min(budget ?? 4.0, 0.42) : min(budget ?? 8.0, 1.2)
-        if let lossless = await awaitWithBudget(losslessTask, seconds: losslessGrace) {
+        if let lossless = await awaitWithBudget(losslessTask, seconds: losslessGrace),
+           !Task.isCancelled, addonPreference == preference,
+           Self.resultMatches(lossless, preference: preference) {
             return lossless
         }
+        guard !Task.isCancelled, addonPreference == preference else { return nil }
 
         let elapsed = Double(PlaybackPerf.elapsedMs(since: raceStart)) / 1000.0
         let totalCap = interactive ? 1.20 : 3.0
         let lossyBudget = max(0.20, totalCap - elapsed)
-        if let fallback = await awaitWithBudget(lossyTask, seconds: lossyBudget) {
+        if let fallback = await awaitWithBudget(lossyTask, seconds: lossyBudget),
+           !Task.isCancelled, addonPreference == preference,
+           Self.resultMatches(fallback, preference: preference) {
             cacheUpgradeResult(fallback, for: videoId)
             return fallback
         }
         return nil
+    }
+
+    // Reserve part of the existing deadline for the already-running stereo lookup.
+    nonisolated static func highAtmosGrace(seconds: Double, interactive: Bool, fullUpgrade: Bool) -> Double {
+        let total = max(0, seconds)
+        let reserve = min(0.25, total / 2)
+        return min(total - reserve, fullUpgrade ? total : (interactive ? 0.42 : 1.2))
     }
 
     /// Cold-tap fast start for Lossless / Hi-Res when mid-track upgrades are on:
@@ -656,13 +669,17 @@ actor PlaybackManager {
         let fastLossyTask = Task { [self] () -> PlaybackResult? in
             await self.resolveJioSaavnFallback(videoId: videoId)
         }
-        if let lossless = await awaitWithBudget(losslessTask, seconds: 0.42) {
+        if let lossless = await awaitWithBudget(losslessTask, seconds: 0.42),
+           !Task.isCancelled, addonPreference == preference,
+           Self.resultMatches(lossless, preference: preference) {
             fastLossyTask.cancel()
             return lossless
         }
         let elapsed = Double(PlaybackPerf.elapsedMs(since: raceStart)) / 1000.0
         let lossyBudget = max(0.06, 0.48 - elapsed)
-        if let fastHigh = await awaitWithBudget(fastLossyTask, seconds: lossyBudget) {
+        if let fastHigh = await awaitWithBudget(fastLossyTask, seconds: lossyBudget),
+           !Task.isCancelled, addonPreference == preference,
+           Self.resultMatches(fastHigh, preference: preference) {
             return fastHigh
         }
         fastLossyTask.cancel()
@@ -1617,7 +1634,9 @@ actor PlaybackManager {
             guard !MusicPlaybackIdentity.isExternal(resolvedId) else { continue }
             if let cached = upgradeResultCache[resolvedId] {
                 let maxAge = refreshSoonExpiring ? 90 : upgradeTTL(for: cached.result)
-                if Date().timeIntervalSince(cached.at) < maxAge {
+                if Date().timeIntervalSince(cached.at) < maxAge,
+                   self.cachedUpgrade(videoId: resolvedId) != nil,
+                   (self.addonPreference?.preferAtmos != true || cached.result.audioQuality.lowercased().contains("atmos")) {
                     if offsetIndex == 0 {
                         await StreamPrebuffer.shared.warm(videoId: resolvedId, result: cached.result)
                     }
@@ -1658,7 +1677,8 @@ actor PlaybackManager {
                 warmedResult = lossy
             }
             if id == firstUpcomingId {
-                if let warmedResult {
+                if let warmedResult, !Task.isCancelled,
+                   self.cachedUpgrade(videoId: id)?.result.streamUrl == warmedResult.streamUrl {
                     await StreamPrebuffer.shared.warm(videoId: id, result: warmedResult)
                 } else if let ytCached = await StreamCache.shared.get(videoId: id) {
                     await StreamPrebuffer.shared.warm(videoId: id, result: ytCached)
