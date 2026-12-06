@@ -200,6 +200,7 @@ public enum StreamFallback: Sendable {
         }
 
         let cacheScope = cacheKey(request, session: originalScope)
+        let cacheGeneration = await cache.generation()
 
         if request.policy.useCache, let cacheScope, let cached = await cache.get(scope: cacheScope) {
             try await checkScope()
@@ -299,7 +300,7 @@ public enum StreamFallback: Sendable {
                 } else if request.policy.storeInCache, let cacheScope,
                           options.poToken == nil, options.streamingDataPoToken == nil {
                     try await checkScope()
-                    await cache.set(scope: cacheScope, result: result, startedAt: resolveStart)
+                    await cache.set(scope: cacheScope, result: result, startedAt: resolveStart, generation: cacheGeneration)
                     try await checkScope()
                 }
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
