@@ -537,6 +537,21 @@ extension PlayerController {
                 "PLAYBACK_INTENT userCommand=\(paused ? "pause" : "play") gen=\(NowPlaying.shared.playbackGeneration)"
             )
         }
+        // A direct addon selection may fail before dispatch, leaving the old
+        // backend alive. Never resume that unrelated backend on Play.
+        // Pending loads still own the explicit intent recorded above.
+        if !paused, let selected = NowPlaying.shared.videoId,
+           MusicPlaybackIdentity.isAddon(selected),
+           let active = currentVideoId, active != selected {
+            playbackCommandGeneration &+= 1
+            sharedState.withLock { $0.desiredPlaying = true }
+            apoloBackend?.pause()
+            playState.send(.paused)
+            NowPlaying.shared.isPlaying = false
+            updateNowPlayingProgress()
+            Log.player.info("ADDON_PLAY_DEFER_UNALIGNED gen=\(NowPlaying.shared.playbackGeneration)")
+            return
+        }
         if !paused { traceRecovery("playRequested") }
         playbackCommandGeneration &+= 1
         sharedState.withLock { $0.desiredPlaying = !paused }
