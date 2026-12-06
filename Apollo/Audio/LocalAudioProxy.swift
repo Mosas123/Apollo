@@ -540,10 +540,23 @@ actor LocalAudioProxy {
         var req = URLRequest(url: url)
         req.timeoutInterval = 20
         req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              let http = response as? HTTPURLResponse else {
-            return nil
+        // Retry only explicit transient gateway responses, once, for the same range.
+        // Never retry access restrictions, malformed ranges or cancellation here.
+        guard start >= 0, end >= start, end < Int64.max, !Task.isCancelled else { return nil }
+        var responsePair: (Data, HTTPURLResponse)?
+        for attempt in 0..<2 {
+            guard !Task.isCancelled,
+                  let (data, response) = try? await URLSession.shared.data(for: req),
+                  let http = response as? HTTPURLResponse,
+                  !Task.isCancelled else { return nil }
+            if attempt == 0, shouldRetryRange(status: http.statusCode) {
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
+                continue
+            }
+            responsePair = (data, http)
+            break
         }
+        guard let (data, http) = responsePair else { return nil }
         switch http.statusCode {
         case 206:
             let contentRange = http.value(forHTTPHeaderField: "Content-Range")
@@ -559,6 +572,10 @@ actor LocalAudioProxy {
         default:
             return nil
         }
+    }
+
+    private nonisolated static func shouldRetryRange(status: Int) -> Bool {
+        status == 502 || status == 503 || status == 504
     }
 
     private nonisolated static func parseContentRangeTotal(_ header: String?) -> Int64? {
