@@ -47,25 +47,35 @@ struct AddonStreamQualityPolicy: Sendable {
     /// True only when this declared stream stays within the user's setting.
     /// The media probe may later expose wrongly labelled high-resolution
     /// content: this check must NOT be presented as a decoded-format audit.
-    func accepts(_ stream: AddonStream) -> Bool {
-        if Self.isAtmos(stream) { return allowAtmos }
-        if Self.isHiRes(stream) && !allowHiRes { return false }
+    enum Rejection: String, Sendable {
+        case atmosDisabled = "atmos_disabled"
+        case hiResDisabled = "hires_disabled"
+        case cdBitDepth = "cd_bit_depth"
+        case cdSampleRate = "cd_sample_rate"
+        case losslessRequired = "lossless_required"
+        case highCapsLossless = "high_caps_lossless"
+    }
 
+    func rejection(_ stream: AddonStream) -> Rejection? {
+        if Self.isAtmos(stream) { return allowAtmos ? nil : .atmosDisabled }
+        if Self.isHiRes(stream) && !allowHiRes { return .hiResDisabled }
         let lossless = stream.qualityTier.caseInsensitiveCompare("Lossless") == .orderedSame
         switch mode {
         case .cd:
-            // 16/44.1 only when the provider supplies this metadata. An
-            // unspecified stream is still provisional until audio probing.
-            if let bits = stream.bitDepth, bits != 16 { return false }
-            if let hz = stream.sampleRateHz, hz != 44_100 { return false }
-            return lossless && !Self.isHiRes(stream)
+            if let bits = stream.bitDepth, bits != 16 { return .cdBitDepth }
+            if let hz = stream.sampleRateHz, hz != 44_100 { return .cdSampleRate }
+            return lossless ? nil : .losslessRequired
         case .lossless:
-            return lossless
+            return lossless ? nil : .losslessRequired
         case .high:
-            return !lossless // High caps requested quality below FLAC.
+            return lossless ? .highCapsLossless : nil
         case .auto, .off:
-            return true // Off disables automatic search, not explicit selection.
+            return nil
         }
+    }
+
+    func accepts(_ stream: AddonStream) -> Bool {
+        rejection(stream) == nil
     }
 
     /// Rank *accepted* sources. Atmos and Hi-Res are never implicitly better
