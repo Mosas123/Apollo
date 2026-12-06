@@ -460,6 +460,45 @@ jobs:
           assert "guard PlaybackIntentGuard.owns(expectedGeneration: intent, expectedVideoId: videoId," in n
           print("ECLIPSE_TERMINAL_INTENT_WIRING_PASS checks=10")
           PY
+      - name: Spotify catalogue identity preservation
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Catalog/Spotify/SpotifyAudioResolver.swift").read_text()
+          n = Path("Apollo/Audio/NowPlaying.swift").read_text()
+          model = Path("Apollo/Networking/Models/YTItem.swift").read_text()
+          start = s.index("    nonisolated static func originalCatalogID(")
+          end = s.index("\n    }", start) + len("\n    }")
+          assert "var catalogID: String?" in model
+          assert "struct SongItem: Codable, Hashable" in model
+          assert "result.catalogID = Self.originalCatalogID(sourceID: original.videoId" in s
+          assert "result.catalogID = Self.originalCatalogID(sourceID: videoId" in s
+          assert "if let cached = cached(song.videoId)" in s
+          assert s.count("let identified = preservingIdentity(resolved, for: song)") == 2
+          assert "self.preservingIdentity($0, for: song)" in s
+          assert "return preservingIdentity(fallback, for: song)" in s
+          assert "JSONEncoder().encode(snapshot)" in n
+          print("ECLIPSE_SPOTIFY_IDENTITY_WIRING_PASS checks=9")
+          Path(sys.argv[1]).write_text("enum Policy {\n" + s[start:end] + "\n}\n" + '''
+          let sourceIDs = ["spotify:track:a", "spotify:episode:b", "spotify:chapter:c", "youtube-a", ""]
+          let catalogIDs: [String?] = [nil, "", "spotify:track:a", "spotify:track:other", "other"]
+          var checks = 0
+          for source in sourceIDs {
+              for catalog in catalogIDs {
+                  let expected: String? = source.hasPrefix("spotify:") ? source : catalog
+                  precondition(Policy.originalCatalogID(sourceID: source, catalogID: catalog) == expected)
+                  checks += 1
+              }
+          }
+          print("ECLIPSE_SPOTIFY_IDENTITY_PASS checks=\(checks)")
+          ''')
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/identity"
+          "$tmp/identity"
       - name: Existing addon quality regression
         run: bash scripts/test-addon-quality-policy.sh
       - name: Eclipse expiry boundary checks
