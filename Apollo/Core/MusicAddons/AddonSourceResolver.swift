@@ -268,7 +268,7 @@ enum AddonSourceResolver {
                   quality: .high
               ) else { return nil }
         guard !stream.isEncrypted, stream.qualityTier == "High" else {
-            Log.player.info("ADDON_AUTO_REJECT route=lossy reason=" + (stream.isEncrypted ? "encrypted" : "quality_mismatch"))
+            Log.player.info(AddonAutomaticRejectionDiagnostic.lossy(encrypted: stream.isEncrypted))
             return nil
         }
         return Match(track: top, stream: stream)
@@ -485,8 +485,7 @@ enum AddonSourceResolver {
                       requireLossless: true
                   ) else { continue }
             guard !stream.isEncrypted, policy.accepts(stream) else {
-                let reason = stream.isEncrypted ? "encrypted" : (policy.rejection(stream)?.rawValue ?? "unknown")
-                Log.player.info("ADDON_AUTO_REJECT route=lossless reason=" + reason)
+                Log.player.info(AddonAutomaticRejectionDiagnostic.lossless(encrypted: stream.isEncrypted, rejection: policy.rejection(stream)))
                 continue
             }
             return (Match(track: track, stream: stream), policy.rank(stream))
@@ -631,5 +630,16 @@ actor AddonAlbumCache {
     func store(_ tracks: [AddonTrack], for key: String) {
         if entries.count >= maxEntries { entries.removeAll(keepingCapacity: true) }
         entries[key] = Entry(tracks: tracks, at: Date())
+    }
+}
+
+// Closed diagnostic vocabulary: no provider strings, URLs or identifiers.
+enum AddonAutomaticRejectionDiagnostic {
+    static func lossy(encrypted: Bool) -> String {
+        "ADDON_AUTO_REJECT route=lossy reason=" + (encrypted ? "encrypted" : "quality_mismatch")
+    }
+
+    static func lossless(encrypted: Bool, rejection: AddonStreamQualityPolicy.Rejection?) -> String {
+        "ADDON_AUTO_REJECT route=lossless reason=" + (encrypted ? "encrypted" : (rejection?.rawValue ?? "unknown"))
     }
 }
