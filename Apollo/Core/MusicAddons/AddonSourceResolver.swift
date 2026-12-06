@@ -583,7 +583,9 @@ actor AddonMatchCache {
 
     func get(_ key: String) -> AddonSourceResolver.Match? {
         guard let entry = entries[key] else { return nil }
-        guard Date().timeIntervalSince(entry.at) < ttl else {
+        let now = Date()
+        guard now.timeIntervalSince(entry.at) < ttl,
+              entry.match.stream.isFresh(at: now) else {
             entries[key] = nil
             return nil
         }
@@ -591,6 +593,7 @@ actor AddonMatchCache {
     }
 
     func store(_ match: AddonSourceResolver.Match, for key: String) {
+        guard match.stream.isFresh() else { return }
         if entries.count >= maxEntries { entries.removeAll(keepingCapacity: true) }
         entries[key] = Entry(match: match, at: Date())
     }
