@@ -1017,6 +1017,21 @@ jobs:
               check(try Data(contentsOf: source) == original)
               try Data("replacement".utf8).write(to: source)
               check(try Data(contentsOf: a) == expected)
+              file.releaseSnapshot(source)
+              _ = await file.hasLegacyDiagnosticWarning()
+              precondition(fm.fileExists(atPath: source.path))
+              let unrelated = b.deletingLastPathComponent().appendingPathComponent("unrelated.bin")
+              try musicBytes.write(to: unrelated)
+              file.releaseSnapshot(b)
+              _ = await file.hasLegacyDiagnosticWarning()
+              precondition(fm.fileExists(atPath: b.path) && fm.fileExists(atPath: unrelated.path))
+              try fm.removeItem(at: unrelated)
+              file.releaseSnapshot(a)
+              file.releaseSnapshot(a)
+              file.releaseSnapshot(b)
+              _ = await file.hasLegacyDiagnosticWarning()
+              precondition(!fm.fileExists(atPath: a.deletingLastPathComponent().path))
+              precondition(!fm.fileExists(atPath: b.deletingLastPathComponent().path))
               try fm.removeItem(at: source)
               do {
                   _ = try await file.exportSnapshot(previous: prior)
@@ -1031,6 +1046,7 @@ jobs:
               check(try Data(contentsOf: music) == musicBytes)
           }
           print("ECLIPSE_INTEGRATED_SNAPSHOT_PASS checks=\(checks)")
+          print("ECLIPSE_OWNED_SNAPSHOT_CLEANUP_PASS profiles=2")
           SWIFT
           mkdir "$tmp/documents"
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/integrated-checks"
@@ -1122,7 +1138,9 @@ jobs:
               precondition(try! Data(contentsOf: music) == foreign)
               let exported = try await file.exportSnapshot(previous: false)
               precondition(try! Data(contentsOf: exported) == Data(liveText.utf8))
-              try fm.removeItem(at: exported.deletingLastPathComponent())
+              file.releaseSnapshot(exported)
+              _ = await file.hasLegacyDiagnosticWarning()
+              precondition(!fm.fileExists(atPath: exported.path))
               print("ECLIPSE_RECOVERY_SESSION_PASS mode=\(mode)")
           }
           print("ECLIPSE_INTEGRATED_MIGRATION_PASS mode=\(mode)")
