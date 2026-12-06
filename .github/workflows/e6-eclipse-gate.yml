@@ -359,3 +359,61 @@ jobs:
           SWIFT
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/adversarial"
           "$tmp/adversarial"
+      - name: Redaction diagnostic preservation and cost
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          { echo 'import Foundation'; sed -n '/^enum LogRedaction {/,/^}$/p' Apollo/Utilities/Log.swift; } > "$tmp/main.swift"
+          cat >> "$tmp/main.swift" <<'SWIFT'
+          let clean = [
+              "PERF_STEP gen=1 totalMs=120 stepMs=30",
+              "PERF_FIRST_AUDIO gen=4 backend=apolo totalMs=389 afterPrevMs=12",
+              "HTTP status=400 bytes=120",
+              "HTTP status=503 retryAfter=2",
+              "ADDON_STREAM lossless=true hires=false atmos=false requested=false",
+              "ADDON_AUTO_REJECT route=lossless reason=hires_disabled",
+              "PCM channels=8 sampleRate=96000 bitDepth=24",
+              "seek targetMs=2000 actualMs=2000",
+              "buffer durationMs=3000 underruns=0",
+              "network timeout domain=NSURLErrorDomain code=-1001",
+              "quality Lossless FLAC",
+              "cancellation generation=2"
+          ]
+          let sensitive = [
+              "HTTP status=400 token=SYNTHETIC_MARKER bytes=9",
+              "url=https://example.invalid/SYNTHETIC_MARKER",
+              #"{"api_key":"SYNTHETIC_MARKER"}"#,
+              "Authorization: Bearer\n SYNTHETIC_MARKER",
+              "password=\"first\nSYNTHETIC_MARKER\"",
+              #"password="first\"SYNTHETIC_MARKER""#,
+              "https%3A%2F%2Fexample.invalid%2FSYNTHETIC_MARKER",
+              #"https:\/\/example.invalid\/SYNTHETIC_MARKER"#
+          ]
+          for input in clean {
+              precondition(LogRedaction.message(input) == input)
+          }
+          for input in sensitive {
+              let output = LogRedaction.message(input)
+              precondition(!output.contains("SYNTHETIC_MARKER"))
+              precondition(LogRedaction.message(output) == output)
+          }
+          let corpus = clean + sensitive
+          let count = 10000
+          for _ in 0..<100 { _ = LogRedaction.message(corpus[0]) }
+          var samples: [Double] = []
+          var checksum = 0
+          for _ in 0..<5 {
+              let start = ProcessInfo.processInfo.systemUptime
+              for i in 0..<count {
+                  checksum += LogRedaction.message(corpus[i % corpus.count]).utf8.count
+              }
+              samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000000 / Double(count))
+          }
+          samples.sort()
+          precondition(checksum > 0)
+          print("ECLIPSE_REDACTION_PRESERVATION_PASS clean=\(clean.count) sensitive=\(sensitive.count)")
+          print("ECLIPSE_REDACTION_COST rounds=5 messages=50000 medianUs=\(samples[2]) minUs=\(samples[0]) maxUs=\(samples[4]) checksum=\(checksum)")
+          SWIFT
+          swiftc -O -swift-version 6 "$tmp/main.swift" -o "$tmp/cost"
+          "$tmp/cost"
