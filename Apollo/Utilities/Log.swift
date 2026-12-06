@@ -56,11 +56,15 @@ final class FileLog: @unchecked Sendable {
         try? handle?.close()
         handle = nil
 
+        let previousURL = url.deletingLastPathComponent()
+            .appendingPathComponent("log.previous.txt")
+        // Preserve diagnostic lines, but never copy legacy raw messages into
+        // the shareable backup. If the current session is empty, sanitize the
+        // existing backup instead. A backup failure must not block startup.
         if let oldLog = try? Data(contentsOf: url), !oldLog.isEmpty {
-            let previousURL = url.deletingLastPathComponent()
-                .appendingPathComponent("log.previous.txt")
-            // A backup failure must not prevent this launch from starting.
-            try? oldLog.write(to: previousURL, options: .atomic)
+            try? LogRedaction.history(oldLog).write(to: previousURL, options: .atomic)
+        } else if let previous = try? Data(contentsOf: previousURL), !previous.isEmpty {
+            try? LogRedaction.history(previous).write(to: previousURL, options: .atomic)
         }
         do {
             try Data().write(to: url, options: .atomic)
@@ -268,6 +272,13 @@ enum LogRedaction {
             result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
         }
         return result.replacingOccurrences(of: #"[\p{Cc}\p{Zl}\p{Zp}]"#, with: " ", options: .regularExpression)
+    }
+
+    // Decode legacy text defensively, preserving LF-delimited records.
+    static func history(_ data: Data) -> Data {
+        let text = String(decoding: data, as: UTF8.self)
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        return Data(normalized.components(separatedBy: "\n").map { message($0) }.joined(separator: "\n").utf8)
     }
 
     /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
