@@ -13,7 +13,7 @@ jobs:
           set -euo pipefail
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          { echo 'import Foundation'; sed -n '/^actor EclipseStreamGate {/,$p' Apollo/Core/MusicAddons/MusicAddonClient.swift; } > "$tmp/Gate.swift"
+          { echo 'import Foundation'; sed -n '/^enum MusicAddonClientError:/,/^}$/p' Apollo/Core/MusicAddons/MusicAddonClient.swift; sed -n '/^actor EclipseStreamGate {/,$p' Apollo/Core/MusicAddons/MusicAddonClient.swift; } > "$tmp/Gate.swift"
           swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library "$tmp/Gate.swift" tests/MusicAddons/EclipseStreamGateChecks.swift -o "$tmp/checks"
           "$tmp/checks"
       - name: Existing addon quality regression
