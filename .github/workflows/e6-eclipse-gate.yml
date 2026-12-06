@@ -80,7 +80,7 @@ jobs:
           assert tracking.count("Self.ownsRendererEvent(") == 2
           assert tracking.index("await PlaybackStateService.shared.stopTracking()") < tracking.rindex("Self.ownsRendererEvent(") < tracking.index("await PlaybackStateService.shared.startTracking(")
           assert failure.index("Self.ownsRendererEvent(") < failure.index("finishApoloOnlyFailure(")
-          assert s.count("Self.ownsRendererEvent(") == 5
+          assert s.count("Self.ownsRendererEvent(") == 7
           print("ECLIPSE_RENDERER_EVENT_WIRING_PASS checks=6")
           Path(sys.argv[1]).write_text("enum Policy {\n" + s[start:end] + "\n}\n" + '''
           let ids: [String?] = [nil, "A", "B"]
@@ -116,6 +116,27 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/renderer-events"
           "$tmp/renderer-events"
+      - name: Seek and pending load ownership integration
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          seek = s.split("func seek(to time: TimeInterval)",1)[1].split("nonisolated static func ownsResumeSelection(",1)[0]
+          assert seek.index("Self.ownsResumeSelection(") < seek.index("NowPlaying.shared.clearFailureResume()")
+          assert "isBackendAlignedWithSelection" in seek
+          assert seek.count("self.sourceEvidenceSeekEpoch == seekEpoch") == 2
+          assert seek.count("Self.ownsRendererEvent(") == 2
+          assert seek.index("Self.ownsRendererEvent(") < seek.index("await self.apoloBackend?.seek(to: time)") < seek.rindex("Self.ownsRendererEvent(") < seek.index("self.updateNowPlayingProgress()")
+          radio = s.split("private func shouldSuppressDuplicateLiveRadioLoad(",1)[1].split("func play(",1)[0]
+          assert radio.index("apoloSelectionGeneration == NowPlaying.shared.playbackGeneration") < radio.index("LiveRadioDuplicateRequestPolicy.shouldSuppress(")
+          pause = s.split("func setPaused(",1)[1].split("func togglePlayPause()",1)[0]
+          fence = pause.split("if !paused, apoloIsActive,",1)[1].split('if !paused { traceRecovery("playRequested") }',1)[0]
+          assert fence.index("if apoloSelectionGeneration != NowPlaying.shared.playbackGeneration") < fence.index("apoloBackend?.pause()")
+          assert "|| currentVideoId != NowPlaying.shared.videoId" in fence
+          assert fence.index("$0.desiredPlaying = true") < fence.index("apoloBackend?.pause()")
+          print("ECLIPSE_SEEK_PENDING_OWNERSHIP_WIRING_PASS checks=9")
+          PY
       - name: Outgoing backend ownership behavioral characterization
         run: |
           set -euo pipefail
