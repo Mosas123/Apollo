@@ -199,3 +199,22 @@ jobs:
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/message-checks"
           "$tmp/message-checks"
           grep -Fq 'LogRedaction.message(message)' Apollo/Utilities/Log.swift
+      - name: OSLog sink redaction wiring
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("Apollo/Utilities/Log.swift").read_text()
+          section = s.split("struct AppLogger {",1)[1].split("    static let perf",1)[0]
+          assert section.count("let safeMessage = LogRedaction.message(message)") == 7
+          for level in ("debug","info","notice","warning","error","fault"):
+              assert f'emit("{level.upper()}", safeMessage)' in section
+              assert f'logger.{level}("\\(safeMessage, privacy: .private)")' in section
+              assert f'logger.{level}("\\(safeMessage)")' in section
+          assert 'logger.notice("\\(safeMessage, privacy: .public)")' in section
+          assert 'logger.error("\\(safeMessage, privacy: .public)")' in section
+          assert 'FileLog.shared.append("ApolloTube", "NOTICE", safeMessage)' in section
+          assert 'FileLog.shared.append("ApolloTube", "ERROR", safeMessage)' in section
+          assert '\\(message' not in section
+          print("ECLIPSE_OSLOG_WIRING_PASS appLevels=6 bridgeLevels=4")
+          PY
