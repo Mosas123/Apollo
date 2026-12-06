@@ -295,7 +295,13 @@ enum LogRedaction {
     static func history(_ data: Data) -> Data {
         let text = String(decoding: data, as: UTF8.self)
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-        return Data(normalized.components(separatedBy: "\n").map { message($0) }.joined(separator: "\n").utf8)
+        // Run credential rules across the entire history before sanitizing
+        // individual lines. Preserve line boundaries outside matched secrets.
+        var sanitized = normalized
+        for (regex, replacement) in rules.dropLast() {
+            sanitized = regex.stringByReplacingMatches(in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: replacement)
+        }
+        return Data(sanitized.components(separatedBy: "\n").map { message($0) }.joined(separator: "\n").utf8)
     }
 
     /// Never print signed query tokens from Qobuz/addon/CDN URLs into logs.
