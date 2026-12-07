@@ -964,7 +964,16 @@ extension PlayerController {
             traceRecovery("legacyEnded.systemAllowsResume=\(systemAllowsResume)")
             Log.player.info("AUDIO_INTERRUPTION ended")
             let interruptedIdentity = interruptedPlaybackIdentity
+            let endedRecoveryID = recoveryID
+            let endedCommandGeneration = playbackCommandGeneration
             Task { @MainActor in
+                guard self.recoveryID == endedRecoveryID,
+                      self.playbackCommandGeneration == endedCommandGeneration,
+                      !self.apoloAudioInterruptionActive,
+                      !self.isExplicitlyPausedForCurrentSelection else {
+                    self.traceRecovery("resumeDroppedSupersededIntent")
+                    return
+                }
                 guard let interruptedIdentity,
                       interruptedIdentity.id == NowPlaying.shared.videoId,
                       interruptedIdentity.generation == NowPlaying.shared.playbackGeneration
