@@ -61,6 +61,59 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: S5 interruption resume ownership
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/main.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          s = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+          a = s.index("            let endedRecoveryID = recoveryID")
+          b = s.index("                guard let interruptedIdentity,",a)
+          block = s[a:b]
+          assert "let endedCommandGeneration = playbackCommandGeneration" in block
+          guard = block[block.index("                guard self.recoveryID"):].split(" else {",1)[0]
+          predicate = guard.replace("guard ","return ",1).replace(",\n"," &&\n")
+          Path(sys.argv[1]).write_text('''
+          struct Fixture {
+              let recoveryID: UInt64
+              let playbackCommandGeneration: UInt64
+              let apoloAudioInterruptionActive: Bool
+              let isExplicitlyPausedForCurrentSelection: Bool
+              func permits(endedRecoveryID: UInt64, endedCommandGeneration: UInt64) -> Bool {
+          '''+predicate+'''
+              }
+          }
+          var checks = 0
+          var accepted = 0
+          for recovery in [UInt64(1),2] {
+              for command in [UInt64(1),2] {
+                  for interrupted in [false,true] {
+                      for paused in [false,true] {
+                          let f = Fixture(recoveryID: recovery, playbackCommandGeneration: command, apoloAudioInterruptionActive: interrupted, isExplicitlyPausedForCurrentSelection: paused)
+                          let actual = f.permits(endedRecoveryID: 1, endedCommandGeneration: 1)
+                          precondition(actual == (recovery == 1 && command == 1 && !interrupted && !paused))
+                          checks += 1
+                          if actual { accepted += 1 }
+                      }
+                  }
+              }
+          }
+          precondition(checks == 16 && accepted == 1)
+          print("ECLIPSE_INTERRUPTION_RESUME_OWNERSHIP_PASS checks=16 accepted=1")
+          ''')
+          end = s[b:s.index("        @unknown default:",b)]
+          assert "interruptedIdentity.generation == NowPlaying.shared.playbackGeneration" in end
+          assert "interruptedIdentity.id == NowPlaying.shared.videoId" in end
+          assert "let autoResumeAllowed = userWantsPlaying && systemAllowsResume" in end
+          assert "self.headsetHandoffIntent == nil || handoffAllowed" in end
+          assert end.index("guard handoffAllowed || autoResumeAllowed") < end.index("self.setPaused(false, forceBackendCommand: true, systemRecovery: true)")
+          print("ECLIPSE_INTERRUPTION_RESUME_WIRING_PASS checks=6")
+          PY
+          swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/interruption"
+          "$tmp/interruption"
       - name: S5 deterministic suspended seek worker
         run: |
           set -euo pipefail
