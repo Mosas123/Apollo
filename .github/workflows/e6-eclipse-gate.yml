@@ -61,6 +61,89 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/resume"
           "$tmp/resume"
+      - name: S5 gapless single successor contract candidate
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/main.swift" <<'SWIFT'
+          // Laboratory candidate only. No enqueue or renderer calls in Apollo.
+          struct Context: Equatable {
+              let selection: Int
+              let renderer: UInt64
+              let queueRevision: UInt64
+              let command: UInt64
+              let current: String
+              let next: String
+          }
+          struct Reservation: Equatable {
+              let serial: UInt64
+              let context: Context
+          }
+          struct Gate {
+              private var serial: UInt64 = 0
+              private var pending: Reservation?
+              private var delivered = false
+              mutating func reserve(_ context: Context) -> Reservation {
+                  serial += 1
+                  let token = Reservation(serial: serial, context: context)
+                  pending = token
+                  delivered = false
+                  return token
+              }
+              mutating func invalidate() {
+                  pending = nil
+                  delivered = false
+              }
+              mutating func admit(_ token: Reservation, current: Context,
+                                  playing: Bool, interrupted: Bool, compatible: Bool) -> Bool {
+                  guard pending == token, !delivered, token.context == current,
+                        playing, !interrupted, compatible else { return false }
+                  delivered = true
+                  return true
+              }
+              mutating func consume(_ token: Reservation, current: Context) -> Bool {
+                  guard pending == token, delivered, token.context == current else { return false }
+                  invalidate()
+                  return true
+              }
+          }
+          let original = Context(selection: 1, renderer: 1, queueRevision: 1,
+                                 command: 1, current: "A", next: "B")
+          var checks = 0
+          for mask in 0..<512 {
+              let changed = Context(selection: mask & 1 == 0 ? 1 : 2,
+                                    renderer: mask & 2 == 0 ? 1 : 2,
+                                    queueRevision: mask & 4 == 0 ? 1 : 2,
+                                    command: mask & 8 == 0 ? 1 : 2,
+                                    current: mask & 16 == 0 ? "A" : "C",
+                                    next: mask & 32 == 0 ? "B" : "D")
+              var gate = Gate()
+              let token = gate.reserve(original)
+              let accepted = gate.admit(token, current: changed, playing: mask & 64 == 0,
+                                        interrupted: mask & 128 != 0, compatible: mask & 256 == 0)
+              precondition(accepted == (mask == 0)); checks += 1
+              precondition(!gate.admit(token,current: changed,playing: mask & 64 == 0,
+                                       interrupted: mask & 128 != 0,compatible: mask & 256 == 0)); checks += 1
+              precondition(gate.consume(token,current: changed) == (mask == 0)); checks += 1
+              precondition(!gate.consume(token,current: changed)); checks += 1
+          }
+          var gate = Gate()
+          let stale = gate.reserve(original)
+          gate.invalidate()
+          let replacement = gate.reserve(original) // same identities, new reservation
+          precondition(stale != replacement); checks += 1
+          precondition(!gate.admit(stale,current: original,playing: true,interrupted: false,compatible: true)); checks += 1
+          precondition(!gate.consume(replacement,current: original)); checks += 1
+          precondition(gate.admit(replacement,current: original,playing: true,interrupted: false,compatible: true)); checks += 1
+          precondition(!gate.consume(stale,current: original)); checks += 1
+          gate.invalidate()
+          precondition(!gate.consume(replacement,current: original)); checks += 1
+          print("ECLIPSE_GAPLESS_CANDIDATE_PASS matrix=512 checks=\(checks)")
+          SWIFT
+          swiftc -swift-version 6 -strict-concurrency=complete "$tmp/main.swift" -o "$tmp/contract"
+          "$tmp/contract"
       - name: S5 interruption resume ownership
         run: |
           set -euo pipefail
