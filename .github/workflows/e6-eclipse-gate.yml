@@ -247,6 +247,110 @@ jobs:
           PY
           swiftc -swift-version 6 "$tmp/main.swift" -o "$tmp/seek"
           "$tmp/seek"
+      - name: S5 HTTP Range recovery over loopback
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          server=""
+          trap 'if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+          cat > "$tmp/server.py" <<'PY'
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from pathlib import Path
+          import sys, threading, time
+          root = Path(sys.argv[1])
+          counts = {}
+          lock = threading.Lock()
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  with lock:
+                      n = counts.get(self.path, 0) + 1
+                      counts[self.path] = n
+                      with (root / "requests").open("a") as f:
+                          f.write(f"{self.path} {n} {self.headers.get('Range')}\n")
+                  if self.path == "/cancel":
+                      time.sleep(1)
+                  status = 206
+                  if self.path == "/recover" and n == 1: status = 502
+                  if self.path == "/persistent": status = 503
+                  if self.path == "/forbidden": status = 403
+                  if self.path == "/cancel": status = 504
+                  if self.path == "/full": status = 200
+                  if self.path == "/recover504" and n == 1: status = 504
+                  body = bytes(range(10,20)) if status == 206 else (bytes(range(100)) if status == 200 else b"")
+                  self.send_response(status)
+                  if status == 206:
+                      self.send_header("Content-Range", "bytes 11-20/100" if self.path == "/wrong" else ("bytes 10-19/*" if self.path == "/unknown" else "bytes 10-19/100"))
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  try: self.wfile.write(body)
+                  except (BrokenPipeError, ConnectionResetError): pass
+              def log_message(self, *args): pass
+          server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+          (root / "port").write_text(str(server.server_port))
+          server.serve_forever()
+          PY
+          python3 "$tmp/server.py" "$tmp" &
+          server=$!
+          for i in {1..100}; do
+            if [ -s "$tmp/port" ]; then break; fi
+            sleep 0.05
+          done
+          test -s "$tmp/port"
+          python3 - "$tmp/Test.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path("Apollo/Audio/LocalAudioProxy.swift").read_text()
+          a = p.index("    private nonisolated static func fetchUpstreamRange(")
+          b = p.index("    private nonisolated static func fileExtension(",a)
+          body = p[a:b].replace("private nonisolated static func fetchUpstreamRange", "nonisolated static func fetchUpstreamRange",1)
+          Path(sys.argv[1]).write_text("import Foundation\n enum Proxy {\n"+body+"\n}\n"+'''
+          @main struct Test {
+              static func main() async throws {
+                  let base = CommandLine.arguments[1]
+                  let log = URL(fileURLWithPath: CommandLine.arguments[2])
+                  func fetch(_ path: String) async -> (data: Data, totalSize: Int64?)? {
+                      await Proxy.fetchUpstreamRange(url: URL(string: base + path)!, start: 10, end: 19)
+                  }
+                  let expected = Data(10..<20)
+                  for path in ["/recover", "/recover504", "/full"] {
+                      let result = await fetch(path)
+                      precondition(result?.data == expected && result?.totalSize == 100)
+                  }
+                  let persistent = await fetch("/persistent")
+                  let forbidden = await fetch("/forbidden")
+                  let wrong = await fetch("/wrong")
+                  precondition(persistent == nil && forbidden == nil && wrong == nil)
+                  let unknown = await fetch("/unknown")
+                  precondition(unknown?.data == expected && unknown?.totalSize == nil)
+                  let cancelled = Task { await fetch("/cancel") }
+                  var arrived = false
+                  for _ in 0..<200 {
+                      let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+                      if lines.contains("/cancel 1 bytes=10-19") { arrived = true; break }
+                      try await Task.sleep(for: .milliseconds(10))
+                  }
+                  precondition(arrived)
+                  cancelled.cancel()
+                  let result = await cancelled.value
+                  precondition(result == nil)
+                  let invalid = await Proxy.fetchUpstreamRange(url: URL(string: base + "/invalid")!, start: -1, end: 19)
+                  precondition(invalid == nil)
+                  let records = try String(contentsOf: log, encoding: .utf8).split(separator: "\\n").map(String.init)
+                  let expectedCounts = ["/recover":2,"/recover504":2,"/full":1,"/persistent":2,"/forbidden":1,"/wrong":1,"/unknown":1,"/cancel":1]
+                  for (path,count) in expectedCounts {
+                      let matching = records.filter { $0.hasPrefix(path + " ") }
+                      precondition(matching.count == count)
+                      precondition(matching.allSatisfy { $0.hasSuffix(" bytes=10-19") })
+                  }
+                  precondition(records.count == 11)
+                  print("ECLIPSE_HTTP_RANGE_LOOPBACK_PASS scenarios=9 requests=11")
+              }
+          }
+          ''')
+          PY
+          swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library "$tmp/Test.swift" -o "$tmp/http"
+          "$tmp/http" "http://127.0.0.1:$(cat "$tmp/port")" "$tmp/requests"
       - name: S5 upstream byte range integrity
         run: |
           set -euo pipefail
