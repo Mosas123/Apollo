@@ -1681,7 +1681,7 @@ extension PlayerController {
         return true
     }
 
-    private func ownsApoloRenewal(_ videoId: String, generation: Int, selection: Int) -> Bool {
+    private func ownsApoloRenewal(_ videoId: String, generation: UInt64, selection: Int) -> Bool {
         apoloIsActive && apoloGeneration == generation && currentVideoId == videoId
             && NowPlaying.shared.playbackGeneration == selection && NowPlaying.shared.videoId == videoId
     }
