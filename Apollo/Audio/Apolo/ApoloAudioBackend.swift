@@ -82,7 +82,8 @@ final class ApoloAudioBackend {
         album: String? = nil,
         artworkData: Data? = nil,
         sourceMIMEType: String? = nil,
-        isAtmos: Bool = false
+        isAtmos: Bool = false,
+        renewSource: (@Sendable () async throws -> URL)? = nil
     ) async throws {
         try await engine.load(
             url: audioURL,
@@ -94,7 +95,8 @@ final class ApoloAudioBackend {
                 artworkData: artworkData
             ),
             sourceMIMEType: sourceMIMEType,
-            isAtmos: isAtmos
+            isAtmos: isAtmos,
+            renewSource: renewSource
         )
     }
 
