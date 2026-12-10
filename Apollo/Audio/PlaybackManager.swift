@@ -1685,8 +1685,7 @@ actor PlaybackManager {
     /// A direct add-on ID already identifies the chosen provider/recording.
     /// Re-resolve it rather than reusing cached upgrade or stream URLs. Keep the
     /// existing add-on opt-ins, and independently reject a lower quality result.
-    func recoverDirectAddon(ticket: AddonRecoveryTicket, position: TimeInterval?,
-                            expectedDuration: TimeInterval) async throws -> Bool {
+    func resolveDirectAddonRecovery(ticket: AddonRecoveryTicket) async throws -> PlaybackResult {
         guard MusicPlaybackIdentity.isAddon(ticket.videoId),
               await MainActor.run(body: { NowPlaying.shared.ownsAddonRecovery(ticket) }) else {
             throw CancellationError()
@@ -1700,6 +1699,14 @@ actor PlaybackManager {
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
             throw MusicCatalogError.unavailableTrack
         }
+        return result
+    }
+
+    func recoverDirectAddon(ticket: AddonRecoveryTicket, position: TimeInterval?,
+                            expectedDuration: TimeInterval) async throws -> Bool {
+        let result = try await resolveDirectAddonRecovery(ticket: ticket)
+        let lossless = Self.losslessLabel(result)
+        let badge = Self.qualityLabel(result)
         let song = await queueSong(for: ticket.videoId)
         let resolvedDuration = result.duration.flatMap { $0 > 0 ? TimeInterval($0) : nil }
             ?? (expectedDuration > 0 ? expectedDuration : nil)
