@@ -474,7 +474,9 @@ extension PlayerController {
                 isAtmos: isAtmos,
                 isLiveRadio: isLiveRadio,
                 selectionGeneration: traceGeneration,
-                confirmedSourceEntry: sourceEntry
+                confirmedSourceEntry: sourceEntry,
+                addonRenewalQuality: confirmedSourceProvider == "addon" && addonRecoveryToken == nil
+                    ? AddonRecoveryQuality(badge: qualityLabel, lossless: losslessLabel) : nil
             )
             return
         }
@@ -1679,6 +1681,11 @@ extension PlayerController {
         return true
     }
 
+    private func ownsApoloRenewal(_ videoId: String, generation: Int, selection: Int) -> Bool {
+        apoloIsActive && apoloGeneration == generation && currentVideoId == videoId
+            && NowPlaying.shared.playbackGeneration == selection && NowPlaying.shared.videoId == videoId
+    }
+
     private func playWithApolo(
         url: URL,
         videoId: String?,
@@ -1690,7 +1697,8 @@ extension PlayerController {
         isAtmos: Bool = false,
         isLiveRadio: Bool = false,
         selectionGeneration: Int? = nil,
-        confirmedSourceEntry: ConfirmedSourceHistory.Entry? = nil
+        confirmedSourceEntry: ConfirmedSourceHistory.Entry? = nil,
+        addonRenewalQuality: AddonRecoveryQuality? = nil
     ) async {
         let oldId = sharedState.withLock { $0.currentVideoId }
         let isNewSong = oldId != nil && oldId != videoId
@@ -1759,6 +1767,27 @@ extension PlayerController {
             apoloBackend = backend
         }
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
+        let renewSource: (@Sendable () async throws -> URL)?
+        if let videoId, MusicPlaybackIdentity.isAddon(videoId),
+           let addonRenewalQuality, addonRenewalQuality.requiresLossless,
+           !isLiveRadio, !isAtmos, startAt == 0, url.scheme?.lowercased() == "https",
+           sourceMIMEType?.lowercased().split(separator: ";").first == "audio/flac" {
+            let selection = NowPlaying.shared.playbackGeneration
+            renewSource = { [weak self] in
+                guard let self, await self.ownsApoloRenewal(videoId, generation: generation, selection: selection)
+                else { throw CancellationError() }
+                let result = try await PlaybackManager.shared.resolveDirectAddonRecovery(
+                    videoId: videoId, quality: addonRenewalQuality
+                )
+                try Task.checkCancellation()
+                guard await self.ownsApoloRenewal(videoId, generation: generation, selection: selection),
+                      let refreshed = URL(string: result.streamUrl), refreshed.scheme?.lowercased() == "https"
+                else { throw CancellationError() }
+                return refreshed
+            }
+        } else {
+            renewSource = nil
+        }
         let apoloBegan = Date()
         // The watchdog must cover the load itself: a slow asset track lookup
         // must be able to fall back instead of waiting forever.
@@ -1791,7 +1820,8 @@ extension PlayerController {
                     title: title ?? NowPlaying.shared.displayTitle,
                     artist: artist ?? NowPlaying.shared.displayArtist,
                     sourceMIMEType: sourceMIMEType,
-                    isAtmos: isAtmos
+                    isAtmos: isAtmos,
+                    renewSource: renewSource
                 )
             }
             let loadMs = Self.msSince(apoloBegan)
