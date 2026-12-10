@@ -1690,11 +1690,16 @@ actor PlaybackManager {
               await MainActor.run(body: { NowPlaying.shared.ownsAddonRecovery(ticket) }) else {
             throw CancellationError()
         }
-        let result = try await resolveAddon(videoId: ticket.videoId, recoveryQuality: ticket.quality)
+        return try await resolveDirectAddonRecovery(videoId: ticket.videoId, quality: ticket.quality)
+    }
+
+    func resolveDirectAddonRecovery(videoId: String, quality: AddonRecoveryQuality) async throws -> PlaybackResult {
+        guard MusicPlaybackIdentity.isAddon(videoId) else { throw MusicCatalogError.unavailableTrack }
+        let result = try await resolveAddon(videoId: videoId, recoveryQuality: quality)
         let lossless = Self.losslessLabel(result)
         let badge = Self.qualityLabel(result)
-        guard result.videoId == ticket.videoId,
-              ticket.quality.accepts(badge: badge, lossless: lossless, mime: result.mimeType),
+        guard result.videoId == videoId,
+              quality.accepts(badge: badge, lossless: lossless, mime: result.mimeType),
               let url = URL(string: result.streamUrl),
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
             throw MusicCatalogError.unavailableTrack
