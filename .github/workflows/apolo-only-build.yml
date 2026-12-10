@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - experimental/apolo-only-20261204
+      - lab/g22-addon-renewal-resolver-20261209
     paths:
       - .github/workflows/apolo-only-build.yml
       - scripts/apolo-only-build.sh
