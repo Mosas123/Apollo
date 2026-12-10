@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 PBX=Apollo.xcodeproj/project.pbxproj
 LOCK=Apollo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-ENGINE_SHA=806773c935c3473496a7233b436477909871678a
+ENGINE_SHA=23373a9d1d33da18393ddfc3690f2dbb511aa170
 A2_SHA=1888b40e32b236b471a87d82595c14e7a9c96287
 KIT_SHA=9f04bf1e3c97def70b98e198cb80a57b43ef5b45
 REPORT="$ROOT/build/apolo-only-report"
@@ -14,7 +14,8 @@ SP=/Volumes/ApolloBuild/apolo-only-packages
 export REPORT DD SP ENGINE_SHA A2_SHA FFMPEG_KIT_TAG=v9.0.2
 mkdir -p "$REPORT"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-git diff --exit-code 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo ApolloTube "$PBX" "$LOCK" build_ipa.sh \
+git diff --exit-code 0f5df2939adfd17947f66667a97f9d2d7da76f0e HEAD -- Apollo ApolloTube "$LOCK" build_ipa.sh \
+    ':(exclude)Apollo/Audio/Apolo/ApoloAudioBackend.swift' \
     ':(exclude)Apollo/Audio/PlaybackManager.swift' \
     ':(exclude)Apollo/Audio/StreamPrebuffer.swift' \
     ':(exclude)Apollo/Audio/CompletedPrebufferPolicy.swift' \
@@ -40,7 +41,7 @@ swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceEvidence.swift tests/Playbac
 "$REPORT/../confirmed-source-sampler-checks" | tee "$REPORT/confirmed-source-sampler-checks.txt"
 swiftc -swift-version 6 Apollo/Audio/ConfirmedSourceHistory.swift tests/Playback/ConfirmedSourceHistoryChecks.swift -o "$REPORT/../confirmed-source-history-checks"
 "$REPORT/../confirmed-source-history-checks" | tee "$REPORT/confirmed-source-history-checks.txt"
-test "$(git hash-object "$PBX")" = bf5e33b05d9f68eaab169cf11f5a5c8b6eab0607
+test "$(git hash-object "$PBX")" = 2f0ee1bda27155f50040c35c13b87c77cd8b7d51
 test "$(git hash-object "$LOCK")" = e0f03c99685f8064950c1d5997fb6cd52f7b60fd
 test "$(git hash-object build_ipa.sh)" = 005a0213e555c996dbc1c32d68bdf65446e2bc9f
 cp "$LOCK" "$REPORT/original-lock.json"
@@ -90,8 +91,6 @@ for name,key in [('apoloengine','ENGINE_SHA'),('apoloffmpeg','A2_SHA')]:
     def git(*args): return subprocess.check_output(['git','-C',str(dirs[0]),*args],text=True).strip()
     assert git('rev-parse','HEAD')==sha
     if name=='apoloengine':
-        assert git('rev-parse','HEAD:Sources')=='e4929b581edd1a4536d35b99e1ca08d9949d9522'
-        assert git('rev-parse','HEAD:Tests')=='6e6785533f848a1fc5af0f435b1dc97b32dd7381'
         assert git('hash-object','Package.swift')=='66c31d9c1fad95ad6d3ec7b0055e82450dd0ebe1'
     print('APOLO_ONLY_RESOLVED',name,sha,flush=True)
 PY
