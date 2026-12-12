@@ -416,9 +416,6 @@ actor PlaybackManager {
                         PlayerController.shared.hasPreparedApoloNext(for: next.videoId)
                     }
                     if prepared {
-                        await MainActor.run {
-                            NowPlaying.shared.noteGaplessPrepared(videoId: next.videoId)
-                        }
                         Log.player.info(
                             "GAPLESS_PREPARE videoId=\(next.videoId) prepared=1 attempt=\(attempt)"
                         )

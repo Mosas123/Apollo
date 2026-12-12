@@ -174,11 +174,6 @@ final class NowPlaying {
     @ObservationIgnored private var artworkLoadTask: Task<Void, Never>?
     @ObservationIgnored private var enrichTask: Task<Void, Never>?
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
-    @ObservationIgnored private var gaplessAdvanceTask: Task<Void, Never>?
-    /// Last successor the resolver actually handed to the engine. This is
-    /// app-side evidence that survives the engine consuming `nextTrack`
-    /// before the main-actor EOF callback lands.
-    @ObservationIgnored private(set) var gaplessPreparedVideoId: String?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
     @ObservationIgnored private var radioMetadataTask: Task<Void, Never>?
@@ -466,48 +461,13 @@ final class NowPlaying {
             }
         }
         queueIndex += 1
-        clearGaplessPrepared()
         playCurrentSong(logContext: automatic ? "playNextAutomatic" : "playNext")
-    }
-
-    func noteGaplessPrepared(videoId: String) {
-        gaplessPreparedVideoId = videoId
-    }
-
-    private func clearGaplessPrepared() {
-        gaplessPreparedVideoId = nil
-    }
-
-    /// Waits briefly for the engine to publish its prepared successor. If the
-    /// host cannot commit it, fall back to the normal resolve/reload path.
-    private func holdForEngineGaplessAdvance(videoId: String?) {
-        Log.nowPlaying.info(
-            "GAPLESS_HOLD videoId=\(videoId ?? "nil") gen=\(playbackGeneration)"
-        )
-        isResolvingNext = false
-        let generation = playbackGeneration
-        gaplessAdvanceTask?.cancel()
-        gaplessAdvanceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard let self, !Task.isCancelled else { return }
-            guard self.videoId == videoId,
-                  self.playbackGeneration == generation,
-                  PlayerController.shared.currentApoloExternalID == videoId
-            else { return }
-            Log.nowPlaying.warning(
-                "GAPLESS_FALLBACK videoId=\(videoId ?? "nil") gen=\(generation)"
-            )
-            if self.hasNext { self.playNext(automatic: true) }
-        }
     }
 
     /// Keeps the queue/UI in sync when Apolo advances on its own.
     func engineAdvanced(to videoId: String) {
         guard let index = queueSongs.firstIndex(where: { $0.videoId == videoId })
         else { return }
-        gaplessAdvanceTask?.cancel()
-        gaplessAdvanceTask = nil
-        clearGaplessPrepared()
         playbackGeneration += 1
         queueIndex = index
         update(with: queueSongs[index])
@@ -541,7 +501,6 @@ final class NowPlaying {
         inheritedStart: TimeInterval? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
-        clearGaplessPrepared()
         RadioSession.shared.noteTrackStarted()
         playbackGeneration += 1
         let intent = playbackGeneration
@@ -1019,14 +978,14 @@ final class NowPlaying {
         }
         if hasNext, queueSongs.indices.contains(queueIndex + 1) {
             let nextID = queueSongs[queueIndex + 1].videoId
-            // No age TTL: a prepared successor stays valid for the whole
-            // current track, however long it is. It is cleared on a new
-            // selection or when the engine actually advances.
-            let appPrepared = gaplessPreparedVideoId == nextID
-            if appPrepared
-                || PlayerController.shared.hasPreparedApoloNext(for: nextID) {
-                holdForEngineGaplessAdvance(videoId: videoId)
-                return
+            // PLAYBACK_END is published by the host only after it failed to
+            // consume `nextTrack` (or had none). A prepared item that survived
+            // would have produced onTrackChange instead. Log the anomaly and
+            // reload immediately; holding here only adds a 3 s dead zone.
+            if PlayerController.shared.hasPreparedApoloNext(for: nextID) {
+                Log.nowPlaying.warning(
+                    "PLAYBACK_END preparedUnused videoId=\(videoId ?? "nil") next=\(nextID)"
+                )
             }
         }
         if hasNext {
