@@ -351,13 +351,17 @@ actor PlaybackManager {
     private var gaplessPrepareTask: Task<Void, Never>?
 
     /// Resolves the next music item and hands it to Apolo while the current
-    /// track is still playing. Unsupported successors simply fail to prepare.
+    /// track is still playing. The preload task can race the resolver cache,
+    /// so retry a few times before giving up; a missing successor turns the
+    /// next EOF into a reload.
     private func scheduleGaplessPrepare(after videoId: String) {
         guard SettingsStore.shared.apoloBetaEnabled else { return }
         gaplessPrepareTask?.cancel()
         gaplessPrepareTask = Task { [weak self] in
             guard let self else { return }
-            try? await Task.sleep(for: .milliseconds(400))
+            // Let the normal preload start first; resolving at 400 ms used to
+            // miss when the same source was still in flight.
+            try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled else { return }
             let next: SongItem? = await MainActor.run {
                 guard NowPlaying.shared.videoId == videoId,
@@ -368,34 +372,63 @@ actor PlaybackManager {
                 guard song.contentKind == .music else { return nil }
                 return song
             }
-            guard let next, !Task.isCancelled else { return }
-            let result = try? await resolve(videoId: next.videoId, song: next)
-            guard let result, !Task.isCancelled else { return }
-            let isCurrent = await MainActor.run {
-                NowPlaying.shared.videoId == videoId
-                    && NowPlaying.shared.hasNext
-                    && NowPlaying.shared.queueSongs[
-                        NowPlaying.shared.queueIndex + 1
-                    ].videoId == next.videoId
+            guard let next else {
+                Log.player.info("GAPLESS_PREPARE_SKIP videoId=\(videoId) reason=noNext")
+                return
             }
-            guard isCurrent, let url = URL(string: result.streamUrl) else { return }
-            await PlayerController.shared.enqueueApoloNext(
-                url: url,
-                title: self.cleanedTitle(
-                    next.title,
-                    artist: next.artistNamesDisplay
-                ),
-                artist: next.artistNamesDisplay,
-                videoId: next.videoId,
-                sourceMIMEType: result.mimeType,
-                isAtmos: result.audioQuality.lowercased().contains("atmos")
-            )
-            await MainActor.run {
-                NowPlaying.shared.noteGaplessPrepared(videoId: next.videoId)
+            for attempt in 1...3 {
+                guard !Task.isCancelled else { return }
+                let isCurrent = await MainActor.run {
+                    NowPlaying.shared.videoId == videoId
+                        && NowPlaying.shared.hasNext
+                        && NowPlaying.shared.queueSongs[
+                            NowPlaying.shared.queueIndex + 1
+                        ].videoId == next.videoId
+                }
+                guard isCurrent else {
+                    Log.player.info(
+                        "GAPLESS_PREPARE_STALE videoId=\(videoId) next=\(next.videoId)"
+                    )
+                    return
+                }
+                do {
+                    let result = try await resolve(videoId: next.videoId, song: next)
+                    guard !Task.isCancelled, let url = URL(string: result.streamUrl)
+                    else { return }
+                    await PlayerController.shared.enqueueApoloNext(
+                        url: url,
+                        title: self.cleanedTitle(
+                            next.title,
+                            artist: next.artistNamesDisplay
+                        ),
+                        artist: next.artistNamesDisplay,
+                        videoId: next.videoId,
+                        sourceMIMEType: result.mimeType,
+                        isAtmos: result.audioQuality.lowercased().contains("atmos")
+                    )
+                    let prepared = await MainActor.run {
+                        PlayerController.shared.hasPreparedApoloNext(for: next.videoId)
+                    }
+                    if prepared {
+                        await MainActor.run {
+                            NowPlaying.shared.noteGaplessPrepared(videoId: next.videoId)
+                        }
+                        Log.player.info(
+                            "GAPLESS_PREPARE videoId=\(next.videoId) prepared=1 attempt=\(attempt)"
+                        )
+                        return
+                    }
+                    Log.player.warning(
+                        "GAPLESS_ENQUEUE_MISS videoId=\(next.videoId) attempt=\(attempt)"
+                    )
+                } catch {
+                    Log.player.warning(
+                        "GAPLESS_PREPARE_RETRY videoId=\(next.videoId) attempt=\(attempt) error=\(error.localizedDescription)"
+                    )
+                }
+                try? await Task.sleep(for: .seconds(1))
             }
-            Log.player.info(
-                "GAPLESS_PREPARE videoId=\(next.videoId) prepared=1"
-            )
+            Log.player.warning("GAPLESS_PREPARE_FAILED videoId=\(next.videoId)")
         }
     }
     private var activeUpgradeSwaps: Set<String> = []
