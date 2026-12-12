@@ -103,28 +103,82 @@ public enum VideoStream: Sendable {
     case hls(String)
 }
 
-/// Tracks permanently deprecated InnerTube clients (e.g., returned "no longer supported")
-/// across the current app session so later tracks skip minting tokens / waiting on them.
-private final class FallbackSessionHealth: @unchecked Sendable {
+/// Temporary cooldown only for explicitly unsupported client versions.
+final class FallbackSessionHealth: @unchecked Sendable {
     static let shared = FallbackSessionHealth()
     private let lock = NSLock()
-    private var unsupportedClients: Set<String> = []
+    private var unsupportedUntil: [String: TimeInterval] = [:]
+    private let cooldown: TimeInterval = 300
+    private let capacity = 64
 
-    func isUnsupported(_ clientName: String) -> Bool {
+    func isUnsupported(_ clientName: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return unsupportedClients.contains(clientName)
+        unsupportedUntil = unsupportedUntil.filter { $0.value > now }
+        return unsupportedUntil[clientName] != nil
     }
 
-    func markUnsupported(_ clientName: String) {
+    func markUnsupported(_ clientName: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lock.lock()
-        unsupportedClients.insert(clientName)
-        lock.unlock()
+        defer { lock.unlock() }
+        unsupportedUntil = unsupportedUntil.filter { $0.value > now }
+        if unsupportedUntil.count >= capacity, unsupportedUntil[clientName] == nil,
+           let oldest = unsupportedUntil.min(by: { $0.value < $1.value })?.key {
+            unsupportedUntil.removeValue(forKey: oldest)
+        }
+        unsupportedUntil[clientName] = now + cooldown
+    }
+}
+
+/// Fixed diagnostic vocabulary; never include arbitrary server messages or URLs.
+enum FallbackFailureKind: String {
+    case cancelled, unsupportedClient, accessRestricted, unavailable, noStreams
+    case noSuitableFormat, noStreamURL, validationFailed, other
+
+    static func classify(_ error: Error) -> Self {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return .cancelled }
+        guard let stream = error as? StreamError else { return .other }
+        switch stream {
+        case .unplayable(let reason):
+            let lower = reason.lowercased()
+            if lower.contains("no longer supported") { return .unsupportedClient }
+            if lower.contains("not a bot") || lower.contains("sign in") || lower.contains("login_required")
+                || lower.contains("private") || lower.contains("age-restricted") { return .accessRestricted }
+            return .unavailable
+        case .noStreams: return .noStreams
+        case .noSuitableFormat: return .noSuitableFormat
+        case .noStreamUrl: return .noStreamURL
+        case .validationFailed: return .validationFailed
+        case .allClientsFailed: return .other
+        }
     }
 }
 
 /// Shared fallback loops (player wiring stays in apps).
 public enum StreamFallback: Sendable {
+    static func cacheKey(_ request: StreamResolveRequest, session: UUID) -> StreamCache.ScopeKey? {
+        // Do not cache downloads or explicitly token-bound requests.
+        return !request.options.forDownload &&
+            request.options.poToken == nil && request.options.streamingDataPoToken == nil
+            ? .init(videoId: request.videoId, session: session,
+                    audioQuality: String(describing: request.options.audioQuality),
+                    downloadQuality: String(describing: request.options.downloadQuality),
+                    videoQuality: String(describing: request.options.videoQuality),
+                    preferredItag: request.options.preferredFormat?.itag,
+                    chain: request.chain, validateStreams: request.policy.validateStreams,
+                    preferAAC: request.policy.preferAAC)
+            : nil
+    }
+
+    /// Cache-only lookup with the exact same contract as resolution.
+    public static func cachedResult(_ request: StreamResolveRequest, using innerTube: InnerTubeClient, cache: StreamCache = .shared) async -> PlaybackResult? {
+        guard request.policy.useCache, !Task.isCancelled else { return nil }
+        let session = await innerTube.requestScope
+        guard let key = cacheKey(request, session: session), let result = await cache.get(scope: key),
+              await innerTube.requestScope == session, !Task.isCancelled else { return nil }
+        return result
+    }
+
     /// First valid stream across the chain. PoTokens minted lazily.
     public static func resolveFirstValid(
         _ request: StreamResolveRequest,
@@ -132,12 +186,24 @@ public enum StreamFallback: Sendable {
         cache: StreamCache = .shared,
         providers: StreamResolveProviders = .none
     ) async throws -> PlaybackResult {
+        try Task.checkCancellation()
+        let originalScope = await innerTube.requestScope
+        func checkScope() async throws {
+            try Task.checkCancellation()
+            guard await innerTube.requestScope == originalScope else { throw CancellationError() }
+            try Task.checkCancellation()
+        }
+        try await checkScope()
         let totalStart = ProcessInfo.processInfo.systemUptime
         func msSince(_ start: TimeInterval) -> Int {
             max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
         }
 
-        if request.policy.useCache, let cached = await cache.get(videoId: request.videoId) {
+        let cacheScope = cacheKey(request, session: originalScope)
+        let cacheGeneration = await cache.generation()
+
+        if request.policy.useCache, let cacheScope, let cached = await cache.get(scope: cacheScope) {
+            try await checkScope()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
             )
@@ -160,17 +226,20 @@ public enum StreamFallback: Sendable {
         var lastError: Error?
         var nonAACFallback: PlaybackResult?
         var attempts: [String] = []
-        var botCheckedClientNames: Set<String> = []
+        var restrictedClientNames: Set<String> = []
+        var accessWasRestricted = false
         let allowSessionSkips = request.chain.count > 1
 
         for entry in request.chain {
+            try await checkScope()
             let clientName = entry.client.clientName
-            if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(clientName) {
+            let healthKey = clientName + "|" + entry.client.clientVersion
+            if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(healthKey) {
                 attempts.append("\(clientName):skipped(unsupported)")
                 continue
             }
-            if botCheckedClientNames.contains(clientName) {
-                attempts.append("\(clientName):skipped(bot)")
+            if restrictedClientNames.contains(clientName) {
+                attempts.append("\(clientName):skipped(restricted)")
                 continue
             }
 
@@ -187,6 +256,7 @@ public enum StreamFallback: Sendable {
             }
 
             do {
+                try await checkScope()
                 let resolveStart = ProcessInfo.processInfo.systemUptime
                 let result = try await StreamResolver.resolve(
                     videoId: request.videoId,
@@ -195,6 +265,7 @@ public enum StreamFallback: Sendable {
                     options: options,
                     providers: providers
                 )
+                try await checkScope()
                 let resolveMs = msSince(resolveStart)
 
                 var validateMs = 0
@@ -204,6 +275,7 @@ public enum StreamFallback: Sendable {
                         url: result.streamUrl,
                         onStreamRejection: providers.onStreamRejection
                     )
+                    try await checkScope()
                     validateMs = msSince(valStart)
                     guard valid else {
                         lastError = StreamError.validationFailed(result.clientName)
@@ -225,8 +297,11 @@ public enum StreamFallback: Sendable {
                         }
                         continue
                     }
-                } else if request.policy.storeInCache {
-                    await cache.set(videoId: request.videoId, result: result)
+                } else if request.policy.storeInCache, let cacheScope,
+                          options.poToken == nil, options.streamingDataPoToken == nil {
+                    try await checkScope()
+                    await cache.set(scope: cacheScope, result: result, startedAt: resolveStart, generation: cacheGeneration)
+                    try await checkScope()
                 }
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
                 let valPart = validateMs > 0 ? "+val=\(validateMs)ms" : ""
@@ -234,32 +309,38 @@ public enum StreamFallback: Sendable {
                 ApolloTubeLog.notice(
                     "PERF_TUBE videoId=\(request.videoId) winner=\(result.clientName) itag=\(result.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
                 )
+                try await checkScope()
                 return result
             } catch {
+                let kind = FallbackFailureKind.classify(error)
+                if Task.isCancelled || kind == .cancelled { throw CancellationError() }
+                try await checkScope()
                 lastError = error
-                let message = error.localizedDescription
-                let lower = message.lowercased()
-                if lower.contains("not a bot") {
-                    botCheckedClientNames.insert(clientName)
+                if kind == .accessRestricted {
+                    accessWasRestricted = true
+                    restrictedClientNames.insert(clientName)
                 }
-                if allowSessionSkips && lower.contains("no longer supported") {
-                    FallbackSessionHealth.shared.markUnsupported(clientName)
+                if allowSessionSkips && kind == .unsupportedClient {
+                    FallbackSessionHealth.shared.markUnsupported(healthKey)
                 }
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
-                attempts.append("\(clientName):\(potPart)\(msSince(clientStart))ms->err(\(message))")
-                ApolloTubeLog.error("\(clientName) failed: \(message)")
+                attempts.append("\(clientName):\(potPart)\(msSince(clientStart))ms->err(\(kind.rawValue))")
+                ApolloTubeLog.debug("\(clientName) attempt failed: \(kind.rawValue)")
             }
         }
 
-        if request.policy.preferAAC, let fallback = nonAACFallback {
+        try await checkScope()
+        if request.policy.preferAAC, !accessWasRestricted, let fallback = nonAACFallback {
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=\(fallback.clientName)(nonAAC) itag=\(fallback.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
             )
+            try await checkScope()
             return fallback
         }
 
-        if request.policy.expiredCacheFallback,
-           let expired = await cache.getExpired(videoId: request.videoId) {
+        if request.policy.expiredCacheFallback, !accessWasRestricted, let cacheScope,
+           let expired = await cache.get(scope: cacheScope) {
+            try await checkScope()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=expiredCache totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
             )

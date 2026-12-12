@@ -18,6 +18,10 @@ public actor InnerTubeClient {
 
     var auth: AuthState
 
+    // Only identical player POSTs on this transport may share network work.
+    private var playerRequests: [PlayerRequestKey: Task<Data, Error>] = [:]
+    private(set) var requestScope = UUID()
+
     public init(config: ApolloTubeConfig, auth: AuthState = .guest) {
         self.config = config
         self.auth = auth
@@ -35,6 +39,7 @@ public actor InnerTubeClient {
 
     public func updateAuth(_ auth: AuthState) {
         self.auth = auth
+        requestScope = UUID()
     }
 
     public func currentAuth() -> AuthState {
@@ -45,6 +50,7 @@ public actor InnerTubeClient {
     public func updateLocale(_ locale: YouTubeLocale) {
         config.defaultLocale = locale
         config.acceptLanguage = "en-\(locale.gl),en;q=0.9"
+        requestScope = UUID()
     }
 
     // MARK: - Endpoints (raw JSON, app parses)
@@ -232,13 +238,50 @@ public actor InnerTubeClient {
                 + " hasAuthUser=\(hasAuthUser) poToken=\(poToken)"
                 + " body=\(Self.bodyDiagnostics(body))"
         )
-        return try await retryPolicy.run(
+        let operation: @Sendable () async throws -> Data = { [session] in
+            try await retryPolicy.run(
             { try await Self.postOnce(request: request, session: session, requestID: requestID, endpoint: endpoint) },
             isRetryable: Self.isRetryable,
             onRetry: { attempt, error in
-                ApolloTubeLog.debug("[HTTP][\(requestID)] retry=\(attempt + 1) endpoint=\(endpoint) error=\(error.localizedDescription)")
+                ApolloTubeLog.debug("[HTTP][\(requestID)] retry=\(attempt + 1) endpoint=\(endpoint)")
             }
-        )
+            )
+        }
+        try Task.checkCancellation()
+        // Only share guest player requests. Authenticated requests and custom
+        // retry policies retain their existing independent execution.
+        guard endpoint == "player", auth.cookies.isEmpty, auth.sapisid == nil,
+              auth.dataSyncId == nil,
+              retryPolicy.maxAttempts == RetryPolicy.innerTube.maxAttempts,
+              retryPolicy.baseDelay == RetryPolicy.innerTube.baseDelay,
+              retryPolicy.factor == RetryPolicy.innerTube.factor,
+              retryPolicy.maxDelay == RetryPolicy.innerTube.maxDelay,
+              retryPolicy.jitter == RetryPolicy.innerTube.jitter,
+              let key = PlayerRequestKey(request: request, scope: requestScope) else {
+            return try await operation()
+        }
+        return try await sharePlayerRequest(key, operation: operation)
+    }
+
+    // Injectable operation for deterministic concurrency tests without network.
+    func sharePlayerRequest(_ key: PlayerRequestKey,
+                            operation: @escaping @Sendable () async throws -> Data) async throws -> Data {
+        try Task.checkCancellation()
+        guard key.scope == requestScope else { throw CancellationError() }
+        if let existing = playerRequests[key] {
+            let data = try await existing.value
+            try Task.checkCancellation()
+            guard key.scope == requestScope else { throw CancellationError() }
+            return data
+        }
+        guard playerRequests.count < 16 else { return try await operation() }
+        let task = Task { try await operation() }
+        playerRequests[key] = task
+        defer { playerRequests.removeValue(forKey: key) }
+        let data = try await task.value
+        try Task.checkCancellation()
+        guard key.scope == requestScope else { throw CancellationError() }
+        return data
     }
 
     private nonisolated static func postOnce(
@@ -260,8 +303,7 @@ public actor InnerTubeClient {
                 + " bytes=\(data.count) contentType=\(contentType) headers=[\(responseHeaders)]"
         )
         guard (200 ... 299).contains(httpResponse.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? "<binary>"
-            ApolloTubeLog.error("[HTTP][\(requestID)] errorBody=\(body.prefix(1000))")
+            ApolloTubeLog.debug("[HTTP][\(requestID)] failed status=\(status) bytes=\(data.count)")
             throw InnerTubeError.httpError(statusCode: httpResponse.statusCode, data: data)
         }
         return data
@@ -344,5 +386,31 @@ public actor InnerTubeClient {
         // account_menu return a generic backend 500.
         context["user"] = ["lockedSafetyMode": false]
         return context
+    }
+}
+
+// Request equality is intentionally conservative: body bytes and all explicit
+// headers must match. No credential-bearing keys are logged or persisted.
+struct PlayerRequestKey: Hashable, Sendable {
+    struct Header: Hashable, Sendable {
+        let name: String
+        let value: String
+    }
+    let scope: UUID
+    let url: String
+    let body: Data
+    let headers: [Header]
+
+    init?(request: URLRequest, scope: UUID) {
+        guard request.httpMethod == "POST", let url = request.url?.absoluteString,
+              let body = request.httpBody, request.httpBodyStream == nil,
+              request.value(forHTTPHeaderField: "Authorization") == nil,
+              request.value(forHTTPHeaderField: "Cookie") == nil else { return nil }
+        self.scope = scope
+        self.url = url
+        self.body = body
+        self.headers = (request.allHTTPHeaderFields ?? [:]).map {
+            Header(name: $0.key.lowercased(), value: $0.value)
+        }.sorted { $0.name == $1.name ? $0.value < $1.value : $0.name < $1.name }
     }
 }
