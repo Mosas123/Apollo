@@ -511,7 +511,7 @@
 			repositoryURL = "https://github.com/Mosas123/ApoloEngine.git";
 			requirement = {
 				kind = revision;
-				revision = 91ebf8a65b048f4c9655d69313b2cb51bcc20a69;
+				revision = cbf2fff8c4477060cff23a7d5aa4b70f54322f90;
 			};
 		};
 		14B578D72FF1AB43006B3990 /* XCRemoteSwiftPackageReference "MPVKit" */ = {
