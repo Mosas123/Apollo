@@ -174,6 +174,7 @@ final class NowPlaying {
     @ObservationIgnored private var artworkLoadTask: Task<Void, Never>?
     @ObservationIgnored private var enrichTask: Task<Void, Never>?
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
+    @ObservationIgnored private var gaplessAdvanceTask: Task<Void, Never>?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
     @ObservationIgnored private var radioMetadataTask: Task<Void, Never>?
@@ -464,17 +465,47 @@ final class NowPlaying {
         playCurrentSong(logContext: automatic ? "playNextAutomatic" : "playNext")
     }
 
+    /// Waits briefly for the engine to publish its prepared successor. If the
+    /// host cannot commit it, fall back to the normal resolve/reload path.
+    private func holdForEngineGaplessAdvance(videoId: String?) {
+        Log.nowPlaying.info(
+            "GAPLESS_HOLD videoId=\(videoId ?? "nil") gen=\(playbackGeneration)"
+        )
+        isResolvingNext = false
+        let generation = playbackGeneration
+        gaplessAdvanceTask?.cancel()
+        gaplessAdvanceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled else { return }
+            guard self.videoId == videoId,
+                  self.playbackGeneration == generation,
+                  PlayerController.shared.currentApoloExternalID == videoId
+            else { return }
+            Log.nowPlaying.warning(
+                "GAPLESS_FALLBACK videoId=\(videoId ?? "nil") gen=\(generation)"
+            )
+            if self.hasNext { self.playNext(automatic: true) }
+        }
+    }
+
     /// Keeps the queue/UI in sync when Apolo advances on its own.
     func engineAdvanced(to videoId: String) {
         guard let index = queueSongs.firstIndex(where: { $0.videoId == videoId })
         else { return }
+        gaplessAdvanceTask?.cancel()
+        gaplessAdvanceTask = nil
+        playbackGeneration += 1
         queueIndex = index
         update(with: queueSongs[index])
         currentTime = 0
         duration = queueSongs[index].duration > 0
             ? TimeInterval(queueSongs[index].duration) : 0
+        isPlaying = true
         isResolvingNext = false
         persistQueueState()
+        Log.nowPlaying.info(
+            "GAPLESS_ADVANCE videoId=\(videoId) gen=\(playbackGeneration)"
+        )
     }
 
     func playPrevious() {
@@ -957,6 +988,26 @@ final class NowPlaying {
         }
         if isRepeatOn {
             repeatCurrent()
+            return
+        }
+        // The engine can already own the next item on AVPlayer and FFmpeg.
+        // Reloading here would probe/open the same source again and turn a
+        // gapless transition into a 100–200 ms silence.
+        if let engineID = PlayerController.shared.currentApoloExternalID,
+           engineID != videoId {
+            Log.nowPlaying.info(
+                "PLAYBACK_END already advanced engine=\(engineID) "
+                    + "videoId=\(videoId ?? "nil") gen=\(playbackGeneration)"
+            )
+            isResolvingNext = false
+            return
+        }
+        if hasNext,
+           queueSongs.indices.contains(queueIndex + 1),
+           PlayerController.shared.hasPreparedApoloNext(
+               for: queueSongs[queueIndex + 1].videoId
+           ) {
+            holdForEngineGaplessAdvance(videoId: videoId)
             return
         }
         if hasNext {

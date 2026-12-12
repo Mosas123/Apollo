@@ -1556,6 +1556,21 @@ extension PlayerController {
         Log.player.info("AUDIO_RECOVERY id=\(self.recoveryID) event=\(event) uptimeMs=\(uptimeMs) sinceBeginMs=\(elapsed) sinceEndMs=\(postEnd)")
     }
 
+    /// Identity of the track the native engine is actually playing. Used to
+    /// reject an EOF that arrives after the engine already advanced.
+    var currentApoloExternalID: String? {
+        guard apoloIsActive, let backend = apoloBackend else { return nil }
+        return backend.currentExternalID
+    }
+
+    /// True when the engine already prepared exactly `videoId` as its next
+    /// item, so an EOF must not resolve/reload that same source again.
+    func hasPreparedApoloNext(for videoId: String) -> Bool {
+        guard apoloIsActive, let backend = apoloBackend else { return false }
+        return backend.hasPreparedNext
+            && backend.preparedNextExternalID == videoId
+    }
+
     @discardableResult
     /// Preloads the next finite track in the Apolo native queue.
     func enqueueApoloNext(
@@ -2432,7 +2447,8 @@ extension PlayerController {
                 title: NowPlaying.shared.displayTitle,
                 artist: NowPlaying.shared.displayArtist,
                 sourceMIMEType: sourceMIMEType,
-                isAtmos: isAtmos
+                isAtmos: isAtmos,
+                externalID: videoId
             )
         } catch {
             staged.stop()
@@ -2728,7 +2744,8 @@ extension PlayerController {
                     title: title ?? NowPlaying.shared.displayTitle,
                     artist: artist ?? NowPlaying.shared.displayArtist,
                     sourceMIMEType: sourceMIMEType,
-                    isAtmos: isAtmos
+                    isAtmos: isAtmos,
+                    externalID: videoId
                 )
             }
             let loadMs = Self.msSince(apoloBegan)

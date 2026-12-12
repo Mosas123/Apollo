@@ -24,6 +24,12 @@ final class ApoloAudioBackend {
     /// Echoes engine-driven automatic advances back to the app queue.
     var onTrackChange: ((ApoloTrack) -> Void)?
 
+    /// True when the engine already holds a prepared successor for the active
+    /// route; the app must not reload on EOF in that case.
+    var hasPreparedNext: Bool { engine.hasPreparedNext }
+    var preparedNextExternalID: String? { engine.preparedNextExternalID }
+    var currentExternalID: String? { engine.currentExternalID }
+
     init() {
         engine.onTrackChange = { [weak self] track in
             self?.onTrackChange?(track)
@@ -89,7 +95,8 @@ final class ApoloAudioBackend {
         album: String? = nil,
         artworkData: Data? = nil,
         sourceMIMEType: String? = nil,
-        isAtmos: Bool = false
+        isAtmos: Bool = false,
+        externalID: String? = nil
     ) async throws {
         try await engine.load(
             url: audioURL,
@@ -101,7 +108,8 @@ final class ApoloAudioBackend {
                 artworkData: artworkData
             ),
             sourceMIMEType: sourceMIMEType,
-            isAtmos: isAtmos
+            isAtmos: isAtmos,
+            externalID: externalID
         )
     }
 
