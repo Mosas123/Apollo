@@ -566,8 +566,7 @@ actor PlaybackManager {
                 expectedCurrent: videoId,
                 next: next
             )
-            guard let source,
-                  let url = URL(string: source.result.streamUrl) else {
+            guard let source else {
                 Log.player.warning("GAPLESS_PREPARE_FAILED videoId=\(next.videoId)")
                 return
             }
@@ -579,6 +578,15 @@ actor PlaybackManager {
                     ].videoId == next.videoId
             }
             guard isCurrent, !Task.isCancelled else { return }
+            let generation = await MainActor.run {
+                NowPlaying.shared.playbackGeneration
+            }
+            let start = await externalStartURL(
+                videoId: next.videoId,
+                result: source.result,
+                intentGeneration: generation
+            )
+            guard let url = URL(string: start) else { return }
             Log.player.info(
                 "GAPLESS_SOURCE videoId=\(next.videoId) client=\(source.result.clientName) cached=\(source.cached ? 1 : 0)"
             )
