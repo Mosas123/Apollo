@@ -17,7 +17,8 @@ final class ApoloAudioBackend {
 
     private let engine = ApoloEngine(
         managesSystemMediaControls: false,
-        managesAudioSession: false
+        managesAudioSession: false,
+        requiresFFmpeg: true
     )
     private let seekSignal = OSAllocatedUnfairLock(initialState: SeekSignalState())
 
