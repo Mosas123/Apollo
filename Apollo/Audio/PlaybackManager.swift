@@ -1905,8 +1905,8 @@ actor PlaybackManager {
                 losslessLabel: Self.losslessLabel(result),
                 qualityLabel: Self.qualityLabel(result),
                 intentGeneration: intentGeneration,
-                sourceMIMEType: source.result.mimeType,
-                isAtmos: source.result.audioQuality.lowercased().contains("atmos")
+                sourceMIMEType: result.mimeType,
+                isAtmos: result.audioQuality.lowercased().contains("atmos")
             )
             let externalSourceName = sourceName(for: result, videoId: videoId)
             if await isCurrentIntent(intentGeneration) {
