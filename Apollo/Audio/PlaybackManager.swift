@@ -382,6 +382,7 @@ actor PlaybackManager {
                 Log.player.info("GAPLESS_PREPARE_SKIP videoId=\(videoId) reason=noNext")
                 return
             }
+            var resolved: PlaybackResult?
             for attempt in 1...3 {
                 guard !Task.isCancelled else { return }
                 let isCurrent = await MainActor.run {
@@ -398,40 +399,53 @@ actor PlaybackManager {
                     return
                 }
                 do {
-                    let result = try await resolve(videoId: next.videoId, song: next)
-                    guard !Task.isCancelled, let url = URL(string: result.streamUrl)
-                    else { return }
-                    await PlayerController.shared.enqueueApoloNext(
-                        url: url,
-                        title: self.cleanedTitle(
-                            next.title,
-                            artist: next.artistNamesDisplay
-                        ),
-                        artist: next.artistNamesDisplay,
-                        videoId: next.videoId,
-                        sourceMIMEType: result.mimeType,
-                        isAtmos: result.audioQuality.lowercased().contains("atmos")
-                    )
-                    let prepared = await MainActor.run {
-                        PlayerController.shared.hasPreparedApoloNext(for: next.videoId)
-                    }
-                    if prepared {
-                        Log.player.info(
-                            "GAPLESS_PREPARE videoId=\(next.videoId) prepared=1 attempt=\(attempt)"
-                        )
-                        return
-                    }
-                    Log.player.warning(
-                        "GAPLESS_ENQUEUE_MISS videoId=\(next.videoId) attempt=\(attempt)"
-                    )
+                    resolved = try await resolve(videoId: next.videoId, song: next)
+                    break
                 } catch {
                     Log.player.warning(
                         "GAPLESS_PREPARE_RETRY videoId=\(next.videoId) attempt=\(attempt) error=\(error.localizedDescription)"
                     )
+                    try? await Task.sleep(for: .seconds(1))
                 }
-                try? await Task.sleep(for: .seconds(1))
             }
-            Log.player.warning("GAPLESS_PREPARE_FAILED videoId=\(next.videoId)")
+            guard let result = resolved,
+                  let url = URL(string: result.streamUrl) else {
+                Log.player.warning("GAPLESS_PREPARE_FAILED videoId=\(next.videoId)")
+                return
+            }
+            await PlayerController.shared.enqueueApoloNext(
+                url: url,
+                title: self.cleanedTitle(
+                    next.title,
+                    artist: next.artistNamesDisplay
+                ),
+                artist: next.artistNamesDisplay,
+                videoId: next.videoId,
+                sourceMIMEType: result.mimeType,
+                isAtmos: result.audioQuality.lowercased().contains("atmos")
+            )
+            guard !Task.isCancelled else { return }
+            // The engine now opens the decoder off its audio queue. Do not
+            // enqueue again while that open is in flight: a second enqueue
+            // invalidates the reservation and restarts the preload.
+            for poll in 1...8 {
+                let prepared = await MainActor.run {
+                    PlayerController.shared.hasPreparedApoloNext(for: next.videoId)
+                }
+                if prepared {
+                    Log.player.info(
+                        "GAPLESS_PREPARE videoId=\(next.videoId) prepared=1 attempt=\(poll)"
+                    )
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+            }
+            // The preload may still finish; the EOF decision consults the
+            // engine directly, so this is informational, not a failure.
+            Log.player.info(
+                "GAPLESS_PREPARE_PENDING videoId=\(next.videoId) ready=0"
+            )
         }
     }
     private var activeUpgradeSwaps: Set<String> = []
