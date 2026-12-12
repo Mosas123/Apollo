@@ -1557,6 +1557,30 @@ extension PlayerController {
     }
 
     @discardableResult
+    /// Preloads the next finite track in the Apolo native queue.
+    func enqueueApoloNext(
+        url: URL,
+        title: String,
+        artist: String,
+        videoId: String,
+        album: String? = nil,
+        artworkData: Data? = nil,
+        sourceMIMEType: String? = nil,
+        isAtmos: Bool = false
+    ) async {
+        guard apoloIsActive, let backend = apoloBackend else { return }
+        await backend.enqueueNext(
+            audioURL: url,
+            title: title,
+            artist: artist,
+            album: album,
+            artworkData: artworkData,
+            videoId: videoId,
+            sourceMIMEType: sourceMIMEType,
+            isAtmos: isAtmos
+        )
+    }
+
     func assertAudioSession(reason: String = "unspecified") -> Bool {
         let session = AVAudioSession.sharedInstance()
         let start = ProcessInfo.processInfo.systemUptime
@@ -2663,6 +2687,14 @@ extension PlayerController {
         } else {
             backend = ApoloAudioBackend()
             apoloBackend = backend
+        }
+        backend.onTrackChange = { [weak self] track in
+            guard let self, let videoId = track.externalID else { return }
+            self.sharedState.withLock {
+                $0.currentVideoId = videoId
+                $0.pendingVideoId = nil
+            }
+            NowPlaying.shared.engineAdvanced(to: videoId)
         }
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
         let apoloBegan = Date()

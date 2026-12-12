@@ -464,6 +464,19 @@ final class NowPlaying {
         playCurrentSong(logContext: automatic ? "playNextAutomatic" : "playNext")
     }
 
+    /// Keeps the queue/UI in sync when Apolo advances on its own.
+    func engineAdvanced(to videoId: String) {
+        guard let index = queueSongs.firstIndex(where: { $0.videoId == videoId })
+        else { return }
+        queueIndex = index
+        update(with: queueSongs[index])
+        currentTime = 0
+        duration = queueSongs[index].duration > 0
+            ? TimeInterval(queueSongs[index].duration) : 0
+        isResolvingNext = false
+        persistQueueState()
+    }
+
     func playPrevious() {
         guard hasPrevious else { return }
         // Previous is a manual selection too; never swallow it while a

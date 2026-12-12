@@ -21,7 +21,13 @@ final class ApoloAudioBackend {
     )
     private let seekSignal = OSAllocatedUnfairLock(initialState: SeekSignalState())
 
+    /// Echoes engine-driven automatic advances back to the app queue.
+    var onTrackChange: ((ApoloTrack) -> Void)?
+
     init() {
+        engine.onTrackChange = { [weak self] track in
+            self?.onTrackChange?(track)
+        }
         // Apolo emits numeric telemetry only: no source URL or HTTP headers.
         // The existing serialized file logger makes these metrics available
         // in the iPhone Files app without any Mac/Xcode connection.
@@ -118,6 +124,35 @@ final class ApoloAudioBackend {
                 artworkData: artworkData
             ),
             sourceMIMEType: sourceMIMEType
+        )
+    }
+
+    /// Preloads the next finite track on the current route.
+    func enqueueNext(
+        audioURL: URL,
+        httpHeaders: [String: String] = [:],
+        title: String,
+        artist: String,
+        album: String? = nil,
+        artworkData: Data? = nil,
+        videoId: String,
+        sourceMIMEType: String? = nil,
+        isAtmos: Bool = false
+    ) async {
+        await engine.enqueueNext(
+            ApoloTrack(
+                url: audioURL,
+                httpHeaders: httpHeaders,
+                metadata: NowPlayingMetadata(
+                    title: title,
+                    artist: artist,
+                    album: album,
+                    artworkData: artworkData
+                ),
+                sourceMIMEType: sourceMIMEType,
+                isAtmos: isAtmos,
+                externalID: videoId
+            )
         )
     }
 

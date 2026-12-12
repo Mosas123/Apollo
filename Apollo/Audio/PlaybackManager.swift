@@ -348,6 +348,53 @@ actor PlaybackManager {
     private var queueChangeTask: Task<Void, Never>?
     private var upgradePrefetchTask: Task<Void, Never>?
     private var prefetchRefreshTask: Task<Void, Never>?
+    private var gaplessPrepareTask: Task<Void, Never>?
+
+    /// Resolves the next music item and hands it to Apolo while the current
+    /// track is still playing. Unsupported successors simply fail to prepare.
+    private func scheduleGaplessPrepare(after videoId: String) {
+        guard SettingsStore.shared.apoloBetaEnabled else { return }
+        gaplessPrepareTask?.cancel()
+        gaplessPrepareTask = Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            let next: SongItem? = await MainActor.run {
+                guard NowPlaying.shared.videoId == videoId,
+                      NowPlaying.shared.hasNext else { return nil }
+                let song = NowPlaying.shared.queueSongs[
+                    NowPlaying.shared.queueIndex + 1
+                ]
+                guard song.contentKind == .music else { return nil }
+                return song
+            }
+            guard let next, !Task.isCancelled else { return }
+            let result = try? await resolve(videoId: next.videoId, song: next)
+            guard let result, !Task.isCancelled else { return }
+            let isCurrent = await MainActor.run {
+                NowPlaying.shared.videoId == videoId
+                    && NowPlaying.shared.hasNext
+                    && NowPlaying.shared.queueSongs[
+                        NowPlaying.shared.queueIndex + 1
+                    ].videoId == next.videoId
+            }
+            guard isCurrent, let url = URL(string: result.streamUrl) else { return }
+            await PlayerController.shared.enqueueApoloNext(
+                url: url,
+                title: self.cleanedTitle(
+                    next.title,
+                    artist: next.artistNamesDisplay
+                ),
+                artist: next.artistNamesDisplay,
+                videoId: next.videoId,
+                sourceMIMEType: result.mimeType,
+                isAtmos: result.audioQuality.lowercased().contains("atmos")
+            )
+            Log.player.info(
+                "GAPLESS_PREPARE videoId=\(next.videoId) prepared=1"
+            )
+        }
+    }
     private var activeUpgradeSwaps: Set<String> = []
 
     /// Lossy sources (YouTube/JioSaavn/AAC) are allowed unless the user asked
@@ -1627,6 +1674,7 @@ actor PlaybackManager {
                 NowPlaying.shared.updateVideoAvailability()
             }
         }
+        scheduleGaplessPrepare(after: videoId)
         let localResult = PlaybackResult(
             streamUrl: localPath.absoluteString,
             itag: 0,
@@ -2419,6 +2467,7 @@ actor PlaybackManager {
             np.currentSourceName = sourceName
             np.currentResult = audioResult
         }
+        scheduleGaplessPrepare(after: videoId)
         let rowType = queueSong?.musicVideoType
         Task {
             await publishVideoAvailability(
