@@ -179,7 +179,6 @@ final class NowPlaying {
     /// app-side evidence that survives the engine consuming `nextTrack`
     /// before the main-actor EOF callback lands.
     @ObservationIgnored private(set) var gaplessPreparedVideoId: String?
-    @ObservationIgnored private(set) var gaplessPreparedAt: Date?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
     @ObservationIgnored private var radioMetadataTask: Task<Void, Never>?
@@ -473,12 +472,10 @@ final class NowPlaying {
 
     func noteGaplessPrepared(videoId: String) {
         gaplessPreparedVideoId = videoId
-        gaplessPreparedAt = Date()
     }
 
     private func clearGaplessPrepared() {
         gaplessPreparedVideoId = nil
-        gaplessPreparedAt = nil
     }
 
     /// Waits briefly for the engine to publish its prepared successor. If the
@@ -1022,8 +1019,10 @@ final class NowPlaying {
         }
         if hasNext, queueSongs.indices.contains(queueIndex + 1) {
             let nextID = queueSongs[queueIndex + 1].videoId
+            // No age TTL: a prepared successor stays valid for the whole
+            // current track, however long it is. It is cleared on a new
+            // selection or when the engine actually advances.
             let appPrepared = gaplessPreparedVideoId == nextID
-                && Date().timeIntervalSince(gaplessPreparedAt ?? .distantPast) < 30
             if appPrepared
                 || PlayerController.shared.hasPreparedApoloNext(for: nextID) {
                 holdForEngineGaplessAdvance(videoId: videoId)
