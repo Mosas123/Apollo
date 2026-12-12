@@ -2711,6 +2711,21 @@ extension PlayerController {
                 $0.pendingVideoId = nil
             }
             NowPlaying.shared.engineAdvanced(to: videoId)
+            // The engine advanced inside its own queue; the old monitor ends
+            // on the videoId guard, so start one for the new track and prepare
+            // its successor. Without this the next EOF has no observer and no
+            // prepared item.
+            self.monitorApolo(
+                url: track.url,
+                videoId: videoId,
+                generation: self.apoloGeneration,
+                isLiveRadio: false
+            )
+            Task {
+                await PlaybackManager.shared.prepareGaplessAfterEngineAdvance(
+                    videoId: videoId
+                )
+            }
         }
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
         let apoloBegan = Date()

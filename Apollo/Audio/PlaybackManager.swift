@@ -350,6 +350,12 @@ actor PlaybackManager {
     private var prefetchRefreshTask: Task<Void, Never>?
     private var gaplessPrepareTask: Task<Void, Never>?
 
+    /// Engine-driven advances bypass `resolveAndPlay`, so the app must start
+    /// the same prepare chain for the new current track.
+    func prepareGaplessAfterEngineAdvance(videoId: String) {
+        scheduleGaplessPrepare(after: videoId)
+    }
+
     /// Resolves the next music item and hands it to Apolo while the current
     /// track is still playing. The preload task can race the resolver cache,
     /// so retry a few times before giving up; a missing successor turns the
