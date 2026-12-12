@@ -175,6 +175,11 @@ final class NowPlaying {
     @ObservationIgnored private var enrichTask: Task<Void, Never>?
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
     @ObservationIgnored private var gaplessAdvanceTask: Task<Void, Never>?
+    /// Last successor the resolver actually handed to the engine. This is
+    /// app-side evidence that survives the engine consuming `nextTrack`
+    /// before the main-actor EOF callback lands.
+    @ObservationIgnored private(set) var gaplessPreparedVideoId: String?
+    @ObservationIgnored private(set) var gaplessPreparedAt: Date?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
     @ObservationIgnored private var radioMetadataTask: Task<Void, Never>?
@@ -462,7 +467,18 @@ final class NowPlaying {
             }
         }
         queueIndex += 1
+        clearGaplessPrepared()
         playCurrentSong(logContext: automatic ? "playNextAutomatic" : "playNext")
+    }
+
+    func noteGaplessPrepared(videoId: String) {
+        gaplessPreparedVideoId = videoId
+        gaplessPreparedAt = Date()
+    }
+
+    private func clearGaplessPrepared() {
+        gaplessPreparedVideoId = nil
+        gaplessPreparedAt = nil
     }
 
     /// Waits briefly for the engine to publish its prepared successor. If the
@@ -494,6 +510,7 @@ final class NowPlaying {
         else { return }
         gaplessAdvanceTask?.cancel()
         gaplessAdvanceTask = nil
+        clearGaplessPrepared()
         playbackGeneration += 1
         queueIndex = index
         update(with: queueSongs[index])
@@ -527,6 +544,7 @@ final class NowPlaying {
         inheritedStart: TimeInterval? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
+        clearGaplessPrepared()
         RadioSession.shared.noteTrackStarted()
         playbackGeneration += 1
         let intent = playbackGeneration
@@ -1002,13 +1020,15 @@ final class NowPlaying {
             isResolvingNext = false
             return
         }
-        if hasNext,
-           queueSongs.indices.contains(queueIndex + 1),
-           PlayerController.shared.hasPreparedApoloNext(
-               for: queueSongs[queueIndex + 1].videoId
-           ) {
-            holdForEngineGaplessAdvance(videoId: videoId)
-            return
+        if hasNext, queueSongs.indices.contains(queueIndex + 1) {
+            let nextID = queueSongs[queueIndex + 1].videoId
+            let appPrepared = gaplessPreparedVideoId == nextID
+                && Date().timeIntervalSince(gaplessPreparedAt ?? .distantPast) < 30
+            if appPrepared
+                || PlayerController.shared.hasPreparedApoloNext(for: nextID) {
+                holdForEngineGaplessAdvance(videoId: videoId)
+                return
+            }
         }
         if hasNext {
             playNext(automatic: true)
