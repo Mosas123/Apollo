@@ -88,6 +88,31 @@ jobs:
           FFMPEG_KIT_TAG: ${{ env.FFMPEG_KIT_TAG }}
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
 
+      - name: Verify G0 QA resolved engine and FFmpeg provenance
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/g0-device-resource-qa-20261202'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/Volumes/ApolloBuild/DerivedDataApp/SourcePackages/checkouts
+          test -d "$root"
+          verify_checkout() {
+            local name="$1" expected="$2" checkout actual
+            local -a matches
+            matches=()
+            while IFS= read -r checkout; do
+              matches+=("$checkout")
+            done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -iname "$name" -print)
+            test "${#matches[@]}" -eq 1
+            actual="$(git -C "${matches[0]}" rev-parse HEAD)"
+            echo "G0_QA_PIN name=$name expected=$expected actual=$actual"
+            test "$actual" = "$expected"
+            git -C "${matches[0]}" diff --quiet HEAD --
+          }
+          verify_checkout ApoloEngine 1f1ca68db4a2da824ee2a449de5aca6fb34f2403
+          verify_checkout FFmpegBuild c12701ebf9b51fab0940948dd630c22f041fcfe9
+          test -s build/Apollo.ipa
+          shasum -a 256 build/Apollo.ipa
+
       - name: Upload iOS IPA artifact
         uses: actions/upload-artifact@v7.0.1
         with:
