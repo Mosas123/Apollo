@@ -259,9 +259,17 @@ final class PlayerController {
     private var retiredApoloBackends: [RetiredBackend] = []
     private let retiredApoloBackendLimit = 2
 
-    private func canAllocateApoloBackend() -> Bool {
+    private var activeBackendHasPendingOperation: Bool {
+        guard let backend = apoloBackend else { return false }
+        return apoloSeekExecutingBackend === backend
+            || apoloInitialSeekBackend === backend
+            || apoloLoadingBackend === backend
+    }
+
+    private func canAllocateApoloBackend(replacingActive: Bool = false) -> Bool {
         retiredApoloBackends.removeAll { $0.backend == nil }
-        return retiredApoloBackends.count < retiredApoloBackendLimit
+        let pendingRetirement = replacingActive && activeBackendHasPendingOperation ? 1 : 0
+        return retiredApoloBackends.count + pendingRetirement < retiredApoloBackendLimit
     }
     private var apoloIsActive = false
     private var apoloGeneration: UInt64 = 0
@@ -628,7 +636,7 @@ extension PlayerController {
         let scheme = url.scheme?.lowercased() ?? ""
         if !bypassApolo,
            useApolo,
-           canAllocateApoloBackend(),
+           canAllocateApoloBackend(replacingActive: true),
            (isLiveRadio
                 ? ["http", "https"].contains(scheme)
                 : ["file", "http", "https"].contains(scheme)) {
@@ -2517,9 +2525,7 @@ extension PlayerController {
     /// Releases the experimental renderer before mpv takes over. Also makes
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
-        let hasExecutingOperation = (apoloSeekExecutingBackend != nil && apoloSeekExecutingBackend === apoloBackend)
-            || (apoloInitialSeekBackend != nil && apoloInitialSeekBackend === apoloBackend)
-            || (apoloLoadingBackend != nil && apoloLoadingBackend === apoloBackend)
+        let hasExecutingOperation = activeBackendHasPendingOperation
         apoloLoadingBackend = nil
         apoloInitialSeekWatchdog?.cancel()
         apoloInitialSeekWatchdog = nil
@@ -2686,7 +2692,8 @@ extension PlayerController {
                 && !apoloAudioInterruptionActive
                 && sharedState.withLock { $0.desiredPlaying }
         }
-        guard canProceed(), let outgoing = apoloBackend else { return false }
+        guard canProceed(), !activeBackendHasPendingOperation,
+              canAllocateApoloBackend(), let outgoing = apoloBackend else { return false }
 
         let traceStart = Date()
         let outStartPos = currentTime
