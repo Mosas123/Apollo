@@ -7,7 +7,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 swift --version
 for name in PlaybackEventCancellationBaseline PlaybackEventPersistenceA1; do
-  swiftc -swift-version 6 -strict-concurrency=complete \
+  swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
     "$root/tests/Playback/$name.swift" -o "$work/$name"
   "$work/$name"
 done
