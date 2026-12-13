@@ -39,6 +39,11 @@ enum MusicAddonClientError: Error, Equatable {
 }
 
 enum EclipseRecordingIdentity {
+    static func isDifferentStreamIdentity(candidateID: String, candidateType: String,
+                                          attemptedID: String, attemptedType: String) -> Bool {
+        candidateID != attemptedID || candidateType != attemptedType
+    }
+
     /// Missing or malformed codes are not proof of a mismatch.
     /// A matching code never bypasses the independent metadata checks.
     static func allowsCandidate(wanted: String?, candidate: String?) -> Bool {
