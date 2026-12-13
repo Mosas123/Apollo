@@ -112,6 +112,53 @@ struct Checks {
         }
     }
 
+    static func dynamicPromotionChecks() async throws {
+        for cancelPromoted in [false, true] {
+            for _ in 0..<32 {
+                let gate = EclipseStreamGate(limit: 1)
+                let latch = Latch()
+                let context = EclipseStreamGate.LookupPriority()
+                let holder = Task { try await gate.run { await latch.wait(); return 0 } }
+                try await waitFor(gate, active: 1, queued: 0)
+                let normal = Task {
+                    try await gate.run(priority: .normal) { await latch.mark(1); return 1 }
+                }
+                try await waitFor(gate, active: 1, queued: 1)
+                let promoted = Task {
+                    try await EclipseStreamGate.$lookupPriority.withValue(context) {
+                        try await gate.run(priority: .background) { await latch.mark(2); return 2 }
+                    }
+                }
+                try await waitFor(gate, active: 1, queued: 2)
+                let unrelated = Task {
+                    try await gate.run(priority: .background) { await latch.mark(3); return 3 }
+                }
+                try await waitFor(gate, active: 1, queued: 3)
+                context.promote()
+                context.promote() // idempotent; must not enqueue a second operation
+                if cancelPromoted {
+                    promoted.cancel()
+                    do {
+                        _ = try await promoted.value
+                        fatalError("Cancelled promoted lookup executed")
+                    } catch is CancellationError {}
+                    try await waitFor(gate, active: 1, queued: 2)
+                } else {
+                    try await waitFor(gate, active: 1, queued: 3)
+                }
+                await latch.open()
+                _ = try await holder.value
+                _ = try await normal.value
+                _ = try await unrelated.value
+                if !cancelPromoted { _ = try await promoted.value }
+                let order = await latch.order
+                precondition(order == (cancelPromoted ? [1, 3] : [2, 1, 3]))
+                try await waitFor(gate, active: 0, queued: 0)
+            }
+        }
+        print("ECLIPSE_DYNAMIC_PROMOTION_PASS promoted=32 cancelled=32 drained=64")
+    }
+
     static func preparationChecks() async throws {
         for status in [400, 401, 403, 404, 429, 500, 502, 504] {
             let script = PreparationScript(statuses: [status, 200], headers: ["1", nil])
@@ -270,6 +317,7 @@ struct Checks {
         diagnosticChecks()
         try await preparationChecks()
         try await preparationCancellationChecks()
+        try await dynamicPromotionChecks()
         try await priorityAdmission()
         print("ECLIPSE_GATE_PRIORITY_PASS rounds=32 reserve=32 overflow=32 fairness=32 drained=32")
         try await deterministicCancellation()
