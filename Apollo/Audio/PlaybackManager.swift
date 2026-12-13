@@ -1687,7 +1687,8 @@ actor PlaybackManager {
     func resolveAndPlay(
         videoId: String,
         intent: Int? = nil,
-        addonRecoveryQuality: AddonRecoveryQuality? = nil
+        addonRecoveryQuality: AddonRecoveryQuality? = nil,
+        addonRecoveryTicket: AddonRecoveryTicket? = nil
     ) async throws -> PlaybackResult {
         let intentGeneration: Int
         if let intent {
@@ -1700,9 +1701,14 @@ actor PlaybackManager {
         Log.player.info(
             "PLAY_INTENT begin gen=\(intentGeneration) videoId=\(videoId)"
         )
+        if let ticket = addonRecoveryTicket {
+            guard await MainActor.run(body: { NowPlaying.shared.ownsAddonRecovery(ticket) }) else {
+                throw CancellationError()
+            }
+        }
         // Instant local downloads replace outgoing playback directly in `play()`.
         let localStart = PlaybackPerf.now()
-        if let local = await playLocalFile(
+        if addonRecoveryTicket == nil, let local = await playLocalFile(
             videoId: videoId,
             intentGeneration: intentGeneration
         ) {
@@ -1782,7 +1788,14 @@ actor PlaybackManager {
                 result = try await resolveAudius(videoId: videoId)
             }
             let song = await queueSong(for: videoId)
-            guard await isCurrentIntent(intentGeneration) else { return result }
+            guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+            try Task.checkCancellation()
+            if let ticket = addonRecoveryTicket {
+                guard await MainActor.run(body: {
+                    NowPlaying.shared.ownsAddonRecovery(ticket)
+                        && PlayerController.shared.canRecoverAfterSourceFailure
+                }) else { throw CancellationError() }
+            }
             await PlayerController.shared.play(
                 url: result.streamUrl,
                 title: song?.title,
