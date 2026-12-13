@@ -47,10 +47,35 @@ public actor StreamCache {
             cache.removeValue(forKey: videoId)
             return
         }
-        let ttl = min(reported - 5, 3600)
+        // Preserve the historical 60-second safety margin for long URLs.
+        // A signed URL's absolute expiry can be earlier than the response TTL.
+        guard let ttl = Self.safeLifetime(reported: reported,
+                                          urls: [result.streamUrl, result.muxedStreamUrl].compactMap { $0 },
+                                          now: Date()) else {
+            cache.removeValue(forKey: videoId)
+            return
+        }
         let entry = Entry(result: result, expiresAt: now.advanced(by: .seconds(ttl)))
         cache[videoId] = entry
         ApolloTubeLog.debug("Cached videoId=\(videoId) expires in \(ttl)s")
+    }
+
+    nonisolated static func safeLifetime(reported: Int, urls: [String], now: Date) -> Int? {
+        guard reported > 5 else { return nil }
+        var remaining = Double(reported)
+        for url in urls {
+            guard let components = URLComponents(string: url) else { return nil }
+            let expiries = (components.queryItems ?? []).filter { $0.name == "expire" }
+            for item in expiries {
+                guard let raw = item.value, let epoch = Double(raw), epoch.isFinite,
+                      epoch > 0 else { return nil }
+                remaining = min(remaining, epoch - now.timeIntervalSince1970)
+            }
+        }
+        let margin: Double = reported > 60 ? 60 : 5
+        let usable = min(remaining - margin, 3600)
+        guard usable >= 1 else { return nil }
+        return Int(usable.rounded(.down))
     }
 
     public func remove(videoId: String) {
