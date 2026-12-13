@@ -107,4 +107,20 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/SpotifyResolverProductionChecks.swift" \
   -o "$work/SpotifyResolverProductionChecks"
 "$work/SpotifyResolverProductionChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=7'
+# S9.3.3.8: actual query and registry scoring with isolated provider fixtures.
+{
+  printf 'import Foundation\n'
+  sed -n '/^struct AudioQuery: Sendable {/,/^}$/p' "$root/Apollo/Audio/AudioProvider.swift"
+  printf '@MainActor\nstruct RegistryExtract {\n    let providers: [any AudioProvider]\n'
+  sed -n '/^    func bestCandidate(for song:/,/^    }$/p' "$root/Apollo/Audio/AudioProvider.swift"
+  printf '}\n'
+} > "$work/SpotifyFallbackExtract.swift"
+grep -q 'strictSpotifyCredits' "$work/SpotifyFallbackExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/Apollo/Core/Metadata/MusicVersionPolicy.swift" \
+  "$work/SpotifyFallbackExtract.swift" \
+  "$root/tests/Metadata/SpotifyFallbackChecks.swift" \
+  -o "$work/SpotifyFallbackChecks"
+"$work/SpotifyFallbackChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8'
