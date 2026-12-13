@@ -1537,7 +1537,7 @@ actor PlaybackManager {
     /// Warms catalogue metadata + album cover for the next queue track.
     private func prefetchNextMetadata(after videoId: String) async {
         let snapshot = await MainActor.run {
-            (NowPlaying.shared.videoId, NowPlaying.shared.queueSongs, NowPlaying.shared.queueIndex)
+            (NowPlaying.shared.videoId, NowPlaying.shared.queueSongs, NowPlaying.shared.queueIndex, NowPlaying.shared.playbackGeneration)
         }
         let queue = snapshot.1
         let index = snapshot.2
@@ -1553,6 +1553,15 @@ actor PlaybackManager {
             album: next.album,
             duration: next.duration
         )
+        let stillNext = await MainActor.run {
+            let now = NowPlaying.shared
+            return now.videoId == videoId && now.playbackGeneration == snapshot.3
+                && now.queueSongs.indices.contains(now.queueIndex)
+                && now.queueSongs[now.queueIndex].videoId == videoId
+                && now.queueSongs.indices.contains(now.queueIndex + 1)
+                && now.queueSongs[now.queueIndex + 1].videoId == next.videoId
+        }
+        guard !Task.isCancelled, stillNext else { return }
         if let album = next.album, !album.isEmpty {
             _ = await AlbumCoverStore.shared.coverURL(album: album, artist: artist)
         }
