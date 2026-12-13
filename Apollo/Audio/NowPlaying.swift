@@ -1221,6 +1221,11 @@ final class NowPlaying {
         guard self.videoId == videoId else { return }
         let recoveryQuality = MusicPlaybackIdentity.isAddon(videoId)
             ? AddonRecoveryQuality(badge: qualityBadgeLabel, lossless: currentLosslessLabel) : nil
+        guard PlayerController.shared.canRecoverAfterSourceFailure(selectionID: videoId) else {
+            isPlaying = false
+            Log.nowPlaying.info("PLAYBACK_INTENT source recovery withheld gen=\(playbackGeneration)")
+            return
+        }
         PlayerController.shared.handleVideoStreamFailure()
         if let recoveryQuality {
             recoverAddonFailure(videoId: videoId, quality: recoveryQuality)
@@ -1243,7 +1248,13 @@ final class NowPlaying {
             if MusicPlaybackIdentity.isYouTube(videoId) {
                 await PlayerConfigStore.shared.notifyStreamRejection()
             }
+            guard !Task.isCancelled, self.videoId == videoId,
+                  self.playbackGeneration == intent,
+                  PlayerController.shared.canRecoverAfterSourceFailure(selectionID: videoId) else { return }
             await StreamCache.shared.remove(videoId: videoId)
+            guard !Task.isCancelled, self.videoId == videoId,
+                  self.playbackGeneration == intent,
+                  PlayerController.shared.canRecoverAfterSourceFailure(selectionID: videoId) else { return }
             do {
                 try await PlaybackManager.shared.resolveAndPlay(
                     videoId: videoId,
