@@ -1028,7 +1028,7 @@ final class NowPlaying {
         // A materially early Apolo terminal sample is not evidence of full
         // listening. Preserve queue progression without inventing completion
         // or a manual skip. Legacy callbacks keep their existing behavior.
-        if let decoderEvidence, decoderEvidence.isMateriallyEarly {
+        if !PlaybackEndEvidence.shouldRecordCompletion(sample: decoderEvidence), let decoderEvidence {
             currentTime = decoderEvidence.position
             Log.nowPlaying.info("PLAYBACK_END completion withheld early terminal sample gen=\(playbackGeneration)")
         } else {
