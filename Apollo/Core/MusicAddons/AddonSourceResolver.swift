@@ -285,7 +285,10 @@ enum AddonSourceResolver {
         }
         let remaining = collected.filter { track in
             guard let resolved, Self.verified(resolved, for: criteria) else { return true }
-            return track.id != resolved.id || track.type != resolved.type
+            return EclipseRecordingIdentity.isDifferentStreamIdentity(
+                candidateID: track.id, candidateType: track.type,
+                attemptedID: resolved.id, attemptedType: resolved.type
+            )
         }
         let unique = dedupe(remaining, preferAtmos: false, preferHiRes: false)
         guard let top = unique.max(by: {
