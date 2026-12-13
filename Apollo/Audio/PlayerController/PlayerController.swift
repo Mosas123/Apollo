@@ -41,6 +41,7 @@ private struct MPVSharedState: Sendable {
     var currentVideoId: String?
     var pendingVideoId: String?
     var pendingGeneration: Int?
+    var pendingRequestSerial: UInt64?
     var desiredPlaying = false
     var videoFlipAwaitingRestart = false
 }
@@ -620,7 +621,11 @@ extension PlayerController {
         guard isReady else {
             Log.player.info("mpv not ready yet, parking URL for deferred load")
             pendingURL = url.absoluteString
-            sharedState.withLock { $0.pendingVideoId = videoId }
+            sharedState.withLock {
+                $0.pendingVideoId = videoId
+                $0.pendingGeneration = traceGeneration
+                $0.pendingRequestSerial = requestSerial
+            }
             return
         }
 
@@ -630,6 +635,7 @@ extension PlayerController {
         sharedState.withLock {
             $0.pendingVideoId = videoId
             $0.pendingGeneration = traceGeneration
+            $0.pendingRequestSerial = requestSerial
         }
         // `startAt` lets an in-place quality upgrade resume at the same
         // position instead of restarting the track.
@@ -1096,8 +1102,8 @@ extension PlayerController {
             mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &pauseFlag)
         }
         let actuallyPlaying = pauseFlag == 0
-        let (pendingVideoId, pendingGeneration) = self.sharedState.withLock {
-            ($0.pendingVideoId, $0.pendingGeneration)
+        let (pendingVideoId, pendingGeneration, pendingRequestSerial) = self.sharedState.withLock {
+            ($0.pendingVideoId, $0.pendingGeneration, $0.pendingRequestSerial)
         }
         PlaybackPerf.firstAudio(
             generation: pendingGeneration,
@@ -1107,11 +1113,13 @@ extension PlayerController {
         )
         Task { @MainActor [weak self] in
             guard let self, !self.apoloIsActive,
-                  let pendingVideoId, let pendingGeneration,
+                  let pendingVideoId, let pendingGeneration, let pendingRequestSerial,
+                  self.playRequestSerial == pendingRequestSerial,
                   NowPlaying.shared.videoId == pendingVideoId,
                   NowPlaying.shared.playbackGeneration == pendingGeneration,
                   self.sharedState.withLock({
                       $0.pendingVideoId == pendingVideoId && $0.pendingGeneration == pendingGeneration
+                          && $0.pendingRequestSerial == pendingRequestSerial
                   }) else { return }
             if let meta = self.pendingMetadata {
                 self.pendingMetadata = nil
@@ -1144,6 +1152,7 @@ extension PlayerController {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard !self.apoloIsActive,
                       NowPlaying.shared.playbackGeneration == pendingGeneration,
+                      self.playRequestSerial == pendingRequestSerial,
                       self.sharedState.withLock({ $0.currentVideoId }) == checkId else { return }
                 self.updateNowPlayingArtwork()
                 self.updateNowPlayingProgress()
