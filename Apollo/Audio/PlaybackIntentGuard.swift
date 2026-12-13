@@ -130,6 +130,24 @@ enum PlaybackPausePolicy {
 /// Not every reported duration is exact; require both a meaningful absolute
 /// and relative gap before flagging a suspicious early finish in device logs.
 enum PlaybackEndEvidence {
+    /// Capture the terminal backend clock once, before publishing stopped.
+    /// A pending UI seek target must not replace this observation.
+    struct Sample: Sendable {
+        let position: TimeInterval
+        let mediaDuration: TimeInterval
+        let publishedDuration: TimeInterval
+
+        var expectedDuration: TimeInterval {
+            mediaDuration.isFinite && mediaDuration > 0 ? mediaDuration : publishedDuration
+        }
+
+        var isMateriallyEarly: Bool {
+            PlaybackEndEvidence.isMateriallyEarly(
+                decoderPosition: position, expectedDuration: expectedDuration
+            )
+        }
+    }
+
     /// A diagnostic duration discrepancy alone is insufficient for recovery.
     /// Require a recent seek target and the decoder position to both be
     /// materially before the backend's own finite duration.
