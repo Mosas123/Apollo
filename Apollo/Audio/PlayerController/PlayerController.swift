@@ -833,7 +833,23 @@ extension PlayerController {
     private func armApoloSeekWatchdog(token: UUID, generation: UInt64, selection: Int, source: UInt64, id: String?) {
         apoloSeekWatchdog?.cancel()
         apoloSeekWatchdog = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            let clock = ContinuousClock()
+            var remaining: Duration = .seconds(30)
+            while remaining > .zero {
+                let started = clock.now
+                guard let self, !Task.isCancelled,
+                      self.apoloSeekWorkerToken == token,
+                      self.apoloIsActive, self.apoloGeneration == generation,
+                      self.playRequestSerial == source,
+                      NowPlaying.shared.playbackGeneration == selection,
+                      NowPlaying.shared.videoId == id else { return }
+                let wasInterrupted = self.apoloAudioInterruptionActive
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                // Do not consume the recovery budget during an iOS interruption.
+                if !wasInterrupted && !self.apoloAudioInterruptionActive {
+                    remaining -= started.duration(to: clock.now)
+                }
+            }
             guard let self, !Task.isCancelled,
                   self.apoloSeekWorkerToken == token,
                   self.apoloIsActive, self.apoloGeneration == generation,
