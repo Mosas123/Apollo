@@ -54,5 +54,22 @@ struct SpotifyResolverProductionChecks {
             precondition(actual == expected, "Production resolver mismatch: \(name)")
         }
         print("SPOTIFY_RESOLVER_PRODUCTION_PASS cases=\(cases.count)")
+        let searches: [(String, [String], String?, [String])] = [
+            ("whole band", ["Earth, Wind & Fire"], nil, ["Track earth wind fire"]),
+            ("three collaborators", ["Artist", "Second", "Third"], "Album", ["Track artist", "Track second", "Track third"]),
+            ("bounded four", ["Artist", "Second", "Third", "Fourth"], nil, ["Track artist", "Track second", "Track third"]),
+            ("two plus album", ["Artist", "Second"], "Album", ["Track artist", "Track second", "Track artist Album"]),
+            ("one plus album", ["Artist"], "Album", ["Track artist", "Track artist Album"]),
+            ("empty primary", [" ", "Second"], nil, ["Track second"]),
+            ("duplicates", ["Artist", "ARTIST"], nil, ["Track artist"]),
+            ("unknown aggregate stays whole", ["Artist FEAT. Second"], nil, ["Track artist feat second"]),
+            ("no artists", [], nil, ["Track"])
+        ]
+        for (name, artists, album, expected) in searches {
+            precondition(TextMatch.spotifyCarrierSearchQueries(title: "Track", artists: artists, album: album) == expected, "Spotify search plan mismatch: \(name)")
+        }
+        precondition(TextMatch.spotifyCarrierSearchQueries(title: " ", artists: ["Artist"], album: nil).isEmpty)
+        print("SPOTIFY_QUERY_PRODUCTION_PASS cases=\(searches.count + 1)")
+
     }
 }
