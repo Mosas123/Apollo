@@ -42,6 +42,7 @@ private struct MPVSharedState: Sendable {
     var pendingVideoId: String?
     var pendingGeneration: Int?
     var pendingRequestSerial: UInt64?
+    var activePlaylistEntryID: Int64?
     var desiredPlaying = false
     var videoFlipAwaitingRestart = false
 }
@@ -1061,6 +1062,10 @@ extension PlayerController {
             case MPV_EVENT_PROPERTY_CHANGE:
                 handlePropertyChange(event)
             case MPV_EVENT_START_FILE:
+                if let data = event.pointee.data {
+                    let entry = data.load(as: mpv_event_start_file.self).playlist_entry_id
+                    sharedState.withLock { $0.activePlaylistEntryID = entry }
+                }
                 Log.player.debug("TRANSITION START_FILE")
             case MPV_EVENT_END_FILE:
                 handleEndFile(event)
@@ -1229,9 +1234,15 @@ extension PlayerController {
         let reason = endFile.reason
         let isEof = reason == MPV_END_FILE_REASON_EOF
         let isError = reason == MPV_END_FILE_REASON_ERROR
-        let stoppedVideoId = self.sharedState.withLock { $0.currentVideoId }
+        let entryID = endFile.playlist_entry_id
+        let (stoppedVideoId, activeEntryID, requestSerial) = self.sharedState.withLock {
+            ($0.currentVideoId, $0.activePlaylistEntryID, $0.pendingRequestSerial)
+        }
+        guard activeEntryID == entryID else { return }
         Task { @MainActor [weak self] in
-            guard let self, !self.apoloIsActive else { return }
+            guard let self, !self.apoloIsActive,
+                  self.sharedState.withLock({ $0.activePlaylistEntryID == entryID && $0.pendingRequestSerial == requestSerial }),
+                  stoppedVideoId == NowPlaying.shared.videoId else { return }
             let videoId = stoppedVideoId
             Log.player.debug(
                 "TRANSITION END_FILE reason=\(reason.rawValue) isEof=\(isEof) isError=\(isError) stoppedVideoId=\(videoId ?? "nil")"
