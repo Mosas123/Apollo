@@ -126,6 +126,14 @@ final class PlayerController {
         guard explicitlyPausedSelectionVideoId == videoId else { return nil }
         return explicitlyPausedSelectionGeneration
     }
+    /// Catalog resolution replaces a carrier, not the user's selection.
+    /// The caller has already verified the generation and queue row.
+    func transferCatalogPause(generation: Int, to videoId: String) {
+        guard generation == NowPlaying.shared.playbackGeneration,
+              explicitlyPausedSelectionGeneration == generation else { return }
+        explicitlyPausedSelectionVideoId = videoId
+    }
+
     var isExplicitlyPausedForCurrentSelection: Bool {
         userPauseGeneration(for: NowPlaying.shared.videoId)
             == NowPlaying.shared.playbackGeneration
