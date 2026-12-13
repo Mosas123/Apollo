@@ -120,6 +120,21 @@ struct StreamFallbackTests {
         #expect(await cache.getExpired(videoId: "short") == nil)
     }
 
+    @Test("Signed URL lifetime never exceeds earliest absolute expiry")
+    func signedLifetime() {
+        let now = Date(timeIntervalSince1970: 1000)
+        func ttl(_ reported: Int, _ urls: [String]) -> Int? {
+            StreamCache.safeLifetime(reported: reported, urls: urls, now: now)
+        }
+        #expect(ttl(3600, ["https://example/s?expire=1120"]) == 60)
+        #expect(ttl(3600, ["https://example/s?expire=1120", "https://example/v?expire=1090"]) == 30)
+        #expect(ttl(3600, ["https://example/s?expire=999"]) == nil)
+        #expect(ttl(3600, ["https://example/s?expire=invalid"]) == nil)
+        #expect(ttl(3600, ["https://example/s?expire=1200&expire=1090"]) == 30)
+        #expect(ttl(6, ["https://example/s"]) == 1)
+        #expect(ttl(3600, ["https://example/s"]) == 3540)
+    }
+
     @Test("Empty chain with no cache throws allClientsFailed")
     func emptyChain() async {
         let client = InnerTubeClient(config: .youtube)
