@@ -130,7 +130,7 @@ actor PlaybackManager {
             throw MusicCatalogError.unavailableTrack
         }
         if let name = await addonName(for: match.track.installationKey) {
-            resolvedSourceNames[videoId] = name
+            rememberSourceName(name, for: videoId)
         }
         guard let lifetime = Self.addonRemainingLifetime(match.stream) else { throw MusicAddonClientError.expiredStream }
         let quality: String
@@ -288,7 +288,7 @@ actor PlaybackManager {
         Log.player.info(
             "ADDON_STREAM quality=\(stream.qualityTier) mime=\(stream.mimeType) atmos=\(isAtmosStream) requested=\(policy.allowAtmos)"
         )
-        resolvedSourceNames[videoId] = installation.manifest.name
+        rememberSourceName(installation.manifest.name, for: videoId)
 
         if case .youtube(let youTubeId) = stream.kind {
             var request = StreamResolveRequest.playback(videoId: youTubeId)
@@ -366,6 +366,17 @@ actor PlaybackManager {
         recoverableLosslessMisses.insert(videoId)
     }
     private var resolvedSourceNames: [String: String] = [:]
+    private var resolvedSourceNameOrder: [String] = []
+
+    private func rememberSourceName(_ name: String, for videoId: String) {
+        resolvedSourceNameOrder.removeAll { $0 == videoId }
+        resolvedSourceNameOrder.append(videoId)
+        resolvedSourceNames[videoId] = name
+        while resolvedSourceNameOrder.count > 200 {
+            let oldest = resolvedSourceNameOrder.removeFirst()
+            resolvedSourceNames.removeValue(forKey: oldest)
+        }
+    }
     private var queueObserver: NSObjectProtocol?
     private var queueChangeTask: Task<Void, Never>?
     private var upgradePrefetchTask: Task<Void, Never>?
@@ -713,7 +724,7 @@ actor PlaybackManager {
               let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
             return nil
         }
-        resolvedSourceNames[videoId] = "JioSaavn"
+        rememberSourceName("JioSaavn", for: videoId)
         let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
             itag: 0,
@@ -816,8 +827,7 @@ actor PlaybackManager {
             return nil
         }
         if let name = await addonName(for: match.track.installationKey) {
-            if resolvedSourceNames.count >= 200 { resolvedSourceNames.removeAll(keepingCapacity: true) }
-            resolvedSourceNames[videoId] = name
+            rememberSourceName(name, for: videoId)
         }
         let duration = song.duration > 0 ? song.duration : (match.track.durationSeconds ?? 0)
         guard let lifetime = Self.addonRemainingLifetime(match.stream) else { return nil }
@@ -900,8 +910,7 @@ actor PlaybackManager {
             return nil
         }
         if let name = await addonName(for: match.track.installationKey) {
-            if resolvedSourceNames.count >= 200 { resolvedSourceNames.removeAll(keepingCapacity: true) }
-            resolvedSourceNames[videoId] = name
+            rememberSourceName(name, for: videoId)
         }
         guard let lifetime = Self.addonRemainingLifetime(match.stream) else { return nil }
         let result = PlaybackResult(
