@@ -81,4 +81,10 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/SearchCreditAuditChecks.swift" \
   -o "$work/SearchCreditAuditChecks"
 "$work/SearchCreditAuditChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=4'
+# S9.3.3.2: characterize current Spotify matching helpers.
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/tests/Metadata/SpotifyResolverBaselineChecks.swift" \
+  -o "$work/SpotifyResolverBaselineChecks"
+"$work/SpotifyResolverBaselineChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=5'
