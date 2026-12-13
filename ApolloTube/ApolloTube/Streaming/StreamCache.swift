@@ -13,27 +13,49 @@ public actor StreamCache {
 
     private var cache: [String: Entry] = [:]
 
+    // Preserve the legacy video-ID API for metadata callers. Playback callers
+    // must additionally match the resolution policy that produced the URL.
+    public struct Context: Hashable, Sendable {
+        public let audioQuality: AudioQuality
+        public let videoQuality: VideoQuality
+        public let chain: [FallbackClient]
+        public let validateStreams: Bool
+
+        public init(audioQuality: AudioQuality = .auto,
+                    videoQuality: VideoQuality = .auto,
+                    chain: [FallbackClient] = ClientFallbackChain.preferred,
+                    validateStreams: Bool = true) {
+            self.audioQuality = audioQuality
+            self.videoQuality = videoQuality
+            self.chain = chain
+            self.validateStreams = validateStreams
+        }
+    }
+
     private struct Entry {
         let result: PlaybackResult
         let expiresAt: ContinuousClock.Instant
+        let context: Context
     }
 
     public init() {}
 
-    public func get(videoId: String) -> PlaybackResult? {
+    public func get(videoId: String, context: Context? = nil) -> PlaybackResult? {
         guard let entry = cache[videoId], entry.expiresAt > ContinuousClock().now else {
             cache.removeValue(forKey: videoId)
             return nil
         }
+        guard context == nil || context == entry.context else { return nil }
         return entry.result
     }
 
-    public func getExpired(videoId: String) -> PlaybackResult? {
+    public func getExpired(videoId: String, context: Context? = nil) -> PlaybackResult? {
         // Compatibility API: never return an expired URL.
-        get(videoId: videoId)
+        get(videoId: videoId, context: context)
     }
 
-    public func set(videoId: String, result: PlaybackResult) {
+    public func set(videoId: String, result: PlaybackResult, context: Context = Context(), elapsedSeconds: Int = 0) {
+        guard !Task.isCancelled else { return }
         // Drop already-expired entries and cap the cache so tracks that are
         // never revisited don't stay in memory forever.
         let now = ContinuousClock().now
@@ -42,7 +64,7 @@ public actor StreamCache {
             let keep = cache.sorted { $0.value.expiresAt > $1.value.expiresAt }.prefix(150)
             cache = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
         }
-        let reported = result.expiresInSeconds
+        let reported = max(0, result.expiresInSeconds) - max(0, elapsedSeconds)
         guard reported > 5 else {
             cache.removeValue(forKey: videoId)
             return
@@ -55,7 +77,7 @@ public actor StreamCache {
             cache.removeValue(forKey: videoId)
             return
         }
-        let entry = Entry(result: result, expiresAt: now.advanced(by: .seconds(ttl)))
+        let entry = Entry(result: result, expiresAt: now.advanced(by: .seconds(ttl)), context: context)
         cache[videoId] = entry
         ApolloTubeLog.debug("Cached videoId=\(videoId) expires in \(ttl)s")
     }
