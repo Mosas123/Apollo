@@ -49,6 +49,7 @@ struct SharedPlaybackResolutionChecks {
             let old = HeldWorker()
             let obsolete = Task { try await registry.resolve(key: "same") { await old.run(1) } }
             try await wait { await old.calls == 1 }
+            guard let oldWorker = await registry.currentWorker(for: "same") else { throw Failure.timeout }
             obsolete.cancel()
             try await wait { await registry.consumerCount(for: "same") == 0 }
             try await expectCancellation(obsolete)
@@ -56,10 +57,16 @@ struct SharedPlaybackResolutionChecks {
             let replacement = Task { try await registry.resolve(key: "same") { await fresh.run(2) } }
             try await wait { await fresh.calls == 1 }
             await old.release()
-            try await wait { await old.cancelled == true }
+            await oldWorker.value
+            let oldCancelled = await old.cancelled
+            let replacementConsumers = await registry.consumerCount(for: "same")
+            precondition(oldCancelled == true && replacementConsumers == 1,
+                         "Late completion must not remove or resume the replacement")
             await fresh.release()
             let accepted = try await replacement.value
             precondition(accepted == 2)
+            let remaining = await registry.consumerCount(for: "same")
+            precondition(remaining == 0)
 
             let left = HeldWorker()
             let right = HeldWorker()
