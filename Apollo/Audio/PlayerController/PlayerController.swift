@@ -3219,6 +3219,8 @@ extension PlayerController {
             // At most one corrective pause per command while the renderer
             // keeps reporting the same stale playing state.
             var correctivePauseCommand: UInt64?
+            var correctivePauseAttempts = 0
+            var lastCorrectivePause: ContinuousClock.Instant?
             while !Task.isCancelled {
                 let pollMs = loggedPlaying ? 300 : 60
                 try? await Task.sleep(for: .milliseconds(pollMs))
@@ -3404,10 +3406,23 @@ extension PlayerController {
                 case .playing:
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
-                    if !self.wantsPlayback || self.explicitlyPausedSelectionGeneration == NowPlaying.shared.playbackGeneration {
+                    if !self.wantsPlayback || self.isExplicitlyPausedForCurrentSelection
+                        || self.apoloAudioInterruptionActive
+                        || self.isAudioSessionResumePendingForCurrentSelection {
                         if correctivePauseCommand != self.playbackCommandGeneration {
                             correctivePauseCommand = self.playbackCommandGeneration
+                            correctivePauseAttempts = 0
+                            lastCorrectivePause = nil
+                        }
+                        let now = ContinuousClock.now
+                        // A blocked decoder may ignore the first pause. Retry
+                        // at a bounded cadence, never enqueue on every poll.
+                        if correctivePauseAttempts < 3,
+                           lastCorrectivePause.map({ $0.duration(to: now) >= .seconds(2) }) ?? true {
+                            correctivePauseAttempts += 1
+                            lastCorrectivePause = now
                             backend.pause()
+                            Log.player.info("PLAYBACK_INTENT correctivePause attempt=\(correctivePauseAttempts)")
                         }
                         if self.playState.value != .paused { self.playState.send(.paused) }
                         NowPlaying.shared.isPlaying = false
@@ -3416,6 +3431,8 @@ extension PlayerController {
                         continue
                     }
                     correctivePauseCommand = nil
+                    correctivePauseAttempts = 0
+                    lastCorrectivePause = nil
                     if isLiveRadio {
                         NowPlaying.shared.radioPlaybackStatus = .live
                     }
@@ -3444,6 +3461,8 @@ extension PlayerController {
                     }
                 case .paused:
                     correctivePauseCommand = nil
+                    correctivePauseAttempts = 0
+                    lastCorrectivePause = nil
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
                     if isLiveRadio {
