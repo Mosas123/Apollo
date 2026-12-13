@@ -691,17 +691,7 @@ actor PlaybackManager {
         _ task: Task<PlaybackResult?, Never>,
         seconds: Double
     ) async -> PlaybackResult? {
-        guard !Task.isCancelled, seconds.isFinite, seconds > 0 else { return nil }
-        let race = LossyRace()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                Task {
-                    await race.start(continuation, task: task, seconds: seconds)
-                }
-            }
-        } onCancel: {
-            Task { await race.finish(nil) }
-        }
+        await PlaybackBudgetWait.value(of: task, seconds: seconds)
     }
 
     /// JioSaavn 320 fallback: best match by metadata. Callers decide when the
@@ -792,45 +782,6 @@ actor PlaybackManager {
 
     /// Race source discovery against a deadline: never wait indefinitely
     /// for an unavailable provider when the user requested High quality.
-    private actor LossyRace {
-        private var continuation: CheckedContinuation<PlaybackResult?, Never>?
-        private var timer: Task<Void, Never>?
-        private var finished = false
-
-        func start(_ continuation: CheckedContinuation<PlaybackResult?, Never>,
-                   task: Task<PlaybackResult?, Never>, seconds: Double) {
-            guard !finished else {
-                continuation.resume(returning: nil)
-                return
-            }
-            self.continuation = continuation
-            timer = Task { [weak self] in
-                do {
-                    try await Task.sleep(for: .seconds(seconds))
-                } catch {
-                    return
-                }
-                await self?.finish(nil)
-            }
-            // Waiting on a shared Task.value cannot itself interrupt the provider.
-            // A weak reference prevents the losing waiter from retaining this race.
-            Task { [weak self] in
-                let result = await task.value
-                await self?.finish(result)
-            }
-        }
-
-        func finish(_ value: PlaybackResult?) {
-            guard !finished else { return }
-            finished = true
-            timer?.cancel()
-            timer = nil
-            let pending = continuation
-            continuation = nil
-            pending?.resume(returning: value)
-        }
-    }
-
     /// Returns the first add-on/JioSaavn result or nil after the budget. Uses
     /// a shared task so an immediate background upgrade after a fast timeout
     /// reuses the same in-flight lookup instead of duplicating requests.
