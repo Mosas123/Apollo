@@ -559,10 +559,13 @@ final class NowPlaying {
                         videoId: song.videoId,
                         stepMs: PlaybackPerf.elapsedMs(since: spStart)
                     )
-                    guard playbackGeneration == intent else { return }
+                    guard !Task.isCancelled,
+                          playbackGeneration == intent,
+                          queueSongs.indices.contains(queueIndex),
+                          queueSongs[queueIndex].videoId == song.videoId else { return }
                     isResolvingNext = false
                     isPlaying = false
-                    handlePlaybackFailure(failedVideoId: song.videoId)
+                    handlePlaybackFailure(failedVideoId: song.videoId, unresolvedCatalogGeneration: intent)
                     return
                 }
                 PlaybackPerf.step(
@@ -1052,8 +1055,18 @@ final class NowPlaying {
         handlePlaybackFailure(failedVideoId: videoId)
     }
 
-    private func handlePlaybackFailure(failedVideoId: String) {
-        guard videoId == failedVideoId else {
+    private func handlePlaybackFailure(failedVideoId: String, unresolvedCatalogGeneration: Int? = nil) {
+        // Before a Spotify carrier exists, the backend ID may still describe
+        // the previous song. Own the pending selection by generation and row.
+        let ownsFailure: Bool
+        if let generation = unresolvedCatalogGeneration {
+            ownsFailure = playbackGeneration == generation
+                && queueSongs.indices.contains(queueIndex)
+                && queueSongs[queueIndex].videoId == failedVideoId
+        } else {
+            ownsFailure = videoId == failedVideoId
+        }
+        guard ownsFailure else {
             Log.nowPlaying.debug(
                 "PLAY_INTENT ignoring obsolete failure for \(failedVideoId)"
             )
