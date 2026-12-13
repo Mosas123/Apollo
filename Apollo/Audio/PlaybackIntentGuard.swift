@@ -161,3 +161,24 @@ enum AudioSessionResumePolicy {
             && !explicitlyPaused
     }
 }
+
+
+/// Pure policy for interruption recovery. Neither clock nor firstPCM proves
+/// audible output; a fallback requires corroborated finite-track stall evidence.
+enum InterruptionRecoveryPolicy {
+    static func allowsAutomaticResume(systemAllowsResume: Bool, speakerBlocked: Bool,
+                                      handoffAllowed: Bool, hasHandoff: Bool,
+                                      userWantsPlaying: Bool) -> Bool {
+        systemAllowsResume && !speakerBlocked
+            && (handoffAllowed || (userWantsPlaying && !hasHandoff))
+    }
+
+    static func shouldRecoverStall(isLive: Bool, reportsPlaying: Bool,
+                                   newPCM: Bool, position: TimeInterval,
+                                   baseline: TimeInterval, duration: TimeInterval) -> Bool {
+        !isLive && reportsPlaying && !newPCM
+            && position.isFinite && baseline.isFinite && baseline >= 0
+            && abs(position - baseline) <= 0.15
+            && PlaybackEndEvidence.isMateriallyEarly(decoderPosition: position, expectedDuration: duration)
+    }
+}
