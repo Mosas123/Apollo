@@ -234,6 +234,7 @@ final class PlayerController {
     private var seekRequestSerial: UInt64 = 0
     private var apoloSeekWorker: Task<Void, Never>?
     private var apoloSeekWorkerToken: UUID?
+    private var apoloSeekWatchdog: Task<Void, Never>?
     private weak var apoloSeekExecutingBackend: ApoloAudioBackend?
     private var queuedApoloSeek: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)?
     private var metadataDebounceTask: Task<Void, Never>?
@@ -803,8 +804,11 @@ extension PlayerController {
             queuedApoloSeek = nil
             guard ownsApoloSeek(request), let backend = apoloBackend else { continue }
             apoloSeekExecutingBackend = backend
+            armApoloSeekWatchdog(token: token, generation: request.backend, selection: request.selection, source: request.source, id: request.id)
             await backend.seek(to: request.target)
             guard apoloSeekWorkerToken == token else { return }
+            apoloSeekWatchdog?.cancel()
+            apoloSeekWatchdog = nil
             apoloSeekExecutingBackend = nil
             guard ownsApoloSeek(request), apoloBackend === backend else { continue }
             updateNowPlayingProgress()
@@ -815,11 +819,38 @@ extension PlayerController {
     // in-flight seek retains its old backend until it returns; that backend
     // must never be reused for the next load.
     private func retireApoloSeekWorker() {
+        apoloSeekWatchdog?.cancel()
+        apoloSeekWatchdog = nil
         queuedApoloSeek = nil
         apoloSeekWorkerToken = nil
         apoloSeekWorker?.cancel()
         apoloSeekWorker = nil
         apoloSeekExecutingBackend = nil
+    }
+
+    // Bound the app's wait, not the engine's internal operation. Recovery
+    // retires the old instance; it does not assume cancellation stops it.
+    private func armApoloSeekWatchdog(token: UUID, generation: UInt64, selection: Int, source: UInt64, id: String?) {
+        apoloSeekWatchdog?.cancel()
+        apoloSeekWatchdog = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard let self, !Task.isCancelled,
+                  self.apoloSeekWorkerToken == token,
+                  self.apoloIsActive, self.apoloGeneration == generation,
+                  self.playRequestSerial == source,
+                  NowPlaying.shared.playbackGeneration == selection,
+                  NowPlaying.shared.videoId == id,
+                  self.isBackendAlignedWithSelection,
+                  let backend = self.apoloSeekExecutingBackend,
+                  self.apoloBackend === backend,
+                  let raw = NowPlaying.shared.currentStreamURL,
+                  let url = URL(string: raw) else { return }
+            // Use observed backend position, never optimistic pendingSeek.
+            let observed = backend.currentTime
+            let position = observed.isFinite ? max(0, observed) : 0
+            Log.player.warning("APOLO_BETA seek timeout; retiring backend and using mpv fallback")
+            self.fallbackFromApolo(url: url, videoId: id, generation: generation, confirmedPosition: position)
+        }
     }
 
     private func ownsApoloSeek(_ request: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)) -> Bool {
@@ -3188,14 +3219,14 @@ extension PlayerController {
         }
     }
 
-    private func fallbackFromApolo(url: URL, videoId: String?, generation: UInt64) {
+    private func fallbackFromApolo(url: URL, videoId: String?, generation: UInt64, confirmedPosition: TimeInterval? = nil) {
         guard apoloIsActive, apoloGeneration == generation,
               NowPlaying.shared.videoId == videoId else { return }
         let isLiveRadio = NowPlaying.shared.playbackKind == .radio
         if isLiveRadio {
             NowPlaying.shared.radioPlaybackStatus = .connecting
         }
-        let position = isLiveRadio ? 0 : currentTime
+        let position = isLiveRadio ? 0 : (confirmedPosition ?? currentTime)
         traceRecovery("mpvFallback")
         Log.player.info(
             "PLAYBACK_INTENT fallback preserving desired=\(wantsPlayback) pausedGen=\(explicitlyPausedSelectionGeneration ?? -1)"
@@ -3212,9 +3243,11 @@ extension PlayerController {
         // can supersede it before this Task executes; don't let an old mpv
         // fallback steal the player from that newer request (including ABA).
         let fallbackRequestSerial = playRequestSerial
+        let fallbackSelection = NowPlaying.shared.playbackGeneration
         Log.player.notice("APOLO_BETA switching back to mpv")
         Task { @MainActor [weak self] in
             guard let self, NowPlaying.shared.videoId == videoId,
+                  NowPlaying.shared.playbackGeneration == fallbackSelection,
                   PlaybackIntentGuard.isLatest(
                       serial: fallbackRequestSerial,
                       latestSerial: self.playRequestSerial
@@ -3226,7 +3259,8 @@ extension PlayerController {
                 videoId: videoId,
                 duration: duration,
                 startAt: position,
-                bypassApolo: true
+                bypassApolo: true,
+                intentGeneration: fallbackSelection
             )
         }
     }
