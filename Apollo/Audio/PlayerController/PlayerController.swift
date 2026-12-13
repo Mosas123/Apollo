@@ -3272,8 +3272,21 @@ extension PlayerController {
                             let advanced = position.isFinite && baseline.position.isFinite
                                 && position > baseline.position + 0.15
                             self.traceRecovery("resumeObservationComplete.clockAdvanced=\(advanced).newFirstPCM=\(self.recoveryPCMObserved)")
-                            // A missing firstPCM event alone is not evidence of
-                            // silence. Keep this observation diagnostic-only.
+                            // Missing firstPCM alone is not evidence of silence.
+                            // Recover only a corroborated finite-track clock stall,
+                            // away from the natural end, under the same play intent.
+                            if !isLiveRadio, case .playing = backend.state,
+                               !self.recoveryPCMObserved,
+                               position.isFinite, baseline.position.isFinite,
+                               abs(position - baseline.position) <= 0.15,
+                               PlaybackEndEvidence.isMateriallyEarly(
+                                   decoderPosition: position, expectedDuration: backend.duration
+                               ) {
+                                Log.player.warning("APOLO_BETA post-interruption clock stall; using mpv fallback")
+                                self.fallbackFromApolo(url: url, videoId: videoId,
+                                                       generation: generation, confirmedPosition: position)
+                                return
+                            }
                         }
                     }
                 }
