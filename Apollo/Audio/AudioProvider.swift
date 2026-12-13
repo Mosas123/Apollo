@@ -176,24 +176,25 @@ struct AudioProviderRegistry {
                 return nil
             }
 
+            guard TextMatch.sameRecordingVersion(song.title, candidate.song.title),
+                  MusicVersionPolicy.isCompatible(candidateTitle: candidate.song.title, requestedExplicit: song.isExplicit),
+                  TextMatch.sharePerformer(song.artists.map(\.name), candidate.song.artists.map(\.name)) else { return nil }
             let title = TextMatch.normalizeTitle(candidate.song.title)
             let wantedTitle = TextMatch.normalizeTitle(song.title)
-            guard !wantedTitle.isEmpty,
-                  title == wantedTitle || title.contains(wantedTitle) || wantedTitle.contains(title) else {
-                return nil
+            guard !wantedTitle.isEmpty, !title.isEmpty else { return nil }
+            if title == wantedTitle {
+                score += 50
+            } else {
+                guard min(title.count, wantedTitle.count) >= 4,
+                      title.contains(wantedTitle) || wantedTitle.contains(title),
+                      TextMatch.partialTitleDurationFits(wanted: song.duration, candidate: candidate.song.duration, isVideo: candidate.song.isVideo == true) else { return nil }
+                score += 20
             }
-            if title == wantedTitle { score += 50 } else { score += 20 }
-
-            let artist = candidate.song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
-            let wantedArtist = song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
-            if !wantedArtist.isEmpty, !artist.isEmpty {
-                if artist == wantedArtist { score += 30 }
-                else if artist.contains(wantedArtist) || wantedArtist.contains(artist) { score += 15 }
-            }
-
+            score += 30
             if song.duration > 0, candidate.song.duration > 0 {
+                guard TextMatch.carrierDurationFits(wanted: song.duration, candidate: candidate.song.duration, isVideo: candidate.song.isVideo == true) else { return nil }
                 let delta = abs(candidate.song.duration - song.duration)
-                if delta <= 5 { score += 20 } else if delta <= 15 { score += 8 } else if delta > 45 { return nil }
+                if delta <= 5 { score += 20 } else if delta <= 15 { score += 8 }
             }
 
             if candidate.source == .qobuz || candidate.source == .addon { score += 3 }
