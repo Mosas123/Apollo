@@ -87,4 +87,10 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/SpotifyResolverBaselineChecks.swift" \
   -o "$work/SpotifyResolverBaselineChecks"
 "$work/SpotifyResolverBaselineChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=5'
+# S9.3.3.3: experimental provenance-aware Spotify credit policy.
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/tests/Metadata/SpotifyResolverA1Checks.swift" \
+  -o "$work/SpotifyResolverA1Checks"
+"$work/SpotifyResolverA1Checks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=6'
