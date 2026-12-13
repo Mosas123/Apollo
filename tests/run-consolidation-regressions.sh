@@ -44,10 +44,13 @@ extract Apollo/Catalog/Spotify/SpotifyAudioResolver.swift SpotifySharedLookup "$
 extract Apollo/Catalog/Spotify/SpotifyAudioResolver.swift SpotifyCarrierCache "$work/SpotifyCarrierCache.swift"
 run SpotifySharedLookup "$work/SpotifySharedLookup.swift" tests/Metadata/SpotifySharedLookupChecks.swift
 run SpotifyCarrierCache "$work/SpotifyCarrierCache.swift" tests/Metadata/SpotifyCarrierCacheChecks.swift
-for name in AddonResponseCache EclipseStreamGate; do
+for name in AddonResponseCache EclipseStreamGate EclipsePreparationPolicy MusicAddonClientError EclipseResolutionDiagnostic; do
   extract Apollo/Core/MusicAddons/MusicAddonClient.swift "$name" "$work/$name.swift"
-  run "$name" "$work/$name.swift" "tests/MusicAddons/${name}Checks.swift"
 done
+run AddonResponseCache "$work/AddonResponseCache.swift" tests/MusicAddons/AddonResponseCacheChecks.swift
+run EclipseStreamGate "$work/EclipseStreamGate.swift" "$work/EclipsePreparationPolicy.swift" \
+  "$work/MusicAddonClientError.swift" "$work/EclipseResolutionDiagnostic.swift" \
+  tests/MusicAddons/EclipseStreamGateChecks.swift
 # Existing integrated regression entry point (ListeningTimeChecks is a helper).
 run PlaybackGuard "$policy" Apollo/Playback/ListeningTimeAccumulator.swift \
   Apollo/Audio/PlayerController/ApoloFiniteAudioWatchdog.swift \
