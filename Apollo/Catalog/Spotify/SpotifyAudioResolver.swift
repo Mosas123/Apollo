@@ -151,8 +151,9 @@ final class SpotifyAudioResolver {
         do {
             json = try await SearchService.shared.search(query: query)
         } catch {
-            Log.searchView.error("Spotify audio search failed for \(song.videoId): \(error)")
-            return nil
+            guard !Task.isCancelled else { return nil }
+            Log.searchView.error("Spotify audio search failed; trying catalogue providers")
+            return await fallbackCandidate(for: song).map { preservingIdentity($0, for: song) }
         }
 
         let candidates = SearchParser.parseSearchResults(from: json)
@@ -203,7 +204,7 @@ final class SpotifyAudioResolver {
     /// used when both sides expose it; otherwise metadata decides.
     private func fallbackCandidate(for song: SongItem) async -> SongItem? {
         var isrc = song.isrc
-        if isrc == nil, let spotifyID = song.catalogID.flatMap(SpotifyCatalogID.rawID) {
+        if isrc == nil, let spotifyID = Self.originalCatalogID(sourceID: song.videoId, catalogID: song.catalogID).flatMap(SpotifyCatalogID.rawID) {
             isrc = await CatalogIdentityStore.isrc(forSpotifyTrackID: spotifyID)
         }
 
