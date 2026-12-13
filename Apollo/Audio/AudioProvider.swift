@@ -9,7 +9,7 @@ struct AudioQuery: Sendable {
 
     init(song: SongItem, isrc: String?, limit: Int = 8) {
         title = song.title
-        artist = song.artists.first?.name ?? ""
+        artist = song.artists.first(where: { !TextMatch.normalize($0.name).isEmpty })?.name ?? ""
         durationSeconds = song.duration
         self.isrc = isrc
         self.limit = limit
@@ -158,7 +158,7 @@ struct AudioProviderRegistry {
         return AudioProviderRegistry(providers: providers)
     }
 
-    func bestCandidate(for song: SongItem, isrc: String?) async -> AudioCandidate? {
+    func bestCandidate(for song: SongItem, isrc: String?, strictSpotifyCredits: Bool = false) async -> AudioCandidate? {
         guard !providers.isEmpty else { return nil }
         let query = AudioQuery(song: song, isrc: isrc)
 
@@ -181,7 +181,7 @@ struct AudioProviderRegistry {
 
             guard TextMatch.sameRecordingVersion(song.title, candidate.song.title),
                   MusicVersionPolicy.isCompatible(candidateTitle: candidate.song.title, requestedExplicit: song.isExplicit),
-                  TextMatch.sharePerformer(song.artists.map(\.name), candidate.song.artists.map(\.name)) else { return nil }
+                  (strictSpotifyCredits ? TextMatch.spotifySharesPerformer(song.artists.map(\.name), candidate.song.artists.map(\.name)) : TextMatch.sharePerformer(song.artists.map(\.name), candidate.song.artists.map(\.name))) else { return nil }
             let title = TextMatch.normalizeTitle(candidate.song.title)
             let wantedTitle = TextMatch.normalizeTitle(song.title)
             guard !wantedTitle.isEmpty, !title.isEmpty else { return nil }
