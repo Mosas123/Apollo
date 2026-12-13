@@ -139,6 +139,7 @@ final class NowPlaying {
     var isSurpriseSession = false
 
     private var originalQueue: [SongItem]?
+    private var shuffledOriginalPositions: [Int]?
 
     var hasNext: Bool {
         queueIndex + 1 < queueSongs.count
@@ -360,6 +361,7 @@ final class NowPlaying {
         queueSongs = songs
         queueIndex = min(max(startIndex, 0), max(songs.count - 1, 0))
         originalQueue = nil
+        shuffledOriginalPositions = nil
         isShuffleOn = false
         // A regular queue replaces any running song radio.
         RadioSession.shared.stop()
@@ -407,19 +409,36 @@ final class NowPlaying {
             isShuffleOn = true
             return
         }
+        guard queueSongs.indices.contains(queueIndex) else { return }
         if originalQueue == nil {
             originalQueue = queueSongs
+            shuffledOriginalPositions = Array(queueSongs.indices)
         }
-        guard queueSongs.indices.contains(queueIndex) else { return }
-        let prefix = queueIndex > 0 ? Array(queueSongs[0..<queueIndex]) : []
-        let current = queueSongs[queueIndex]
-        var rest = queueIndex + 1 < queueSongs.count ? Array(queueSongs[(queueIndex + 1)...]) : []
-        rest.shuffle()
-        queueSongs = prefix + [current] + rest
-        queueIndex = prefix.count
+        var order = Array(queueSongs.indices)
+        let suffix = Array(order.dropFirst(queueIndex + 1)).shuffled()
+        order = Array(order.prefix(queueIndex + 1)) + suffix
+        let positions = validatedShufflePositions()
+        queueSongs = order.map { queueSongs[$0] }
+        shuffledOriginalPositions = positions.map { previous in order.map { previous[$0] } }
         isShuffleOn = true
         persistQueueState()
         queueDidChange()
+    }
+
+    /// Reject a stale positional map if another queue mutation changed its identities.
+    private func validatedShufflePositions() -> [Int]? {
+        guard let originalQueue, let positions = shuffledOriginalPositions,
+              positions.count == queueSongs.count,
+              positions.count == originalQueue.count,
+              Set(positions).count == positions.count else { return nil }
+        for (index, position) in positions.enumerated() {
+            guard originalQueue.indices.contains(position) else { return nil }
+            let current = queueSongs[index]
+            let original = originalQueue[position]
+            guard (current.catalogID ?? current.videoId) == (original.catalogID ?? original.videoId)
+                    || current.videoId == original.videoId else { return nil }
+        }
+        return positions
     }
 
     /// Restore the original (unshuffled) queue order.
@@ -428,15 +447,17 @@ final class NowPlaying {
         if let orig = originalQueue {
             let current = queueSongs[queueIndex]
             let currentKey = current.catalogID ?? current.videoId
+            let originalPosition = validatedShufflePositions()?[queueIndex]
             queueSongs = orig
             // Match by catalogue identity too: Spotify rows are replaced by
             // their playable carrier, so videoId alone no longer matches.
-            let restored = orig.firstIndex {
+            let restored = originalPosition ?? orig.firstIndex {
                 ($0.catalogID ?? $0.videoId) == currentKey || $0.videoId == current.videoId
             } ?? queueIndex
             queueIndex = min(restored, max(orig.count - 1, 0))
         }
         originalQueue = nil
+        shuffledOriginalPositions = nil
         isShuffleOn = false
         persistQueueState()
         queueDidChange()
@@ -449,7 +470,9 @@ final class NowPlaying {
         var positions = Array(queueSongs.indices)
         let selectedPosition = queueIndex
         positions.move(fromOffsets: source, toOffset: destination)
+        let shufflePositions = validatedShufflePositions()
         queueSongs.move(fromOffsets: source, toOffset: destination)
+        shuffledOriginalPositions = shufflePositions.map { previous in positions.map { previous[$0] } }
         if let movedIndex = positions.firstIndex(of: selectedPosition) {
             queueIndex = movedIndex
         } else {
@@ -1064,6 +1087,8 @@ final class NowPlaying {
             }
             queueSongs = items
             queueIndex = 0
+            originalQueue = nil
+            shuffledOriginalPositions = nil
             isShuffleOn = false
             queueDidChange()
             // playCurrentSong owns Spotify→carrier resolution and the
@@ -1091,6 +1116,7 @@ final class NowPlaying {
         queueSongs = songs
         queueIndex = 0
         originalQueue = nil
+        shuffledOriginalPositions = nil
         isShuffleOn = false
         queueDidChange()
         persistQueueState()
