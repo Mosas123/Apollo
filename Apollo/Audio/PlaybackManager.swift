@@ -941,7 +941,7 @@ actor PlaybackManager {
     }
 
     private static func isHiResResult(_ result: PlaybackResult) -> Bool {
-        result.audioQuality.lowercased().contains("hi-res")
+        losslessLabel(result) == "FLAC · Hi-Res"
     }
 
     private static func tierRank(_ label: String?) -> Int {
@@ -1662,12 +1662,11 @@ actor PlaybackManager {
         let quality = result.audioQuality.lowercased()
         if quality == "addon-hi-res" { return "FLAC · Hi-Res" }
         if quality == "addon-cd" { return "FLAC · CD" }
-        if mime == "audio/flac" { return "FLAC" }
         if quality == "qobuz-cd" { return "FLAC · CD" }
         if quality.contains("hi-res") || quality.contains("hires") || quality.contains("24") {
             return "FLAC · Hi-Res"
         }
-        if quality.contains("lossless") { return "FLAC" }
+        if mime == "audio/flac" || quality.contains("lossless") { return "FLAC" }
         return nil
     }
 
@@ -1687,8 +1686,12 @@ actor PlaybackManager {
         let currentLossless = isLosslessResult(current)
         if upgradeLossless != currentLossless { return upgradeLossless }
         // Two lossless encodings are not ordered by compressed bitrate.
-        // Keep the selected source rather than switch on an arbitrary tie.
-        if upgradeLossless { return false }
+        // Only an explicitly preferred Hi-Res tier can break the tie.
+        if upgradeLossless {
+            return SettingsStore.shared.activeStreamingMode != .cd
+                && SettingsStore.shared.activeStreamingPreferHiRes
+                && isHiResResult(upgrade) && !isHiResResult(current)
+        }
         let upgradeRate = upgrade.bitrate
         let currentRate = current.bitrate
         if currentRate <= 0 { return upgradeRate > 0 }
