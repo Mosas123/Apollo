@@ -38,6 +38,32 @@ enum MusicAddonClientError: Error, Equatable {
     case invalidExpiry
 }
 
+enum EclipseRecordingIdentity {
+    /// Accept canonical ASCII ISRCs and their hyphenated display form.
+    /// Never infer an identifier from a title or a provider track ID.
+    static func normalizedISRC(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let upper = trimmed.uppercased()
+        let bytes = Array(upper.utf8)
+        let canonical: String
+        if bytes.count == 15, bytes[2] == 45, bytes[6] == 45, bytes[9] == 45 {
+            canonical = upper.replacingOccurrences(of: "-", with: "")
+        } else {
+            canonical = upper
+        }
+        let code = Array(canonical.utf8)
+        guard code.count == 12 else { return nil }
+        func letter(_ x: UInt8) -> Bool { (65...90).contains(x) }
+        func digit(_ x: UInt8) -> Bool { (48...57).contains(x) }
+        guard code.prefix(2).allSatisfy(letter),
+              code[2..<5].allSatisfy({ letter($0) || digit($0) }),
+              code[5...].allSatisfy(digit) else { return nil }
+        return canonical
+    }
+}
+
 struct AddonTrack: Sendable, Equatable {
     let installationKey: String
     let type: String
@@ -51,6 +77,7 @@ struct AddonTrack: Sendable, Equatable {
     var isAtmos: Bool = false
     var isHiRes: Bool = false
     var isAtmosOnly: Bool = false
+    var isrc: String? = nil
 }
 
 struct AddonAlbum: Sendable, Equatable {
@@ -325,7 +352,8 @@ actor MusicAddonClient {
                 durationSeconds: duration,
                 isAtmos: (track["isAtmos"] as? Bool) ?? false,
                 isHiRes: (track["isHiRes"] as? Bool) ?? false,
-                isAtmosOnly: (track["isAtmosOnly"] as? Bool) ?? false
+                isAtmosOnly: (track["isAtmosOnly"] as? Bool) ?? false,
+                isrc: EclipseRecordingIdentity.normalizedISRC(track["isrc"] as? String)
             )
         }
     }
@@ -398,7 +426,8 @@ actor MusicAddonClient {
             detail: item["album"] as? String,
             artist: resolvedArtist,
             album: item["album"] as? String,
-            durationSeconds: duration
+            durationSeconds: duration,
+            isrc: EclipseRecordingIdentity.normalizedISRC(item["isrc"] as? String)
         )
     }
 
@@ -465,7 +494,8 @@ actor MusicAddonClient {
                 durationSeconds: Self.parseDurationSeconds(track["duration"]),
                 isAtmos: (track["isAtmos"] as? Bool) ?? false,
                 isHiRes: (track["isHiRes"] as? Bool) ?? false,
-                isAtmosOnly: (track["isAtmosOnly"] as? Bool) ?? false
+                isAtmosOnly: (track["isAtmosOnly"] as? Bool) ?? false,
+                isrc: EclipseRecordingIdentity.normalizedISRC(track["isrc"] as? String)
             )
         }
     }
