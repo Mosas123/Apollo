@@ -264,7 +264,8 @@ actor PlaybackManager {
             quality: policy.requestedQuality,
             allowHiRes: policy.allowHiRes,
             requireLossless: policy.mode == .cd || policy.mode == .lossless
-                || recoveryQuality?.requiresLossless == true
+                || recoveryQuality?.requiresLossless == true,
+            priority: .urgent
         )
         try Task.checkCancellation()
         guard stream.isFresh() else { throw MusicAddonClientError.expiredStream }
