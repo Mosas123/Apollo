@@ -144,6 +144,15 @@ enum StreamFailureKind: String, Sendable {
             return error.code == .timedOut ? .timeout : .transport
         }
         if error is CipherError { return .cipher }
+        if let error = error as? InnerTubeError {
+            switch error {
+            case .httpError(let code, _):
+                return classify(HttpError.status(code, Data()))
+            case .sessionExpired: return .authenticationRequired
+            case .invalidResponse, .invalidResponseContent, .truncatedResponse: return .transport
+            case .decodingFailed: return .unknown
+            }
+        }
         if let error = error as? HttpError {
             switch error {
             case .notHTTPResponse: return .transport
@@ -370,10 +379,15 @@ public enum StreamFallback: Sendable {
         using innerTube: InnerTubeClient,
         providers: StreamResolveProviders = .none
     ) async throws -> VideoStream {
+        let session = await innerTube.streamSessionSnapshot()
+        func checkSession() async throws {
+            guard await innerTube.streamSessionSnapshot().scope == session.scope else { throw CancellationError() }
+            try Task.checkCancellation()
+        }
         var lastError: Error?
 
         for entry in request.chain {
-            try Task.checkCancellation()
+            try await checkSession()
             do {
                 let signatureTimestamp: Int?
                 if entry.client.useSignatureTimestamp {
@@ -382,7 +396,7 @@ public enum StreamFallback: Sendable {
                     signatureTimestamp = nil
                 }
 
-                try Task.checkCancellation()
+                try await checkSession()
                 let response: PlayerResponse = try await innerTube.playerResponse(
                     videoId: request.videoId,
                     client: entry.client,
@@ -392,7 +406,7 @@ public enum StreamFallback: Sendable {
                     )
                 )
 
-                try Task.checkCancellation()
+                try await checkSession()
                 guard let streamingData = response.streamingData else {
                     lastError = StreamError.noStreams
                     continue
@@ -411,7 +425,7 @@ public enum StreamFallback: Sendable {
 
                 let allFormats = (streamingData.formats ?? []) + (streamingData.adaptiveFormats ?? [])
 
-                if let muxed = FormatSelector.bestVideoFormat(from: allFormats),
+                if let muxed = FormatSelector.bestVideoFormat(from: allFormats, preference: request.options.videoQuality),
                    let url = muxed.url {
                     return .muxed(url)
                 }
@@ -424,12 +438,12 @@ public enum StreamFallback: Sendable {
                    ) {
                     do {
                         let audioURL = try await resolveFormatURL(audio, providers: providers)
-                        try Task.checkCancellation()
+                        try await checkSession()
                         let duration = response.videoDetails?.lengthSeconds.flatMap(Int.init)
                         return .split(video: videoURL, audio: audioURL, duration: duration)
                     } catch {
-                        try Task.checkCancellation()
-                        if error is CancellationError { throw error }
+                        try await checkSession()
+                        if StreamFailureKind.classify(error) == .cancelled { throw CancellationError() }
                         lastError = error
                     }
                 }
@@ -438,14 +452,14 @@ public enum StreamFallback: Sendable {
                     return .hls(hlsURL)
                 }
             } catch {
-                try Task.checkCancellation()
-                if error is CancellationError { throw error }
+                try await checkSession()
+                if StreamFailureKind.classify(error) == .cancelled { throw CancellationError() }
                 lastError = error
                 ApolloTubeLog.error("Video resolution failed for \(entry.client.clientName): \(StreamFailureKind.classify(error).rawValue)")
             }
         }
 
-        try Task.checkCancellation()
+        try await checkSession()
         throw lastError ?? StreamError.noSuitableFormat
     }
 
