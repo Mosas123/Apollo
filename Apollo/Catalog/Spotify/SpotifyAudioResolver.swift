@@ -142,26 +142,17 @@ final class SpotifyAudioResolver {
     }
 
     private func resolveOne(_ song: SongItem) async -> SongItem? {
-        let title = TextMatch.queryTitle(song.title)
-        guard !title.isEmpty else { return nil }
-        let artists = TextMatch.performerActs(song.artists.map(\.name))
-        // Bounded alternatives: primary credit, another credited act, release.
-        // Never relax the candidate validation for a broader search.
-        var queries: [String] = []
-        func addQuery(_ parts: [String]) {
-            let query = parts.filter { !$0.isEmpty }.joined(separator: " ")
-            guard !query.isEmpty, !queries.contains(query) else { return }
-            queries.append(query)
-        }
-        addQuery([title, artists.first ?? ""])
-        if artists.count > 1 { addQuery([title, artists[1]]) }
-        if let album = song.album, !album.isEmpty {
-            addQuery([title, artists.first ?? "", album])
-        }
+        let queries = TextMatch.carrierSearchQueries(title: song.title, artists: song.artists.map(\.name), album: song.album)
+        guard !queries.isEmpty else { return nil }
+        // Soft budget: do not start additional searches after four seconds.
+        // The current network operation retains its own transport timeout.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(4))
 
         var match: SongItem?
-        for query in queries.prefix(3) {
+        for (index, query) in queries.prefix(3).enumerated() {
             guard !Task.isCancelled else { return nil }
+            if index > 0, clock.now >= deadline { break }
             do {
                 let json = try await SearchService.shared.search(query: query)
                 guard !Task.isCancelled else { return nil }
