@@ -384,6 +384,8 @@ final class NowPlaying {
             queueIndex = 0
             return
         }
+        if let videoId, queueSongs.indices.contains(queueIndex),
+           queueSongs[queueIndex].videoId == videoId { return }
         if let videoId, let idx = queueSongs.firstIndex(where: { $0.videoId == videoId }) {
             queueIndex = idx
         } else {
@@ -441,9 +443,18 @@ final class NowPlaying {
     }
 
     func moveQueueSongs(from source: IndexSet, to destination: Int) {
-        guard !source.isEmpty, queueSongs.indices.contains(source.first ?? -1) else { return }
+        guard !source.isEmpty, source.allSatisfy({ queueSongs.indices.contains($0) }),
+              (0...queueSongs.count).contains(destination) else { return }
+        // Move positional identities alongside songs, including duplicate IDs.
+        var positions = Array(queueSongs.indices)
+        let selectedPosition = queueIndex
+        positions.move(fromOffsets: source, toOffset: destination)
         queueSongs.move(fromOffsets: source, toOffset: destination)
-        repairQueueIndex()
+        if let movedIndex = positions.firstIndex(of: selectedPosition) {
+            queueIndex = movedIndex
+        } else {
+            repairQueueIndex()
+        }
         persistQueueState()
         queueDidChange()
     }
