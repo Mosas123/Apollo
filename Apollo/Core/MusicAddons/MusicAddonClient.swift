@@ -74,6 +74,20 @@ enum EclipseRecordingIdentity {
         !cancelled && normalizedISRC(isrc) != nil && (status == 400 || status == 422)
     }
 
+    /// The lookup response is only an opaque ID, never a verified track.
+    static func lookupTrackID(data: Data) -> String? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        // Explicit null means a miss. Reject contradictory aliases.
+        if root["trackId"] is NSNull || root["id"] is NSNull { return nil }
+        if root["trackId"] != nil && !(root["trackId"] is String) { return nil }
+        if root["id"] != nil && !(root["id"] is String) { return nil }
+        let primary = root["trackId"] as? String
+        let alias = root["id"] as? String
+        if let primary, let alias, primary != alias { return nil }
+        guard let id = primary ?? alias, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return id
+    }
+
     static func cacheComponent(_ raw: String?) -> String {
         normalizedISRC(raw) ?? ""
     }
@@ -476,6 +490,24 @@ actor MusicAddonClient {
             durationSeconds: duration,
             isrc: EclipseRecordingIdentity.normalizedISRC(item["isrc"] as? String)
         )
+    }
+
+    /// Optional lookup for callers that already have independently verified
+    /// candidates. Never construct an AddonTrack from an ID-only response.
+    func lookupRecordingID(isrc: String?) async -> String? {
+        guard eclipseMode, installation.manifest.stremio?.offers("isrc") == true,
+              let code = EclipseRecordingIdentity.normalizedISRC(isrc),
+              !Task.isCancelled else { return nil }
+        var components = URLComponents(url: baseURL.appendingPathComponent("resolve-isrc"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "isrc", value: code)]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, http) = try? await Self.boundedJSON(request),
+              !Task.isCancelled, (200..<300).contains(http.statusCode) else { return nil }
+        return EclipseRecordingIdentity.lookupTrackID(data: data)
     }
 
     /// Albums returned by the same search call (Eclipse addons only).
