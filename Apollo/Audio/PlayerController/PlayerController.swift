@@ -168,7 +168,11 @@ final class PlayerController {
         )
     }
     var canAdvanceQueueAutomatically: Bool {
-        PlaybackPausePolicy.shouldAdvanceAutomatically(
+        guard !apoloAudioInterruptionActive,
+              !isAudioSessionResumePendingForCurrentSelection,
+              headsetHandoffIntent == nil,
+              unplugManualPlayPermit == nil else { return false }
+        return PlaybackPausePolicy.shouldAdvanceAutomatically(
             generation: NowPlaying.shared.playbackGeneration,
             explicitlyPausedGeneration: userPauseGeneration(for: NowPlaying.shared.videoId),
             desiredPlaying: wantsPlayback
