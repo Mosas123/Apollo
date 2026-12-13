@@ -237,6 +237,7 @@ public enum StreamFallback: Sendable {
 
         for entry in request.chain {
             try Task.checkCancellation()
+            guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
             let clientName = entry.client.clientName + "@" + entry.client.clientVersion
             if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(entry.client) {
                 attempts.append("\(clientName):skipped(unsupported)")
@@ -261,6 +262,8 @@ public enum StreamFallback: Sendable {
             }
 
             do {
+                guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
+                try Task.checkCancellation()
                 let resolveStart = ProcessInfo.processInfo.systemUptime
                 let result = try await StreamResolver.resolve(
                     videoId: request.videoId,
@@ -309,6 +312,8 @@ public enum StreamFallback: Sendable {
                 }
                 try Task.checkCancellation()
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
+                guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
+                try Task.checkCancellation()
                 let valPart = validateMs > 0 ? "+val=\(validateMs)ms" : ""
                 attempts.append("\(clientName):\(potPart)res=\(resolveMs)ms\(valPart)->ok")
                 ApolloTubeLog.notice(
@@ -344,6 +349,7 @@ public enum StreamFallback: Sendable {
 
         if cacheCompatible, request.policy.expiredCacheFallback,
            let expired = await cache.getExpired(videoId: request.videoId, context: context) {
+            guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
             try Task.checkCancellation()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=expiredCache totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
