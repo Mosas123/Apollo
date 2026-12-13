@@ -258,6 +258,7 @@ final class PlayerController {
     }
     private var retiredApoloBackends: [RetiredBackend] = []
     private let retiredApoloBackendLimit = 2
+    private var apoloUpgradeToken: UUID?
 
     private var activeBackendHasPendingOperation: Bool {
         guard let backend = apoloBackend else { return false }
@@ -269,7 +270,8 @@ final class PlayerController {
     private func canAllocateApoloBackend(replacingActive: Bool = false) -> Bool {
         retiredApoloBackends.removeAll { $0.backend == nil }
         let pendingRetirement = replacingActive && activeBackendHasPendingOperation ? 1 : 0
-        return retiredApoloBackends.count + pendingRetirement < retiredApoloBackendLimit
+        let stagedReservation = apoloUpgradeToken == nil ? 0 : 1
+        return retiredApoloBackends.count + pendingRetirement + stagedReservation < retiredApoloBackendLimit
     }
     private var apoloIsActive = false
     private var apoloGeneration: UInt64 = 0
@@ -2689,11 +2691,19 @@ extension PlayerController {
                 && playRequestSerial == expectedSerial
                 && NowPlaying.shared.videoId == videoId
                 && NowPlaying.shared.playbackGeneration == intentGeneration
+                && !Task.isCancelled
+                && !activeBackendHasPendingOperation
                 && !apoloAudioInterruptionActive
                 && sharedState.withLock { $0.desiredPlaying }
         }
         guard canProceed(), !activeBackendHasPendingOperation,
+              apoloUpgradeToken == nil,
               canAllocateApoloBackend(), let outgoing = apoloBackend else { return false }
+        let upgradeToken = UUID()
+        apoloUpgradeToken = upgradeToken
+        defer {
+            if apoloUpgradeToken == upgradeToken { apoloUpgradeToken = nil }
+        }
 
         let traceStart = Date()
         let outStartPos = currentTime
