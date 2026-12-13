@@ -3,18 +3,37 @@ import Foundation
 // Experimental only. No production acceptance changes.
 // A rejected performer match may be recovered using explicitly credited acts,
 // exact release identity and close known duration. Never infer group membership.
-private enum CollaborationA1 {
+private enum CollaborationA2 {
     typealias P = MusicRecordingSelectionPolicy
     static func accepts(wanted: P.WantedRecording, credits: [String], candidate: P.CandidateRecording) -> Bool {
         let rejection = P.albumAudioRejection(wanted: wanted, candidate: candidate)
         if rejection == nil { return true }
         guard rejection == .performerMismatch else { return false }
-        // Preserve atomic artist names as well as parsed combined credits.
-        let expected = Set(TextMatch.performerActs([wanted.artist] + credits))
-        let observed = Set(TextMatch.performerActs(candidate.artists))
-        guard !expected.isEmpty, !observed.isEmpty,
-              !expected.isDisjoint(with: observed),
-              observed.isSubset(of: expected) else { return false }
+        // Requested credits must be structured, atomic artist names.
+        // Never split them into inferred group members.
+        func atomic(_ name: String) -> String {
+            TextMatch.normalize(name.replacingOccurrences(
+                of: "\\s+-\\s*topic\\s*$", with: "",
+                options: [.regularExpression, .caseInsensitive]))
+        }
+        guard !atomic(wanted.artist).isEmpty else { return false }
+        let expected = Set(([wanted.artist] + credits).map(atomic).filter { !$0.isEmpty })
+        var observed = Set<String>()
+        for name in candidate.artists {
+            let whole = atomic(name)
+            guard !whole.isEmpty else { return false }
+            if expected.contains(whole) {
+                observed.insert(whole)
+                continue
+            }
+            let separated = name.replacingOccurrences(
+                of: "(?i)\\s+(?:featuring|feat\\.?|ft\\.?|&|x)\\s+|,",
+                with: "|", options: .regularExpression)
+            let parts = separated.components(separatedBy: "|").map(atomic)
+            guard parts.count > 1, parts.allSatisfy({ !$0.isEmpty && expected.contains($0) }) else { return false }
+            observed.formUnion(parts)
+        }
+        guard !observed.isEmpty else { return false }
         let release = TextMatch.normalize(wanted.album ?? "")
         guard !release.isEmpty, release == TextMatch.normalize(candidate.album ?? ""),
               wanted.duration > 0, candidate.duration > 0,
@@ -34,7 +53,7 @@ struct AlbumCollaborativeMatchingA1 {
         let atv = "MUSIC_VIDEO_TYPE_ATV"
         let wanted = P.WantedRecording(title: "Track", artist: "JACKBOYS", album: "JACKBOYS", duration: 240, originalWasVideo: false)
         func accepts(_ artists: [String], _ album: String? = "JACKBOYS", _ duration: Int = 240, _ title: String = "Track", _ type: String? = atv, credits: [String] = ["JACKBOYS", "Sheck Wes", "Travis Scott"]) -> Bool {
-            CollaborationA1.accepts(wanted: wanted, credits: credits, candidate: .init(title: title, artists: artists, album: album, duration: duration, type: type))
+            CollaborationA2.accepts(wanted: wanted, credits: credits, candidate: .init(title: title, artists: artists, album: album, duration: duration, type: type))
         }
         // Probe ambiguous parsing, including atomic band names and case-sensitive separators.
         let boundary: [(String, P.WantedRecording, [String], P.CandidateRecording)] = [
@@ -46,10 +65,12 @@ struct AlbumCollaborativeMatchingA1 {
         ]
         for (name, target, credits, candidate) in boundary {
             let baseline = P.verifiedAlbumAudio(wanted: target, candidate: candidate)
-            let experimental = CollaborationA1.accepts(wanted: target, credits: credits, candidate: candidate)
-            print("ALBUM_A1_BOUNDARY case=\(name) baseline=\(baseline) experimental=\(experimental)")
+            let experimental = CollaborationA2.accepts(wanted: target, credits: credits, candidate: candidate)
+            // Existing baseline acceptance is unchanged; recovery cannot add these false positives.
+            precondition(experimental == (name == "primary plus unrelated"), "A2 boundary mismatch: \(name)")
+            print("ALBUM_A2_BOUNDARY case=\(name) baseline=\(baseline) experimental=\(experimental)")
         }
-        print("ALBUM_A1_BOUNDARY_OBSERVED cases=\(boundary.count)")
+        print("ALBUM_A2_BOUNDARY_PASS cases=\(boundary.count)")
         let checks: [(String, Bool, Bool)] = [
             ("primary", accepts(["JACKBOYS"]), true),
             ("reordered", accepts(["Sheck Wes", "JACKBOYS"]), true),
@@ -80,6 +101,6 @@ struct AlbumCollaborativeMatchingA1 {
             precondition(actual == expected, "A1 mismatch: \(name)")
             print("ALBUM_A1 case=\(name) accepted=\(actual)")
         }
-        print("ALBUM_COLLABORATION_A1_PASS cases=\(checks.count)")
+        print("ALBUM_COLLABORATION_A2_PASS cases=\(checks.count)")
     }
 }
