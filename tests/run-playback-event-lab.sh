@@ -129,4 +129,18 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/QueueRecoveryBaselineChecks.swift" \
   -o "$work/QueueRecoveryBaselineChecks"
 "$work/QueueRecoveryBaselineChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=1'
+# S9.3.4.6: extract the actual explicit retry method, with a minimal queue fixture.
+{
+  printf 'import Foundation\nfinal class QueueRetryExtract {\n'
+  printf '    var failedCatalogueSelection: (generation: Int, id: String)?\n    var isResolvingNext = false\n    var queueSongs: [QueueRow] = []\n    var queueIndex = 0\n    var playbackGeneration = 0\n    var retries = 0\n    func playCurrentSong(logContext: String) { retries += 1 }\n'
+  sed -n '/^    func retryUnresolvedCatalogueSelection()/,/^    }$/p' "$root/Apollo/Audio/NowPlaying.swift"
+  printf '}\n'
+} > "$work/QueueRetryExtract.swift"
+grep -q 'func retryUnresolvedCatalogueSelection' "$work/QueueRetryExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Audio/PlaybackIntentGuard.swift" \
+  "$work/QueueRetryExtract.swift" \
+  "$root/tests/Playback/QueueCatalogueRetryChecks.swift" \
+  -o "$work/QueueCatalogueRetryChecks"
+"$work/QueueCatalogueRetryChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=2'
