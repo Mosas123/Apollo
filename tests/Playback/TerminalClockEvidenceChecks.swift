@@ -24,5 +24,12 @@ struct TerminalClockEvidenceChecks {
             precondition(sample.isMateriallyEarly == early)
         }
         print("EOF_TERMINAL_CLOCK_PASS cases=\(rows.count)")
+        for (position, media, published, _, early) in rows {
+            let sample = PlaybackEndEvidence.Sample(position: position,
+                mediaDuration: media, publishedDuration: published)
+            precondition(PlaybackEndEvidence.shouldRecordCompletion(sample: sample) == !early)
+        }
+        precondition(PlaybackEndEvidence.shouldRecordCompletion(sample: nil))
+        print("EOF_COMPLETION_POLICY_PASS cases=\(rows.count + 1)")
     }
 }
