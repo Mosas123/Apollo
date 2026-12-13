@@ -2391,6 +2391,8 @@ actor PlaybackManager {
                 )
                 guard await isCurrentIntent(intentGeneration) else { return result }
                 let parsed = SearchParser.parseSearchResults(from: data.value)
+                let creditAudit = SearchParser.creditAuditSummary(from: data.value)
+                Log.player.info("MUSIC_MATCH creditAudit \(creditAudit)")
                 let candidates = parsed.flatMap(\.items).compactMap { item -> SongItem? in
                     if case .song(let song) = item { return song }
                     return nil
