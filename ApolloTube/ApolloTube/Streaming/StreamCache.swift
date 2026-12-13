@@ -15,7 +15,13 @@ public actor StreamCache {
 
     // Preserve the legacy video-ID API for metadata callers. Playback callers
     // must additionally match the resolution policy that produced the URL.
+    public struct SessionScope: Hashable, Sendable {
+        public let clientID: UUID
+        public let revision: UInt64
+    }
+
     public struct Context: Hashable, Sendable {
+        public let sessionScope: SessionScope?
         public let audioQuality: AudioQuality
         public let videoQuality: VideoQuality
         public let chain: [FallbackClient]
@@ -24,7 +30,9 @@ public actor StreamCache {
         public init(audioQuality: AudioQuality = .auto,
                     videoQuality: VideoQuality = .auto,
                     chain: [FallbackClient] = ClientFallbackChain.preferred,
-                    validateStreams: Bool = true) {
+                    validateStreams: Bool = true,
+                    sessionScope: SessionScope? = nil) {
+            self.sessionScope = sessionScope
             self.audioQuality = audioQuality
             self.videoQuality = videoQuality
             self.chain = chain
@@ -45,7 +53,7 @@ public actor StreamCache {
             cache.removeValue(forKey: videoId)
             return nil
         }
-        guard context == nil || context == entry.context else { return nil }
+        guard context == entry.context || (context == nil && entry.context.sessionScope == nil) else { return nil }
         return entry.result
     }
 
@@ -73,7 +81,7 @@ public actor StreamCache {
         // A signed URL's absolute expiry can be earlier than the response TTL.
         guard let ttl = Self.safeLifetime(reported: reported,
                                           urls: [result.streamUrl, result.muxedStreamUrl].compactMap { $0 },
-                                          now: Date()) else {
+                                          now: Date(), originalLifetime: result.expiresInSeconds) else {
             cache.removeValue(forKey: videoId)
             return
         }
@@ -82,7 +90,7 @@ public actor StreamCache {
         ApolloTubeLog.debug("Cached videoId=\(videoId) expires in \(ttl)s")
     }
 
-    nonisolated static func safeLifetime(reported: Int, urls: [String], now: Date) -> Int? {
+    nonisolated static func safeLifetime(reported: Int, urls: [String], now: Date, originalLifetime: Int? = nil) -> Int? {
         guard reported > 5 else { return nil }
         var remaining = Double(reported)
         for url in urls {
@@ -94,7 +102,7 @@ public actor StreamCache {
                 remaining = min(remaining, epoch - now.timeIntervalSince1970)
             }
         }
-        let margin: Double = reported > 60 ? 60 : 5
+        let margin: Double = (originalLifetime ?? reported) > 60 ? 60 : 5
         let usable = min(remaining - margin, 3600)
         guard usable >= 1 else { return nil }
         return Int(usable.rounded(.down))
