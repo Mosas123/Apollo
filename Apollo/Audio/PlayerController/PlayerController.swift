@@ -196,7 +196,7 @@ final class PlayerController {
     private var recoveryEnd: TimeInterval?
     private var recoveryPositionAtEnd: TimeInterval?
     private var recoveryAdvanced = false
-    private var recoveryPCMBaseline: (generation: UInt64, selection: Int, revision: UInt64)?
+    private var recoveryPCMBaseline: (generation: UInt64, selection: Int, revision: UInt64, command: UInt64, source: UInt64, seek: UInt64, route: UInt64, position: TimeInterval, started: ContinuousClock.Instant)?
     private var recoveryPCMObserved = false
     private var recoveryObservedState: String?
 
@@ -1067,10 +1067,14 @@ extension PlayerController {
             pendingAudioSessionResume = nil
         }
         if apoloIsActive {
-            if !paused, recoveryEnd != nil, let backend = apoloBackend {
-                recoveryPCMBaseline = (apoloGeneration, NowPlaying.shared.playbackGeneration, backend.firstPCMRevision)
+            if !paused, let end = recoveryEnd,
+               ProcessInfo.processInfo.systemUptime - end <= 15,
+               isBackendAlignedWithSelection, let backend = apoloBackend {
+                recoveryPCMBaseline = (apoloGeneration, NowPlaying.shared.playbackGeneration, backend.firstPCMRevision,
+                                       playbackCommandGeneration, playRequestSerial, seekRequestSerial, routeChangeGeneration,
+                                       backend.currentTime, ContinuousClock.now)
                 recoveryPCMObserved = false
-            } else if paused {
+            } else {
                 recoveryPCMBaseline = nil
             }
             if paused { apoloBackend?.pause() } else { apoloBackend?.play() }
@@ -3244,14 +3248,34 @@ extension PlayerController {
                     self.recoveryAdvanced = true
                     self.traceRecovery("apoloClockAdvanced.notAcousticProof")
                 }
-                if let baseline = self.recoveryPCMBaseline,
-                   baseline.generation == generation,
-                   baseline.selection == NowPlaying.shared.playbackGeneration,
-                   !self.recoveryPCMObserved,
-                   !self.apoloAudioInterruptionActive,
-                   backend.firstPCMRevision != baseline.revision {
-                    self.recoveryPCMObserved = true
-                    self.traceRecovery("rendererFirstPCMObserved.notAcousticProof")
+                if let baseline = self.recoveryPCMBaseline {
+                    let ownsObservation = baseline.generation == generation
+                        && baseline.selection == NowPlaying.shared.playbackGeneration
+                        && baseline.command == self.playbackCommandGeneration
+                        && baseline.source == self.playRequestSerial
+                        && baseline.seek == self.seekRequestSerial
+                        && baseline.route == self.routeChangeGeneration
+                        && self.wantsPlayback && !self.isExplicitlyPausedForCurrentSelection
+                        && !self.apoloAudioInterruptionActive
+                        && !self.activeBackendHasPendingOperation
+                        && self.isBackendAlignedWithSelection
+                    if !ownsObservation {
+                        self.recoveryPCMBaseline = nil
+                    } else {
+                        if !self.recoveryPCMObserved, backend.firstPCMRevision != baseline.revision {
+                            self.recoveryPCMObserved = true
+                            self.traceRecovery("rendererFirstPCMObserved.notAcousticProof")
+                        }
+                        if baseline.started.duration(to: ContinuousClock.now) >= .seconds(10) {
+                            self.recoveryPCMBaseline = nil
+                            let position = backend.currentTime
+                            let advanced = position.isFinite && baseline.position.isFinite
+                                && position > baseline.position + 0.15
+                            self.traceRecovery("resumeObservationComplete.clockAdvanced=\(advanced).newFirstPCM=\(self.recoveryPCMObserved)")
+                            // A missing firstPCM event alone is not evidence of
+                            // silence. Keep this observation diagnostic-only.
+                        }
+                    }
                 }
                 // A seek owns timeout recovery while it is executing. The
                 // general monitor must not advance the queue on a transient
