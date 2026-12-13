@@ -981,6 +981,9 @@ extension PlayerController {
         forceBackendCommand: Bool = false,
         systemRecovery: Bool = false
     ) {
+        if !paused, !systemRecovery, NowPlaying.shared.retryUnresolvedCatalogueSelection() {
+            return
+        }
         if systemRecovery, !paused, explicitlyPausedSelectionGeneration == NowPlaying.shared.playbackGeneration {
             Log.player.info("PLAYBACK_INTENT recovery resume blocked by explicit pause")
             return
@@ -1107,6 +1110,7 @@ extension PlayerController {
 
     func togglePlayPause() {
         let np = NowPlaying.shared
+        if np.retryUnresolvedCatalogueSelection() { return }
         let selectionWantsPlayback: Bool
         if np.isResolvingNext, explicitlyPausedSelectionGeneration == np.playbackGeneration {
             selectionWantsPlayback = false
