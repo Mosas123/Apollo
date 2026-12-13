@@ -129,6 +129,7 @@ actor PlaybackManager {
         if let name = await addonName(for: match.track.installationKey) {
             resolvedSourceNames[videoId] = name
         }
+        guard let lifetime = Self.addonRemainingLifetime(match.stream) else { throw MusicAddonClientError.expiredStream }
         let quality: String
         switch match.stream.qualityTier {
         case "Atmos": quality = "addon-atmos"
@@ -145,7 +146,7 @@ actor PlaybackManager {
             title: song.title,
             author: song.artistNamesDisplay,
             duration: song.duration,
-            expiresInSeconds: 0,
+            expiresInSeconds: lifetime,
             clientName: "addon",
             musicVideoType: nil,
             hasVideoContent: false,
