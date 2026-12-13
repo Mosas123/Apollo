@@ -244,6 +244,7 @@ final class PlayerController {
     private var apoloSeekWatchdog: Task<Void, Never>?
     private weak var apoloSeekExecutingBackend: ApoloAudioBackend?
     private weak var apoloInitialSeekBackend: ApoloAudioBackend?
+    private var apoloInitialSeekWatchdog: Task<Void, Never>?
     private var queuedApoloSeek: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)?
     private var metadataDebounceTask: Task<Void, Never>?
 
@@ -880,6 +881,41 @@ extension PlayerController {
             let position = observed.isFinite ? max(0, observed) : 0
             Log.player.warning("APOLO_BETA seek timeout; retiring backend and using mpv fallback")
             self.fallbackFromApolo(url: url, videoId: id, generation: generation, confirmedPosition: position)
+        }
+    }
+
+    private func armInitialSeekWatchdog(url: URL, videoId: String?, generation: UInt64,
+                                        selection: Int, source: UInt64, target: TimeInterval) {
+        apoloInitialSeekWatchdog?.cancel()
+        apoloInitialSeekWatchdog = Task { @MainActor [weak self] in
+            let clock = ContinuousClock()
+            var budget = SeekWatchdogBudget(limit: .seconds(30))
+            while true {
+                guard let self, !Task.isCancelled,
+                      self.apoloIsActive, self.apoloGeneration == generation,
+                      self.playRequestSerial == source,
+                      NowPlaying.shared.playbackGeneration == selection,
+                      NowPlaying.shared.videoId == videoId,
+                      self.apoloInitialSeekBackend != nil,
+                      self.apoloInitialSeekBackend === self.apoloBackend else { return }
+                let interrupted = self.apoloAudioInterruptionActive
+                let revision = self.audioInterruptionRevision
+                if budget.canRecover(interrupted: interrupted) {
+                    // The initial seek has not been confirmed. Preserve the
+                    // requested resume target for the replacement backend.
+                    Log.player.warning("APOLO_BETA initial seek timeout; using mpv fallback")
+                    self.fallbackFromApolo(url: url, videoId: videoId, generation: generation,
+                                           confirmedPosition: target)
+                    return
+                }
+                let started = clock.now
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                budget.observe(elapsed: started.duration(to: clock.now),
+                               interruptedBefore: interrupted,
+                               interruptedAfter: self.apoloAudioInterruptionActive,
+                               revisionBefore: revision,
+                               revisionAfter: self.audioInterruptionRevision)
+            }
         }
     }
 
@@ -2453,6 +2489,8 @@ extension PlayerController {
     private func deactivateApoloPlayback() {
         let hasExecutingSeek = (apoloSeekExecutingBackend != nil && apoloSeekExecutingBackend === apoloBackend)
             || (apoloInitialSeekBackend != nil && apoloInitialSeekBackend === apoloBackend)
+        apoloInitialSeekWatchdog?.cancel()
+        apoloInitialSeekWatchdog = nil
         apoloInitialSeekBackend = nil
         retireApoloSeekWorker()
         apoloGeneration &+= 1
@@ -2935,11 +2973,18 @@ extension PlayerController {
             if !isLiveRadio, startAt > 0 {
                 let seekStart = PlaybackPerf.now()
                 apoloInitialSeekBackend = backend
+                let initialSeekSelection = NowPlaying.shared.playbackGeneration
+                let initialSeekSource = playRequestSerial
+                armInitialSeekWatchdog(url: url, videoId: videoId, generation: generation,
+                                       selection: initialSeekSelection, source: initialSeekSource,
+                                       target: startAt)
                 await backend.seek(to: startAt)
                 guard apoloIsActive, apoloGeneration == generation,
                       apoloBackend === backend,
                       NowPlaying.shared.videoId == videoId,
                       selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
+                apoloInitialSeekWatchdog?.cancel()
+                apoloInitialSeekWatchdog = nil
                 apoloInitialSeekBackend = nil
                 PlaybackPerf.step(
                     generation: selectionGeneration,
