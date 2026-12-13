@@ -270,7 +270,7 @@ final class SpotifyAudioResolver {
         }
 
         let registry = AudioProviderRegistry.forQuality(SettingsStore.shared.activeStreamingMode)
-        guard let match = await registry.bestCandidate(for: song, isrc: isrc) else { return nil }
+        guard let match = await registry.bestCandidate(for: song, isrc: isrc, strictSpotifyCredits: true) else { return nil }
         guard MusicVersionPolicy.isCompatible(
             candidateTitle: match.song.title,
             requestedExplicit: song.isExplicit
