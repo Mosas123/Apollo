@@ -1107,9 +1107,10 @@ extension PlayerController {
             mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &pauseFlag)
         }
         let actuallyPlaying = pauseFlag == 0
-        let (pendingVideoId, pendingGeneration, pendingRequestSerial) = self.sharedState.withLock {
-            ($0.pendingVideoId, $0.pendingGeneration, $0.pendingRequestSerial)
+        let (pendingVideoId, pendingGeneration, pendingRequestSerial, entryID) = self.sharedState.withLock {
+            ($0.pendingVideoId, $0.pendingGeneration, $0.pendingRequestSerial, $0.activePlaylistEntryID)
         }
+        guard let entryID else { return }
         PlaybackPerf.firstAudio(
             generation: pendingGeneration,
             backend: "mpv",
@@ -1125,6 +1126,7 @@ extension PlayerController {
                   self.sharedState.withLock({
                       $0.pendingVideoId == pendingVideoId && $0.pendingGeneration == pendingGeneration
                           && $0.pendingRequestSerial == pendingRequestSerial
+                          && $0.activePlaylistEntryID == entryID
                   }) else { return }
             if let meta = self.pendingMetadata {
                 self.pendingMetadata = nil
@@ -1158,7 +1160,7 @@ extension PlayerController {
                 guard !self.apoloIsActive,
                       NowPlaying.shared.playbackGeneration == pendingGeneration,
                       self.playRequestSerial == pendingRequestSerial,
-                      self.sharedState.withLock({ $0.currentVideoId }) == checkId else { return }
+                      self.sharedState.withLock({ $0.currentVideoId == checkId && $0.activePlaylistEntryID == entryID }) else { return }
                 self.updateNowPlayingArtwork()
                 self.updateNowPlayingProgress()
             }
