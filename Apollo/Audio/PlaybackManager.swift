@@ -1676,35 +1676,19 @@ actor PlaybackManager {
         _ upgrade: PlaybackResult,
         over current: PlaybackResult
     ) -> Bool {
-        // Preserve an already selected immersive source. Atmos is a
-        // distinct presentation, not a bitrate comparison with stereo.
-        let upgradeAtmos = upgrade.audioQuality.lowercased().contains("atmos")
-        let currentAtmos = current.audioQuality.lowercased().contains("atmos")
-        if currentAtmos { return false }
-        if upgradeAtmos {
-            return SettingsStore.shared.activeStreamingMode != .cd
-                && SettingsStore.shared.activeStreamingMode != .off
-                && SettingsStore.shared.preferAtmos
-        }
-        if isHiResResult(upgrade),
-           SettingsStore.shared.activeStreamingMode == .cd
-                || !SettingsStore.shared.activeStreamingPreferHiRes {
-            return false
-        }
-        let upgradeLossless = isLosslessResult(upgrade)
-        let currentLossless = isLosslessResult(current)
-        if upgradeLossless != currentLossless { return upgradeLossless }
-        // Two lossless encodings are not ordered by compressed bitrate.
-        // Only an explicitly preferred Hi-Res tier can break the tie.
-        if upgradeLossless {
-            return SettingsStore.shared.activeStreamingMode != .cd
-                && SettingsStore.shared.activeStreamingPreferHiRes
-                && isHiResResult(upgrade) && !isHiResResult(current)
-        }
-        let upgradeRate = upgrade.bitrate
-        let currentRate = current.bitrate
-        if currentRate <= 0 { return upgradeRate > 0 }
-        return upgradeRate > currentRate
+        PlaybackQualityUpgradePolicy.prefersUpgrade(
+            upgradeAtmos: upgrade.audioQuality.lowercased().contains("atmos"),
+            currentAtmos: current.audioQuality.lowercased().contains("atmos"),
+            upgradeLossless: isLosslessResult(upgrade),
+            currentLossless: isLosslessResult(current),
+            upgradeHiRes: isHiResResult(upgrade),
+            currentHiRes: isHiResResult(current),
+            upgradeRate: upgrade.bitrate, currentRate: current.bitrate,
+            cdMode: SettingsStore.shared.activeStreamingMode == .cd,
+            offMode: SettingsStore.shared.activeStreamingMode == .off,
+            preferAtmos: SettingsStore.shared.preferAtmos,
+            preferHiRes: SettingsStore.shared.activeStreamingPreferHiRes
+        )
     }
 
     /// Badge text is a tier, not a codec: Standard / High / Lossless.
