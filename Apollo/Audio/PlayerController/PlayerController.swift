@@ -2004,7 +2004,7 @@ extension PlayerController {
             guard apoloAudioInterruptionActive else { return }
             let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-            let systemAllowsResume = options.contains(.shouldResume) || wasPlayingBeforeInterruption
+            let systemAllowsResume = options.contains(.shouldResume)
             apoloAudioInterruptionActive = false
             interruptionRouteGeneration = nil
             explicitRecoverySelection = nil
@@ -2043,11 +2043,16 @@ extension PlayerController {
                     isInterrupted: self.apoloAudioInterruptionActive
                 ) ?? false
                 let userWantsPlaying = self.sharedState.withLock { $0.desiredPlaying }
-                let autoResumeAllowed = userWantsPlaying && systemAllowsResume
-                    && (self.headsetHandoffIntent == nil || handoffAllowed)
-                guard handoffAllowed || autoResumeAllowed else {
+                let speakerBlocked = outputIsBuiltIn && self.unplugManualPlayPermit != nil
+                let autoResumeAllowed = systemAllowsResume && !speakerBlocked
+                    && (handoffAllowed || (userWantsPlaying && self.headsetHandoffIntent == nil))
+                guard autoResumeAllowed else {
                     self.traceRecovery("resumeBlocked.userOrSpeakerOrIdentity")
                     self.wasPlayingBeforeInterruption = false
+                    self.pendingAudioSessionResume = nil
+                    self.sharedState.withLock { $0.desiredPlaying = false }
+                    self.setPaused(true, forceBackendCommand: true, systemRecovery: true)
+                    if !systemAllowsResume { self.headsetHandoffIntent = nil }
                     return
                 }
                 self.traceRecovery("resumeTask")
