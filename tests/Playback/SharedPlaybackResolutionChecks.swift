@@ -16,7 +16,7 @@ private actor HeldWorker {
 @main
 struct SharedPlaybackResolutionChecks {
     enum Failure: Error { case timeout, provider }
-    static func wait(_ predicate: () async -> Bool) async throws {
+    static func wait(_ predicate: @Sendable () async -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !(await predicate()) {
             guard ContinuousClock.now < deadline else { throw Failure.timeout }
