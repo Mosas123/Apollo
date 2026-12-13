@@ -624,8 +624,11 @@ actor PlaybackManager {
         priority: EclipseStreamGate.Priority = .normal
     ) -> Task<PlaybackResult?, Never> {
         if let existing = inflightLosslessTasks[videoId] {
-            if priority == .urgent { inflightLosslessPriority[videoId]?.promote() }
-            return existing
+            if !existing.isCancelled {
+                if priority == .urgent { inflightLosslessPriority[videoId]?.promote() }
+                return existing
+            }
+            clearInflightLossless(videoId: videoId)
         }
         let context = EclipseStreamGate.LookupPriority()
         if priority == .urgent { context.promote() }
@@ -634,10 +637,11 @@ actor PlaybackManager {
             let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
                 await self.resolveAddonLossless(videoId: videoId, preference: preference, priority: priority)
             }
-            if self.inflightLosslessPriority[videoId] === context {
+            let stillRegistered = self.inflightLosslessPriority[videoId] === context
+            if stillRegistered {
                 self.clearInflightLossless(videoId: videoId)
             }
-            return result
+            return stillRegistered && !Task.isCancelled ? result : nil
         }
         inflightLosslessTasks[videoId] = task
         return task
@@ -654,8 +658,11 @@ actor PlaybackManager {
         priority: EclipseStreamGate.Priority = .normal
     ) -> Task<PlaybackResult?, Never> {
         if let existing = inflightLossyTasks[videoId] {
-            if priority == .urgent { inflightLossyPriority[videoId]?.promote() }
-            return existing
+            if !existing.isCancelled {
+                if priority == .urgent { inflightLossyPriority[videoId]?.promote() }
+                return existing
+            }
+            clearInflightLossy(videoId: videoId)
         }
         let context = EclipseStreamGate.LookupPriority()
         if priority == .urgent { context.promote() }
@@ -664,10 +671,11 @@ actor PlaybackManager {
             let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
                 await self.resolveLossyBest(videoId: videoId, song: song, priority: priority)
             }
-            if self.inflightLossyPriority[videoId] === context {
+            let stillRegistered = self.inflightLossyPriority[videoId] === context
+            if stillRegistered {
                 self.clearInflightLossy(videoId: videoId)
             }
-            return result
+            return stillRegistered && !Task.isCancelled ? result : nil
         }
         inflightLossyTasks[videoId] = task
         return task
