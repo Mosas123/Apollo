@@ -409,7 +409,8 @@ extension PlayerController {
         intentGeneration: Int? = nil,
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false,
-        bypassSponsorBlock: Bool = false
+        bypassSponsorBlock: Bool = false,
+        addonRecoveryTicket: AddonRecoveryTicket? = nil
     ) async {
         if let intentGeneration,
            intentGeneration != NowPlaying.shared.playbackGeneration {
@@ -417,6 +418,10 @@ extension PlayerController {
                 "PLAY_INTENT drop gen=\(intentGeneration) current=\(NowPlaying.shared.playbackGeneration) videoId=\(videoId ?? "nil")"
             )
             return
+        }
+        if let ticket = addonRecoveryTicket {
+            guard !Task.isCancelled, NowPlaying.shared.ownsAddonRecovery(ticket),
+                  canRecoverAfterSourceFailure else { return }
         }
         let candidateURL = URL(string: url)
         if let candidateURL,
@@ -494,6 +499,10 @@ extension PlayerController {
                 "PLAY_INTENT drop superseded source request videoId=\(videoId ?? "nil") serial=\(requestSerial)"
             )
             return
+        }
+        if let ticket = addonRecoveryTicket {
+            guard !Task.isCancelled, NowPlaying.shared.ownsAddonRecovery(ticket),
+                  canRecoverAfterSourceFailure else { return }
         }
         if let videoId, let title, videoId != NowPlaying.shared.videoId {
             NowPlaying.shared.beginTransition(to: videoId)
