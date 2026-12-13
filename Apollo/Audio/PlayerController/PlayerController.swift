@@ -3216,8 +3216,8 @@ extension PlayerController {
             var firstObservedPlayingAt: Date?
             var liveRadioWatchdog = ApoloLiveRadioWatchdog()
             var finiteAudioWatchdog = ApoloFiniteAudioWatchdog()
-            // At most one corrective pause per command while the renderer
-            // keeps reporting the same stale playing state.
+            // Bound corrective pause retries while the renderer reports
+            // a stale playing state.
             var correctivePauseCommand: UInt64?
             var correctivePauseAttempts = 0
             var lastCorrectivePause: ContinuousClock.Instant?
@@ -3305,6 +3305,26 @@ extension PlayerController {
                     finiteAudioWatchdog.reset()
                     switch backend.state {
                     case .loading, .idle, .finished:
+                        continue
+                    default:
+                        break
+                    }
+                }
+                // Loading/idle/error notifications are not permission to
+                // restart audio while the selection is intentionally suspended.
+                let playbackSuspended = !self.wantsPlayback
+                    || self.isExplicitlyPausedForCurrentSelection
+                    || self.apoloAudioInterruptionActive
+                    || self.isAudioSessionResumePendingForCurrentSelection
+                if playbackSuspended {
+                    finiteAudioWatchdog.reset()
+                    liveRadioWatchdog.reset()
+                    switch backend.state {
+                    case .loading, .idle, .failed:
+                        if self.playState.value != .paused { self.playState.send(.paused) }
+                        NowPlaying.shared.isPlaying = false
+                        if isLiveRadio { NowPlaying.shared.radioPlaybackStatus = .paused }
+                        self.updateNowPlayingProgress()
                         continue
                     default:
                         break
