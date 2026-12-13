@@ -36,6 +36,26 @@ struct AlbumRecordingRejectionBaseline {
             precondition(actual == expected, "B0 mismatch: \(name)")
             print("ALBUM_B0 case=\(name) accepted=\(actual)")
         }
+        let reasons: [(P.CandidateRecording, P.AlbumAudioRejection?)] = [
+            (.init(title: "GANG GANG", artists: ["JACKBOYS"], album: "JACKBOYS", duration: 240, type: atv), nil),
+            (.init(title: "GANG GANG", artists: ["JACKBOYS"], album: "JACKBOYS", duration: 240, type: nil), .nonATV),
+            (.init(title: "GANG GANG", artists: ["Sheck Wes"], album: "JACKBOYS", duration: 240, type: atv), .performerMismatch),
+            (.init(title: "GANG GANG (Remix)", artists: ["JACKBOYS"], album: "JACKBOYS", duration: 240, type: atv), .recordingMismatch),
+            (.init(title: "GANG GANG", artists: ["JACKBOYS"], album: "Other Album", duration: 240, type: atv), .releaseMismatch),
+            (.init(title: "GANG GANG", artists: ["JACKBOYS"], album: nil, duration: 0, type: atv), .missingDuration),
+            (.init(title: "GANG GANG", artists: ["JACKBOYS"], album: "JACKBOYS", duration: 301, type: atv), .durationMismatch)
+        ]
+        for (candidate, expected) in reasons {
+            let actual = P.albumAudioRejection(wanted: wanted, candidate: candidate)
+            precondition(actual == expected)
+            precondition(P.verifiedAlbumAudio(wanted: wanted, candidate: candidate) == (expected == nil))
+        }
+        let absent = P.WantedRecording(title: "GANG GANG", artist: "", album: "JACKBOYS", duration: 240, originalWasVideo: false)
+        precondition(P.albumAudioRejection(wanted: absent, candidate: reasons[0].0) == .missingArtist)
+        let suspicious = P.WantedRecording(title: "Track (Instrumental)", artist: "Artist", album: "Album", duration: 240, originalWasVideo: false)
+        let instrumental = P.CandidateRecording(title: "Track (Instrumental)", artists: ["Artist"], album: "Album", duration: 240, type: atv)
+        precondition(P.albumAudioRejection(wanted: suspicious, candidate: instrumental) == .suspiciousVersion)
+        print("ALBUM_REJECTION_DIAGNOSTICS_PASS cases=9")
         print("ALBUM_RECORDING_B0_PASS cases=\(checks.count)")
     }
 }
