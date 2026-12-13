@@ -133,6 +133,46 @@ enum SearchParser {
         return merged
     }
 
+    /// Diagnostic-only traversal of the same search shelf shapes used above.
+    /// Counts raw byline ambiguity; does not establish track credit coverage.
+    static func creditAuditSummary(from json: [String: Any]) -> String {
+        guard let contents = json["contents"] as? [String: Any] else { return "rows:0" }
+        let direct = contents["sectionListRenderer"] as? [String: Any]
+        let tabbed = contents["tabbedSearchResultsRenderer"] as? [String: Any]
+        let tabs = tabbed?["tabs"] as? [[String: Any]]
+        let tab = tabs?.first?["tabRenderer"] as? [String: Any]
+        let content = tab?["content"] as? [String: Any]
+        let sectionList = (content?["sectionListRenderer"] as? [String: Any]) ?? direct
+        let sections = sectionList?["contents"] as? [[String: Any]] ?? []
+        var counts: [String: Int] = [:]
+        var rows = 0
+        // Bound additional diagnostic work; do not alter the normal search.
+        for section in sections.prefix(32) {
+            for key in ["musicCardShelfRenderer", "musicShelfRenderer", "itemSectionRenderer"] {
+                guard let shelf = section[key] as? [String: Any],
+                      let items = shelf["contents"] as? [[String: Any]] else { continue }
+                for item in items.prefix(128) {
+                    guard rows < 128,
+                          let renderer = item["musicResponsiveListItemRenderer"] as? [String: Any],
+                          let columns = renderer["flexColumns"] as? [[String: Any]], columns.count > 1,
+                          let column = columns[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any],
+                          let text = column["text"] as? [String: Any],
+                          let runs = text["runs"] as? [[String: Any]] else { continue }
+                    rows += 1
+                    if runs.count > 64 {
+                        counts["oversizedByline", default: 0] += 1
+                        continue
+                    }
+                    for flag in ArtistCredits.audit(runs: runs).flags {
+                        counts[flag, default: 0] += 1
+                    }
+                }
+            }
+        }
+        let flags = counts.keys.sorted().map { "\($0):\(counts[$0, default: 0])" }
+        return (["rows:\(rows)"] + flags).joined(separator: ",")
+    }
+
     // MARK: - Private
 
     private static func groupItemsByType(_ items: [YTItem]) -> [SearchSection] {
