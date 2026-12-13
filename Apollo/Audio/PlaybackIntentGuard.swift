@@ -229,3 +229,16 @@ enum PlaybackCachePolicy {
         age.isFinite && ttl.isFinite && age >= 0 && age < ttl
     }
 }
+
+/// Queue prefetch ownership is tied to both selection identity and generation.
+enum PlaybackPrefetchPolicy {
+    static func ownsSelection(expectedID: String, expectedGeneration: Int,
+                              currentID: String?, currentGeneration: Int,
+                              cancelled: Bool) -> Bool {
+        !cancelled && currentID == expectedID && currentGeneration == expectedGeneration
+    }
+
+    static func containsTarget(upcomingIDs: [String], catalogID: String, sourceID: String) -> Bool {
+        upcomingIDs.contains(catalogID) || upcomingIDs.contains(sourceID)
+    }
+}
