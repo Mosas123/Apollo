@@ -2532,8 +2532,12 @@ actor PlaybackManager {
                 || !SponsorBlockSkipPolicy.allowsSource(clientName: audioResult.clientName)
                 || audioResult.videoId != videoId
                 || queueSong?.contentKind == .episode
-                || queueSong?.contentKind == .podcast
+                || queueSong?.contentKind == .podcast,
+            expectedScope: expectedScope
         )
+        if let expectedScope {
+            guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == expectedScope else { throw CancellationError() }
+        }
         guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
         let sourceName = sourceName(for: audioResult, videoId: videoId)
         await MainActor.run {
