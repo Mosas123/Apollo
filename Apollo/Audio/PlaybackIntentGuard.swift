@@ -201,3 +201,24 @@ enum InterruptionRecoveryPolicy {
             && PlaybackEndEvidence.isMateriallyEarly(decoderPosition: position, expectedDuration: duration)
     }
 }
+
+/// Pure comparison of already classified sources; no network or settings access.
+enum PlaybackQualityUpgradePolicy {
+    static func prefersUpgrade(
+        upgradeAtmos: Bool, currentAtmos: Bool,
+        upgradeLossless: Bool, currentLossless: Bool,
+        upgradeHiRes: Bool, currentHiRes: Bool,
+        upgradeRate: Int, currentRate: Int,
+        cdMode: Bool, offMode: Bool, preferAtmos: Bool, preferHiRes: Bool
+    ) -> Bool {
+        if currentAtmos { return false }
+        if upgradeAtmos { return !cdMode && !offMode && preferAtmos }
+        if upgradeHiRes && (cdMode || !preferHiRes) { return false }
+        if upgradeLossless != currentLossless { return upgradeLossless }
+        if upgradeLossless {
+            return !cdMode && preferHiRes && upgradeHiRes && !currentHiRes
+        }
+        if currentRate <= 0 { return upgradeRate > 0 }
+        return upgradeRate > currentRate
+    }
+}
