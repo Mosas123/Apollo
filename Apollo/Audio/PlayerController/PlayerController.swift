@@ -431,8 +431,14 @@ extension PlayerController {
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false,
         bypassSponsorBlock: Bool = false,
-        addonRecoveryTicket: AddonRecoveryTicket? = nil
+        addonRecoveryTicket: AddonRecoveryTicket? = nil,
+        expectedScope: StreamCache.SessionScope? = nil
     ) async {
+        guard !Task.isCancelled else { return }
+        if let expectedScope {
+            guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == expectedScope,
+                  !Task.isCancelled else { return }
+        }
         if let intentGeneration,
            intentGeneration != NowPlaying.shared.playbackGeneration {
             Log.player.info(
@@ -506,6 +512,10 @@ extension PlayerController {
                 detail: "skipStart=\(String(format: "%.2f", skipStart))"
             )
         }
+        if let expectedScope {
+            guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == expectedScope else { return }
+        }
+        guard !Task.isCancelled else { return }
         if let intentGeneration,
            intentGeneration != NowPlaying.shared.playbackGeneration {
             Log.player.info(
