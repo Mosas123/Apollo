@@ -143,32 +143,50 @@ final class SpotifyAudioResolver {
 
     private func resolveOne(_ song: SongItem) async -> SongItem? {
         let title = TextMatch.queryTitle(song.title)
-        let artist = song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
-        let query = [title, artist].filter { !$0.isEmpty }.joined(separator: " ")
-        guard !query.isEmpty else { return nil }
-
-        let json: [String: Any]
-        do {
-            json = try await SearchService.shared.search(query: query)
-        } catch {
-            guard !Task.isCancelled else { return nil }
-            Log.searchView.error("Spotify audio search failed; trying catalogue providers")
-            return await fallbackCandidate(for: song).map { preservingIdentity($0, for: song) }
+        guard !title.isEmpty else { return nil }
+        let artists = TextMatch.performerActs(song.artists.map(\.name))
+        // Bounded alternatives: primary credit, another credited act, release.
+        // Never relax the candidate validation for a broader search.
+        var queries: [String] = []
+        func addQuery(_ parts: [String]) {
+            let query = parts.filter { !$0.isEmpty }.joined(separator: " ")
+            guard !query.isEmpty, !queries.contains(query) else { return }
+            queries.append(query)
+        }
+        addQuery([title, artists.first ?? ""])
+        if artists.count > 1 { addQuery([title, artists[1]]) }
+        if let album = song.album, !album.isEmpty {
+            addQuery([title, artists.first ?? "", album])
         }
 
-        let candidates = SearchParser.parseSearchResults(from: json)
-            .flatMap(\.items)
-            .compactMap { item -> SongItem? in
-                guard case .song(let candidate) = item,
-                      !SpotifyCatalogID.isSpotify(candidate.videoId) else { return nil }
-                return candidate
+        var match: SongItem?
+        for query in queries.prefix(3) {
+            guard !Task.isCancelled else { return nil }
+            do {
+                let json = try await SearchService.shared.search(query: query)
+                guard !Task.isCancelled else { return nil }
+                let candidates = SearchParser.parseSearchResults(from: json)
+                    .flatMap(\.items)
+                    .compactMap { item -> SongItem? in
+                        guard case .song(let candidate) = item,
+                              !SpotifyCatalogID.isSpotify(candidate.videoId) else { return nil }
+                        return candidate
+                    }
+                if let best = bestCandidate(for: song, in: candidates) {
+                    match = best
+                    break
+                }
+            } catch {
+                guard !Task.isCancelled else { return nil }
+                Log.searchView.error("Spotify audio search attempt failed")
             }
-
-        guard let best = bestCandidate(for: song, in: candidates) else {
+        }
+        guard let best = match else {
+            guard !Task.isCancelled else { return nil }
             if let fallback = await fallbackCandidate(for: song) {
                 return preservingIdentity(fallback, for: song)
             }
-            Log.searchView.error("No audio match for Spotify track \(song.videoId)")
+            Log.searchView.error("No audio match for Spotify track")
             return nil
         }
 
