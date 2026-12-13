@@ -2395,37 +2395,45 @@ actor PlaybackManager {
                     if case .song(let song) = item { return song }
                     return nil
                 }
+                let wanted = MusicRecordingSelectionPolicy.WantedRecording(
+                    title: song.title,
+                    artist: artist,
+                    album: song.album,
+                    duration: song.duration,
+                    originalWasVideo: song.isMusicVideo
+                        || MusicRecordingSelectionPolicy.isVideoRecording(result.musicVideoType)
+                )
+                var rejectionCounts: [String: Int] = [:]
                 let valid = candidates.filter { candidate in
-                    candidate.videoId != videoId
-                        && MusicRecordingSelectionPolicy.verifiedAlbumAudio(
-                            wanted: .init(
-                                title: song.title,
-                                artist: artist,
-                                album: song.album,
-                                duration: song.duration,
-                                originalWasVideo: song.isMusicVideo
-                                    || MusicRecordingSelectionPolicy.isVideoRecording(
-                                        result.musicVideoType
-                                    )
-                            ),
-                            candidate: .init(
-                                title: candidate.title,
-                                artists: candidate.artists.map(\.name),
-                                album: candidate.album,
-                                duration: candidate.duration,
-                                type: candidate.musicVideoType
-                            )
+                    guard candidate.videoId != videoId else {
+                        rejectionCounts["sameID", default: 0] += 1
+                        return false
+                    }
+                    if let reason = MusicRecordingSelectionPolicy.albumAudioRejection(
+                        wanted: wanted,
+                        candidate: .init(
+                            title: candidate.title,
+                            artists: candidate.artists.map(\.name),
+                            album: candidate.album,
+                            duration: candidate.duration,
+                            type: candidate.musicVideoType
                         )
+                    ) {
+                        rejectionCounts[reason.rawValue, default: 0] += 1
+                        return false
+                    }
+                    return true
                 }
-                // Sanitized lookup provenance: explain whether the source
-                // failed to return song rows, ATV typing or identity checks.
-                // Never log the search query, URLs, tokens or album titles.
                 let typedATVCount = candidates.filter {
                     MusicRecordingSelectionPolicy.isStudioAudio($0.musicVideoType)
                 }.count
+                let rejectionSummary = rejectionCounts.keys.sorted().map {
+                    "\($0):\(rejectionCounts[$0, default: 0])"
+                }.joined(separator: ",")
+                // Bounded categories only: no queries, titles, URLs or tokens.
                 Log.player.info(
                     "MUSIC_MATCH candidateAudit selected=\(videoId) parsed=\(candidates.count) "
-                        + "typedATV=\(typedATVCount) verified=\(valid.count)"
+                        + "typedATV=\(typedATVCount) verified=\(valid.count) rejected=[\(rejectionSummary)]"
                 )
                 // De-duplicate top-card and shelf copies of the same ATV.
                 // If no album metadata survives and distinct ATV releases
