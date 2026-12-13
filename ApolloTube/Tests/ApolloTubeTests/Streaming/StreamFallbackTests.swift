@@ -10,7 +10,7 @@ import Testing
 
 @testable import ApolloTube
 
-private func cachedResult(videoId: String) -> PlaybackResult {
+private func cachedResult(videoId: String, expiresInSeconds: Int = 3600) -> PlaybackResult {
     PlaybackResult(
         streamUrl: "https://example/s",
         itag: 251,
@@ -21,7 +21,7 @@ private func cachedResult(videoId: String) -> PlaybackResult {
         title: "t",
         author: "a",
         duration: 213,
-        expiresInSeconds: 3600,
+        expiresInSeconds: expiresInSeconds,
         clientName: "WEB",
         musicVideoType: nil,
         hasVideoContent: false,
@@ -94,7 +94,7 @@ struct StreamFallbackTests {
         #expect(result.itag == 251)
     }
 
-    @Test("Expired-cache fallback works with empty chain")
+    @Test("Fallback may reuse only a still-fresh cached URL")
     func expiredFallback() async throws {
         let cache = StreamCache()
         await cache.set(videoId: "expired-v", result: cachedResult(videoId: "expired-v"))
@@ -104,6 +104,20 @@ struct StreamFallbackTests {
         let request = StreamResolveRequest(videoId: "expired-v", chain: [], policy: policy)
         let result = try await StreamFallback.resolveFirstValid(request, using: client, cache: cache)
         #expect(result.videoId == "expired-v")
+    }
+
+    @Test("Short or unknown lifetimes never become five-minute cache entries")
+    func shortLifetime() async {
+        let cache = StreamCache()
+        for lifetime in [0, 1, 5] {
+            await cache.set(videoId: "short", result: cachedResult(videoId: "short", expiresInSeconds: lifetime))
+            #expect(await cache.get(videoId: "short") == nil)
+            #expect(await cache.getExpired(videoId: "short") == nil)
+        }
+        await cache.set(videoId: "short", result: cachedResult(videoId: "short", expiresInSeconds: 6))
+        #expect(await cache.get(videoId: "short") != nil)
+        try? await Task.sleep(for: .milliseconds(1100))
+        #expect(await cache.getExpired(videoId: "short") == nil)
     }
 
     @Test("Empty chain with no cache throws allClientsFailed")
