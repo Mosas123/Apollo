@@ -96,6 +96,16 @@ enum PlaybackPausePolicy {
         desiredPlaying && explicitlyPausedGeneration != generation
     }
 
+    static func allowsAutomaticQueueAdvance(
+        generation: Int, explicitlyPausedGeneration: Int?, desiredPlaying: Bool,
+        interruptionActive: Bool, activationPending: Bool,
+        handoffPending: Bool, manualPlayRequired: Bool
+    ) -> Bool {
+        !interruptionActive && !activationPending && !handoffPending && !manualPlayRequired
+            && shouldAdvanceAutomatically(generation: generation,
+                explicitlyPausedGeneration: explicitlyPausedGeneration, desiredPlaying: desiredPlaying)
+    }
+
     /// Loading and terminal events must not initiate recovery or advance
     /// the queue while playback permission is suspended.
     static func recoveryIsSuspended(
