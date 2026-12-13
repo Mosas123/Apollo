@@ -806,6 +806,17 @@ actor MusicAddonClient {
 // Cancellation never releases an active slot before its operation returns.
 actor EclipseStreamGate {
     enum Priority: Int, Sendable { case background, normal, urgent }
+    // A shared lookup inherits this context through structured child tasks.
+    @TaskLocal static var lookupID: UUID?
+    private var promotedLookups: Set<UUID> = []
+
+    func promote(_ id: UUID) { promotedLookups.insert(id) }
+    func finishLookup(_ id: UUID) { promotedLookups.remove(id) }
+
+    private func effectivePriority(_ priority: Priority, lookupID: UUID?) -> Priority {
+        if let lookupID, promotedLookups.contains(lookupID) { return .urgent }
+        return priority
+    }
     enum AdmissionError: Error { case queueFull }
     static let shared = EclipseStreamGate()
     private let limit: Int
@@ -815,6 +826,7 @@ actor EclipseStreamGate {
     private struct Waiter {
         let id: UUID
         let priority: Priority
+        let lookupID: UUID?
         let continuation: CheckedContinuation<Void, Error>
     }
     private var waiters: [Waiter] = []
@@ -847,14 +859,15 @@ actor EclipseStreamGate {
             return
         }
         let id = UUID()
+        let lookupID = Self.lookupID
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 if Task.isCancelled {
                     continuation.resume(throwing: CancellationError())
-                } else if waiters.count >= (priority == .urgent ? maxQueued : maxQueued - urgentReserve) {
+                } else if waiters.count >= (effectivePriority(priority, lookupID: lookupID) == .urgent ? maxQueued : maxQueued - urgentReserve) {
                     continuation.resume(throwing: AdmissionError.queueFull)
                 } else {
-                    waiters.append(Waiter(id: id, priority: priority, continuation: continuation))
+                    waiters.append(Waiter(id: id, priority: priority, lookupID: lookupID, continuation: continuation))
                 }
             }
         } onCancel: {
@@ -877,8 +890,10 @@ actor EclipseStreamGate {
         // FIFO within a priority; never preempt an active operation.
         var index = 0
         if priorityStreak < 4 {
-            for i in waiters.indices where waiters[i].priority.rawValue > waiters[index].priority.rawValue {
-                index = i
+            for i in waiters.indices {
+                let candidate = effectivePriority(waiters[i].priority, lookupID: waiters[i].lookupID)
+                let current = effectivePriority(waiters[index].priority, lookupID: waiters[index].lookupID)
+                if candidate.rawValue > current.rawValue { index = i }
             }
         }
         priorityStreak = index == 0 ? 0 : priorityStreak + 1
