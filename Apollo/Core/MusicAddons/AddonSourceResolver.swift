@@ -13,6 +13,7 @@ enum AddonSourceResolver {
         artist: String,
         album: String?,
         duration: Int?,
+        isrc: String?,
         requireCD: Bool,
         preferAtmos: Bool,
         preferHiRes: Bool
@@ -26,6 +27,7 @@ enum AddonSourceResolver {
             TextMatch.normalize(artist),
             TextMatch.normalize(album ?? ""),
             String(bucket),
+            EclipseRecordingIdentity.cacheComponent(isrc),
             requireCD ? "cd" : "any",
             preferAtmos ? "atmos" : "",
             preferHiRes ? "hires" : ""
@@ -39,13 +41,15 @@ enum AddonSourceResolver {
         let album: String?
         let duration: Int?
         let isExplicit: Bool
+        let isrc: String?
         let queries: [String]
     }
 
     /// Every addon entry point (search, album cache, lossless and AAC) must
     /// pass the same identity test before a URL or quality tier is considered.
     private static func verified(_ track: AddonTrack, for criteria: Criteria) -> Bool {
-        guard MusicVersionPolicy.isCompatible(
+        guard EclipseRecordingIdentity.allowsCandidate(wanted: criteria.isrc, candidate: track.isrc),
+              MusicVersionPolicy.isCompatible(
             candidateTitle: track.title,
             requestedExplicit: criteria.isExplicit
         ) else { return false }
@@ -81,6 +85,7 @@ enum AddonSourceResolver {
             artist: criteria.artist,
             album: song.album,
             duration: criteria.duration,
+            isrc: criteria.isrc,
             requireCD: requireCD,
             preferAtmos: preferAtmos,
             preferHiRes: preferHiRes
@@ -132,6 +137,7 @@ enum AddonSourceResolver {
             album: song.album,
             duration: song.duration > 0 ? song.duration : nil,
             isExplicit: song.isExplicit,
+            isrc: EclipseRecordingIdentity.normalizedISRC(song.isrc),
             queries: queries
         )
     }
@@ -208,6 +214,7 @@ enum AddonSourceResolver {
             artist: criteria.artist,
             album: song.album,
             duration: criteria.duration,
+            isrc: criteria.isrc,
             requireCD: false,
             preferAtmos: false,
             preferHiRes: false
