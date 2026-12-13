@@ -528,7 +528,7 @@ actor PlaybackManager {
     ) async -> PlaybackResult? {
         guard let preference = addonPreference else { return nil }
         let cached = ignoreCache ? nil : upgradeResultCache[videoId].flatMap {
-            Date().timeIntervalSince($0.at) < upgradeTTL(for: $0.result) ? $0.result : nil
+            PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince($0.at), ttl: upgradeTTL(for: $0.result)) ? $0.result : nil
         }
         if let cached,
            Self.resultMatches(cached, preference: preference),
@@ -595,7 +595,7 @@ actor PlaybackManager {
     private func resolveFastStartCandidate(videoId: String) async -> PlaybackResult? {
         guard let preference = addonPreference else { return nil }
         if let cached = upgradeResultCache[videoId],
-           Date().timeIntervalSince(cached.at) < upgradeTTL(for: cached.result),
+           PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at), ttl: upgradeTTL(for: cached.result)),
            Self.resultMatches(cached.result, preference: preference) {
             return cached.result
         }
@@ -704,7 +704,7 @@ actor PlaybackManager {
         guard !MusicPlaybackIdentity.isExternal(videoId),
               !MusicPlaybackIdentity.isLegacyPencari(videoId) else { return nil }
         if let warmed = searchWarmLossyCache[videoId],
-           Date().timeIntervalSince(warmed.at) < min(300, upgradeTTL(for: warmed.result)) {
+           PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(warmed.at), ttl: min(300, upgradeTTL(for: warmed.result))) {
             return warmed.result
         }
         guard let song = await enrichedLookupSong(for: videoId, provided: providedSong) else {
@@ -757,7 +757,7 @@ actor PlaybackManager {
         priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
         if let warmed = searchWarmLossyCache[videoId],
-           Date().timeIntervalSince(warmed.at) < min(300, upgradeTTL(for: warmed.result)) {
+           PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(warmed.at), ttl: min(300, upgradeTTL(for: warmed.result))) {
             return warmed.result
         }
         let hasAddonAAC = await MainActor.run {
@@ -1605,7 +1605,7 @@ actor PlaybackManager {
             guard !MusicPlaybackIdentity.isExternal(resolvedId) else { continue }
             if let cached = upgradeResultCache[resolvedId] {
                 let maxAge = min(refreshSoonExpiring ? 90 : 240, upgradeTTL(for: cached.result))
-                if Date().timeIntervalSince(cached.at) < maxAge {
+                if PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at), ttl: maxAge) {
                     if offsetIndex == 0 {
                         await StreamPrebuffer.shared.warm(videoId: resolvedId, result: cached.result)
                     }
@@ -2018,7 +2018,7 @@ actor PlaybackManager {
             if allowsFastLossyStart,
                prefers320FastStart,
                let warmedHigh = searchWarmLossyCache[videoId],
-               Date().timeIntervalSince(warmedHigh.at) < upgradeTTL(for: warmedHigh.result) {
+               PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(warmedHigh.at), ttl: upgradeTTL(for: warmedHigh.result)) {
                 await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 PlaybackPerf.step(
                     generation: intentGeneration,
