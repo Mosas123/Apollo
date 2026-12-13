@@ -822,7 +822,7 @@ extension PlayerController {
             }
             return
         }
-        let result = withMpv { mpv in
+        let result: Int32 = withMpv { mpv in
             var val = target
             return mpv_set_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
         } ?? -1
