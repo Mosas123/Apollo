@@ -641,7 +641,8 @@ final class NowPlaying {
             }
             afterResolve?()
             if let failed {
-                Log.nowPlaying.error("\(logContext) failed for \(song.videoId): \(failed)")
+                // Provider errors can contain signed URLs or encoded installation IDs.
+                Log.nowPlaying.error("PLAY_INTENT failed gen=\(intent) \(EclipseResolutionDiagnostic.classify(failed).message)")
                 isPlaying = false
                 handlePlaybackFailure(failedVideoId: song.videoId)
             } else if !wasCancelled {
