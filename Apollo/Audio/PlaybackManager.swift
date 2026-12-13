@@ -1677,8 +1677,18 @@ actor PlaybackManager {
         _ upgrade: PlaybackResult,
         over current: PlaybackResult
     ) -> Bool {
-        if losslessLabel(upgrade) != nil { return true }
-        if losslessLabel(current) != nil { return false }
+        // Preserve an already selected immersive source. Atmos is a
+        // distinct presentation, not a bitrate comparison with stereo.
+        let upgradeAtmos = upgrade.audioQuality.lowercased().contains("atmos")
+        let currentAtmos = current.audioQuality.lowercased().contains("atmos")
+        if currentAtmos { return false }
+        if upgradeAtmos { return true }
+        let upgradeLossless = isLosslessResult(upgrade)
+        let currentLossless = isLosslessResult(current)
+        if upgradeLossless != currentLossless { return upgradeLossless }
+        // Two lossless encodings are not ordered by compressed bitrate.
+        // Keep the selected source rather than switch on an arbitrary tie.
+        if upgradeLossless { return false }
         let upgradeRate = upgrade.bitrate
         let currentRate = current.bitrate
         if currentRate <= 0 { return upgradeRate > 0 }
