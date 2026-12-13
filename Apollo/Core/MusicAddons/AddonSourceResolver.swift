@@ -221,7 +221,7 @@ enum AddonSourceResolver {
         ) + "|aac320"
         if let cached = await AddonMatchCache.shared.get(cacheKey),
            Self.verified(cached.track, for: criteria),
-           cached.stream.qualityTier == "High" {
+           AddonStreamQualityPolicy.acceptsHighFallback(cached.stream) {
             return cached
         }
 
@@ -285,10 +285,9 @@ enum AddonSourceResolver {
         }
         let remaining = collected.filter { track in
             guard let resolved, Self.verified(resolved, for: criteria) else { return true }
-            return EclipseRecordingIdentity.isDifferentStreamIdentity(
-                candidateID: track.id, candidateType: track.type,
-                attemptedID: resolved.id, attemptedType: resolved.type
-            )
+            // resolveIdentity returns a candidate only for Eclipse, whose
+            // /stream route is keyed by ID alone, not by type.
+            return track.id != resolved.id
         }
         let unique = dedupe(remaining, preferAtmos: false, preferHiRes: false)
         guard let top = unique.max(by: {
@@ -313,9 +312,7 @@ enum AddonSourceResolver {
                   priority: priority
               ),
               !Task.isCancelled,
-              !stream.isEncrypted,
-              stream.qualityTier == "High",
-              AddonStreamQualityPolicy(mode: .high, preferHiRes: false, preferAtmos: false).accepts(stream)
+              AddonStreamQualityPolicy.acceptsHighFallback(stream)
         else { return nil }
         return Match(track: track, stream: stream)
     }
