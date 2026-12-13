@@ -64,5 +64,19 @@ struct EclipseRecordingIdentityChecks {
             precondition(values["durationMs"] == expectedDuration && values["isrc"] == expectedCode)
         }
         print("ECLIPSE_ISRC_RESOLVE_QUERY_PASS cases=\(queries.count)")
+        let statuses = [200, 204, 400, 401, 403, 404, 408, 422, 429, 500, 503]
+        var retryChecks = 0
+        for status in statuses {
+            for code in [Optional("USRC11903813"), nil, Optional("invalid")] {
+                for cancelled in [false, true] {
+                    let expected = !cancelled && code == "USRC11903813" && (status == 400 || status == 422)
+                    precondition(EclipseRecordingIdentity.allowsLegacyResolveRetry(
+                        isrc: code, status: status, cancelled: cancelled
+                    ) == expected)
+                    retryChecks += 1
+                }
+            }
+        }
+        print("ECLIPSE_LEGACY_RESOLVE_RETRY_PASS cases=\(retryChecks)")
     }
 }
