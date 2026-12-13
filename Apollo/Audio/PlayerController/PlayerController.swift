@@ -104,7 +104,14 @@ final class PlayerController {
     /// interruption begin on unplug but never sends the matching end.
     /// Never authorizes automatic speaker playback.
     private var unplugManualPlayPermit: HeadphoneUnplugManualPlayPermit?
-    private var apoloAudioInterruptionActive = false
+    private var audioInterruptionRevision: UInt64 = 0
+    private var apoloAudioInterruptionActive = false {
+        didSet {
+            if oldValue != apoloAudioInterruptionActive {
+                audioInterruptionRevision &+= 1
+            }
+        }
+    }
     /// The route at the start of the CURRENT interruption. Without a route
     /// change, an explicit foreground Play can safely ask iOS to reactivate.
     private var interruptionRouteGeneration: UInt64?
@@ -843,12 +850,14 @@ extension PlayerController {
                       NowPlaying.shared.playbackGeneration == selection,
                       NowPlaying.shared.videoId == id else { return }
                 let wasInterrupted = self.apoloAudioInterruptionActive
+                let interruptionRevision = self.audioInterruptionRevision
                 // Expiry is evaluated only when the interruption is inactive,
                 // including when the remaining budget has already reached zero.
                 if remaining <= .zero && !wasInterrupted { break }
                 let started = clock.now
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                if !wasInterrupted && !self.apoloAudioInterruptionActive {
+                if !wasInterrupted && !self.apoloAudioInterruptionActive,
+                   interruptionRevision == self.audioInterruptionRevision {
                     remaining = max(.zero, remaining - started.duration(to: clock.now))
                 }
             }
