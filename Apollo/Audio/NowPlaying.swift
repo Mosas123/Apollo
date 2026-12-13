@@ -974,6 +974,16 @@ final class NowPlaying {
             Log.nowPlaying.debug("Ignoring spurious EOF \(String(format: "%.2f", sinceLoad))s after load")
             return
         }
+        // A materially early EOF received while playback is suspended is
+        // insufficient evidence of completion. Preserve the position and
+        // listening history; a later valid EOF may still complete this item.
+        if early && !PlayerController.shared.canAdvanceQueueAutomatically {
+            Log.nowPlaying.info("PLAYBACK_END early EOF withheld while playback suspended gen=\(playbackGeneration)")
+            isPlaying = false
+            stopTimer()
+            PlayerController.shared.updateNowPlayingProgress()
+            return
+        }
         currentTime = duration
         if BrainSignals.shared.learns {
             TasteProfileStore.shared.recordCompletion(artist: artist)
