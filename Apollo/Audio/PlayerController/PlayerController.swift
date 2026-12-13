@@ -243,6 +243,7 @@ final class PlayerController {
     private var apoloSeekWorkerToken: UUID?
     private var apoloSeekWatchdog: Task<Void, Never>?
     private weak var apoloSeekExecutingBackend: ApoloAudioBackend?
+    private weak var apoloInitialSeekBackend: ApoloAudioBackend?
     private var queuedApoloSeek: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)?
     private var metadataDebounceTask: Task<Void, Never>?
 
@@ -2450,7 +2451,9 @@ extension PlayerController {
     /// Releases the experimental renderer before mpv takes over. Also makes
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
-        let hasExecutingSeek = apoloSeekExecutingBackend != nil && apoloSeekExecutingBackend === apoloBackend
+        let hasExecutingSeek = (apoloSeekExecutingBackend != nil && apoloSeekExecutingBackend === apoloBackend)
+            || (apoloInitialSeekBackend != nil && apoloInitialSeekBackend === apoloBackend)
+        apoloInitialSeekBackend = nil
         retireApoloSeekWorker()
         apoloGeneration &+= 1
         apoloMonitorTask?.cancel()
@@ -2931,7 +2934,13 @@ extension PlayerController {
             // Live streams have no seekable timeline or resume position.
             if !isLiveRadio, startAt > 0 {
                 let seekStart = PlaybackPerf.now()
+                apoloInitialSeekBackend = backend
                 await backend.seek(to: startAt)
+                guard apoloIsActive, apoloGeneration == generation,
+                      apoloBackend === backend,
+                      NowPlaying.shared.videoId == videoId,
+                      selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
+                apoloInitialSeekBackend = nil
                 PlaybackPerf.step(
                     generation: selectionGeneration,
                     "apoloInitialSeek",
