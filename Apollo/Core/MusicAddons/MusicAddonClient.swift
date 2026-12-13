@@ -62,6 +62,13 @@ enum EclipseRecordingIdentity {
         return query
     }
 
+    /// A legacy resolver may reject an unfamiliar query parameter.
+    /// Retry once without ISRC only for a possible parameter rejection,
+    /// never for authentication, rate limits, server or transport failures.
+    static func allowsLegacyResolveRetry(isrc: String?, status: Int, cancelled: Bool) -> Bool {
+        !cancelled && normalizedISRC(isrc) != nil && (status == 400 || status == 422)
+    }
+
     static func cacheComponent(_ raw: String?) -> String {
         normalizedISRC(raw) ?? ""
     }
@@ -421,9 +428,24 @@ actor MusicAddonClient {
         components?.queryItems = EclipseRecordingIdentity.resolveQuery(
             title: title, artist: artist, durationSeconds: durationSeconds, isrc: isrc
         )
-        guard let url = components?.url,
-              let data = await fetch(url),
-              let object = try? JSONSerialization.jsonObject(with: data),
+        guard let url = components?.url, !Task.isCancelled,
+              let first = await fetchResolveReply(url), !Task.isCancelled else { return nil }
+        let data: Data
+        if EclipseRecordingIdentity.allowsLegacyResolveRetry(
+            isrc: isrc, status: first.status, cancelled: Task.isCancelled
+        ) {
+            components?.queryItems = EclipseRecordingIdentity.resolveQuery(
+                title: title, artist: artist, durationSeconds: durationSeconds, isrc: nil
+            )
+            guard let legacyURL = components?.url, !Task.isCancelled,
+                  let legacy = await fetchResolveReply(legacyURL), !Task.isCancelled,
+                  (200..<300).contains(legacy.status) else { return nil }
+            data = legacy.data
+        } else {
+            guard (200..<300).contains(first.status) else { return nil }
+            data = first.data
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
               let item = root["item"] as? [String: Any],
               let id = item["id"] as? String, !id.isEmpty,
@@ -790,6 +812,16 @@ actor MusicAddonClient {
                 )
             }
         }
+    }
+
+    private func fetchResolveReply(_ url: URL) async -> (data: Data, status: Int)? {
+        guard !Task.isCancelled else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, http) = try? await Self.boundedJSON(request),
+              !Task.isCancelled else { return nil }
+        return (data, http.statusCode)
     }
 
     private func fetch(_ url: URL) async -> Data? {
