@@ -3264,6 +3264,7 @@ extension PlayerController {
                         && baseline.route == self.routeChangeGeneration
                         && self.wantsPlayback && !self.isExplicitlyPausedForCurrentSelection
                         && !self.apoloAudioInterruptionActive
+                        && !self.isAudioSessionResumePendingForCurrentSelection
                         && !self.activeBackendHasPendingOperation
                         && self.isBackendAlignedWithSelection
                     if !ownsObservation {
