@@ -217,7 +217,11 @@ public enum StreamFallback: Sendable {
                 poTokenTask = Task { await provider(videoId) }
             }
             guard let poTokenTask else { return (nil, nil) }
-            let resolved = await poTokenTask.value
+            let resolved = await withTaskCancellationHandler {
+                await poTokenTask.value
+            } onCancel: {
+                poTokenTask.cancel()
+            }
             return (resolved?.playerRequestPoToken, resolved?.streamingDataPoToken)
         }
 
@@ -435,11 +439,16 @@ public enum StreamFallback: Sendable {
         _ format: Format,
         providers: StreamResolveProviders = .none
     ) async throws -> String {
+        try Task.checkCancellation()
         if let url = format.url, !url.isEmpty { return url }
         if let cipherText = format.signatureCipher ?? format.cipher,
            let cipherURL = providers.cipherURL,
            let playerJs = providers.playerJs {
-            return try await cipherURL(cipherText, await playerJs())
+            let script = try await playerJs()
+            try Task.checkCancellation()
+            let url = try await cipherURL(cipherText, script)
+            try Task.checkCancellation()
+            return url
         }
         throw StreamError.noStreamUrl
     }
