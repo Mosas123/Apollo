@@ -2924,6 +2924,12 @@ actor SharedPlaybackResolution<Value: Sendable> {
 
     func consumerCount(for key: String) -> Int { inflightResolutions[key]?.consumers.count ?? 0 }
 
+    // Tests can await the exact worker, including its registry completion,
+    // rather than guessing when a provider's return has been processed.
+    func currentWorker(for key: String) -> Task<Void, Never>? {
+        inflightResolutions[key]?.worker
+    }
+
     func resolve(
         key: String,
         operation: @escaping @Sendable () async throws -> Value
