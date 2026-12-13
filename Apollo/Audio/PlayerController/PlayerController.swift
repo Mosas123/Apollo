@@ -269,9 +269,12 @@ final class PlayerController {
 
     private func canAllocateApoloBackend(replacingActive: Bool = false) -> Bool {
         retiredApoloBackends.removeAll { $0.backend == nil }
-        let pendingRetirement = replacingActive && activeBackendHasPendingOperation ? 1 : 0
-        let stagedReservation = apoloUpgradeToken == nil ? 0 : 1
-        return retiredApoloBackends.count + pendingRetirement + stagedReservation < retiredApoloBackendLimit
+        return RendererAdmissionPolicy.allowsAllocation(
+            retained: retiredApoloBackends.count,
+            pendingRetirement: replacingActive && activeBackendHasPendingOperation,
+            stagedReservation: apoloUpgradeToken != nil,
+            limit: retiredApoloBackendLimit
+        )
     }
     private var apoloIsActive = false
     private var apoloGeneration: UInt64 = 0
@@ -3459,5 +3462,15 @@ struct SeekWatchdogBudget {
 
     func canRecover(interrupted: Bool) -> Bool {
         remaining == .zero && !interrupted
+    }
+}
+
+// MARK: - Renderer admission (standalone regression target)
+enum RendererAdmissionPolicy {
+    static func allowsAllocation(retained: Int, pendingRetirement: Bool,
+                                 stagedReservation: Bool, limit: Int) -> Bool {
+        guard retained >= 0, limit > 0, retained < limit else { return false }
+        let reservations = (pendingRetirement ? 1 : 0) + (stagedReservation ? 1 : 0)
+        return reservations < limit - retained
     }
 }
