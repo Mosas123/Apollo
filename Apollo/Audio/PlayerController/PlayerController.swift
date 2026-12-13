@@ -750,6 +750,10 @@ extension PlayerController {
         forceBackendCommand: Bool = false,
         systemRecovery: Bool = false
     ) {
+        if systemRecovery, !paused, explicitlyPausedSelectionGeneration == NowPlaying.shared.playbackGeneration {
+            Log.player.info("PLAYBACK_INTENT recovery resume blocked by explicit pause")
+            return
+        }
         if !systemRecovery {
             // Pause, Play and explicit commands must survive every async load.
             explicitlyPausedSelectionGeneration = paused
@@ -797,6 +801,7 @@ extension PlayerController {
             apoloNeedsResume = false
         }
         guard currentlyPaused != paused || forceBackendCommand
+                || (paused && !systemRecovery)
                 || apoloNeedsResume || explicitInterruptionRecovered else {
             // During a new selection's pending resolution the previous backend
             // may already be .paused while the new song's button says Pause.
@@ -2999,6 +3004,14 @@ extension PlayerController {
                 case .playing:
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
+                    if !self.wantsPlayback || self.explicitlyPausedSelectionGeneration == NowPlaying.shared.playbackGeneration {
+                        backend.pause()
+                        if self.playState.value != .paused { self.playState.send(.paused) }
+                        NowPlaying.shared.isPlaying = false
+                        if isLiveRadio { NowPlaying.shared.radioPlaybackStatus = .paused }
+                        self.updateNowPlayingProgress()
+                        continue
+                    }
                     if isLiveRadio {
                         NowPlaying.shared.radioPlaybackStatus = .live
                     }
