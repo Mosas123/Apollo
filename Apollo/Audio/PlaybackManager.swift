@@ -2171,14 +2171,16 @@ actor PlaybackManager {
                         manager.upgradeResultCache.removeAll(keepingCapacity: true)
                     }
                     manager.upgradeResultCache[videoId] = (lossy, Date())
-                    try await manager.playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration)
+                    try await manager.playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration, expectedScope: scope)
                     manager.scheduleUpgradePrefetch(videoId: videoId)
                     return lossy
                 }
                 throw error
             }
         }
-        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+        guard await isCurrentIntent(intentGeneration),
+              await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else { throw CancellationError() }
+        try Task.checkCancellation()
         return result
     }
 
@@ -2215,7 +2217,7 @@ actor PlaybackManager {
         if let upgrade = prefetchedUpgrade(videoId: videoId),
            Self.shouldPreferUpgrade(upgrade, over: result) {
             if await Self.verifyStream(upgrade.streamUrl) {
-                try await playNetworkResult(upgrade, videoId: videoId, intentGeneration: intentGeneration)
+                try await playNetworkResult(upgrade, videoId: videoId, intentGeneration: intentGeneration, expectedScope: scope)
                 scheduleUpgradePrefetch(videoId: videoId)
                 return upgrade
             }
@@ -2223,7 +2225,7 @@ actor PlaybackManager {
             upgradeResultCache[videoId] = nil
         }
         let played = try await playNetworkResult(
-            result, videoId: videoId, intentGeneration: intentGeneration
+            result, videoId: videoId, intentGeneration: intentGeneration, expectedScope: scope
         )
         // Warm this track (for replays) and the next two while it plays. Off
         // the play path: never delays audio.
@@ -2410,7 +2412,8 @@ actor PlaybackManager {
     private func playNetworkResult(
         _ result: PlaybackResult,
         videoId: String,
-        intentGeneration: Int
+        intentGeneration: Int,
+        expectedScope: StreamCache.SessionScope? = nil
     ) async throws -> PlaybackResult {
         try Task.checkCancellation()
         let snapshot: (isCurrent: Bool, song: SongItem?) = await MainActor.run {
@@ -2497,6 +2500,10 @@ actor PlaybackManager {
             )
         }
         guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+        if let expectedScope {
+            guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == expectedScope else { throw CancellationError() }
+        }
+        try Task.checkCancellation()
         let playbackURL = prebufferedURL?.absoluteString
             ?? proxyInfo?.url.absoluteString
             ?? audioResult.streamUrl
