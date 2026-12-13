@@ -1131,7 +1131,18 @@ final class NowPlaying {
                     videoId: ticket.videoId, intent: ticket.generation,
                     addonRecoveryQuality: ticket.quality, addonRecoveryTicket: ticket
                 )
-                loaded = PlayerController.shared.isBackendAlignedWithSelection
+                // MPV loadfile returns before FILE_LOADED. Wait for alignment
+                // rather than treating an accepted command as a completed load.
+                let clock = ContinuousClock()
+                let deadline = clock.now.advanced(by: .seconds(15))
+                while ownsAddonRecovery(ticket), !Task.isCancelled {
+                    if PlayerController.shared.isBackendAlignedWithSelection {
+                        loaded = true
+                        break
+                    }
+                    if clock.now >= deadline { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
             } catch {
                 Log.nowPlaying.notice("ADDON_RECOVERY failed gen=\(ticket.generation)")
             }
