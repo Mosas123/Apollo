@@ -15,6 +15,34 @@ final class SpotifyAudioResolver {
     private let cacheLimit = 512
     private var cache: [String: CacheEntry] = [:]
 
+    private struct QualityContext: Equatable {
+        let mode: MusicQualityMode
+        let hiRes: Bool
+        let atmos: Bool
+        let addons: Bool
+    }
+    private var qualityContext: QualityContext?
+
+    private func refreshQualityContext() {
+        let settings = SettingsStore.shared
+        let current = QualityContext(mode: settings.activeStreamingMode,
+                                     hiRes: settings.activeStreamingPreferHiRes,
+                                     atmos: settings.preferAtmos,
+                                     addons: settings.hasMusicAddons)
+        guard qualityContext != current else { return }
+        qualityContext = current
+        cache.removeAll()
+        let obsolete = Array(inflight.values)
+        inflight.removeAll()
+        for lookup in obsolete {
+            lookup.task.cancel()
+            for consumer in lookup.consumers.values {
+                consumer.resume(returning: nil)
+            }
+        }
+    }
+
+
     private func storeCarrier(_ song: SongItem, for id: String) {
         // RSS carriers may embed a signed audio URL. Resolve those again.
         guard !song.videoId.hasPrefix("podcast:") else { return }
@@ -47,6 +75,7 @@ final class SpotifyAudioResolver {
     }
 
     func cached(_ videoId: String) -> SongItem? {
+        refreshQualityContext()
         guard let entry = cache[videoId] else { return nil }
         guard clock.now - entry.insertedAt < .seconds(300) else {
             cache.removeValue(forKey: videoId)
@@ -117,6 +146,7 @@ final class SpotifyAudioResolver {
     }
 
     private func completeLookup(id: String, token: UUID, result: SongItem?, elapsed: Int) {
+        refreshQualityContext()
         guard let lookup = inflight[id], lookup.token == token else { return }
         inflight.removeValue(forKey: id)
         if let result { storeCarrier(result, for: id) }
