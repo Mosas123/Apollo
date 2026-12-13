@@ -11,7 +11,12 @@ import Foundation
 actor PlaybackManager {
     static let shared = PlaybackManager()
 
-    private var inflightResolutions: [String: Task<PlaybackResult, Error>] = [:]
+    private struct SharedResolution {
+        let token: UUID
+        let worker: Task<Void, Never>
+        var consumers: [UUID: CheckedContinuation<PlaybackResult, Error>]
+    }
+    private var inflightResolutions: [String: SharedResolution] = [:]
     private var albumAudioMatchCache: [String: (videoId: String?, at: Date)] = [:]
 
 
@@ -2143,22 +2148,9 @@ actor PlaybackManager {
             videoId: videoId,
             intentGeneration: intentGeneration
         )
-        if let existing = inflightResolutions[key] {
-            let waitStart = PlaybackPerf.now()
-            let result = try await existing.value
-            guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
-            PlaybackPerf.step(
-                generation: intentGeneration,
-                "joinedInflightResolve",
-                videoId: videoId,
-                stepMs: PlaybackPerf.elapsedMs(since: waitStart)
-            )
-            return result
-        }
-
-        let task = Task { [self] in
+        let result = try await sharedResolution(key: key) { [self] in
             do {
-                return try await resolveAndPlayFromNetwork(
+                return try await self.resolveAndPlayFromNetwork(
                     videoId: videoId,
                     intentGeneration: intentGeneration
                 )
@@ -2179,9 +2171,8 @@ actor PlaybackManager {
                 throw error
             }
         }
-        inflightResolutions[key] = task
-        defer { clearInflight(key: key) }
-        return try await task.value
+        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+        return result
     }
 
     /// Runs the client fallback chain for playback. Only called once per
@@ -2682,8 +2673,61 @@ actor PlaybackManager {
         await StreamPrebuffer.shared.warm(videoId: videoId, result: result)
     }
 
-    private func clearInflight(key: String) {
+    /// Each caller owns its own continuation. Only the last cancellation
+    /// cancels the underlying worker. Tokens fence late worker completions.
+    private func sharedResolution(
+        key: String,
+        operation: @escaping @Sendable () async throws -> PlaybackResult
+    ) async throws -> PlaybackResult {
+        let consumer = UUID()
+        let result = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PlaybackResult, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if var existing = inflightResolutions[key] {
+                    existing.consumers[consumer] = continuation
+                    inflightResolutions[key] = existing
+                    return
+                }
+                let token = UUID()
+                let worker = Task { [self] in
+                    let outcome: Result<PlaybackResult, Error>
+                    do { outcome = .success(try await operation()) }
+                    catch { outcome = .failure(error) }
+                    self.finishSharedResolution(key: key, token: token, outcome: outcome)
+                }
+                inflightResolutions[key] = SharedResolution(
+                    token: token, worker: worker, consumers: [consumer: continuation]
+                )
+            }
+        } onCancel: {
+            Task { await self.cancelSharedResolution(key: key, consumer: consumer) }
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
+    private func cancelSharedResolution(key: String, consumer: UUID) {
+        guard var entry = inflightResolutions[key],
+              let continuation = entry.consumers.removeValue(forKey: consumer) else { return }
+        if entry.consumers.isEmpty {
+            inflightResolutions.removeValue(forKey: key)
+            entry.worker.cancel()
+        } else {
+            inflightResolutions[key] = entry
+        }
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func finishSharedResolution(key: String, token: UUID, outcome: Result<PlaybackResult, Error>) {
+        guard let entry = inflightResolutions[key], entry.token == token else { return }
         inflightResolutions.removeValue(forKey: key)
+        for continuation in entry.consumers.values {
+            continuation.resume(with: outcome)
+        }
     }
 
     /// Queue song for resolve-time metadata (artists, artwork, video type).
@@ -2863,16 +2907,10 @@ actor PlaybackManager {
         if quality == .lossless { quality = .high }
         let key = resolutionKey(videoId: videoId, forDownload: forDownload)
             + (forDownload ? ":\(quality.rawValue)" : "")
-        if let existing = inflightResolutions[key] {
-            return try await existing.value
+        let requestedQuality = quality
+        return try await sharedResolution(key: key) { [self] in
+            try await self.resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: forDownload, downloadQuality: requestedQuality)
         }
-
-        let task = Task { [self] in
-            try await resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: forDownload, downloadQuality: quality)
-        }
-        inflightResolutions[key] = task
-        defer { clearInflight(key: key) }
-        return try await task.value
     }
 
     private func resolveFromNetwork(videoId: String, preferredFormat: Format?, forDownload: Bool, downloadQuality: DownloadQuality) async throws -> PlaybackResult {
