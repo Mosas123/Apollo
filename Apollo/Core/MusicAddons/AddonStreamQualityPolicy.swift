@@ -68,6 +68,13 @@ struct AddonStreamQualityPolicy: Sendable {
         }
     }
 
+    /// The AAC fallback must use the same declared-quality gate for fresh
+    /// and cached streams; High alone is not sufficient.
+    static func acceptsHighFallback(_ stream: AddonStream) -> Bool {
+        !stream.isEncrypted && stream.qualityTier == "High"
+            && Self(mode: .high, preferHiRes: false, preferAtmos: false).accepts(stream)
+    }
+
     /// Rank *accepted* sources. Atmos and Hi-Res are never implicitly better
     /// unless allowed by their own opt-in controls.
     func rank(_ stream: AddonStream) -> Int {
