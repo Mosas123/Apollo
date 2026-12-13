@@ -268,6 +268,24 @@ enum TextMatch {
 }
 
 extension TextMatch {
+    /// At most three distinct queries; candidate verification is independent.
+    static func carrierSearchQueries(title: String, artists: [String], album: String?) -> [String] {
+        let title = queryTitle(title)
+        guard !title.isEmpty else { return [] }
+        let acts = performerActs(artists)
+        var queries: [String] = []
+        func add(_ parts: [String]) {
+            let query = parts.filter { !$0.isEmpty }.joined(separator: " ")
+            if !query.isEmpty, !queries.contains(query) { queries.append(query) }
+        }
+        add([title, acts.first ?? ""])
+        if acts.count > 1 { add([title, acts[1]]) }
+        if let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty {
+            add([title, acts.first ?? "", album])
+        }
+        return queries
+    }
+
     struct RecordingQuery {
         let title: String
         let artist: String
