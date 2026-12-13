@@ -271,3 +271,56 @@ enum QueuePositionPolicy {
         return order.map { positions[$0] }
     }
 }
+
+/// A single consumer's deadline never cancels its shared producer.
+enum PlaybackBudgetWait {
+    static func value<Value: Sendable>(of task: Task<Value?, Never>, seconds: Double) async -> Value? {
+        guard !Task.isCancelled, seconds.isFinite, seconds > 0 else { return nil }
+        let race = Race<Value>()
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Task { await race.start(continuation, task: task, seconds: seconds) }
+            }
+        } onCancel: {
+            Task { await race.finish(nil) }
+        }
+        return Task.isCancelled ? nil : result
+    }
+
+    private actor Race<Value: Sendable> {
+        private var continuation: CheckedContinuation<Value?, Never>?
+        private var timer: Task<Void, Never>?
+        private var finished = false
+
+        func start(_ continuation: CheckedContinuation<Value?, Never>,
+                   task: Task<Value?, Never>, seconds: Double) {
+            guard !finished else {
+                continuation.resume(returning: nil)
+                return
+            }
+            self.continuation = continuation
+            timer = Task { [weak self] in
+                do {
+                    try await Task.sleep(for: .seconds(seconds))
+                } catch {
+                    return
+                }
+                await self?.finish(nil)
+            }
+            Task { [weak self] in
+                let result = await task.value
+                await self?.finish(result)
+            }
+        }
+
+        func finish(_ value: Value?) {
+            guard !finished else { return }
+            finished = true
+            timer?.cancel()
+            timer = nil
+            let pending = continuation
+            continuation = nil
+            pending?.resume(returning: value)
+        }
+    }
+}
