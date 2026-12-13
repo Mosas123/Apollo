@@ -156,4 +156,16 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/QueueTerminalMetadataChecks.swift" \
   -o "$work/QueueTerminalMetadataChecks"
 "$work/QueueTerminalMetadataChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3'
+# S9.3.5.2: reuse historical regression suites without changing their cases.
+bash "$root/scripts/test-sponsorblock-source-scope.sh"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Audio/PlaybackIntentGuard.swift" \
+  "$root/Apollo/Playback/ListeningTimeAccumulator.swift" \
+  "$root/Apollo/Audio/PlayerController/ApoloFiniteAudioWatchdog.swift" \
+  "$root/Apollo/SponsorBlock/SponsorBlockSkipPolicy.swift" \
+  "$root/tests/Playback/PlaybackGuardChecks.swift" \
+  "$root/tests/Playback/ListeningTimeChecks.swift" \
+  -o "$work/HistoricalPlaybackGuardChecks"
+"$work/HistoricalPlaybackGuardChecks"
+echo 'S93_HISTORICAL_EOF_REGRESSION_PASS suites=2'
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2'
