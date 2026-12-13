@@ -118,6 +118,7 @@ public enum StreamResolver: Sendable {
         options: StreamResolveOptions = .default,
         providers: StreamResolveProviders = .none
     ) async throws -> PlaybackResult {
+        try Task.checkCancellation()
         ApolloTubeLog.debug("Resolving videoId=\(videoId) client=\(client.clientName) v\(client.clientVersion)")
         let stepStart = ProcessInfo.processInfo.systemUptime
         func msSince(_ start: TimeInterval) -> Int {
@@ -137,6 +138,7 @@ public enum StreamResolver: Sendable {
             signatureTimestamp = nil
         }
 
+        try Task.checkCancellation()
         let httpStart = ProcessInfo.processInfo.systemUptime
         let response: PlayerResponse = try await innerTube.playerResponse(
             videoId: videoId,
@@ -146,6 +148,7 @@ public enum StreamResolver: Sendable {
                 poToken: options.poToken
             )
         )
+        try Task.checkCancellation()
         let httpMs = msSince(httpStart)
 
         guard let playabilityStatus = response.playabilityStatus else {
@@ -156,10 +159,10 @@ public enum StreamResolver: Sendable {
             let reason = playabilityStatus.reason ?? "Unknown"
             // Tolerate non-OK clients that still return formats.
             guard client.skipPlayerResponseValidation else {
-                ApolloTubeLog.error("Not playable: status=\(playabilityStatus.status ?? "?") reason=\(reason)")
+                ApolloTubeLog.error("Not playable: \(StreamFailureKind.classify(StreamError.unplayable(reason: reason)).rawValue)")
                 throw StreamError.unplayable(reason: reason)
             }
-            ApolloTubeLog.notice("Status=\(playabilityStatus.status ?? "?") (\(reason)) - attempting formats anyway")
+            ApolloTubeLog.notice("Non-OK playability status; checking returned formats")
         } else {
             ApolloTubeLog.debug("Playable: status=OK")
         }
@@ -210,7 +213,7 @@ public enum StreamResolver: Sendable {
         var cipherMs = 0
         if let url = selectedFormat.url, !url.isEmpty {
             streamUrl = url
-            ApolloTubeLog.debug("Direct URL: \(streamUrl.prefix(120))...")
+            ApolloTubeLog.debug("Direct stream URL available")
         } else if let cipherText = selectedFormat.signatureCipher ?? selectedFormat.cipher {
             ApolloTubeLog.debug("Format requires cipher deobfuscation")
             let cipherStart = ProcessInfo.processInfo.systemUptime
@@ -218,9 +221,11 @@ public enum StreamResolver: Sendable {
                 throw StreamError.noStreamUrl
             }
             let playerJsContent = try await playerJs()
+            try Task.checkCancellation()
             streamUrl = try await cipherURL(cipherText, playerJsContent)
+            try Task.checkCancellation()
             cipherMs = msSince(cipherStart)
-            ApolloTubeLog.debug("Resolved cipher URL: \(streamUrl.prefix(120))...")
+            ApolloTubeLog.debug("Cipher stream URL resolved")
         } else {
             throw StreamError.noStreamUrl
         }
@@ -268,6 +273,7 @@ public enum StreamResolver: Sendable {
         )
         ApolloTubeLog.debug("musicVideoType=\(musicVideoType ?? "nil")")
 
+        try Task.checkCancellation()
         if let duration, let resolvedVideoId = videoDetails?.videoId {
             DurationCache.set(resolvedVideoId, duration)
         }
@@ -283,6 +289,7 @@ public enum StreamResolver: Sendable {
             loudnessDb: result.loudnessDb,
             playbackUrl: response.playbackTracking?.videostatsPlaybackUrl?.baseUrl
         ))
+        try Task.checkCancellation()
         let handlerMs = msSince(handlerStart)
 
         ApolloTubeLog.notice(
