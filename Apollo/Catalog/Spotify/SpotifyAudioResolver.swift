@@ -299,6 +299,8 @@ final class SpotifyAudioResolver {
         let wantedTitle = TextMatch.normalizeTitle(song.title)
         let wantedArtist = song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
         let wantedArtists = song.artists.map(\.name)
+        // Never bypass performer verification when the first credit is blank.
+        guard !TextMatch.performerActs(wantedArtists).isEmpty else { return nil }
         var otherPerformers = 0
 
         let scored = candidates.compactMap { candidate -> (SongItem, Int)? in
@@ -334,15 +336,13 @@ final class SpotifyAudioResolver {
                 return nil
             }
 
-            if !wantedArtist.isEmpty {
-                // The same title by another performer is another song: it must
-                // never play in its place, whatever its duration.
-                guard TextMatch.sharePerformer(wantedArtists, candidate.artists.map(\.name)) else {
-                    otherPerformers += 1
-                    return nil
-                }
-                score += artist == wantedArtist ? 40 : 20
+            // Require performer evidence for every candidate, including when
+            // a valid secondary credit follows an empty primary credit.
+            guard TextMatch.sharePerformer(wantedArtists, candidate.artists.map(\.name)) else {
+                otherPerformers += 1
+                return nil
             }
+            score += !wantedArtist.isEmpty && artist == wantedArtist ? 40 : 20
 
             if song.duration > 0, candidate.duration > 0 {
                 // A music video with an intro or a skit is not the track.
