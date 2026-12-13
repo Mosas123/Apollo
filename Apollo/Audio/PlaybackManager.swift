@@ -1307,14 +1307,19 @@ actor PlaybackManager {
             let upgradesEnabled = SettingsStore.shared.upgradeDuringPlayback
             let mode = SettingsStore.shared.activeStreamingMode
             if upgradesEnabled, (self.addonPreference != nil || (self.allowsFastLossyStart && self.prefers320FastStart)) {
-                let intentGen = await MainActor.run { NowPlaying.shared.playbackGeneration }
+                let selection = await MainActor.run {
+                    (NowPlaying.shared.videoId, NowPlaying.shared.playbackGeneration)
+                }
+                guard !Task.isCancelled, selection.0 == videoId else { return }
+                let intentGen = selection.1
                 let cachedIsLossless = self.upgradeResultCache[videoId].map { Self.isLosslessResult($0.result) } ?? false
                 let needsFetch = (mode == .high || self.addonPreference == nil)
                     ? (self.upgradeResultCache[videoId] == nil)
                     : !cachedIsLossless
                 if needsFetch {
                     await MainActor.run {
-                        if NowPlaying.shared.videoId == videoId {
+                        if !Task.isCancelled, NowPlaying.shared.videoId == videoId,
+                           NowPlaying.shared.playbackGeneration == intentGen {
                             NowPlaying.shared.isUpgradingQuality = true
                         }
                     }
