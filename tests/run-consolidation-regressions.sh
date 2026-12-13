@@ -31,7 +31,8 @@ for name in BudgetWait CacheFreshness InterruptionRecovery PrefetchOwnership Qua
   run "$name" "$policy" "tests/Playback/${name}Checks.swift"
 done
 run AddonRecovery Apollo/Audio/AddonFailureRecovery.swift tests/Playback/AddonRecoveryChecks.swift
-run AudioCarrierMatch Apollo/Core/Metadata/TextMatch.swift tests/Metadata/AudioCarrierMatchChecks.swift
+run AudioCarrierMatch Apollo/Core/Metadata/TextMatch.swift \
+  ApolloTube/ApolloTube/Sync/ArtistCredits.swift tests/Metadata/AudioCarrierMatchChecks.swift
 extract Apollo/Audio/PlaybackManager.swift SharedPlaybackResolution "$work/SharedPlaybackResolution.swift"
 run SharedPlaybackResolution "$work/SharedPlaybackResolution.swift" tests/Playback/SharedPlaybackResolutionChecks.swift
 for name in RendererAdmissionPolicy SeekWatchdogBudget; do
