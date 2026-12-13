@@ -30,6 +30,19 @@ struct SharedPlaybackResolutionChecks {
         } catch is CancellationError {}
     }
     static func main() async throws {
+        // An independent watchdog bounds even a stuck continuation.
+        // A task-group timeout would still wait for an uncooperative child.
+        let watchdog = Task.detached {
+            do {
+                try await Task.sleep(for: .seconds(120))
+                fatalError("SHARED_PLAYBACK_RESOLUTION_TIMEOUT")
+            } catch is CancellationError {
+                return
+            } catch {
+                fatalError("Unexpected watchdog failure")
+            }
+        }
+        defer { watchdog.cancel() }
         for _ in 0..<32 {
             let registry = SharedPlaybackResolution<Int>()
             let hold = HeldWorker()
