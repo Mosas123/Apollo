@@ -49,6 +49,7 @@ public actor InnerTubeClient {
 
     /// New default locale (and Accept-Language) for future requests.
     public func updateLocale(_ locale: YouTubeLocale) {
+        if config.defaultLocale != locale { authRevision &+= 1 }
         config.defaultLocale = locale
         config.acceptLanguage = "en-\(locale.gl),en;q=0.9"
     }
