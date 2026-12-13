@@ -182,4 +182,14 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/EclipseRecordingIdentityChecks.swift" \
   -o "$work/EclipseRecordingIdentityChecks"
 "$work/EclipseRecordingIdentityChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1'
+{
+  printf 'import Foundation\n'
+  sed -n '/^enum AddonStreamQuality: String, Sendable {/,/^}$/p; /^struct AddonStream: Sendable {/,/^}$/p' "$root/Apollo/Core/MusicAddons/MusicAddonClient.swift"
+} > "$work/EclipseAACStreamExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$work/EclipseAACStreamExtract.swift" \
+  "$root/Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift" \
+  "$root/tests/Playback/EclipseAACQualityChecks.swift" \
+  -o "$work/EclipseAACQualityChecks"
+"$work/EclipseAACQualityChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1'
