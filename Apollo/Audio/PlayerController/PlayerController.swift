@@ -3164,6 +3164,18 @@ extension PlayerController {
                             + "elapsedPlaying=\(elapsedPlaying) early=\(early) "
                             + "desired=\(self.wantsPlayback)"
                     )
+                    if !isLiveRadio, PlaybackEndEvidence.shouldRecoverAfterSeek(
+                        decoderPosition: decoderPosition,
+                        backendDuration: mediaDuration,
+                        recentSeekTarget: self.pendingSeek.flatMap { Date() < $0.deadline ? $0.target : nil },
+                        desiredPlaying: self.wantsPlayback && !self.isExplicitlyPausedForCurrentSelection,
+                        interruptionActive: self.apoloAudioInterruptionActive
+                    ) {
+                        Log.player.warning("APOLO_BETA early finish after seek; using mpv fallback")
+                        self.fallbackFromApolo(url: url, videoId: videoId, generation: generation,
+                                               confirmedPosition: decoderPosition)
+                        return
+                    }
                     if isLiveRadio {
                         // A live station ending is a stream error, not an EOF
                         // that advances the user's music queue.
