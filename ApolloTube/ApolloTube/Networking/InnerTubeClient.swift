@@ -17,6 +17,7 @@ public actor InnerTubeClient {
     private let decoder: JSONDecoder
 
     var auth: AuthState
+    private var authRevision: UInt64 = 0
 
     public init(config: ApolloTubeConfig, auth: AuthState = .guest) {
         self.config = config
@@ -34,7 +35,12 @@ public actor InnerTubeClient {
     // MARK: - Auth
 
     public func updateAuth(_ auth: AuthState) {
+        if self.auth != auth { authRevision &+= 1 }
         self.auth = auth
+    }
+
+    public func streamSessionSnapshot() -> (revision: UInt64, anonymous: Bool) {
+        (authRevision, auth.cookies.isEmpty && auth.sapisid == nil && auth.dataSyncId == nil)
     }
 
     public func currentAuth() -> AuthState {
@@ -187,12 +193,15 @@ public actor InnerTubeClient {
         client: YouTubeClient?,
         retryPolicy: RetryPolicy = .innerTube
     ) async throws -> TubeJSON {
+        let revision = authRevision
         let data = try await postData(endpoint: endpoint, body: body, client: client, retryPolicy: retryPolicy)
+        try Task.checkCancellation()
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw InnerTubeError.decodingFailed
         }
         // Every response carries the visitor id; keep the latest for later calls.
-        if let responseContext = json["responseContext"] as? [String: Any],
+        if revision == authRevision,
+           let responseContext = json["responseContext"] as? [String: Any],
            let visitorData = responseContext["visitorData"] as? String {
             auth.visitorData = visitorData
         }
@@ -260,8 +269,7 @@ public actor InnerTubeClient {
                 + " bytes=\(data.count) contentType=\(contentType) headers=[\(responseHeaders)]"
         )
         guard (200 ... 299).contains(httpResponse.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? "<binary>"
-            ApolloTubeLog.error("[HTTP][\(requestID)] errorBody=\(body.prefix(1000))")
+            ApolloTubeLog.error("[HTTP][\(requestID)] request failed status=\(status)")
             throw InnerTubeError.httpError(statusCode: httpResponse.statusCode, data: data)
         }
         return data
