@@ -24,5 +24,24 @@ struct EclipseRecordingIdentityChecks {
             precondition(EclipseRecordingIdentity.normalizedISRC(input) == expected)
         }
         print("ECLIPSE_ISRC_NORMALIZATION_PASS cases=\(rows.count)")
+        let pairs: [(String?, String?, Bool)] = [
+            ("USRC11903813", "USRC11903813", true),
+            ("us-rc1-19-03813", "USRC11903813", true),
+            ("USRC11903813", "USRC11903814", false),
+            ("USRC11903813", nil, true),
+            (nil, "USRC11903813", true),
+            (nil, nil, true),
+            ("invalid", "USRC11903813", true),
+            ("USRC11903813", "invalid", true)
+        ]
+        for (wanted, candidate, expected) in pairs {
+            precondition(EclipseRecordingIdentity.allowsCandidate(wanted: wanted, candidate: candidate) == expected)
+        }
+        let key = EclipseRecordingIdentity.cacheComponent("USRC11903813")
+        precondition(key == EclipseRecordingIdentity.cacheComponent("us-rc1-19-03813"))
+        precondition(key != EclipseRecordingIdentity.cacheComponent("USRC11903814"))
+        precondition(key != EclipseRecordingIdentity.cacheComponent(nil))
+        precondition(EclipseRecordingIdentity.cacheComponent(nil) == EclipseRecordingIdentity.cacheComponent("invalid"))
+        print("ECLIPSE_ISRC_MATCH_CACHE_PASS cases=\(pairs.count + 4)")
     }
 }
