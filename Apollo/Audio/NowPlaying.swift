@@ -1066,6 +1066,9 @@ final class NowPlaying {
             isPlaying = false
             return
         }
+        guard self.videoId == videoId else { return }
+        let recoveryQuality = MusicPlaybackIdentity.isAddon(videoId)
+            ? AddonRecoveryQuality(badge: qualityBadgeLabel, lossless: currentLosslessLabel) : nil
         PlayerController.shared.handleVideoStreamFailure()
         if let last = lastFailureAt[videoId], Date().timeIntervalSince(last) < 30 {
             isPlaying = false
@@ -1080,6 +1083,7 @@ final class NowPlaying {
         Log.nowPlaying.notice("Stream failed mid-play, re-resolving \(videoId)")
         let intent = playbackGeneration
         Task {
+            guard self.videoId == videoId, self.playbackGeneration == intent else { return }
             if MusicPlaybackIdentity.isYouTube(videoId) {
                 await PlayerConfigStore.shared.notifyStreamRejection()
             }
@@ -1087,7 +1091,8 @@ final class NowPlaying {
             do {
                 try await PlaybackManager.shared.resolveAndPlay(
                     videoId: videoId,
-                    intent: intent
+                    intent: intent,
+                    addonRecoveryQuality: recoveryQuality
                 )
                 // A resolved URL is not proof of audible playback. Keep the
                 // 30-second cooldown so an Apolo -> mpv -> resolve failure
@@ -1095,8 +1100,8 @@ final class NowPlaying {
             } catch is CancellationError {
                 return
             } catch {
-                Log.nowPlaying.error("Mid-play recovery failed: \(error)")
-                if self.videoId == videoId {
+                Log.nowPlaying.error("Mid-play recovery failed gen=\(intent)")
+                if self.videoId == videoId, self.playbackGeneration == intent {
                     isPlaying = false
                 }
             }
