@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# S9.3.1: standalone experiment. No app build or IPA.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+swift --version
+for name in PlaybackEventCancellationBaseline PlaybackEventPersistenceA1; do
+  swiftc -swift-version 6 -strict-concurrency=complete \
+    "$root/tests/Playback/$name.swift" -o "$work/$name"
+  "$work/$name"
+done
+mkdir -p "$work/grdb/Sources/EventLab"
+cp "$root/tests/Playback/PlaybackEventGRDBChecks.swift" "$work/grdb/Sources/EventLab/main.swift"
+# Use the same GRDB revision as Apollo's checked-in Package.resolved.
+cat > "$work/grdb/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+    name: "PlaybackEventLab",
+    platforms: [.macOS(.v14)],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift.git", revision: "92a554cd0d5e8d67cb18993c6054e73fe42c066c")
+    ],
+    targets: [
+        .executableTarget(name: "EventLab", dependencies: [
+            .product(name: "GRDB", package: "GRDB.swift")
+        ], swiftSettings: [.unsafeFlags(["-parse-as-library"])])
+    ]
+)
+SWIFT
+swift run --package-path "$work/grdb" EventLab
+echo 'PLAYBACK_EVENT_LAB_PASS suites=3'
