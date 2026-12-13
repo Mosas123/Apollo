@@ -355,6 +355,16 @@ actor PlaybackManager {
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var inflightLossyPriority: [String: EclipseStreamGate.LookupPriority] = [:]
     private var recoverableLosslessMisses: Set<String> = []
+
+    // Retry hints are opportunistic, not persistent playback history.
+    private func rememberRecoverableLosslessMiss(_ videoId: String) {
+        if !recoverableLosslessMisses.contains(videoId),
+           recoverableLosslessMisses.count >= 200,
+           let victim = recoverableLosslessMisses.first {
+            recoverableLosslessMisses.remove(victim)
+        }
+        recoverableLosslessMisses.insert(videoId)
+    }
     private var resolvedSourceNames: [String: String] = [:]
     private var queueObserver: NSObjectProtocol?
     private var queueChangeTask: Task<Void, Never>?
@@ -859,7 +869,7 @@ actor PlaybackManager {
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
         recoverableLosslessMisses.remove(videoId)
         guard let song = await enrichedLookupSong(for: videoId) else {
-            recoverableLosslessMisses.insert(videoId)
+            rememberRecoverableLosslessMiss(videoId)
             return nil
         }
         let hadCompleteMetadata = !song.artists.isEmpty
@@ -875,7 +885,7 @@ actor PlaybackManager {
               ) else {
             // Only retry a clean empty response if track metadata wasn't complete yet.
             if !hadCompleteMetadata {
-                recoverableLosslessMisses.insert(videoId)
+                rememberRecoverableLosslessMiss(videoId)
             }
             return nil
         }
@@ -886,7 +896,7 @@ actor PlaybackManager {
         guard case .url(let url) = match.stream.kind,
               let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
             // Add-on matched a lossless stream, but the link isn't readable yet (e.g. warming).
-            recoverableLosslessMisses.insert(videoId)
+            rememberRecoverableLosslessMiss(videoId)
             return nil
         }
         if let name = await addonName(for: match.track.installationKey) {
@@ -1378,7 +1388,7 @@ actor PlaybackManager {
                         }
                         swapped = await self.applyUpgradeIfEnabled(lateResult, videoId: videoId)
                         if !swapped, Self.tierRank(Self.qualityLabel(lateResult)) >= 2 {
-                            self.recoverableLosslessMisses.insert(videoId)
+                            self.rememberRecoverableLosslessMiss(videoId)
                         }
                         currentRank = await MainActor.run {
                             Self.tierRank(NowPlaying.shared.qualityBadgeLabel)
@@ -1442,7 +1452,7 @@ actor PlaybackManager {
                                 }
                                 if didSwap && newRank >= 2 { break }
                                 if Self.tierRank(Self.qualityLabel(retryResult)) >= 2 {
-                                    self.recoverableLosslessMisses.insert(videoId)
+                                    self.rememberRecoverableLosslessMiss(videoId)
                                 }
                             }
                             if !self.recoverableLosslessMisses.contains(videoId) {
