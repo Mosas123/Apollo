@@ -841,7 +841,7 @@ extension PlayerController {
         apoloSeekWatchdog?.cancel()
         apoloSeekWatchdog = Task { @MainActor [weak self] in
             let clock = ContinuousClock()
-            var remaining: Duration = .seconds(30)
+            var budget = SeekWatchdogBudget(limit: .seconds(30))
             while true {
                 guard let self, !Task.isCancelled,
                       self.apoloSeekWorkerToken == token,
@@ -853,13 +853,14 @@ extension PlayerController {
                 let interruptionRevision = self.audioInterruptionRevision
                 // Expiry is evaluated only when the interruption is inactive,
                 // including when the remaining budget has already reached zero.
-                if remaining <= .zero && !wasInterrupted { break }
+                if budget.canRecover(interrupted: wasInterrupted) { break }
                 let started = clock.now
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                if !wasInterrupted && !self.apoloAudioInterruptionActive,
-                   interruptionRevision == self.audioInterruptionRevision {
-                    remaining = max(.zero, remaining - started.duration(to: clock.now))
-                }
+                budget.observe(elapsed: started.duration(to: clock.now),
+                               interruptedBefore: wasInterrupted,
+                               interruptedAfter: self.apoloAudioInterruptionActive,
+                               revisionBefore: interruptionRevision,
+                               revisionAfter: self.audioInterruptionRevision)
             }
             guard let self, !Task.isCancelled,
                   self.apoloSeekWorkerToken == token,
@@ -3291,5 +3292,24 @@ extension PlayerController {
                 intentGeneration: fallbackSelection
             )
         }
+    }
+}
+
+// MARK: - Seek watchdog budget (standalone regression target)
+struct SeekWatchdogBudget {
+    private(set) var remaining: Duration
+
+    init(limit: Duration) { remaining = max(.zero, limit) }
+
+    mutating func observe(elapsed: Duration, interruptedBefore: Bool,
+                          interruptedAfter: Bool, revisionBefore: UInt64,
+                          revisionAfter: UInt64) {
+        guard !interruptedBefore, !interruptedAfter,
+              revisionBefore == revisionAfter else { return }
+        remaining = max(.zero, remaining - max(.zero, elapsed))
+    }
+
+    func canRecover(interrupted: Bool) -> Bool {
+        remaining == .zero && !interrupted
     }
 }
