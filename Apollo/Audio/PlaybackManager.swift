@@ -238,7 +238,8 @@ actor PlaybackManager {
 
     /// Reads a Stremio music addon: resolves the stream URL and maps its
     /// declared quality into the player badge.
-    private func resolveAddon(videoId: String, song fallbackSong: SongItem? = nil) async throws -> PlaybackResult {
+    private func resolveAddon(videoId: String, song fallbackSong: SongItem? = nil,
+                              recoveryQuality: AddonRecoveryQuality? = nil) async throws -> PlaybackResult {
         guard let ref = AddonPlaybackID.decode(videoId),
               let installation = await MainActor.run(body: {
                   MusicAddonsStore.shared.installation(key: ref.k)
@@ -263,7 +264,10 @@ actor PlaybackManager {
             quality: policy.requestedQuality,
             allowHiRes: policy.allowHiRes,
             requireLossless: policy.mode == .cd || policy.mode == .lossless
+                || recoveryQuality?.requiresLossless == true
         )
+        try Task.checkCancellation()
+        guard stream.isFresh() else { throw MusicAddonClientError.expiredStream }
         guard !stream.isEncrypted, policy.accepts(stream) else {
             Log.player.info(
                 "ADDON_QUALITY_REJECT mode=\(policy.mode.rawValue) " +
@@ -1663,11 +1667,27 @@ actor PlaybackManager {
         }
     }
 
+    /// Renew a direct addon source without silently reducing its quality.
+    private func resolveDirectAddonRecovery(videoId: String, quality: AddonRecoveryQuality) async throws -> PlaybackResult {
+        guard MusicPlaybackIdentity.isAddon(videoId) else { throw MusicCatalogError.unavailableTrack }
+        let result = try await resolveAddon(videoId: videoId, recoveryQuality: quality)
+        try Task.checkCancellation()
+        guard result.videoId == videoId,
+              quality.accepts(badge: Self.qualityLabel(result), lossless: Self.losslessLabel(result), mime: result.mimeType),
+              let url = URL(string: result.streamUrl),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host != nil, url.user == nil, url.password == nil else {
+            throw MusicCatalogError.unavailableTrack
+        }
+        return result
+    }
+
     /// Resolve a video and start playback. Returns the result used, or throws.
     @discardableResult
     func resolveAndPlay(
         videoId: String,
-        intent: Int? = nil
+        intent: Int? = nil,
+        addonRecoveryQuality: AddonRecoveryQuality? = nil
     ) async throws -> PlaybackResult {
         let intentGeneration: Int
         if let intent {
@@ -1751,7 +1771,11 @@ actor PlaybackManager {
             } else if MusicPlaybackIdentity.isJioSaavn(videoId) {
                 result = try await resolveJioSaavn(videoId: videoId)
             } else if MusicPlaybackIdentity.isAddon(videoId) {
-                result = try await resolveAddon(videoId: videoId)
+                if let addonRecoveryQuality {
+                    result = try await resolveDirectAddonRecovery(videoId: videoId, quality: addonRecoveryQuality)
+                } else {
+                    result = try await resolveAddon(videoId: videoId)
+                }
             } else if MusicPlaybackIdentity.isPodcast(videoId) {
                 result = try await resolvePodcast(videoId: videoId)
             } else {
