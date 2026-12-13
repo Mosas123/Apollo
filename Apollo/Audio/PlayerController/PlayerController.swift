@@ -835,8 +835,7 @@ extension PlayerController {
         apoloSeekWatchdog = Task { @MainActor [weak self] in
             let clock = ContinuousClock()
             var remaining: Duration = .seconds(30)
-            while remaining > .zero {
-                let started = clock.now
+            while true {
                 guard let self, !Task.isCancelled,
                       self.apoloSeekWorkerToken == token,
                       self.apoloIsActive, self.apoloGeneration == generation,
@@ -844,10 +843,13 @@ extension PlayerController {
                       NowPlaying.shared.playbackGeneration == selection,
                       NowPlaying.shared.videoId == id else { return }
                 let wasInterrupted = self.apoloAudioInterruptionActive
+                // Expiry is evaluated only when the interruption is inactive,
+                // including when the remaining budget has already reached zero.
+                if remaining <= .zero && !wasInterrupted { break }
+                let started = clock.now
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                // Do not consume the recovery budget during an iOS interruption.
                 if !wasInterrupted && !self.apoloAudioInterruptionActive {
-                    remaining -= started.duration(to: clock.now)
+                    remaining = max(.zero, remaining - started.duration(to: clock.now))
                 }
             }
             guard let self, !Task.isCancelled,
@@ -856,6 +858,7 @@ extension PlayerController {
                   self.playRequestSerial == source,
                   NowPlaying.shared.playbackGeneration == selection,
                   NowPlaying.shared.videoId == id,
+                  !self.apoloAudioInterruptionActive,
                   self.isBackendAlignedWithSelection,
                   let backend = self.apoloSeekExecutingBackend,
                   self.apoloBackend === backend,
