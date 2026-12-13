@@ -69,7 +69,8 @@ enum AddonSourceResolver {
         for song: SongItem,
         requireCD: Bool = false,
         preferAtmos: Bool = false,
-        preferHiRes: Bool = false
+        preferHiRes: Bool = false,
+        priority: EclipseStreamGate.Priority = .normal
     ) async -> Match? {
         let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
         guard !installations.isEmpty else { return nil }
@@ -103,7 +104,8 @@ enum AddonSourceResolver {
                 criteria: criteria,
                 requireCD: requireCD,
                 preferAtmos: preferAtmos,
-                preferHiRes: preferHiRes
+                preferHiRes: preferHiRes,
+                priority: priority
             ) {
                 await AddonMatchCache.shared.store(match, for: cacheKey)
                 return match
@@ -153,7 +155,8 @@ enum AddonSourceResolver {
         criteria: Criteria,
         requireCD: Bool,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        priority: EclipseStreamGate.Priority
     ) async -> Match? {
         let maxRank = preferAtmos ? 5 : (preferHiRes ? 4 : 3)
         guard !installations.isEmpty else { return nil }
@@ -166,7 +169,8 @@ enum AddonSourceResolver {
                         criteria: criteria,
                         requireCD: requireCD,
                         preferAtmos: preferAtmos,
-                        preferHiRes: preferHiRes
+                        preferHiRes: preferHiRes,
+                        priority: priority
                     )
                     return (installation.key, result, CFAbsoluteTimeGetCurrent() - started)
                 }
@@ -193,7 +197,7 @@ enum AddonSourceResolver {
     /// AAC 320 fallback: same metadata matching, but asks the addon for its
     /// lossy 320 copy. Used when no FLAC worked and JioSaavn may not have it.
     @MainActor
-    static func bestLossyMatch(for song: SongItem) async -> Match? {
+    static func bestLossyMatch(for song: SongItem, priority: EclipseStreamGate.Priority = .normal) async -> Match? {
         let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
             .filter(\.audioCapabilities.aac320)
         guard !installations.isEmpty else { return nil }
@@ -219,7 +223,7 @@ enum AddonSourceResolver {
             for installation in sorted {
                 group.addTask {
                     let started = CFAbsoluteTimeGetCurrent()
-                    let match = await bestLossyMatch(in: installation, criteria: criteria)
+                    let match = await bestLossyMatch(in: installation, criteria: criteria, priority: priority)
                     return (installation.key, match, CFAbsoluteTimeGetCurrent() - started)
                 }
             }
@@ -238,7 +242,8 @@ enum AddonSourceResolver {
 
     private static func bestLossyMatch(
         in installation: MusicAddonInstallation,
-        criteria: Criteria
+        criteria: Criteria,
+        priority: EclipseStreamGate.Priority
     ) async -> Match? {
         guard let client = try? MusicAddonClient(installation: installation) else { return nil }
         var collected: [AddonTrack] = []
@@ -265,7 +270,8 @@ enum AddonSourceResolver {
                   type: top.type,
                   id: top.id,
                   preferAtmos: false,
-                  quality: .high
+                  quality: .high,
+                  priority: priority
               ),
               !stream.isEncrypted,
               stream.qualityTier == "High" else { return nil }
@@ -279,7 +285,8 @@ enum AddonSourceResolver {
         criteria: Criteria,
         requireCD: Bool,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        priority: EclipseStreamGate.Priority
     ) async -> (Match, Int)? {
         guard let client = try? MusicAddonClient(installation: installation) else { return nil }
         // The official Eclipse /resolve endpoint matches the recording
@@ -296,7 +303,8 @@ enum AddonSourceResolver {
                in: client,
                requireCD: requireCD,
                preferAtmos: preferAtmos,
-               preferHiRes: preferHiRes
+               preferHiRes: preferHiRes,
+               priority: priority
            ) {
             return exact
         }
@@ -366,7 +374,8 @@ enum AddonSourceResolver {
             in: client,
             requireCD: requireCD,
             preferAtmos: preferAtmos,
-            preferHiRes: preferHiRes
+            preferHiRes: preferHiRes,
+            priority: priority
         )
     }
 
@@ -461,7 +470,8 @@ enum AddonSourceResolver {
         in client: MusicAddonClient,
         requireCD: Bool,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        priority: EclipseStreamGate.Priority
     ) async -> (Match, Int)? where C.Element == AddonTrack {
         // Resolving an Eclipse/NullBeat id makes the provider start caching a
         // torrent, so a second successful /stream for another edition of the
@@ -480,7 +490,8 @@ enum AddonSourceResolver {
                       preferAtmos: policy.allowAtmos,
                       quality: policy.requestedQuality,
                       allowHiRes: policy.allowHiRes,
-                      requireLossless: true
+                      requireLossless: true,
+                      priority: priority
                   ),
                   !stream.isEncrypted, policy.accepts(stream) else { continue }
             return (Match(track: track, stream: stream), policy.rank(stream))
@@ -583,7 +594,7 @@ actor AddonMatchCache {
 
     func get(_ key: String) -> AddonSourceResolver.Match? {
         guard let entry = entries[key] else { return nil }
-        guard Date().timeIntervalSince(entry.at) < ttl else {
+        guard Date().timeIntervalSince(entry.at) < ttl, entry.match.stream.isFresh(at: Date().addingTimeInterval(5)) else {
             entries[key] = nil
             return nil
         }
