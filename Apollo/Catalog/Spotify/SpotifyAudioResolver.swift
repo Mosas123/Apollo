@@ -297,10 +297,10 @@ final class SpotifyAudioResolver {
 
     private func bestCandidate(for song: SongItem, in candidates: [SongItem]) -> SongItem? {
         let wantedTitle = TextMatch.normalizeTitle(song.title)
-        let wantedArtist = song.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
+        let wantedArtist = song.artists.first.map { TextMatch.spotifyPerformerKey($0.name, carrier: false) } ?? ""
         let wantedArtists = song.artists.map(\.name)
         // Never bypass performer verification when the first credit is blank.
-        guard !TextMatch.performerActs(wantedArtists).isEmpty else { return nil }
+        guard wantedArtists.contains(where: { !TextMatch.spotifyPerformerKey($0, carrier: false).isEmpty }) else { return nil }
         var otherPerformers = 0
 
         let scored = candidates.compactMap { candidate -> (SongItem, Int)? in
@@ -317,7 +317,7 @@ final class SpotifyAudioResolver {
             guard TextMatch.sameRecordingVersion(song.title, candidate.title) else { return nil }
 
             let title = TextMatch.normalizeTitle(candidate.title)
-            let artist = candidate.artists.first.map { TextMatch.normalizeArtist($0.name) } ?? ""
+            let artist = candidate.artists.first.map { TextMatch.spotifyPerformerKey($0.name, carrier: true) } ?? ""
 
             var score = 0
             if title == wantedTitle {
@@ -338,7 +338,7 @@ final class SpotifyAudioResolver {
 
             // Require performer evidence for every candidate, including when
             // a valid secondary credit follows an empty primary credit.
-            guard TextMatch.sharePerformer(wantedArtists, candidate.artists.map(\.name)) else {
+            guard TextMatch.spotifySharesPerformer(wantedArtists, candidate.artists.map(\.name)) else {
                 otherPerformers += 1
                 return nil
             }
