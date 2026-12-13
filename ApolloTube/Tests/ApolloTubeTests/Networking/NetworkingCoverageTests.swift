@@ -51,6 +51,25 @@ struct NetworkingCoverageTests {
         #expect(await StreamResolver.validateStream(url: "not a url") == false)
     }
 
+    @Test("Range probe rejects nonmedia, empty and mismatched responses")
+    func rangeProbePolicy() {
+        func accepts(_ status: Int, _ headers: [String: String]) -> Bool {
+            let response = HTTPURLResponse(url: URL(string: "https://example.com/audio")!,
+                                           statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: headers)!
+            return StreamResolver.acceptsProbeResponse(response)
+        }
+        #expect(accepts(200, ["Content-Type": "audio/mp4", "Content-Length": "10000000"]))
+        #expect(accepts(206, ["Content-Type": "audio/webm", "Content-Range": "bytes 0-1023/10000", "Content-Length": "1024"]))
+        #expect(!accepts(206, ["Content-Range": "bytes 1024-2047/10000"]))
+        #expect(!accepts(206, [:]))
+        #expect(!accepts(200, ["Content-Type": "text/html"]))
+        #expect(!accepts(200, ["Content-Type": "application/json"]))
+        #expect(!accepts(200, ["Content-Length": "0"]))
+        #expect(!accepts(204, [:]))
+        #expect(!accepts(403, [:]))
+    }
+
     @Test("Retry delays grow and cap")
     func retryDelays() {
         let policy = RetryPolicy(
