@@ -123,4 +123,10 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/SpotifyFallbackChecks.swift" \
   -o "$work/SpotifyFallbackChecks"
 "$work/SpotifyFallbackChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8'
+# S9.3.4.3: existing production queue ownership and permission policies.
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Audio/PlaybackIntentGuard.swift" \
+  "$root/tests/Playback/QueueRecoveryBaselineChecks.swift" \
+  -o "$work/QueueRecoveryBaselineChecks"
+"$work/QueueRecoveryBaselineChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=1'
