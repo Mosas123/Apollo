@@ -164,7 +164,10 @@ struct AudioProviderRegistry {
 
         var all: [AudioCandidate] = []
         for provider in providers {
-            all.append(contentsOf: await provider.search(query))
+            guard !Task.isCancelled else { return nil }
+            let candidates = await provider.search(query)
+            guard !Task.isCancelled else { return nil }
+            all.append(contentsOf: candidates)
         }
 
         return all.compactMap { candidate -> AudioCandidate? in
