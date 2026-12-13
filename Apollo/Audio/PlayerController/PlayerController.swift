@@ -2761,7 +2761,7 @@ extension PlayerController {
                   NowPlaying.shared.videoId == videoId,
                   selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
             if let failedMessage = apoloFailedMessage(from: backend.state) {
-                Log.player.error("APOLO_BETA load ended in failed state: \(failedMessage)")
+                Log.player.error("APOLO_BETA load ended in failed state")
                 fallbackFromApolo(url: url, videoId: videoId, generation: generation)
                 return
             }
@@ -2780,7 +2780,7 @@ extension PlayerController {
                       NowPlaying.shared.videoId == videoId,
                   selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
                 if let failedMessage = apoloFailedMessage(from: backend.state) {
-                    Log.player.error("APOLO_BETA seek ended in failed state: \(failedMessage)")
+                    Log.player.error("APOLO_BETA seek ended in failed state")
                     fallbackFromApolo(url: url, videoId: videoId, generation: generation)
                     return
                 }
@@ -2834,7 +2834,7 @@ extension PlayerController {
             )
         } catch {
             guard apoloIsActive, apoloGeneration == generation else { return }
-            Log.player.error("APOLO_BETA load failed: \(error)")
+            Log.player.error("APOLO_BETA load failed \(EclipseResolutionDiagnostic.classify(error).message)")
             fallbackFromApolo(url: url, videoId: videoId, generation: generation)
         }
     }
@@ -2956,7 +2956,7 @@ extension PlayerController {
                             continue
                         }
                     }
-                    Log.player.error("APOLO_BETA renderer error: \(message)")
+                    Log.player.error("APOLO_BETA renderer error")
                     self.fallbackFromApolo(url: url, videoId: videoId, generation: generation)
                     return
                 case .loading:
