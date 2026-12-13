@@ -419,7 +419,7 @@ final class NowPlaying {
         order = Array(order.prefix(queueIndex + 1)) + suffix
         let positions = validatedShufflePositions()
         queueSongs = order.map { queueSongs[$0] }
-        shuffledOriginalPositions = positions.map { previous in order.map { previous[$0] } }
+        shuffledOriginalPositions = positions.flatMap { QueuePositionPolicy.remap(positions: $0, order: order) }
         isShuffleOn = true
         persistQueueState()
         queueDidChange()
@@ -427,17 +427,10 @@ final class NowPlaying {
 
     /// Reject a stale positional map if another queue mutation changed its identities.
     private func validatedShufflePositions() -> [Int]? {
-        guard let originalQueue, let positions = shuffledOriginalPositions,
-              positions.count == queueSongs.count,
-              positions.count == originalQueue.count,
-              Set(positions).count == positions.count else { return nil }
-        for (index, position) in positions.enumerated() {
-            guard originalQueue.indices.contains(position) else { return nil }
-            let current = queueSongs[index]
-            let original = originalQueue[position]
-            guard (current.catalogID ?? current.videoId) == (original.catalogID ?? original.videoId)
-                    || current.videoId == original.videoId else { return nil }
-        }
+        guard let originalQueue, let positions = shuffledOriginalPositions else { return nil }
+        let current = queueSongs.map { QueuePositionPolicy.Identity(videoID: $0.videoId, catalogID: $0.catalogID) }
+        let original = originalQueue.map { QueuePositionPolicy.Identity(videoID: $0.videoId, catalogID: $0.catalogID) }
+        guard QueuePositionPolicy.validates(positions: positions, current: current, original: original) else { return nil }
         return positions
     }
 
@@ -472,7 +465,7 @@ final class NowPlaying {
         positions.move(fromOffsets: source, toOffset: destination)
         let shufflePositions = validatedShufflePositions()
         queueSongs.move(fromOffsets: source, toOffset: destination)
-        shuffledOriginalPositions = shufflePositions.map { previous in positions.map { previous[$0] } }
+        shuffledOriginalPositions = shufflePositions.flatMap { QueuePositionPolicy.remap(positions: $0, order: positions) }
         if let movedIndex = positions.firstIndex(of: selectedPosition) {
             queueIndex = movedIndex
         } else {
