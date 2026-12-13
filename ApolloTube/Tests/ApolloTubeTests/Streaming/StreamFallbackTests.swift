@@ -87,7 +87,7 @@ struct StreamFallbackTests {
     @Test("Cache hit returns without network")
     func cacheHit() async throws {
         let cache = StreamCache()
-        await cache.set(videoId: "cached-v", result: cachedResult(videoId: "cached-v"))
+        await cache.set(videoId: "cached-v", result: cachedResult(videoId: "cached-v"), context: .init(chain: []))
         let client = InnerTubeClient(config: .youtube)
         let request = StreamResolveRequest(videoId: "cached-v", chain: [], policy: .playback)
         let result = try await StreamFallback.resolveFirstValid(request, using: client, cache: cache)
@@ -97,7 +97,7 @@ struct StreamFallbackTests {
     @Test("Fallback may reuse only a still-fresh cached URL")
     func expiredFallback() async throws {
         let cache = StreamCache()
-        await cache.set(videoId: "expired-v", result: cachedResult(videoId: "expired-v"))
+        await cache.set(videoId: "expired-v", result: cachedResult(videoId: "expired-v"), context: .init(chain: []))
         let client = InnerTubeClient(config: .youtube)
         var policy = FallbackPolicy.playback
         policy.useCache = false
@@ -133,6 +133,20 @@ struct StreamFallbackTests {
         #expect(ttl(3600, ["https://example/s?expire=1200&expire=1090"]) == 30)
         #expect(ttl(6, ["https://example/s"]) == 1)
         #expect(ttl(3600, ["https://example/s"]) == 3540)
+    }
+
+    @Test("Cache policy isolates quality, client chain and validation")
+    func cacheContext() async {
+        let cache = StreamCache()
+        let context = StreamCache.Context(audioQuality: .high)
+        await cache.set(videoId: "v", result: cachedResult(videoId: "v"), context: context)
+        #expect(await cache.get(videoId: "v", context: context) != nil)
+        #expect(await cache.get(videoId: "v", context: .init(audioQuality: .low)) == nil)
+        #expect(await cache.get(videoId: "v", context: .init(audioQuality: .high, videoQuality: .p720)) == nil)
+        #expect(await cache.get(videoId: "v", context: .init(audioQuality: .high, chain: [])) == nil)
+        #expect(await cache.getExpired(videoId: "v", context: .init(audioQuality: .high, validateStreams: false)) == nil)
+        await cache.set(videoId: "v", result: cachedResult(videoId: "v", expiresInSeconds: 10), context: context, elapsedSeconds: 5)
+        #expect(await cache.get(videoId: "v", context: context) == nil)
     }
 
     @Test("Empty chain with no cache throws allClientsFailed")
