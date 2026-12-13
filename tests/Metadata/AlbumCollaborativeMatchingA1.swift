@@ -36,6 +36,20 @@ struct AlbumCollaborativeMatchingA1 {
         func accepts(_ artists: [String], _ album: String? = "JACKBOYS", _ duration: Int = 240, _ title: String = "Track", _ type: String? = atv, credits: [String] = ["JACKBOYS", "Sheck Wes", "Travis Scott"]) -> Bool {
             CollaborationA1.accepts(wanted: wanted, credits: credits, candidate: .init(title: title, artists: artists, album: album, duration: duration, type: type))
         }
+        // Probe ambiguous parsing, including atomic band names and case-sensitive separators.
+        let boundary: [(String, P.WantedRecording, [String], P.CandidateRecording)] = [
+            ("atomic band split", .init(title: "Track", artist: "Primary", album: "Release", duration: 240, originalWasVideo: false), ["Earth, Wind & Fire"], .init(title: "Track", artists: ["Earth"], album: "Release", duration: 240, type: atv)),
+            ("uppercase separator", wanted, ["JACKBOYS", "Sheck Wes"], .init(title: "Track", artists: ["Sheck Wes FEAT Other Artist"], album: "JACKBOYS", duration: 240, type: atv)),
+            ("empty primary", .init(title: "Track", artist: " ", album: "Release", duration: 240, originalWasVideo: false), ["Sheck Wes"], .init(title: "Track", artists: ["Sheck Wes"], album: "Release", duration: 240, type: atv)),
+            ("normalized empty release", .init(title: "Track", artist: "Primary", album: "---", duration: 240, originalWasVideo: false), ["Sheck Wes"], .init(title: "Track", artists: ["Sheck Wes"], album: "---", duration: 240, type: atv)),
+            ("primary plus unrelated", wanted, ["JACKBOYS", "Sheck Wes"], .init(title: "Track", artists: ["JACKBOYS", "Other Artist"], album: "JACKBOYS", duration: 240, type: atv))
+        ]
+        for (name, target, credits, candidate) in boundary {
+            let baseline = P.verifiedAlbumAudio(wanted: target, candidate: candidate)
+            let experimental = CollaborationA1.accepts(wanted: target, credits: credits, candidate: candidate)
+            print("ALBUM_A1_BOUNDARY case=\(name) baseline=\(baseline) experimental=\(experimental)")
+        }
+        print("ALBUM_A1_BOUNDARY_OBSERVED cases=\(boundary.count)")
         let checks: [(String, Bool, Bool)] = [
             ("primary", accepts(["JACKBOYS"]), true),
             ("reordered", accepts(["Sheck Wes", "JACKBOYS"]), true),
