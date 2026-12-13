@@ -313,6 +313,7 @@ actor PlaybackManager {
         guard case .url(let url) = stream.kind else {
             throw MusicCatalogError.unavailableTrack
         }
+        guard let lifetime = Self.addonRemainingLifetime(stream) else { throw MusicAddonClientError.expiredStream }
         let quality: String
         if stream.qualityTier == "Lossless" {
             quality = stream.isHiRes ? "hi-res" : "cd"
@@ -329,7 +330,7 @@ actor PlaybackManager {
             title: song.title,
             author: song.artistNamesDisplay,
             duration: song.duration,
-            expiresInSeconds: 0,
+            expiresInSeconds: lifetime,
             clientName: "addon",
             musicVideoType: nil,
             hasVideoContent: false,
@@ -470,7 +471,18 @@ actor PlaybackManager {
     }
 
     /// Add-on URLs are minted per request and expire quickly.
-    private func upgradeTTL(for result: PlaybackResult) -> TimeInterval { 240 }
+    private func upgradeTTL(for result: PlaybackResult) -> TimeInterval {
+        guard result.clientName == "addon", result.expiresInSeconds > 0 else { return 240 }
+        return min(240, max(0, Double(result.expiresInSeconds) - 5))
+    }
+
+    /// Zero represents an unspecified lifetime. Known near-expiry URLs are rejected.
+    private static func addonRemainingLifetime(_ stream: AddonStream) -> Int? {
+        guard let expiry = stream.expiresAt else { return 0 }
+        let remaining = expiry.timeIntervalSinceNow
+        guard remaining.isFinite, remaining > 5 else { return nil }
+        return Int(min(remaining.rounded(.down), Double(Int32.max)))
+    }
 
     /// Dispatches resolution by the user's quality mode. Background mid-track
     /// upgrades wait for the full Lossless add-on lookup before falling back
@@ -640,7 +652,7 @@ actor PlaybackManager {
         guard !MusicPlaybackIdentity.isExternal(videoId),
               !MusicPlaybackIdentity.isLegacyPencari(videoId) else { return nil }
         if let warmed = searchWarmLossyCache[videoId],
-           Date().timeIntervalSince(warmed.at) < 300 {
+           Date().timeIntervalSince(warmed.at) < min(300, upgradeTTL(for: warmed.result)) {
             return warmed.result
         }
         guard let song = await enrichedLookupSong(for: videoId, provided: providedSong) else {
@@ -691,7 +703,7 @@ actor PlaybackManager {
         song providedSong: SongItem? = nil
     ) async -> PlaybackResult? {
         if let warmed = searchWarmLossyCache[videoId],
-           Date().timeIntervalSince(warmed.at) < 300 {
+           Date().timeIntervalSince(warmed.at) < min(300, upgradeTTL(for: warmed.result)) {
             return warmed.result
         }
         let hasAddonAAC = await MainActor.run {
@@ -763,6 +775,7 @@ actor PlaybackManager {
             resolvedSourceNames[videoId] = name
         }
         let duration = song.duration > 0 ? song.duration : (match.track.durationSeconds ?? 0)
+        guard let lifetime = Self.addonRemainingLifetime(match.stream) else { return nil }
         let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
             itag: 0,
@@ -773,7 +786,7 @@ actor PlaybackManager {
             title: song.title,
             author: song.artistNamesDisplay,
             duration: duration,
-            expiresInSeconds: 0,
+            expiresInSeconds: lifetime,
             clientName: "addon",
             musicVideoType: nil,
             hasVideoContent: false,
@@ -842,6 +855,7 @@ actor PlaybackManager {
             if resolvedSourceNames.count >= 200 { resolvedSourceNames.removeAll(keepingCapacity: true) }
             resolvedSourceNames[videoId] = name
         }
+        guard let lifetime = Self.addonRemainingLifetime(match.stream) else { return nil }
         let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
             itag: 0,
@@ -854,7 +868,7 @@ actor PlaybackManager {
             title: song.title,
             author: song.artistNamesDisplay,
             duration: song.duration,
-            expiresInSeconds: 0,
+            expiresInSeconds: lifetime,
             clientName: "addon",
             musicVideoType: nil,
             hasVideoContent: false,
@@ -1493,7 +1507,7 @@ actor PlaybackManager {
             }
             guard !MusicPlaybackIdentity.isExternal(resolvedId) else { continue }
             if let cached = upgradeResultCache[resolvedId] {
-                let maxAge = refreshSoonExpiring ? 90 : upgradeTTL(for: cached.result)
+                let maxAge = min(refreshSoonExpiring ? 90 : 240, upgradeTTL(for: cached.result))
                 if Date().timeIntervalSince(cached.at) < maxAge {
                     if offsetIndex == 0 {
                         await StreamPrebuffer.shared.warm(videoId: resolvedId, result: cached.result)
@@ -1885,7 +1899,7 @@ actor PlaybackManager {
             if allowsFastLossyStart,
                prefers320FastStart,
                let warmedHigh = searchWarmLossyCache[videoId],
-               Date().timeIntervalSince(warmedHigh.at) < 240 {
+               Date().timeIntervalSince(warmedHigh.at) < upgradeTTL(for: warmedHigh.result) {
                 await pauseOutgoingTrack(for: videoId)
                 PlaybackPerf.step(
                     generation: intentGeneration,
