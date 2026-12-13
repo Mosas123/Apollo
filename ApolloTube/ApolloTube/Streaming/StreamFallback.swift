@@ -138,7 +138,17 @@ public enum StreamFallback: Sendable {
             max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
         }
 
-        if request.policy.useCache, let cached = await cache.get(videoId: request.videoId) {
+        let context = StreamCache.Context(audioQuality: request.options.audioQuality,
+                                          videoQuality: request.options.videoQuality,
+                                          chain: request.chain,
+                                          validateStreams: request.policy.validateStreams)
+        let cacheCompatible = !request.options.forDownload
+            && !request.policy.preferAAC
+            && request.options.preferredFormat == nil
+            && request.options.poToken == nil
+            && request.options.streamingDataPoToken == nil
+        if cacheCompatible, request.policy.useCache,
+           let cached = await cache.get(videoId: request.videoId, context: context) {
             try Task.checkCancellation()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
@@ -231,8 +241,9 @@ public enum StreamFallback: Sendable {
                         }
                         continue
                     }
-                } else if request.policy.storeInCache {
-                    await cache.set(videoId: request.videoId, result: result)
+                } else if cacheCompatible, request.policy.storeInCache {
+                    let elapsed = Int(ceil(ProcessInfo.processInfo.systemUptime - resolveStart))
+                    await cache.set(videoId: request.videoId, result: result, context: context, elapsedSeconds: elapsed)
                 }
                 try Task.checkCancellation()
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
@@ -268,8 +279,8 @@ public enum StreamFallback: Sendable {
             return fallback
         }
 
-        if request.policy.expiredCacheFallback,
-           let expired = await cache.getExpired(videoId: request.videoId) {
+        if cacheCompatible, request.policy.expiredCacheFallback,
+           let expired = await cache.getExpired(videoId: request.videoId, context: context) {
             try Task.checkCancellation()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=expiredCache totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
