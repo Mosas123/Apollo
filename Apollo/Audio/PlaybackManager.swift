@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import ApolloTube
 
 /// Resolves streams and hands off to PlayerController, trying the client fallback chain.
 actor PlaybackManager {
