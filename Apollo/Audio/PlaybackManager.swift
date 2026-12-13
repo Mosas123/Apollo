@@ -1571,6 +1571,23 @@ actor PlaybackManager {
     /// start straight in the better source instead of waiting for the search.
     /// Runs off the play path, sequentially, with a longer budget for the cold
     /// addon lookups.
+    private func isNextPrefetchTarget(
+        after videoId: String, generation: Int, catalogID: String, sourceID: String
+    ) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let matches = await MainActor.run {
+            let now = NowPlaying.shared
+            guard now.videoId == videoId, now.playbackGeneration == generation,
+                  now.queueSongs.indices.contains(now.queueIndex),
+                  now.queueSongs[now.queueIndex].videoId == videoId,
+                  now.queueSongs.indices.contains(now.queueIndex + 1) else { return false }
+            let next = now.queueSongs[now.queueIndex + 1]
+            return next.videoId == catalogID || next.videoId == sourceID
+                || next.catalogID == catalogID
+        }
+        return matches && !Task.isCancelled
+    }
+
     private func prefetchUpcomingUpgrades(
         after videoId: String,
         count: Int = 2,
@@ -1623,7 +1640,10 @@ actor PlaybackManager {
                 let maxAge = min(refreshSoonExpiring ? 90 : 240, upgradeTTL(for: cached.result))
                 if PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at), ttl: maxAge),
                    acceptsCachedUpgrade(cached.result) {
-                    if offsetIndex == 0 {
+                    if offsetIndex == 0,
+                       await isNextPrefetchTarget(after: videoId, generation: selection.1,
+                                                  catalogID: song.videoId, sourceID: resolvedId),
+                       acceptsCachedUpgrade(cached.result) {
                         await StreamPrebuffer.shared.warm(videoId: resolvedId, result: cached.result)
                     }
                     continue
@@ -1673,10 +1693,14 @@ actor PlaybackManager {
                 )
             }
             guard !Task.isCancelled, ownsWarm else { return }
-            if id == firstUpcomingId {
+            if id == firstUpcomingId,
+               await isNextPrefetchTarget(after: videoId, generation: selection.1,
+                                          catalogID: target.catalogID, sourceID: id) {
                 if let warmedResult, acceptsCachedUpgrade(warmedResult) {
                     await StreamPrebuffer.shared.warm(videoId: id, result: warmedResult)
                 } else if let ytCached = await StreamCache.shared.get(videoId: id, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
+                    guard await isNextPrefetchTarget(after: videoId, generation: selection.1,
+                                                     catalogID: target.catalogID, sourceID: id) else { continue }
                     await StreamPrebuffer.shared.warm(videoId: id, result: ytCached)
                 }
             }
