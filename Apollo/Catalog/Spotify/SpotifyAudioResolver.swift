@@ -7,7 +7,25 @@ import Foundation
 final class SpotifyAudioResolver {
     static let shared = SpotifyAudioResolver()
 
-    private var cache: [String: SongItem] = [:]
+    private struct CacheEntry {
+        let song: SongItem
+        let insertedAt: ContinuousClock.Instant
+    }
+    private let clock = ContinuousClock()
+    private let cacheLimit = 512
+    private var cache: [String: CacheEntry] = [:]
+
+    private func storeCarrier(_ song: SongItem, for id: String) {
+        // RSS carriers may embed a signed audio URL. Resolve those again.
+        guard !song.videoId.hasPrefix("podcast:") else { return }
+        let now = clock.now
+        cache = cache.filter { now - $0.value.insertedAt < .seconds(300) }
+        if cache[id] == nil, cache.count >= cacheLimit,
+           let oldest = cache.min(by: { $0.value.insertedAt < $1.value.insertedAt })?.key {
+            cache.removeValue(forKey: oldest)
+        }
+        cache[id] = CacheEntry(song: song, insertedAt: now)
+    }
     private struct Lookup {
         let token: UUID
         let task: Task<Void, Never>
@@ -29,7 +47,12 @@ final class SpotifyAudioResolver {
     }
 
     func cached(_ videoId: String) -> SongItem? {
-        guard var result = cache[videoId] else { return nil }
+        guard let entry = cache[videoId] else { return nil }
+        guard clock.now - entry.insertedAt < .seconds(300) else {
+            cache.removeValue(forKey: videoId)
+            return nil
+        }
+        var result = entry.song
         result.catalogID = Self.originalCatalogID(sourceID: videoId, catalogID: result.catalogID)
         return result
     }
@@ -96,7 +119,7 @@ final class SpotifyAudioResolver {
     private func completeLookup(id: String, token: UUID, result: SongItem?, elapsed: Int) {
         guard let lookup = inflight[id], lookup.token == token else { return }
         inflight.removeValue(forKey: id)
-        if let result { cache[id] = result }
+        if let result { storeCarrier(result, for: id) }
         for continuation in lookup.consumers.values {
             continuation.resume(returning: result)
         }
@@ -186,11 +209,11 @@ final class SpotifyAudioResolver {
                 resolved.thumbnailUrl = artwork.absoluteString
             }
             let identified = preservingIdentity(resolved, for: song)
-            cache[song.videoId] = identified
+            storeCarrier(identified, for: song.videoId)
             return identified
         case .youtube(let resolved):
             let identified = preservingIdentity(resolved, for: song)
-            cache[song.videoId] = identified
+            storeCarrier(identified, for: song.videoId)
             return identified
         case nil:
             Log.searchView.error("No podcast audio match for \(song.videoId)")
