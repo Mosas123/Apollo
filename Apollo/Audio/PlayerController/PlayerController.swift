@@ -123,7 +123,13 @@ final class PlayerController {
     private var lastStartedSelectionVideoId: String?
     var wantsPlayback: Bool { sharedState.withLock { $0.desiredPlaying } }
     private func userPauseGeneration(for videoId: String?) -> Int? {
-        guard explicitlyPausedSelectionVideoId == videoId else { return nil }
+        guard PlaybackPausePolicy.pauseApplies(
+            generation: NowPlaying.shared.playbackGeneration,
+            pausedGeneration: explicitlyPausedSelectionGeneration,
+            pausedID: explicitlyPausedSelectionVideoId,
+            selectedID: videoId,
+            isResolvingSelection: NowPlaying.shared.isResolvingNext
+        ) else { return nil }
         return explicitlyPausedSelectionGeneration
     }
     /// Catalog resolution replaces a carrier, not the user's selection.
@@ -874,9 +880,14 @@ extension PlayerController {
 
     func togglePlayPause() {
         let np = NowPlaying.shared
-        let selectionWantsPlayback = np.videoId.map {
-            wantsPlaybackForSelection(videoId: $0)
-        } ?? wantsPlayback
+        let selectionWantsPlayback: Bool
+        if np.isResolvingNext, explicitlyPausedSelectionGeneration == np.playbackGeneration {
+            selectionWantsPlayback = false
+        } else {
+            selectionWantsPlayback = np.videoId.map {
+                wantsPlaybackForSelection(videoId: $0)
+            } ?? (np.isResolvingNext || wantsPlayback)
+        }
         let shouldPause = PlaybackPausePolicy.shouldPauseOnToggle(
             isResolvingSelection: np.isResolvingNext,
             selectionWantsPlayback: selectionWantsPlayback,
