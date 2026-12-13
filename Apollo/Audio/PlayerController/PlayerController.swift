@@ -2888,6 +2888,9 @@ extension PlayerController {
             var firstObservedPlayingAt: Date?
             var liveRadioWatchdog = ApoloLiveRadioWatchdog()
             var finiteAudioWatchdog = ApoloFiniteAudioWatchdog()
+            // At most one corrective pause per command while the renderer
+            // keeps reporting the same stale playing state.
+            var correctivePauseCommand: UInt64?
             while !Task.isCancelled {
                 let pollMs = loggedPlaying ? 300 : 60
                 try? await Task.sleep(for: .milliseconds(pollMs))
@@ -3005,13 +3008,17 @@ extension PlayerController {
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
                     if !self.wantsPlayback || self.explicitlyPausedSelectionGeneration == NowPlaying.shared.playbackGeneration {
-                        backend.pause()
+                        if correctivePauseCommand != self.playbackCommandGeneration {
+                            correctivePauseCommand = self.playbackCommandGeneration
+                            backend.pause()
+                        }
                         if self.playState.value != .paused { self.playState.send(.paused) }
                         NowPlaying.shared.isPlaying = false
                         if isLiveRadio { NowPlaying.shared.radioPlaybackStatus = .paused }
                         self.updateNowPlayingProgress()
                         continue
                     }
+                    correctivePauseCommand = nil
                     if isLiveRadio {
                         NowPlaying.shared.radioPlaybackStatus = .live
                     }
@@ -3039,6 +3046,7 @@ extension PlayerController {
                         NowPlaying.shared.isPlaying = true
                     }
                 case .paused:
+                    correctivePauseCommand = nil
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
                     if isLiveRadio {
