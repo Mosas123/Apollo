@@ -461,13 +461,14 @@ actor MusicAddonClient {
         preferAtmos: Bool = false,
         quality: AddonStreamQuality = .max,
         allowHiRes: Bool = false,
-        requireLossless: Bool = false
+        requireLossless: Bool = false,
+        priority: EclipseStreamGate.Priority = .normal
     ) async throws -> AddonStream {
         if eclipseMode {
             // Shared across client instances, including preload and recovery.
             // Do not occupy a slot for catalogue calls or media byte ranges.
             do {
-                let stream = try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
+                let stream = try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality, priority: priority)
                 Log.player.info("ECLIPSE_RESOLVE outcome=success")
                 return stream
             } catch {
@@ -486,7 +487,8 @@ actor MusicAddonClient {
     private func eclipseStream(
         id: String,
         preferAtmos: Bool,
-        quality: AddonStreamQuality
+        quality: AddonStreamQuality,
+        priority: EclipseStreamGate.Priority
     ) async throws -> AddonStream {
         // Addons that carry Dolby Atmos copies (NullBeat) switch between the
         // Atmos and the plain FLAC master with this flag.
@@ -503,7 +505,7 @@ actor MusicAddonClient {
         ) else {
             throw MusicAddonClientError.invalidURL
         }
-        let data = try await fetchEclipseStream(url)
+        let data = try await fetchEclipseStream(url, priority: priority)
         guard
               let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
@@ -708,10 +710,10 @@ actor MusicAddonClient {
     }
 
     // Retry only the Eclipse JSON resolution endpoint, never media ranges.
-    private func fetchEclipseStream(_ url: URL) async throws -> Data {
+    private func fetchEclipseStream(_ url: URL, priority: EclipseStreamGate.Priority) async throws -> Data {
         try await EclipsePreparationPolicy.resolve { 
             // Each attempt owns its gate slot only while the HTTP request runs.
-            try await EclipseStreamGate.shared.run {
+            try await EclipseStreamGate.shared.run(priority: priority) {
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 15
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
