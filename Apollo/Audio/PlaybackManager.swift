@@ -1528,13 +1528,19 @@ actor PlaybackManager {
     ) async {
         let lossyOnly = addonPreference == nil && prefers320Lossy
         guard addonPreference != nil || lossyOnly else { return }
-        let queue = await MainActor.run { NowPlaying.shared.queueSongs }
+        let selection = await MainActor.run {
+            (NowPlaying.shared.videoId, NowPlaying.shared.playbackGeneration, NowPlaying.shared.queueSongs)
+        }
+        guard !Task.isCancelled, selection.0 == videoId else { return }
+        let queue = selection.2
         guard let index = queue.firstIndex(where: { $0.videoId == videoId }) else { return }
         let upcomingSongs = Array(queue.dropFirst(index + 1).prefix(count))
 
         var targets: [(sourceID: String, catalogID: String)] = []
+        defer { upgradePrefetchInFlight.subtract(targets.map { $0.sourceID }) }
         var firstUpcomingId: String?
         for (offsetIndex, song) in upcomingSongs.enumerated() {
+            guard !Task.isCancelled else { return }
             let resolvedId: String
             if SpotifyCatalogID.isSpotify(song.videoId) {
                 let cached = await MainActor.run { SpotifyAudioResolver.shared.cached(song.videoId) }
@@ -1549,6 +1555,11 @@ actor PlaybackManager {
             } else {
                 resolvedId = song.videoId
             }
+            let stillOwned = await MainActor.run {
+                NowPlaying.shared.videoId == videoId
+                    && NowPlaying.shared.playbackGeneration == selection.1
+            }
+            guard !Task.isCancelled, stillOwned else { return }
             if offsetIndex == 0 {
                 firstUpcomingId = resolvedId
             }
@@ -1566,13 +1577,13 @@ actor PlaybackManager {
             targets.append((resolvedId, song.videoId))
         }
 
-        defer { upgradePrefetchInFlight.subtract(targets.map { $0.sourceID }) }
         for target in targets {
             let id = target.sourceID
             guard !Task.isCancelled else { break }
             // The queue may have moved on while the previous track was warmed.
             let stillUpcoming = await MainActor.run { () -> Bool in
-                guard let current = NowPlaying.shared.videoId,
+                guard NowPlaying.shared.playbackGeneration == selection.1,
+                      let current = NowPlaying.shared.videoId, current == videoId,
                       let position = NowPlaying.shared.queueSongs.firstIndex(where: { $0.videoId == current }) else {
                     return false
                 }
@@ -1581,6 +1592,7 @@ actor PlaybackManager {
                     .prefix(3)
                     .contains { $0.videoId == target.catalogID || $0.videoId == id }
             }
+            guard !Task.isCancelled else { return }
             guard stillUpcoming else { continue }
             await MainActor.run { SponsorBlockIntegration.shared.warm(for: id) }
             var warmedResult: PlaybackResult?
@@ -1598,6 +1610,11 @@ actor PlaybackManager {
                 upgradeResultCache[id] = (lossy, Date())
                 warmedResult = lossy
             }
+            let ownsWarm = await MainActor.run {
+                NowPlaying.shared.videoId == videoId
+                    && NowPlaying.shared.playbackGeneration == selection.1
+            }
+            guard !Task.isCancelled, ownsWarm else { return }
             if id == firstUpcomingId {
                 if let warmedResult {
                     await StreamPrebuffer.shared.warm(videoId: id, result: warmedResult)
