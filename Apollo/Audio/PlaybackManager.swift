@@ -1591,8 +1591,12 @@ actor PlaybackManager {
                 resolvedId = song.videoId
             }
             let stillOwned = await MainActor.run {
-                NowPlaying.shared.videoId == videoId
-                    && NowPlaying.shared.playbackGeneration == selection.1
+                PlaybackPrefetchPolicy.ownsSelection(
+                    expectedID: videoId, expectedGeneration: selection.1,
+                    currentID: NowPlaying.shared.videoId,
+                    currentGeneration: NowPlaying.shared.playbackGeneration,
+                    cancelled: Task.isCancelled
+                )
             }
             guard !Task.isCancelled, stillOwned else { return }
             if offsetIndex == 0 {
@@ -1622,10 +1626,10 @@ actor PlaybackManager {
                       let position = NowPlaying.shared.queueSongs.firstIndex(where: { $0.videoId == current }) else {
                     return false
                 }
-                return NowPlaying.shared.queueSongs
-                    .dropFirst(position + 1)
-                    .prefix(3)
-                    .contains { $0.videoId == target.catalogID || $0.videoId == id }
+                return PlaybackPrefetchPolicy.containsTarget(
+                    upcomingIDs: NowPlaying.shared.queueSongs.dropFirst(position + 1).prefix(3).map { $0.videoId },
+                    catalogID: target.catalogID, sourceID: id
+                )
             }
             guard !Task.isCancelled else { return }
             guard stillUpcoming else { continue }
@@ -1643,8 +1647,12 @@ actor PlaybackManager {
                 warmedResult = lossy
             }
             let ownsWarm = await MainActor.run {
-                NowPlaying.shared.videoId == videoId
-                    && NowPlaying.shared.playbackGeneration == selection.1
+                PlaybackPrefetchPolicy.ownsSelection(
+                    expectedID: videoId, expectedGeneration: selection.1,
+                    currentID: NowPlaying.shared.videoId,
+                    currentGeneration: NowPlaying.shared.playbackGeneration,
+                    cancelled: Task.isCancelled
+                )
             }
             guard !Task.isCancelled, ownsWarm else { return }
             if id == firstUpcomingId {
