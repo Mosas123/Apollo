@@ -75,15 +75,27 @@ final class SpotifyAudioResolver {
         }
 
         let id = song.videoId
-        return await lookups.resolve(id: id) { [self] in
-            let start = PlaybackPerf.now()
-            let result = await resolveOne(song).map { preservingIdentity($0, for: song) }
-            refreshQualityContext()
+        // A policy change invalidates a lookup, not the selected recording.
+        // Retry once under the new policy rather than reporting a false miss.
+        for attempt in 0..<2 {
             guard !Task.isCancelled else { return nil }
-            if let result { storeCarrier(result, for: id) }
-            Log.perf.info("PERF_SPOTIFY outcome=\(result != nil ? "ok" : "nil") resolveMs=\(PlaybackPerf.elapsedMs(since: start))")
-            return result
+            refreshQualityContext()
+            let context = qualityContext
+            let result = await lookups.resolve(id: id) { [self] in
+                let start = PlaybackPerf.now()
+                let result = await resolveOne(song).map { preservingIdentity($0, for: song) }
+                refreshQualityContext()
+                guard !Task.isCancelled, qualityContext == context else { return nil }
+                if let result { storeCarrier(result, for: id) }
+                Log.perf.info("PERF_SPOTIFY outcome=\(result != nil ? "ok" : "nil") resolveMs=\(PlaybackPerf.elapsedMs(since: start))")
+                return result
+            }
+            guard !Task.isCancelled else { return nil }
+            refreshQualityContext()
+            if qualityContext == context { return result }
+            if attempt == 0, let cached = cached(id) { return cached }
         }
+        return nil
     }
 
     private enum PodcastCarrier: Sendable {
