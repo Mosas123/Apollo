@@ -19,6 +19,15 @@ struct AudioCarrierMatchChecks {
         precondition(!TextMatch.sharePerformer([], ["Quevedo"]), "nothing wanted, nothing shared")
         precondition(TextMatch.performerActs(["KAROL G, Judeline, rusowsky"]) == ["karol g", "judeline", "rusowsky"])
 
+        // Synthetic collaboration fixture: search variants never change identity.
+        let queries = TextMatch.carrierSearchQueries(title: "GANG GANG", artists: ["JACKBOYS", "Sheck Wes", "Other collaborator"], album: "JACKBOYS")
+        precondition(queries == ["GANG GANG jackboys", "GANG GANG sheck wes", "GANG GANG jackboys JACKBOYS"])
+        precondition(TextMatch.carrierSearchQueries(title: "Track", artists: ["Artist", "Artist"], album: " ") == ["Track artist"])
+        precondition(TextMatch.carrierSearchQueries(title: " ", artists: ["Artist"], album: "Album").isEmpty)
+        precondition(TextMatch.sharePerformer(["JACKBOYS", "Sheck Wes"], ["Sheck Wes - Topic"]))
+        precondition(!TextMatch.sharePerformer(["JACKBOYS", "Sheck Wes"], ["Unrelated Artist"]))
+        precondition(!TextMatch.sameRecordingVersion("GANG GANG", "GANG GANG (Remix)"))
+
         // Same title, another recording (bug: the original played the remix).
         precondition(!TextMatch.sameRecordingVersion("7 Lágrimas", "7 Lágrimas (Remix)"), "remix is not the original")
         precondition(TextMatch.sameRecordingVersion("7 Lágrimas (Remix)", "7 LAGRIMAS REMIX"), "remix matches remix")
