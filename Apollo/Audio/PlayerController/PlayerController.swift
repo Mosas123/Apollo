@@ -3482,8 +3482,8 @@ extension PlayerController {
                     if self.playState.value != .playing,
                        !self.isAudioSessionResumePendingForCurrentSelection {
                         self.playState.send(.playing)
-                        NowPlaying.shared.isPlaying = true
                     }
+                    NowPlaying.shared.isPlaying = true
                 case .paused:
                     correctivePauseCommand = nil
                     correctivePauseAttempts = 0
@@ -3495,8 +3495,8 @@ extension PlayerController {
                     }
                     if self.playState.value != .paused {
                         self.playState.send(.paused)
-                        NowPlaying.shared.isPlaying = false
                     }
+                    NowPlaying.shared.isPlaying = false
                 case .idle:
                     if isLiveRadio {
                         NowPlaying.shared.radioPlaybackStatus =
