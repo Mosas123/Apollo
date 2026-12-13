@@ -195,8 +195,9 @@ public enum StreamFallback: Sendable {
         let context = StreamCache.Context(audioQuality: request.options.audioQuality,
                                           videoQuality: request.options.videoQuality,
                                           chain: request.chain,
-                                          validateStreams: request.policy.validateStreams)
-        let cacheCompatible = session.anonymous && session.revision == 0
+                                          validateStreams: request.policy.validateStreams,
+                                          sessionScope: session.scope)
+        let cacheCompatible = session.anonymous
             && !request.options.forDownload
             && !request.policy.preferAAC
             && request.options.preferredFormat == nil
@@ -209,6 +210,7 @@ public enum StreamFallback: Sendable {
                 "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
             )
             guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
+            try Task.checkCancellation()
             return cached
         }
 
