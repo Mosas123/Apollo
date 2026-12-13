@@ -1175,6 +1175,17 @@ final class NowPlaying {
         }
     }
 
+    /// A terminal catalogue failure has no playable carrier. Explicit Play
+    /// must retry the selected row, not resume the previous decoder.
+    @discardableResult
+    func retryUnresolvedCatalogueSelection() -> Bool {
+        guard !isResolvingNext, queueSongs.indices.contains(queueIndex),
+              SpotifyCatalogID.isSpotify(queueSongs[queueIndex].videoId),
+              !isPlaying else { return false }
+        playCurrentSong(logContext: "retryUnresolvedCatalogueSelection")
+        return true
+    }
+
     private func invalidateAddonRecovery() {
         addonRecoveryTask?.cancel()
         addonRecoveryTask = nil
