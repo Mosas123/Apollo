@@ -1349,9 +1349,16 @@ actor PlaybackManager {
 
                 // Warm the upcoming queue tracks in parallel once the first upgrade pass completes.
                 let queueWarmTask = Task {
+                    guard !Task.isCancelled else { return }
                     await self.prefetchUpcomingUpgrades(after: videoId, count: 2)
+                    let stillOwned = await MainActor.run {
+                        NowPlaying.shared.videoId == videoId
+                            && NowPlaying.shared.playbackGeneration == intentGen
+                    }
+                    guard !Task.isCancelled, stillOwned else { return }
                     await self.prefetchNextMetadata(after: videoId)
                 }
+                defer { queueWarmTask.cancel() }
 
                 // If Lossless didn't land cleanly (or we're still stuck on Standard),
                 // finish any in-flight tasks, upgrade to High (320) if available, and retry
@@ -1453,7 +1460,11 @@ actor PlaybackManager {
                         }
                     }
                 }
-                await queueWarmTask.value
+                await withTaskCancellationHandler {
+                    await queueWarmTask.value
+                } onCancel: {
+                    queueWarmTask.cancel()
+                }
                 return
             }
 
