@@ -157,12 +157,17 @@ final class PlayerController {
     /// while interruption, deferred activation or headset privacy protection
     /// is withholding playback.
     var canRecoverAfterSourceFailure: Bool {
+        guard let selected = NowPlaying.shared.videoId else { return false }
+        return canRecoverAfterSourceFailure(selectionID: selected)
+    }
+
+    func canRecoverAfterSourceFailure(selectionID: String) -> Bool {
         guard !apoloAudioInterruptionActive,
               !isAudioSessionResumePendingForCurrentSelection,
               headsetHandoffIntent == nil,
               unplugManualPlayPermit == nil,
-              let selected = NowPlaying.shared.videoId else { return false }
-        return wantsPlaybackForSelection(videoId: selected)
+              explicitlyPausedSelectionGeneration != NowPlaying.shared.playbackGeneration else { return false }
+        return wantsPlaybackForSelection(videoId: selectionID)
     }
     // Diagnostics only. Never used to decide when to resume or fall back.
     private var recoveryID: UInt64 = 0
