@@ -303,7 +303,8 @@ enum AddonSourceResolver {
         if let resolved = await client.resolveIdentity(
             title: criteria.title,
             artist: criteria.artist,
-            durationSeconds: criteria.duration
+            durationSeconds: criteria.duration,
+            isrc: criteria.isrc
         ), Self.verified(resolved, for: criteria),
            let exact = await resolveBest(
                [resolved],
