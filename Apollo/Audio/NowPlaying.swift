@@ -593,6 +593,9 @@ final class NowPlaying {
                 )
                 return
             }
+            // Persist the selected catalogue row even if no carrier is found.
+            // A terminal resolution failure must not restore the previous row.
+            persistQueueState()
             currentTime = 0
             duration = 0
             catalogResolutionTask = Task { @MainActor in
