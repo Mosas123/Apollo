@@ -721,8 +721,9 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
-        if searchWarmLossyCache.count >= 40 {
-            searchWarmLossyCache.removeAll(keepingCapacity: true)
+        if searchWarmLossyCache[videoId] == nil, searchWarmLossyCache.count >= 40,
+           let oldest = searchWarmLossyCache.min(by: { $0.value.at < $1.value.at })?.key {
+            searchWarmLossyCache.removeValue(forKey: oldest)
         }
         searchWarmLossyCache[videoId] = (result, Date())
         return result
@@ -841,8 +842,9 @@ actor PlaybackManager {
     }
 
     private func cacheUpgradeResult(_ result: PlaybackResult, for videoId: String) {
-        if upgradeResultCache.count >= 100 {
-            upgradeResultCache.removeAll(keepingCapacity: true)
+        if upgradeResultCache[videoId] == nil, upgradeResultCache.count >= 100,
+           let oldest = upgradeResultCache.min(by: { $0.value.at < $1.value.at })?.key {
+            upgradeResultCache.removeValue(forKey: oldest)
         }
         upgradeResultCache[videoId] = (result, Date())
     }
@@ -1607,10 +1609,7 @@ actor PlaybackManager {
                     backgroundPrefetch: true
                 )
             } else if let lossy = await resolveLossyBest(videoId: id, priority: .background) {
-                if upgradeResultCache.count >= 100 {
-                    upgradeResultCache.removeAll(keepingCapacity: true)
-                }
-                upgradeResultCache[id] = (lossy, Date())
+                cacheUpgradeResult(lossy, for: id)
                 warmedResult = lossy
             }
             let ownsWarm = await MainActor.run {
@@ -2116,10 +2115,7 @@ actor PlaybackManager {
                     detail: "client=\(lossy.clientName) bitrate=\(lossy.bitrate)"
                 )
                 guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
-                if upgradeResultCache.count >= 100 {
-                    upgradeResultCache.removeAll(keepingCapacity: true)
-                }
-                upgradeResultCache[videoId] = (lossy, Date())
+                cacheUpgradeResult(lossy, for: videoId)
                 try await playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration)
                 scheduleUpgradePrefetch(videoId: videoId)
                 return lossy
@@ -2194,10 +2190,7 @@ actor PlaybackManager {
                    let lossy = await manager.resolveLossyBest(videoId: videoId) {
                     guard await manager.isCurrentIntent(intentGeneration),
                           await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else { throw CancellationError() }
-                    if manager.upgradeResultCache.count >= 100 {
-                        manager.upgradeResultCache.removeAll(keepingCapacity: true)
-                    }
-                    manager.upgradeResultCache[videoId] = (lossy, Date())
+                    manager.cacheUpgradeResult(lossy, for: videoId)
                     try await manager.playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration, expectedScope: scope)
                     manager.scheduleUpgradePrefetch(videoId: videoId)
                     return lossy
