@@ -148,6 +148,12 @@ enum PlaybackEndEvidence {
         }
     }
 
+    /// Do not infer completion from an Apolo sample showing a material
+    /// underrun. Missing evidence preserves legacy behavior.
+    static func shouldRecordCompletion(sample: Sample?) -> Bool {
+        sample?.isMateriallyEarly != true
+    }
+
     /// A diagnostic duration discrepancy alone is insufficient for recovery.
     /// Require a recent seek target and the decoder position to both be
     /// materially before the backend's own finite duration.
