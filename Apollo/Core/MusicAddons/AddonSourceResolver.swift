@@ -252,7 +252,22 @@ enum AddonSourceResolver {
         criteria: Criteria,
         priority: EclipseStreamGate.Priority
     ) async -> Match? {
-        guard let client = try? MusicAddonClient(installation: installation) else { return nil }
+        guard !Task.isCancelled,
+              let client = try? MusicAddonClient(installation: installation) else { return nil }
+        // Use the same verified recording identity route as lossless playback.
+        // Legacy Stremio and Eclipse search-only addons keep the text fallback.
+        let resolved = await client.resolveIdentity(
+            title: criteria.title,
+            artist: criteria.artist,
+            durationSeconds: criteria.duration,
+            isrc: criteria.isrc
+        )
+        guard !Task.isCancelled else { return nil }
+        if let resolved, Self.verified(resolved, for: criteria),
+           let exact = await resolveLossy(resolved, in: client, priority: priority) {
+            return exact
+        }
+        guard !Task.isCancelled else { return nil }
         var collected: [AddonTrack] = []
         await withTaskGroup(of: [AddonTrack].self) { group in
             for query in criteria.queries {
@@ -268,21 +283,38 @@ enum AddonSourceResolver {
             }
             for await list in group { collected.append(contentsOf: list) }
         }
-        let unique = dedupe(collected, preferAtmos: false, preferHiRes: false)
+        let remaining = collected.filter { track in
+            guard let resolved, Self.verified(resolved, for: criteria) else { return true }
+            return track.id != resolved.id || track.type != resolved.type
+        }
+        let unique = dedupe(remaining, preferAtmos: false, preferHiRes: false)
         guard let top = unique.max(by: {
             score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
                 < score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
         }) else { return nil }
-        guard let stream = try? await client.resolveStream(
-                  type: top.type,
-                  id: top.id,
+        return await resolveLossy(top, in: client, priority: priority)
+    }
+
+    private static func resolveLossy(
+        _ track: AddonTrack,
+        in client: MusicAddonClient,
+        priority: EclipseStreamGate.Priority
+    ) async -> Match? {
+        guard !Task.isCancelled,
+              let stream = try? await client.resolveStream(
+                  type: track.type,
+                  id: track.id,
                   preferAtmos: false,
                   quality: .high,
+                  allowHiRes: false,
                   priority: priority
               ),
+              !Task.isCancelled,
               !stream.isEncrypted,
-              stream.qualityTier == "High" else { return nil }
-        return Match(track: top, stream: stream)
+              stream.qualityTier == "High",
+              AddonStreamQualityPolicy(mode: .high, preferHiRes: false, preferAtmos: false).accepts(stream)
+        else { return nil }
+        return Match(track: track, stream: stream)
     }
 
     /// Collects candidates for one addon (both queries + the album route) in
