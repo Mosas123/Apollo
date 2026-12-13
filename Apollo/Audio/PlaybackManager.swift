@@ -2926,7 +2926,7 @@ actor PlaybackManager {
         let key = resolutionKey(videoId: videoId, forDownload: forDownload)
             + ":\(requestedQuality.rawValue):\(audioQuality):\(scope.clientID):\(scope.revision)"
             + (preferredFormat == nil ? "" : ":explicit:\(UUID())")
-        return try await sharedResolution(key: key) { manager in
+        let sharedResult = try await sharedResolution(key: key) { manager in
             guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else {
                 throw CancellationError()
             }
@@ -2936,6 +2936,12 @@ actor PlaybackManager {
             }
             return result
         }
+        try Task.checkCancellation()
+        guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else {
+            throw CancellationError()
+        }
+        try Task.checkCancellation()
+        return sharedResult
     }
 
     private func resolveFromNetwork(videoId: String, preferredFormat: Format?, forDownload: Bool, downloadQuality: DownloadQuality, audioQuality: AudioQuality) async throws -> PlaybackResult {
