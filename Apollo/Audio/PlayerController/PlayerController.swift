@@ -2073,12 +2073,28 @@ extension PlayerController {
 
     @objc private func handleAudioSessionReset() {
         Log.player.notice("AUDIO_SESSION reset")
-        Task { @MainActor in
-            self.assertAudioSession()
+        let selection = NowPlaying.shared.playbackGeneration
+        let source = playRequestSerial
+        let command = playbackCommandGeneration
+        let route = routeChangeGeneration
+        let recovery = recoveryID
+        Task { @MainActor [weak self] in
+            guard let self,
+                  NowPlaying.shared.playbackGeneration == selection,
+                  self.playRequestSerial == source,
+                  self.playbackCommandGeneration == command,
+                  self.routeChangeGeneration == route,
+                  self.recoveryID == recovery else { return }
             self.setNowPlayingMetadata()
-            if self.sharedState.withLock({ $0.desiredPlaying }), self.playState.value != .playing {
-                self.setPaused(false)
-            }
+            // A media-services reset is not an explicit user Play. Never
+            // consume a manual route permit or override a user pause.
+            guard self.wantsPlayback,
+                  !self.isExplicitlyPausedForCurrentSelection,
+                  !self.apoloAudioInterruptionActive,
+                  self.headsetHandoffIntent == nil,
+                  self.unplugManualPlayPermit == nil else { return }
+            // The guarded resume path owns activation, including denial.
+            self.setPaused(false, forceBackendCommand: true, systemRecovery: true)
         }
     }
 
