@@ -109,5 +109,33 @@ struct AlbumCollaborativeMatchingA1 {
             print("ALBUM_A1 case=\(name) accepted=\(actual)")
         }
         print("ALBUM_COLLABORATION_A3_PASS cases=\(checks.count)")
+        // S9.3.2.10: completeness is supplied independently, never inferred
+        // from the number of artist names. Incomplete input preserves baseline.
+        func gated(_ complete: Bool, _ credits: [String], _ names: [String], _ title: String = "Track", _ album: String? = "JACKBOYS", _ duration: Int = 240, _ type: String? = atv) -> Bool {
+            let candidate = P.CandidateRecording(title: title, artists: names, album: album, duration: duration, type: type)
+            guard complete else { return P.verifiedAlbumAudio(wanted: wanted, candidate: candidate) }
+            return CollaborationA3.accepts(wanted: wanted, credits: credits, candidate: candidate)
+        }
+        let known = ["JACKBOYS", "Sheck Wes", "Travis Scott"]
+        let matrix: [(String, Bool, Bool)] = [
+            ("complete secondary", gated(true, known, ["Sheck Wes"]), true),
+            ("incomplete secondary", gated(false, known, ["Sheck Wes"]), false),
+            ("complete unrelated extra", gated(true, known, ["JACKBOYS", "Other Artist"]), false),
+            ("incomplete unrelated extra baseline", gated(false, known, ["JACKBOYS", "Other Artist"]), true),
+            ("complete primary", gated(true, known, ["JACKBOYS"]), true),
+            ("incomplete primary", gated(false, [], ["JACKBOYS"]), true),
+            ("complete unlisted", gated(true, ["JACKBOYS"], ["Sheck Wes"]), false),
+            ("complete reversed", gated(true, known, ["Travis Scott", "Sheck Wes"]), true),
+            ("complete remix", gated(true, known, ["Sheck Wes"], "Track (Remix)"), false),
+            ("complete wrong album", gated(true, known, ["Sheck Wes"], "Track", "Other Album"), false),
+            ("complete missing duration", gated(true, known, ["Sheck Wes"], "Track", "JACKBOYS", 0), false),
+            ("complete video", gated(true, known, ["Sheck Wes"], "Track", "JACKBOYS", 240, "MUSIC_VIDEO_TYPE_OMV"), false)
+        ]
+        for (name, actual, expected) in matrix {
+            precondition(actual == expected, "A3 completeness mismatch: \(name)")
+            print("ALBUM_A3_COMPLETENESS case=\(name) accepted=\(actual)")
+        }
+        print("ALBUM_A3_COMPLETENESS_PASS cases=\(matrix.count)")
+
     }
 }
