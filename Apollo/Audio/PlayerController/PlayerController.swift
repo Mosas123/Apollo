@@ -300,6 +300,7 @@ final class PlayerController {
     /// `duration`.
     var isBackendAlignedWithSelection: Bool {
         guard !NowPlaying.shared.isResolvingNext,
+              !NowPlaying.shared.hasFailedCatalogueSelection,
               let selected = NowPlaying.shared.videoId else { return false }
         let (active, pending) = sharedState.withLock {
             ($0.currentVideoId, $0.pendingVideoId)
@@ -984,6 +985,7 @@ extension PlayerController {
         if !paused, !systemRecovery, NowPlaying.shared.retryUnresolvedCatalogueSelection() {
             return
         }
+        if systemRecovery, !paused, NowPlaying.shared.hasFailedCatalogueSelection { return }
         if systemRecovery, !paused, explicitlyPausedSelectionGeneration == NowPlaying.shared.playbackGeneration {
             Log.player.info("PLAYBACK_INTENT recovery resume blocked by explicit pause")
             return
