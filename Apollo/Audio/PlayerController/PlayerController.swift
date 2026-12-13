@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import ApolloTube
 import ApoloEngine
 import Synchronization
 import Libmpv
