@@ -759,6 +759,9 @@ extension PlayerController {
             traceRecovery("playDeferredUntilInterruptionEnds")
             return
         }
+        if !paused, !systemRecovery, NowPlaying.shared.retryAddonFailureExplicitly() {
+            return
+        }
         let currentlyPaused = playState.value != .playing
         // A route handoff can pause/stall the renderer without first changing
         // the UI's optimistic .playing state. Never discard a real Play command.
