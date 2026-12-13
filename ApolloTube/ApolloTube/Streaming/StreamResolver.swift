@@ -308,35 +308,65 @@ public enum StreamResolver: Sendable {
         url.contains("?") ? "\(url)&pot=\(encodeQueryValue(pot))" : "\(url)?pot=\(encodeQueryValue(pot))"
     }
 
-    /// 1 KiB Range GET check.
+    /// Check a small media prefix without buffering a full response if the
+    /// server ignores Range. A successful HTTP status alone is insufficient.
     public static func validateStream(
         url: String,
         session: URLSession = .shared,
         onStreamRejection: (@Sendable () async -> Void)? = nil
     ) async -> Bool {
-        guard let url = URL(string: url) else {
-            ApolloTubeLog.error("Invalid URL for validation")
+        guard !Task.isCancelled,
+              let url = URL(string: url),
+              let scheme = url.scheme?.lowercased(),
+              ["https", "http"].contains(scheme),
+              url.host != nil, url.user == nil, url.password == nil else {
             return false
         }
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 5
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
         do {
-            let (_, httpResponse) = try await HttpClient.data(for: request, session: session)
-            let valid = (200 ... 299).contains(httpResponse.statusCode)
-            if !valid {
-                ApolloTubeLog.debug("Range validation: status=\(httpResponse.statusCode) valid=false")
-            }
-            if httpResponse.statusCode == 403 {
+            let (bytes, response) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else { return false }
+            if http.statusCode == 403 {
+                bytes.task.cancel()
                 await onStreamRejection?()
+                return false
             }
-            return valid
+            guard acceptsProbeResponse(http) else {
+                ApolloTubeLog.debug("Range validation rejected status=\(http.statusCode)")
+                return false
+            }
+            // Read only enough to establish that a nonempty body exists.
+            for try await _ in bytes {
+                try Task.checkCancellation()
+                return true
+            }
+            return false
         } catch {
-            ApolloTubeLog.error("Range validation failed: \(error.localizedDescription)")
+            if !Task.isCancelled {
+                ApolloTubeLog.debug("Range validation transport failure")
+            }
             return false
         }
+    }
+
+    static func acceptsProbeResponse(_ response: HTTPURLResponse) -> Bool {
+        guard response.statusCode == 200 || response.statusCode == 206 else { return false }
+        let mime = (response.mimeType ?? "").lowercased()
+        guard !mime.hasPrefix("text/"), !mime.contains("json"),
+              !mime.contains("xml"), response.expectedContentLength != 0 else { return false }
+        if response.statusCode == 206 {
+            guard let range = response.value(forHTTPHeaderField: "Content-Range"),
+                  range.lowercased().hasPrefix("bytes 0-") else { return false }
+        }
+        return true
     }
 }
