@@ -53,4 +53,12 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/AlbumRecordingRejectionBaseline.swift" \
   -o "$work/AlbumRecordingRejectionBaseline"
 "$work/AlbumRecordingRejectionBaseline"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=1'
+# S9.3.2 A1: experimental collaborative credit recovery.
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift" \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/ApolloTube/ApolloTube/Sync/ArtistCredits.swift" \
+  "$root/tests/Metadata/AlbumCollaborativeMatchingA1.swift" \
+  -o "$work/AlbumCollaborativeMatchingA1"
+"$work/AlbumCollaborativeMatchingA1"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=2'
