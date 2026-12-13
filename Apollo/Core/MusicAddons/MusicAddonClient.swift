@@ -39,6 +39,18 @@ enum MusicAddonClientError: Error, Equatable {
 }
 
 enum EclipseRecordingIdentity {
+    /// Missing or malformed codes are not proof of a mismatch.
+    /// A matching code never bypasses the independent metadata checks.
+    static func allowsCandidate(wanted: String?, candidate: String?) -> Bool {
+        guard let wanted = normalizedISRC(wanted),
+              let candidate = normalizedISRC(candidate) else { return true }
+        return wanted == candidate
+    }
+
+    static func cacheComponent(_ raw: String?) -> String {
+        normalizedISRC(raw) ?? ""
+    }
+
     /// Accept canonical ASCII ISRCs and their hyphenated display form.
     /// Never infer an identifier from a title or a provider track ID.
     static func normalizedISRC(_ raw: String?) -> String? {
