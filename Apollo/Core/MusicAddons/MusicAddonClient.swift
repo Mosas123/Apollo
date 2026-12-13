@@ -135,26 +135,41 @@ actor AddonResponseCache {
     }
 
     private var entries: [String: Entry] = [:]
+    private var totalBytes = 0
     private let ttl: TimeInterval = 300
     private let maxEntries = 64
+    private let maxBytes = 16 * 1024 * 1024
+
+    private func remove(_ key: String) {
+        if let old = entries.removeValue(forKey: key) {
+            totalBytes -= old.data.count
+        }
+    }
 
     func data(for key: String) -> Data? {
         guard let entry = entries[key] else { return nil }
         guard Date().timeIntervalSince(entry.at) < ttl else {
-            entries[key] = nil
+            remove(key)
             return nil
         }
         return entry.data
     }
 
     func store(_ data: Data, for key: String) {
-        if entries.count >= maxEntries {
-            let cutoff = Date().addingTimeInterval(-ttl)
-            entries = entries.filter { $0.value.at >= cutoff }
-            if entries.count >= maxEntries { entries.removeAll(keepingCapacity: true) }
+        guard data.count <= maxBytes else { return }
+        let now = Date()
+        let expired = entries.filter { now.timeIntervalSince($0.value.at) >= ttl }.map { $0.key }
+        for expiredKey in expired { remove(expiredKey) }
+        remove(key)
+        // Evict oldest entries rather than clearing unrelated cached albums.
+        while entries.count >= maxEntries || totalBytes > maxBytes - data.count {
+            guard let oldest = entries.min(by: { $0.value.at < $1.value.at })?.key else { break }
+            remove(oldest)
         }
-        entries[key] = Entry(data: data, at: Date())
+        entries[key] = Entry(data: data, at: now)
+        totalBytes += data.count
     }
+
 }
 
 /// Read-only client for Stremio music addons. It only calls `catalog/.../search`
@@ -741,6 +756,8 @@ actor MusicAddonClient {
     private static func boundedJSON(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let limit = 8 * 1024 * 1024
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        // Stop the underlying task on early return, oversize, error or cancellation.
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else {
             throw MusicAddonClientError.noStream
         }
