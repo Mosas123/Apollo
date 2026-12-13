@@ -806,16 +806,20 @@ actor MusicAddonClient {
 // Cancellation never releases an active slot before its operation returns.
 actor EclipseStreamGate {
     enum Priority: Int, Sendable { case background, normal, urgent }
-    // A shared lookup inherits this context through structured child tasks.
-    @TaskLocal static var lookupID: UUID?
-    private var promotedLookups: Set<UUID> = []
+    // Shared reference: promotion is synchronous and lasts only as long as
+    // the lookup and its queued waiters. No global registry or cleanup race.
+    final class LookupPriority: @unchecked Sendable {
+        private let lock = NSLock()
+        private var urgent = false
+        func promote() { lock.withLock { urgent = true } }
+        func effective(_ base: Priority) -> Priority {
+            lock.withLock { urgent ? .urgent : base }
+        }
+    }
+    @TaskLocal static var lookupPriority: LookupPriority?
 
-    func promote(_ id: UUID) { promotedLookups.insert(id) }
-    func finishLookup(_ id: UUID) { promotedLookups.remove(id) }
-
-    private func effectivePriority(_ priority: Priority, lookupID: UUID?) -> Priority {
-        if let lookupID, promotedLookups.contains(lookupID) { return .urgent }
-        return priority
+    private func effectivePriority(_ priority: Priority, context: LookupPriority?) -> Priority {
+        context?.effective(priority) ?? priority
     }
     enum AdmissionError: Error { case queueFull }
     static let shared = EclipseStreamGate()
@@ -826,7 +830,7 @@ actor EclipseStreamGate {
     private struct Waiter {
         let id: UUID
         let priority: Priority
-        let lookupID: UUID?
+        let context: LookupPriority?
         let continuation: CheckedContinuation<Void, Error>
     }
     private var waiters: [Waiter] = []
@@ -859,15 +863,15 @@ actor EclipseStreamGate {
             return
         }
         let id = UUID()
-        let lookupID = Self.lookupID
+        let context = Self.lookupPriority
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 if Task.isCancelled {
                     continuation.resume(throwing: CancellationError())
-                } else if waiters.count >= (effectivePriority(priority, lookupID: lookupID) == .urgent ? maxQueued : maxQueued - urgentReserve) {
+                } else if waiters.count >= (effectivePriority(priority, context: context) == .urgent ? maxQueued : maxQueued - urgentReserve) {
                     continuation.resume(throwing: AdmissionError.queueFull)
                 } else {
-                    waiters.append(Waiter(id: id, priority: priority, lookupID: lookupID, continuation: continuation))
+                    waiters.append(Waiter(id: id, priority: priority, context: context, continuation: continuation))
                 }
             }
         } onCancel: {
@@ -891,8 +895,8 @@ actor EclipseStreamGate {
         var index = 0
         if priorityStreak < 4 {
             for i in waiters.indices {
-                let candidate = effectivePriority(waiters[i].priority, lookupID: waiters[i].lookupID)
-                let current = effectivePriority(waiters[index].priority, lookupID: waiters[index].lookupID)
+                let candidate = effectivePriority(waiters[i].priority, context: waiters[i].context)
+                let current = effectivePriority(waiters[index].priority, context: waiters[index].context)
                 if candidate.rawValue > current.rawValue { index = i }
             }
         }
