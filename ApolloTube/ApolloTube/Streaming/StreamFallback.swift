@@ -132,12 +132,14 @@ public enum StreamFallback: Sendable {
         cache: StreamCache = .shared,
         providers: StreamResolveProviders = .none
     ) async throws -> PlaybackResult {
+        try Task.checkCancellation()
         let totalStart = ProcessInfo.processInfo.systemUptime
         func msSince(_ start: TimeInterval) -> Int {
             max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
         }
 
         if request.policy.useCache, let cached = await cache.get(videoId: request.videoId) {
+            try Task.checkCancellation()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
             )
@@ -164,6 +166,7 @@ public enum StreamFallback: Sendable {
         let allowSessionSkips = request.chain.count > 1
 
         for entry in request.chain {
+            try Task.checkCancellation()
             let clientName = entry.client.clientName
             if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(clientName) {
                 attempts.append("\(clientName):skipped(unsupported)")
@@ -180,6 +183,7 @@ public enum StreamFallback: Sendable {
             if entry.client.useWebPoTokens, providers.poTokenProvider != nil {
                 let potStart = ProcessInfo.processInfo.systemUptime
                 let minted = await poTokenOptions()
+                try Task.checkCancellation()
                 poTokenMs = msSince(potStart)
                 options.poToken = minted.poToken ?? options.poToken
                 options.streamingDataPoToken = minted.streamingDataPoToken
@@ -195,6 +199,7 @@ public enum StreamFallback: Sendable {
                     options: options,
                     providers: providers
                 )
+                try Task.checkCancellation()
                 let resolveMs = msSince(resolveStart)
 
                 var validateMs = 0
@@ -204,6 +209,7 @@ public enum StreamFallback: Sendable {
                         url: result.streamUrl,
                         onStreamRejection: providers.onStreamRejection
                     )
+                    try Task.checkCancellation()
                     validateMs = msSince(valStart)
                     guard valid else {
                         lastError = StreamError.validationFailed(result.clientName)
@@ -228,6 +234,7 @@ public enum StreamFallback: Sendable {
                 } else if request.policy.storeInCache {
                     await cache.set(videoId: request.videoId, result: result)
                 }
+                try Task.checkCancellation()
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
                 let valPart = validateMs > 0 ? "+val=\(validateMs)ms" : ""
                 attempts.append("\(clientName):\(potPart)res=\(resolveMs)ms\(valPart)->ok")
@@ -236,6 +243,8 @@ public enum StreamFallback: Sendable {
                 )
                 return result
             } catch {
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
                 lastError = error
                 let message = error.localizedDescription
                 let lower = message.lowercased()
@@ -251,6 +260,7 @@ public enum StreamFallback: Sendable {
             }
         }
 
+        try Task.checkCancellation()
         if request.policy.preferAAC, let fallback = nonAACFallback {
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=\(fallback.clientName)(nonAAC) itag=\(fallback.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
@@ -260,6 +270,7 @@ public enum StreamFallback: Sendable {
 
         if request.policy.expiredCacheFallback,
            let expired = await cache.getExpired(videoId: request.videoId) {
+            try Task.checkCancellation()
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=expiredCache totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
             )
@@ -280,6 +291,7 @@ public enum StreamFallback: Sendable {
         var lastError: Error?
 
         for entry in request.chain {
+            try Task.checkCancellation()
             do {
                 let signatureTimestamp: Int?
                 if entry.client.useSignatureTimestamp {
@@ -288,6 +300,7 @@ public enum StreamFallback: Sendable {
                     signatureTimestamp = nil
                 }
 
+                try Task.checkCancellation()
                 let response: PlayerResponse = try await innerTube.playerResponse(
                     videoId: request.videoId,
                     client: entry.client,
@@ -297,6 +310,7 @@ public enum StreamFallback: Sendable {
                     )
                 )
 
+                try Task.checkCancellation()
                 guard let streamingData = response.streamingData else {
                     lastError = StreamError.noStreams
                     continue
@@ -328,9 +342,12 @@ public enum StreamFallback: Sendable {
                    ) {
                     do {
                         let audioURL = try await resolveFormatURL(audio, providers: providers)
+                        try Task.checkCancellation()
                         let duration = response.videoDetails?.lengthSeconds.flatMap(Int.init)
                         return .split(video: videoURL, audio: audioURL, duration: duration)
                     } catch {
+                        try Task.checkCancellation()
+                        if error is CancellationError { throw error }
                         lastError = error
                     }
                 }
@@ -339,11 +356,14 @@ public enum StreamFallback: Sendable {
                     return .hls(hlsURL)
                 }
             } catch {
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
                 lastError = error
                 ApolloTubeLog.error("Video resolution failed for \(entry.client.clientName): \(error)")
             }
         }
 
+        try Task.checkCancellation()
         throw lastError ?? StreamError.noSuitableFormat
     }
 
