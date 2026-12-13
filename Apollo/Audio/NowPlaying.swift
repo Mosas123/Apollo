@@ -1073,7 +1073,7 @@ final class NowPlaying {
             return
         }
         consecutiveFailures += 1
-        let mayRecover = PlayerController.shared.canRecoverAfterSourceFailure
+        let mayRecover = PlayerController.shared.canRecoverAfterSourceFailure(selectionID: failedVideoId)
         let canSkip = QueueAdvancePolicy.allowsSourceFailureSkip(
             hasNext: hasNext,
             consecutiveFailures: consecutiveFailures,
