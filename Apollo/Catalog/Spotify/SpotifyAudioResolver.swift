@@ -34,14 +34,7 @@ final class SpotifyAudioResolver {
         guard qualityContext != current else { return }
         qualityContext = current
         cache.removeAll()
-        let obsolete = Array(inflight.values)
-        inflight.removeAll()
-        for lookup in obsolete {
-            lookup.task.cancel()
-            for consumer in lookup.consumers.values {
-                consumer.resume(returning: nil)
-            }
-        }
+        lookups.invalidateAll()
     }
 
 
@@ -56,12 +49,7 @@ final class SpotifyAudioResolver {
         }
         cache[id] = CacheEntry(song: song, insertedAt: now)
     }
-    private struct Lookup {
-        let token: UUID
-        let task: Task<Void, Never>
-        var consumers: [UUID: CheckedContinuation<SongItem?, Never>]
-    }
-    private var inflight: [String: Lookup] = [:]
+    private let lookups = SpotifySharedLookup<SongItem>()
 
     // Keep the existing carrier-based player contract, but never lose the
     // catalogue key when older/imported rows lack catalogID.
@@ -104,58 +92,16 @@ final class SpotifyAudioResolver {
             return await resolvePodcastEpisode(song)
         }
 
-        // Each consumer owns its subscription, not the shared network task.
         let id = song.videoId
-        let consumer = UUID()
-        let value: SongItem? = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                guard !Task.isCancelled else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                if inflight[id] != nil {
-                    inflight[id]?.consumers[consumer] = continuation
-                    return
-                }
-                let token = UUID()
-                let task = Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    let start = PlaybackPerf.now()
-                    let result = await self.resolveOne(song).map { self.preservingIdentity($0, for: song) }
-                    let elapsed = PlaybackPerf.elapsedMs(since: start)
-                    self.completeLookup(id: id, token: token, result: Task.isCancelled ? nil : result, elapsed: elapsed)
-                }
-                inflight[id] = Lookup(token: token, task: task, consumers: [consumer: continuation])
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.cancelConsumer(id: id, consumer: consumer)
-            }
+        return await lookups.resolve(id: id) { [self] in
+            let start = PlaybackPerf.now()
+            let result = await resolveOne(song).map { preservingIdentity($0, for: song) }
+            refreshQualityContext()
+            guard !Task.isCancelled else { return nil }
+            if let result { storeCarrier(result, for: id) }
+            Log.perf.info("PERF_SPOTIFY outcome=\(result != nil ? "ok" : "nil") resolveMs=\(PlaybackPerf.elapsedMs(since: start))")
+            return result
         }
-        return Task.isCancelled ? nil : value
-    }
-
-    private func cancelConsumer(id: String, consumer: UUID) {
-        guard var lookup = inflight[id],
-              let continuation = lookup.consumers.removeValue(forKey: consumer) else { return }
-        if lookup.consumers.isEmpty {
-            inflight.removeValue(forKey: id)
-            lookup.task.cancel()
-        } else {
-            inflight[id] = lookup
-        }
-        continuation.resume(returning: nil)
-    }
-
-    private func completeLookup(id: String, token: UUID, result: SongItem?, elapsed: Int) {
-        refreshQualityContext()
-        guard let lookup = inflight[id], lookup.token == token else { return }
-        inflight.removeValue(forKey: id)
-        if let result { storeCarrier(result, for: id) }
-        for continuation in lookup.consumers.values {
-            continuation.resume(returning: result)
-        }
-        Log.perf.info("PERF_SPOTIFY outcome=\(result != nil ? "ok" : "nil") resolveMs=\(elapsed)")
     }
 
     private enum PodcastCarrier: Sendable {
@@ -429,5 +375,72 @@ final class SpotifyAudioResolver {
             )
         }
         return scored.max { $0.1 < $1.1 }?.0
+    }
+}
+
+
+// MARK: - Shared lookup lifecycle
+// Kept independent of provider APIs so the exact implementation can be tested.
+@MainActor
+final class SpotifySharedLookup<Value: Sendable> {
+    private struct Lookup {
+        let token: UUID
+        let task: Task<Void, Never>
+        var consumers: [UUID: CheckedContinuation<Value?, Never>]
+    }
+    private var inflight: [String: Lookup] = [:]
+
+    func consumerCount(for id: String) -> Int { inflight[id]?.consumers.count ?? 0 }
+
+    func resolve(id: String, operation: @escaping @MainActor @Sendable () async -> Value?) async -> Value? {
+        let consumer = UUID()
+        let value: Value? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                if inflight[id] != nil {
+                    inflight[id]?.consumers[consumer] = continuation
+                    return
+                }
+                let token = UUID()
+                let task = Task { @MainActor in
+                    let result = await operation()
+                    self.complete(id: id, token: token, result: Task.isCancelled ? nil : result)
+                }
+                inflight[id] = Lookup(token: token, task: task, consumers: [consumer: continuation])
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancelConsumer(id: id, consumer: consumer) }
+        }
+        return Task.isCancelled ? nil : value
+    }
+
+    func invalidateAll() {
+        let obsolete = Array(inflight.values)
+        inflight.removeAll()
+        for lookup in obsolete {
+            lookup.task.cancel()
+            for consumer in lookup.consumers.values { consumer.resume(returning: nil) }
+        }
+    }
+
+    private func cancelConsumer(id: String, consumer: UUID) {
+        guard var lookup = inflight[id],
+              let continuation = lookup.consumers.removeValue(forKey: consumer) else { return }
+        if lookup.consumers.isEmpty {
+            inflight.removeValue(forKey: id)
+            lookup.task.cancel()
+        } else {
+            inflight[id] = lookup
+        }
+        continuation.resume(returning: nil)
+    }
+
+    private func complete(id: String, token: UUID, result: Value?) {
+        guard let lookup = inflight[id], lookup.token == token else { return }
+        inflight.removeValue(forKey: id)
+        for continuation in lookup.consumers.values { continuation.resume(returning: result) }
     }
 }
