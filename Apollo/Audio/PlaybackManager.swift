@@ -1471,14 +1471,19 @@ actor PlaybackManager {
     private func schedulePrefetchRefresh(videoId: String) {
         prefetchRefreshTask?.cancel()
         prefetchRefreshTask = Task { [weak self] in
+            let selection = await MainActor.run {
+                (NowPlaying.shared.videoId, NowPlaying.shared.playbackGeneration)
+            }
+            guard !Task.isCancelled, selection.0 == videoId else { return }
             var refreshed = false
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self else { return }
                 let state = await MainActor.run {
-                    (NowPlaying.shared.videoId, NowPlaying.shared.duration, NowPlaying.shared.currentTime)
+                    (NowPlaying.shared.videoId, NowPlaying.shared.duration, NowPlaying.shared.currentTime,
+                     NowPlaying.shared.playbackGeneration)
                 }
-                guard state.0 == videoId else { return }
+                guard !Task.isCancelled, state.0 == videoId, state.3 == selection.1 else { return }
                 guard state.1 > 0 else { continue }
                 if !refreshed, state.1 - state.2 <= 90 {
                     refreshed = true
