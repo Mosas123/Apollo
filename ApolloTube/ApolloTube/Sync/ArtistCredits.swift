@@ -106,6 +106,37 @@ public enum ArtistCredits {
         return credits
     }
 
+    /// Observational diagnostics only. Does not change parse output or certify coverage.
+    public struct Audit: Sendable {
+        public let credits: [ArtistCredit]
+        public let flags: Set<String>
+    }
+
+    public static func audit(runs: [[String: Any]]) -> Audit {
+        var flags = Set<String>()
+        var idsByName: [String: Set<String>] = [:]
+        var namesByID: [String: Set<String>] = [:]
+        for run in runs {
+            for credit in parse(runs: [run]) {
+                let name = credit.name.lowercased()
+                if let id = credit.browseId, !id.isEmpty, isArtistLink(run) {
+                    idsByName[name, default: []].insert(id)
+                    namesByID[id, default: []].insert(name)
+                } else {
+                    flags.insert("unverifiedLink")
+                    if credit.name.range(of: "(?i)\\s+(?:feat\\.?|featuring|ft\\.?)\\s+", options: .regularExpression) != nil {
+                        flags.insert("joinedText")
+                    }
+                }
+            }
+        }
+        if idsByName.values.contains(where: { $0.count > 1 }) { flags.insert("conflictingIDs") }
+        if namesByID.values.contains(where: { $0.count > 1 }) { flags.insert("conflictingNames") }
+        let credits = parse(runs: runs)
+        if credits.isEmpty { flags.insert("noCredits") }
+        return Audit(credits: credits, flags: flags)
+    }
+
     // MARK: - Link policy
 
     private static func browseId(in run: [String: Any]) -> String? {
