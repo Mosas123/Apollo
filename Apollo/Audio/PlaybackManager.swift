@@ -691,16 +691,16 @@ actor PlaybackManager {
         _ task: Task<PlaybackResult?, Never>,
         seconds: Double
     ) async -> PlaybackResult? {
-        await withCheckedContinuation { continuation in
-            let race = LossyRace(continuation)
-            Task {
-                let result = await task.value
-                await race.finish(result)
+        guard !Task.isCancelled, seconds.isFinite, seconds > 0 else { return nil }
+        let race = LossyRace()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Task {
+                    await race.start(continuation, task: task, seconds: seconds)
+                }
             }
-            Task {
-                try? await Task.sleep(for: .seconds(seconds))
-                await race.finish(nil)
-            }
+        } onCancel: {
+            Task { await race.finish(nil) }
         }
     }
 
@@ -794,15 +794,40 @@ actor PlaybackManager {
     /// for an unavailable provider when the user requested High quality.
     private actor LossyRace {
         private var continuation: CheckedContinuation<PlaybackResult?, Never>?
+        private var timer: Task<Void, Never>?
+        private var finished = false
 
-        init(_ continuation: CheckedContinuation<PlaybackResult?, Never>) {
+        func start(_ continuation: CheckedContinuation<PlaybackResult?, Never>,
+                   task: Task<PlaybackResult?, Never>, seconds: Double) {
+            guard !finished else {
+                continuation.resume(returning: nil)
+                return
+            }
             self.continuation = continuation
+            timer = Task { [weak self] in
+                do {
+                    try await Task.sleep(for: .seconds(seconds))
+                } catch {
+                    return
+                }
+                await self?.finish(nil)
+            }
+            // Waiting on a shared Task.value cannot itself interrupt the provider.
+            // A weak reference prevents the losing waiter from retaining this race.
+            Task { [weak self] in
+                let result = await task.value
+                await self?.finish(result)
+            }
         }
 
         func finish(_ value: PlaybackResult?) {
-            guard let continuation else { return }
-            self.continuation = nil
-            continuation.resume(returning: value)
+            guard !finished else { return }
+            finished = true
+            timer?.cancel()
+            timer = nil
+            let pending = continuation
+            continuation = nil
+            pending?.resume(returning: value)
         }
     }
 
