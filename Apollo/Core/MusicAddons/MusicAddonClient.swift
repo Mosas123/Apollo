@@ -47,6 +47,21 @@ enum EclipseRecordingIdentity {
         return wanted == candidate
     }
 
+    static func resolveQuery(title: String, artist: String, durationSeconds: Int?, isrc: String?) -> [URLQueryItem] {
+        var query = [
+            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: "artist", value: artist)
+        ]
+        if let durationSeconds, durationSeconds > 0,
+           durationSeconds <= Int.max / 1_000 {
+            query.append(URLQueryItem(name: "durationMs", value: String(durationSeconds * 1_000)))
+        }
+        if let code = normalizedISRC(isrc) {
+            query.append(URLQueryItem(name: "isrc", value: code))
+        }
+        return query
+    }
+
     static func cacheComponent(_ raw: String?) -> String {
         normalizedISRC(raw) ?? ""
     }
@@ -393,7 +408,8 @@ actor MusicAddonClient {
     func resolveIdentity(
         title: String,
         artist: String,
-        durationSeconds: Int?
+        durationSeconds: Int?,
+        isrc: String? = nil
     ) async -> AddonTrack? {
         guard eclipseMode,
               installation.manifest.stremio?.offers("resolve") == true,
@@ -402,17 +418,9 @@ actor MusicAddonClient {
             url: baseURL.appendingPathComponent("resolve"),
             resolvingAgainstBaseURL: false
         )
-        var query = [
-            URLQueryItem(name: "title", value: title),
-            URLQueryItem(name: "artist", value: artist)
-        ]
-        if let durationSeconds, durationSeconds > 0,
-           durationSeconds <= Int.max / 1_000 {
-            query.append(URLQueryItem(
-                name: "durationMs", value: String(durationSeconds * 1_000)
-            ))
-        }
-        components?.queryItems = query
+        components?.queryItems = EclipseRecordingIdentity.resolveQuery(
+            title: title, artist: artist, durationSeconds: durationSeconds, isrc: isrc
+        )
         guard let url = components?.url,
               let data = await fetch(url),
               let object = try? JSONSerialization.jsonObject(with: data),
