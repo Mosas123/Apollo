@@ -3,12 +3,11 @@ import Foundation
 // Experimental only. No production acceptance changes.
 // A rejected performer match may be recovered using explicitly credited acts,
 // exact release identity and close known duration. Never infer group membership.
-private enum CollaborationA2 {
+private enum CollaborationA3 {
     typealias P = MusicRecordingSelectionPolicy
     static func accepts(wanted: P.WantedRecording, credits: [String], candidate: P.CandidateRecording) -> Bool {
         let rejection = P.albumAudioRejection(wanted: wanted, candidate: candidate)
-        if rejection == nil { return true }
-        guard rejection == .performerMismatch else { return false }
+        guard rejection == nil || rejection == .performerMismatch else { return false }
         // Requested credits must be structured, atomic artist names.
         // Never split them into inferred group members.
         func atomic(_ name: String) -> String {
@@ -34,6 +33,10 @@ private enum CollaborationA2 {
             observed.formUnion(parts)
         }
         guard !observed.isEmpty else { return false }
+        // With independently structured requested credits, even a baseline
+        // acceptance must not introduce an unrelated artist. Otherwise retain
+        // baseline behavior until credit completeness is established upstream.
+        if rejection == nil { return true }
         let release = TextMatch.normalize(wanted.album ?? "")
         guard !release.isEmpty, release == TextMatch.normalize(candidate.album ?? ""),
               wanted.duration > 0, candidate.duration > 0,
@@ -53,7 +56,7 @@ struct AlbumCollaborativeMatchingA1 {
         let atv = "MUSIC_VIDEO_TYPE_ATV"
         let wanted = P.WantedRecording(title: "Track", artist: "JACKBOYS", album: "JACKBOYS", duration: 240, originalWasVideo: false)
         func accepts(_ artists: [String], _ album: String? = "JACKBOYS", _ duration: Int = 240, _ title: String = "Track", _ type: String? = atv, credits: [String] = ["JACKBOYS", "Sheck Wes", "Travis Scott"]) -> Bool {
-            CollaborationA2.accepts(wanted: wanted, credits: credits, candidate: .init(title: title, artists: artists, album: album, duration: duration, type: type))
+            CollaborationA3.accepts(wanted: wanted, credits: credits, candidate: .init(title: title, artists: artists, album: album, duration: duration, type: type))
         }
         // Probe ambiguous parsing, including atomic band names and case-sensitive separators.
         let boundary: [(String, P.WantedRecording, [String], P.CandidateRecording)] = [
@@ -65,15 +68,19 @@ struct AlbumCollaborativeMatchingA1 {
         ]
         for (name, target, credits, candidate) in boundary {
             let baseline = P.verifiedAlbumAudio(wanted: target, candidate: candidate)
-            let experimental = CollaborationA2.accepts(wanted: target, credits: credits, candidate: candidate)
+            let experimental = CollaborationA3.accepts(wanted: target, credits: credits, candidate: candidate)
             // Existing baseline acceptance is unchanged; recovery cannot add these false positives.
-            precondition(experimental == (name == "primary plus unrelated"), "A2 boundary mismatch: \(name)")
-            print("ALBUM_A2_BOUNDARY case=\(name) baseline=\(baseline) experimental=\(experimental)")
+            precondition(experimental == false, "A3 boundary mismatch: \(name)")
+            print("ALBUM_A3_BOUNDARY case=\(name) baseline=\(baseline) experimental=\(experimental)")
         }
-        print("ALBUM_A2_BOUNDARY_PASS cases=\(boundary.count)")
+        print("ALBUM_A3_BOUNDARY_PASS cases=\(boundary.count)")
         let checks: [(String, Bool, Bool)] = [
             ("primary", accepts(["JACKBOYS"]), true),
             ("reordered", accepts(["Sheck Wes", "JACKBOYS"]), true),
+            ("primary with unknown separate credit", accepts(["JACKBOYS", "Other Artist"]), false),
+            ("primary with unknown joined credit", accepts(["JACKBOYS FEAT Other Artist"]), false),
+            ("primary with known joined credit", accepts(["JACKBOYS FEAT Sheck Wes"]), true),
+            ("primary with empty extra credit", accepts(["JACKBOYS", ""]), false),
             ("secondary", accepts(["Sheck Wes"]), true),
             ("third credit", accepts(["Travis Scott"]), true),
             ("combined", accepts(["Sheck Wes, JACKBOYS"]), true),
@@ -101,6 +108,6 @@ struct AlbumCollaborativeMatchingA1 {
             precondition(actual == expected, "A1 mismatch: \(name)")
             print("ALBUM_A1 case=\(name) accepted=\(actual)")
         }
-        print("ALBUM_COLLABORATION_A2_PASS cases=\(checks.count)")
+        print("ALBUM_COLLABORATION_A3_PASS cases=\(checks.count)")
     }
 }
