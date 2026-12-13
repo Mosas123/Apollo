@@ -149,6 +149,30 @@ struct StreamFallbackTests {
         #expect(await cache.get(videoId: "v", context: context) == nil)
     }
 
+    @Test("Client health isolates versions and expires")
+    func clientHealth() {
+        let health = FallbackSessionHealth()
+        let now = ContinuousClock().now
+        health.markUnsupported(.androidVr1_65_10, now: now)
+        #expect(health.isUnsupported(.androidVr1_65_10, now: now))
+        #expect(!health.isUnsupported(.androidVr1_61_48, now: now))
+        #expect(!health.isUnsupported(.androidVr1_65_10, now: now.advanced(by: .seconds(300))))
+    }
+
+    @Test("Extraction diagnostics classify without exposing server payload")
+    func failureClassification() {
+        #expect(StreamFailureKind.classify(StreamError.unplayable(reason: "Client no longer supported")) == .unsupportedClient)
+        #expect(StreamFailureKind.classify(StreamError.unplayable(reason: "Sign in to confirm you are not a bot")) == .botChallenge)
+        #expect(StreamFailureKind.classify(StreamError.unplayable(reason: "Sign in")) == .authenticationRequired)
+        #expect(StreamFailureKind.classify(HttpError.status(400, Data())) == .httpClient)
+        #expect(StreamFailureKind.classify(HttpError.status(429, Data())) == .rateLimited)
+        #expect(StreamFailureKind.classify(HttpError.status(503, Data())) == .httpServer)
+        #expect(StreamFailureKind.classify(CipherError.hashNotFound) == .cipher)
+        #expect(StreamFailureKind.classify(URLError(.timedOut)) == .timeout)
+        #expect(StreamFailureKind.classify(URLError(.cancelled)) == .cancelled)
+        #expect(StreamFailureKind.classify(StreamError.noStreams) == .noFormats)
+    }
+
     @Test("Empty chain with no cache throws allClientsFailed")
     func emptyChain() async {
         let client = InnerTubeClient(config: .youtube)
