@@ -3228,6 +3228,7 @@ extension PlayerController {
                 guard !Task.isCancelled, self.apoloIsActive,
                       self.apoloGeneration == generation,
                       NowPlaying.shared.videoId == videoId,
+                      selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration,
                       let backend = self.apoloBackend else { return }
                 // Sample transitions while an interruption trace is active.
                 // This is observer-only: no backend state is modified.
