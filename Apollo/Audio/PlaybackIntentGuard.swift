@@ -222,3 +222,10 @@ enum PlaybackQualityUpgradePolicy {
         return upgradeRate > currentRate
     }
 }
+
+/// A cache entry must have a finite, nonnegative age strictly below its TTL.
+enum PlaybackCachePolicy {
+    static func isFresh(age: TimeInterval, ttl: TimeInterval) -> Bool {
+        age.isFinite && ttl.isFinite && age >= 0 && age < ttl
+    }
+}
