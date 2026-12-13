@@ -25,6 +25,7 @@ struct LiveSongInfo: Equatable {
 /// Last known position while a failed network stream is being re-resolved.
 private struct InterruptedPlaybackPosition {
     let videoId: String
+    let generation: Int
     let position: TimeInterval
     let expiresAt: Date
 }
@@ -223,9 +224,11 @@ final class NowPlaying {
     /// user-initiated play.
     func rememberInterruptedPlayback(_ position: TimeInterval, for videoId: String?) {
         guard let videoId, self.videoId == videoId,
-              position.isFinite, position > 1 else { return }
+              position.isFinite, position > 0,
+              duration == 0 || (duration.isFinite && position < duration) else { return }
         interruptedPlayback = InterruptedPlaybackPosition(
             videoId: videoId,
+            generation: playbackGeneration,
             position: position,
             expiresAt: Date().addingTimeInterval(45)
         )
@@ -252,9 +255,12 @@ final class NowPlaying {
             requestedPodcastResume = nil
             return request.position
         }
-        if let recovery = interruptedPlayback, recovery.videoId == videoId {
+        if let recovery = interruptedPlayback {
+            if recovery.videoId == videoId, recovery.generation == playbackGeneration,
+               recovery.expiresAt > Date(), duration == 0 || recovery.position < duration {
+                return recovery.position
+            }
             interruptedPlayback = nil
-            if recovery.expiresAt > Date() { return recovery.position }
         }
         guard let position = pendingResumePosition,
               let savedAt = pendingResumeAt,
@@ -263,6 +269,17 @@ final class NowPlaying {
         pendingResumeAt = nil
         return position
     }
+
+    /// Clear only from a current backend observation, never an optimistic seek target.
+    func confirmInterruptedPlayback(for videoId: String?, observed: TimeInterval) {
+        guard let saved = interruptedPlayback, saved.videoId == videoId,
+              self.videoId == videoId, saved.generation == playbackGeneration,
+              saved.expiresAt > Date(), observed.isFinite, observed >= saved.position,
+              duration == 0 || observed < duration else { return }
+        interruptedPlayback = nil
+    }
+
+    func clearInterruptedPlayback() { interruptedPlayback = nil }
 
     private func restoreQueueIfNeeded() {
         guard SettingsStore.shared.persistQueue,
