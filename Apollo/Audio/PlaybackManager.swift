@@ -510,7 +510,7 @@ actor PlaybackManager {
         if SettingsStore.shared.activeStreamingMode == .high {
             let fallback = await resolveLossyBestWithinBudget(
                 videoId: videoId,
-                seconds: budget ?? (interactive ? 6 : 12)
+                seconds: budget ?? (interactive ? 6 : 12), priority: interactive ? .urgent : .normal
             )
             if let fallback {
                 cacheUpgradeResult(fallback, for: videoId)
@@ -518,7 +518,7 @@ actor PlaybackManager {
             return fallback
         }
 
-        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference)
+        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: interactive ? .urgent : .normal)
 
         if preferFullLosslessUpgrade || !lossySourcesAllowed || !prefers320Lossy {
             let lossless = await awaitWithBudget(
@@ -529,7 +529,7 @@ actor PlaybackManager {
             if preferFullLosslessUpgrade, allowsFastLossyStart, prefers320FastStart {
                 let fallback = await resolveLossyBestWithinBudget(
                     videoId: videoId,
-                    seconds: min(budget ?? 10.0, 10.0)
+                    seconds: min(budget ?? 10.0, 10.0), priority: interactive ? .urgent : .normal
                 )
                 if let fallback {
                     cacheUpgradeResult(fallback, for: videoId)
@@ -542,7 +542,7 @@ actor PlaybackManager {
         // In Auto mode with add-ons, start lossless and verified 320 kbps lossy
         // at the same time so slow lossless add-ons never force long cold waits.
         let raceStart = PlaybackPerf.now()
-        let lossyTask = sharedLossyTask(videoId: videoId)
+        let lossyTask = sharedLossyTask(videoId: videoId, priority: interactive ? .urgent : .normal)
         let losslessGrace = interactive ? min(budget ?? 4.0, 0.42) : min(budget ?? 8.0, 1.2)
         if let lossless = await awaitWithBudget(losslessTask, seconds: losslessGrace) {
             return lossless
@@ -569,7 +569,7 @@ actor PlaybackManager {
             return cached.result
         }
         let raceStart = PlaybackPerf.now()
-        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference)
+        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: .urgent)
         let fastLossyTask = Task { [self] () -> PlaybackResult? in
             await self.resolveJioSaavnFallback(videoId: videoId)
         }
@@ -588,13 +588,14 @@ actor PlaybackManager {
 
     private func sharedAddonLosslessTask(
         videoId: String,
-        preference: AddonQualityPreference
+        preference: AddonQualityPreference,
+        priority: EclipseStreamGate.Priority = .normal
     ) -> Task<PlaybackResult?, Never> {
         if let existing = inflightLosslessTasks[videoId] {
             return existing
         }
         let task = Task { [self] () -> PlaybackResult? in
-            let result = await self.resolveAddonLossless(videoId: videoId, preference: preference)
+            let result = await self.resolveAddonLossless(videoId: videoId, preference: preference, priority: priority)
             self.clearInflightLossless(videoId: videoId)
             return result
         }
@@ -608,13 +609,14 @@ actor PlaybackManager {
 
     private func sharedLossyTask(
         videoId: String,
-        song: SongItem? = nil
+        song: SongItem? = nil,
+        priority: EclipseStreamGate.Priority = .normal
     ) -> Task<PlaybackResult?, Never> {
         if let existing = inflightLossyTasks[videoId] {
             return existing
         }
         let task = Task { [self] () -> PlaybackResult? in
-            let result = await self.resolveLossyBest(videoId: videoId, song: song)
+            let result = await self.resolveLossyBest(videoId: videoId, song: song, priority: priority)
             self.clearInflightLossy(videoId: videoId)
             return result
         }
@@ -701,7 +703,8 @@ actor PlaybackManager {
     /// JioSaavn and the add-on AAC 320 copy race each other.
     private func resolveLossyBest(
         videoId: String,
-        song providedSong: SongItem? = nil
+        song providedSong: SongItem? = nil,
+        priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
         if let warmed = searchWarmLossyCache[videoId],
            Date().timeIntervalSince(warmed.at) < min(300, upgradeTTL(for: warmed.result)) {
@@ -715,7 +718,7 @@ actor PlaybackManager {
             return await resolveJioSaavnFallback(videoId: videoId, song: providedSong)
         }
         return await withTaskGroup(of: PlaybackResult?.self) { group in
-            group.addTask { await self.resolveAddonAAC(videoId: videoId, song: providedSong) }
+            group.addTask { await self.resolveAddonAAC(videoId: videoId, song: providedSong, priority: priority) }
             group.addTask { await self.resolveJioSaavnFallback(videoId: videoId, song: providedSong) }
             var best: PlaybackResult?
             for await candidate in group {
@@ -749,16 +752,18 @@ actor PlaybackManager {
     /// reuses the same in-flight lookup instead of duplicating requests.
     private func resolveLossyBestWithinBudget(
         videoId: String,
-        seconds: Double
+        seconds: Double,
+        priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
-        let task = sharedLossyTask(videoId: videoId)
+        let task = sharedLossyTask(videoId: videoId, priority: priority)
         return await awaitWithBudget(task, seconds: seconds)
     }
 
     /// AAC 320 fallback from the add-ons.
     private func resolveAddonAAC(
         videoId: String,
-        song providedSong: SongItem? = nil
+        song providedSong: SongItem? = nil,
+        priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
         guard SettingsStore.shared.hasMusicAddons, allowsFastLossyStart, prefers320FastStart else { return nil }
         guard !MusicPlaybackIdentity.isExternal(videoId),
@@ -766,7 +771,7 @@ actor PlaybackManager {
         guard let song = await enrichedLookupSong(for: videoId, provided: providedSong) else {
             return nil
         }
-        guard let match = await AddonSourceResolver.bestLossyMatch(for: song),
+        guard let match = await AddonSourceResolver.bestLossyMatch(for: song, priority: priority),
               case .url(let url) = match.stream.kind,
               let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
             return nil
@@ -817,7 +822,8 @@ actor PlaybackManager {
     /// Same track as a lossless stream on one of the installed add-ons.
     private func resolveAddonLossless(
         videoId: String,
-        preference: AddonQualityPreference
+        preference: AddonQualityPreference,
+        priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
         guard addonPreference != nil else { return nil }
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
@@ -834,7 +840,8 @@ actor PlaybackManager {
                   for: song,
                   requireCD: preference.requireCD,
                   preferAtmos: preference.preferAtmos,
-                  preferHiRes: preference.preferHiRes
+                  preferHiRes: preference.preferHiRes,
+                  priority: priority
               ) else {
             // Only retry a clean empty response if track metadata wasn't complete yet.
             if !hadCompleteMetadata {
@@ -1973,7 +1980,7 @@ actor PlaybackManager {
                     budget = hasAddonAAC ? 1.4 : 0.65
                 }
                 preferred = await resolveLossyBestWithinBudget(
-                    videoId: videoId, seconds: budget
+                    videoId: videoId, seconds: budget, priority: .urgent
                 )
             } else if SettingsStore.shared.upgradeDuringPlayback,
                       qualityMode == .auto || qualityMode == .lossless {
@@ -2026,7 +2033,7 @@ actor PlaybackManager {
             let warmTask = Task { [self] in
                 _ = try? await self.resolve(videoId: videoId)
             }
-            if let lossy = await resolveLossyBestWithinBudget(videoId: videoId, seconds: 0.65) {
+            if let lossy = await resolveLossyBestWithinBudget(videoId: videoId, seconds: 0.65, priority: .urgent) {
                 warmTask.cancel()
                 PlaybackPerf.step(
                     generation: intentGeneration,
@@ -2601,7 +2608,7 @@ actor PlaybackManager {
         }
         async let _: () = warmSearchYouTube(for: song, videoId: id)
         if includeAddonAAC {
-            return await resolveLossyBest(videoId: id, song: song)
+            return await resolveLossyBest(videoId: id, song: song, priority: .background)
         }
         return await warmSearchJioSaavn(for: song, videoId: id)
     }
