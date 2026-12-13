@@ -2127,6 +2127,7 @@ extension PlayerController {
         let commandGeneration = playbackCommandGeneration
         let requestSerial = playRequestSerial
         let selectedID = NowPlaying.shared.videoId
+        let selectedGeneration = NowPlaying.shared.playbackGeneration
         if case .oldDeviceUnavailable = event, let selectedID {
             // Record before the 350ms route-settling delay: iOS can deliver
             // interruption.began and the user can press Play during that gap.
@@ -2152,6 +2153,8 @@ extension PlayerController {
                 && self.playbackCommandGeneration == commandGeneration
                 && self.playRequestSerial == requestSerial
                 && NowPlaying.shared.videoId == selectedID
+                && NowPlaying.shared.playbackGeneration == selectedGeneration
+            guard sameRequest else { return }
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
             let builtInOutput = outputs.isEmpty || outputs.allSatisfy {
                 $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver
@@ -2179,7 +2182,7 @@ extension PlayerController {
             ) ?? false
             let action = AudioRouteChangePolicy.action(
                 for: event,
-                desiredPlaying: desired || handoffAllowed,
+                desiredPlaying: (desired || handoffAllowed) && !self.isExplicitlyPausedForCurrentSelection,
                 isInterrupted: self.apoloAudioInterruptionActive,
                 isCurrentRequest: sameRequest,
                 outputIsBuiltIn: builtInOutput
