@@ -1060,9 +1060,12 @@ final class NowPlaying {
         // the previous song. Own the pending selection by generation and row.
         let ownsFailure: Bool
         if let generation = unresolvedCatalogGeneration {
-            ownsFailure = playbackGeneration == generation
-                && queueSongs.indices.contains(queueIndex)
-                && queueSongs[queueIndex].videoId == failedVideoId
+            ownsFailure = PlaybackIntentGuard.owns(
+                expectedGeneration: generation,
+                expectedVideoId: failedVideoId,
+                generation: playbackGeneration,
+                videoId: queueSongs.indices.contains(queueIndex) ? queueSongs[queueIndex].videoId : nil
+            )
         } else {
             ownsFailure = videoId == failedVideoId
         }
