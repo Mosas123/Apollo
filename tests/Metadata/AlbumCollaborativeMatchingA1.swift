@@ -287,6 +287,18 @@ struct AlbumCollaborativeMatchingA1 {
         }
         print("ALBUM_A3_AMBIGUITY_PASS cases=\(ambiguous.count)")
 
+        // S9.3.2.16: production audit API must preserve legacy parser output.
+        for (name, runs, expected) in ambiguous {
+            let audit = ArtistCredits.audit(runs: runs)
+            precondition(audit.flags == expected, "Production audit flags mismatch: \(name)")
+            precondition(audit.credits == ArtistCredits.parse(runs: runs), "Production audit changed credits: \(name)")
+        }
+        for (name, runs, expected) in parserFixtures {
+            precondition(ArtistCredits.audit(runs: runs).credits == expected, "Production audit parser parity mismatch: \(name)")
+        }
+        print("ALBUM_A3_AUDIT_PARITY_PASS cases=\(ambiguous.count + parserFixtures.count)")
+
+
 
 
 
