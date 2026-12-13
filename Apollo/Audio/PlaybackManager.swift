@@ -1532,7 +1532,7 @@ actor PlaybackManager {
         guard let index = queue.firstIndex(where: { $0.videoId == videoId }) else { return }
         let upcomingSongs = Array(queue.dropFirst(index + 1).prefix(count))
 
-        var targets: [String] = []
+        var targets: [(sourceID: String, catalogID: String)] = []
         var firstUpcomingId: String?
         for (offsetIndex, song) in upcomingSongs.enumerated() {
             let resolvedId: String
@@ -1563,10 +1563,12 @@ actor PlaybackManager {
                 }
             }
             guard upgradePrefetchInFlight.insert(resolvedId).inserted else { continue }
-            targets.append(resolvedId)
+            targets.append((resolvedId, song.videoId))
         }
 
-        for id in targets {
+        defer { upgradePrefetchInFlight.subtract(targets.map { $0.sourceID }) }
+        for target in targets {
+            let id = target.sourceID
             guard !Task.isCancelled else { break }
             // The queue may have moved on while the previous track was warmed.
             let stillUpcoming = await MainActor.run { () -> Bool in
@@ -1577,7 +1579,7 @@ actor PlaybackManager {
                 return NowPlaying.shared.queueSongs
                     .dropFirst(position + 1)
                     .prefix(3)
-                    .contains { $0.videoId == id }
+                    .contains { $0.videoId == target.catalogID || $0.videoId == id }
             }
             guard stillUpcoming else { continue }
             await MainActor.run { SponsorBlockIntegration.shared.warm(for: id) }
@@ -1604,7 +1606,6 @@ actor PlaybackManager {
                 }
             }
         }
-        upgradePrefetchInFlight.subtract(targets)
     }
 
     private static func losslessLabel(_ result: PlaybackResult) -> String? {
