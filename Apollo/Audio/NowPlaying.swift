@@ -175,6 +175,7 @@ final class NowPlaying {
     @ObservationIgnored private var artworkLoadTask: Task<Void, Never>?
     @ObservationIgnored private var enrichTask: Task<Void, Never>?
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
+    @ObservationIgnored private var catalogResolutionTask: Task<Void, Never>?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
     @ObservationIgnored private var radioMetadataTask: Task<Void, Never>?
@@ -344,6 +345,8 @@ final class NowPlaying {
     /// `context` is the caller's label (see `PlaybackQueue`); the brain uses
     /// it, with the current tab, to know where the queue was started from.
     func setQueue(_ songs: [SongItem], startIndex: Int, context: String? = nil) {
+        catalogResolutionTask?.cancel()
+        catalogResolutionTask = nil
         invalidateAddonRecovery()
         playbackGeneration += 1
         // Previous queues must not consume the new queue's failure budget.
@@ -508,6 +511,8 @@ final class NowPlaying {
             guard continuingCatalogGeneration == playbackGeneration else { return }
             PlayerController.shared.transferCatalogPause(generation: continuingCatalogGeneration, to: queueSongs[queueIndex].videoId)
         } else {
+            catalogResolutionTask?.cancel()
+            catalogResolutionTask = nil
             RadioSession.shared.noteTrackStarted()
             invalidateAddonRecovery()
             playbackGeneration += 1
@@ -537,7 +542,8 @@ final class NowPlaying {
         // play-all and auto-advance all keep working with a catalogue that is
         // not YouTube.
         if SpotifyCatalogID.isSpotify(song.videoId) {
-            if let cached = SpotifyAudioResolver.shared.cached(song.videoId) {
+            if let cached = SpotifyAudioResolver.shared.cached(song.videoId),
+               !SpotifyCatalogID.isSpotify(cached.videoId) {
                 PlaybackPerf.step(
                     generation: intent,
                     "spotifyCacheHit",
@@ -557,9 +563,13 @@ final class NowPlaying {
             }
             currentTime = 0
             duration = 0
-            Task { @MainActor in
+            catalogResolutionTask = Task { @MainActor in
+                defer {
+                    if playbackGeneration == intent { catalogResolutionTask = nil }
+                }
                 let spStart = PlaybackPerf.now()
-                guard let resolved = await SpotifyAudioResolver.shared.resolve(song) else {
+                guard let resolved = await SpotifyAudioResolver.shared.resolve(song),
+                      !SpotifyCatalogID.isSpotify(resolved.videoId) else {
                     PlaybackPerf.step(
                         generation: intent,
                         "spotifyResolveFailed",
@@ -790,6 +800,8 @@ final class NowPlaying {
     }
 
     func bumpPlaybackIntent() {
+        catalogResolutionTask?.cancel()
+        catalogResolutionTask = nil
         invalidateAddonRecovery()
         playbackGeneration += 1
         // Invalidating the old request also releases its UI-level skip guard.
@@ -1667,11 +1679,12 @@ final class NowPlaying {
                     }
                     spotifyMs = PlaybackPerf.elapsedMs(since: spStart)
                     guard !Task.isCancelled, self.playbackGeneration == generation else { break }
-                    if self.queueSongs.indices.contains(targetIndex),
-                       self.queueSongs[targetIndex].videoId == targetSong.videoId {
-                        self.queueSongs[targetIndex] = resolved
-                        self.persistQueueState()
-                    }
+                    guard self.queueSongs.indices.contains(targetIndex),
+                          targetIndex > self.queueIndex,
+                          self.queueSongs[targetIndex].videoId == targetSong.videoId,
+                          !SpotifyCatalogID.isSpotify(resolved.videoId) else { continue }
+                    self.queueSongs[targetIndex] = resolved
+                    self.persistQueueState()
                     targetSong = resolved
                 }
 
@@ -1683,6 +1696,10 @@ final class NowPlaying {
                 let resolveStart = PlaybackPerf.now()
                 do {
                     let res = try await PlaybackManager.shared.resolve(videoId: targetId, song: targetSong)
+                    guard !Task.isCancelled, self.playbackGeneration == generation,
+                          targetIndex > self.queueIndex,
+                          self.queueSongs.indices.contains(targetIndex),
+                          self.queueSongs[targetIndex].videoId == targetId else { continue }
                     let resMs = PlaybackPerf.elapsedMs(since: resolveStart)
                     Log.perf.info(
                         "PERF_PRELOAD offset=\(offset) gen=\(generation) videoId=\(targetId) spotifyMs=\(spotifyMs) resolveMs=\(resMs) client=\(res.clientName) bitrate=\(res.bitrate)"
