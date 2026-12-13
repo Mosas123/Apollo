@@ -168,4 +168,9 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   -o "$work/HistoricalPlaybackGuardChecks"
 "$work/HistoricalPlaybackGuardChecks"
 echo 'S93_HISTORICAL_EOF_REGRESSION_PASS suites=2'
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2'
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Audio/PlaybackIntentGuard.swift" \
+  "$root/tests/Playback/TerminalClockEvidenceChecks.swift" \
+  -o "$work/TerminalClockEvidenceChecks"
+"$work/TerminalClockEvidenceChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1'
