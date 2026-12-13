@@ -103,23 +103,75 @@ public enum VideoStream: Sendable {
     case hls(String)
 }
 
-/// Tracks permanently deprecated InnerTube clients (e.g., returned "no longer supported")
-/// across the current app session so later tracks skip minting tokens / waiting on them.
-private final class FallbackSessionHealth: @unchecked Sendable {
+/// Temporary health state for a specific client profile, not its family.
+final class FallbackSessionHealth: @unchecked Sendable {
     static let shared = FallbackSessionHealth()
     private let lock = NSLock()
-    private var unsupportedClients: Set<String> = []
+    private var unsupportedClients: [YouTubeClient: ContinuousClock.Instant] = [:]
 
-    func isUnsupported(_ clientName: String) -> Bool {
+    func isUnsupported(_ client: YouTubeClient, now: ContinuousClock.Instant = ContinuousClock().now) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return unsupportedClients.contains(clientName)
+        guard let until = unsupportedClients[client], until > now else {
+            unsupportedClients.removeValue(forKey: client)
+            return false
+        }
+        return true
     }
 
-    func markUnsupported(_ clientName: String) {
+    func markUnsupported(_ client: YouTubeClient, now: ContinuousClock.Instant = ContinuousClock().now) {
         lock.lock()
-        unsupportedClients.insert(clientName)
-        lock.unlock()
+        defer { lock.unlock() }
+        unsupportedClients = unsupportedClients.filter { $0.value > now }
+        if unsupportedClients.count >= 64, unsupportedClients[client] == nil,
+           let oldest = unsupportedClients.min(by: { $0.value < $1.value })?.key {
+            unsupportedClients.removeValue(forKey: oldest)
+        }
+        unsupportedClients[client] = now.advanced(by: .seconds(300))
+    }
+}
+
+/// Stable diagnostic labels; never include server bodies, cipher values or URLs.
+enum StreamFailureKind: String, Sendable {
+    case unsupportedClient, authenticationRequired, botChallenge, unavailable
+    case noFormats, missingURL, validation, cipher, timeout, transport
+    case rateLimited, httpClient, httpServer, cancelled, unknown
+
+    static func classify(_ error: Error) -> Self {
+        if error is CancellationError { return .cancelled }
+        if let error = error as? URLError {
+            if error.code == .cancelled { return .cancelled }
+            return error.code == .timedOut ? .timeout : .transport
+        }
+        if error is CipherError { return .cipher }
+        if let error = error as? HttpError {
+            switch error {
+            case .notHTTPResponse: return .transport
+            case .status(let code, _):
+                switch code {
+                case 401, 403: return .authenticationRequired
+                case 429: return .rateLimited
+                case 400..<500: return .httpClient
+                case 500..<600: return .httpServer
+                default: return .unknown
+                }
+            }
+        }
+        if let error = error as? StreamError {
+            switch error {
+            case .unplayable(let reason):
+                let message = reason.lowercased()
+                if message.contains("no longer supported") { return .unsupportedClient }
+                if message.contains("not a bot") { return .botChallenge }
+                if message.contains("sign in") || message.contains("login") { return .authenticationRequired }
+                return .unavailable
+            case .noStreams, .noSuitableFormat: return .noFormats
+            case .noStreamUrl: return .missingURL
+            case .validationFailed: return .validation
+            case .allClientsFailed: return .unknown
+            }
+        }
+        return .unknown
     }
 }
 
@@ -172,17 +224,17 @@ public enum StreamFallback: Sendable {
         var lastError: Error?
         var nonAACFallback: PlaybackResult?
         var attempts: [String] = []
-        var botCheckedClientNames: Set<String> = []
+        var botCheckedClients: Set<YouTubeClient> = []
         let allowSessionSkips = request.chain.count > 1
 
         for entry in request.chain {
             try Task.checkCancellation()
-            let clientName = entry.client.clientName
-            if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(clientName) {
+            let clientName = entry.client.clientName + "@" + entry.client.clientVersion
+            if allowSessionSkips && FallbackSessionHealth.shared.isUnsupported(entry.client) {
                 attempts.append("\(clientName):skipped(unsupported)")
                 continue
             }
-            if botCheckedClientNames.contains(clientName) {
+            if botCheckedClients.contains(entry.client) {
                 attempts.append("\(clientName):skipped(bot)")
                 continue
             }
@@ -257,17 +309,17 @@ public enum StreamFallback: Sendable {
                 try Task.checkCancellation()
                 if error is CancellationError { throw error }
                 lastError = error
-                let message = error.localizedDescription
-                let lower = message.lowercased()
-                if lower.contains("not a bot") {
-                    botCheckedClientNames.insert(clientName)
+                let kind = StreamFailureKind.classify(error)
+                if kind == .cancelled { throw CancellationError() }
+                if kind == .botChallenge {
+                    botCheckedClients.insert(entry.client)
                 }
-                if allowSessionSkips && lower.contains("no longer supported") {
-                    FallbackSessionHealth.shared.markUnsupported(clientName)
+                if allowSessionSkips && kind == .unsupportedClient {
+                    FallbackSessionHealth.shared.markUnsupported(entry.client)
                 }
                 let potPart = poTokenMs > 0 ? "pot=\(poTokenMs)ms+" : ""
-                attempts.append("\(clientName):\(potPart)\(msSince(clientStart))ms->err(\(message))")
-                ApolloTubeLog.error("\(clientName) failed: \(message)")
+                attempts.append("\(clientName):\(potPart)\(msSince(clientStart))ms->err(\(kind.rawValue))")
+                ApolloTubeLog.error("\(clientName) failed: \(kind.rawValue)")
             }
         }
 
@@ -370,7 +422,7 @@ public enum StreamFallback: Sendable {
                 try Task.checkCancellation()
                 if error is CancellationError { throw error }
                 lastError = error
-                ApolloTubeLog.error("Video resolution failed for \(entry.client.clientName): \(error)")
+                ApolloTubeLog.error("Video resolution failed for \(entry.client.clientName): \(StreamFailureKind.classify(error).rawValue)")
             }
         }
 
