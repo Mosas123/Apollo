@@ -155,6 +155,7 @@ final class NowPlaying {
 
     /// Whether the current playback is music, a podcast, or internet radio.
     var playbackKind: PlaybackKind {
+        if hasFailedCatalogueSelection { return .music }
         if videoId?.hasPrefix(Self.radioPrefix) == true { return .radio }
         if queueSongs.indices.contains(queueIndex) {
             let kind = queueSongs[queueIndex].contentKind
@@ -936,17 +937,17 @@ final class NowPlaying {
     }
 
     func metadataSnapshot(for videoId: String) -> PlaybackMetadataSnapshot? {
-        guard self.videoId == videoId else { return nil }
-        return currentMetadata
+        guard let snapshot = currentMetadata, snapshot.videoId == videoId else { return nil }
+        return snapshot
     }
 
     func artwork(for videoId: String) -> UIImage? {
-        guard self.videoId == videoId, displayedArtworkVideoId == videoId else { return nil }
+        guard !hasFailedCatalogueSelection, self.videoId == videoId, displayedArtworkVideoId == videoId else { return nil }
         return thumbnailUIImage
     }
 
     var displayTitle: String { currentMetadata?.title ?? title }
-    var displayAlbumTitle: String { currentMetadata?.album ?? albumTitle }
+    var displayAlbumTitle: String { hasFailedCatalogueSelection ? (currentMetadata?.album ?? "") : (currentMetadata?.album ?? albumTitle) }
 
     var displayArtist: String {
         currentMetadata?.artist ?? artist
@@ -980,7 +981,7 @@ final class NowPlaying {
     }
 
     func stopped(videoId: String?, isEof: Bool = true) {
-        guard self.videoId == videoId else { return }
+        guard !hasFailedCatalogueSelection, self.videoId == videoId else { return }
         let decoderPosition = PlayerController.shared.currentTime
         let early = isEof && PlaybackEndEvidence.isMateriallyEarly(
             decoderPosition: decoderPosition, expectedDuration: duration
@@ -1135,7 +1136,7 @@ final class NowPlaying {
     /// systemic outage doesn't hammer YouTube or loop forever.
     /// Called by the player when a stream resolved but mpv couldn't start it.
     func reportPlaybackFailure(videoId: String) {
-        guard self.videoId == videoId else { return }
+        guard !hasFailedCatalogueSelection, self.videoId == videoId else { return }
         handlePlaybackFailure(failedVideoId: videoId)
     }
 
