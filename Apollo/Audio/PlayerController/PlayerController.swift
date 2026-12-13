@@ -245,6 +245,7 @@ final class PlayerController {
     private var apoloSeekWatchdog: Task<Void, Never>?
     private weak var apoloSeekExecutingBackend: ApoloAudioBackend?
     private weak var apoloInitialSeekBackend: ApoloAudioBackend?
+    private weak var apoloLoadingBackend: ApoloAudioBackend?
     private var apoloInitialSeekWatchdog: Task<Void, Never>?
     private var queuedApoloSeek: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)?
     private var metadataDebounceTask: Task<Void, Never>?
@@ -2504,8 +2505,10 @@ extension PlayerController {
     /// Releases the experimental renderer before mpv takes over. Also makes
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
-        let hasExecutingSeek = (apoloSeekExecutingBackend != nil && apoloSeekExecutingBackend === apoloBackend)
+        let hasExecutingOperation = (apoloSeekExecutingBackend != nil && apoloSeekExecutingBackend === apoloBackend)
             || (apoloInitialSeekBackend != nil && apoloInitialSeekBackend === apoloBackend)
+            || (apoloLoadingBackend != nil && apoloLoadingBackend === apoloBackend)
+        apoloLoadingBackend = nil
         apoloInitialSeekWatchdog?.cancel()
         apoloInitialSeekWatchdog = nil
         apoloInitialSeekBackend = nil
@@ -2519,7 +2522,7 @@ extension PlayerController {
             apoloBackend?.stop()
             apoloIsActive = false
         }
-        if hasExecutingSeek { apoloBackend = nil }
+        if hasExecutingOperation { apoloBackend = nil }
     }
 
     /// Log-safe source description: scheme, extension and MIME only. Never
@@ -2952,6 +2955,12 @@ extension PlayerController {
             detail: "apoloGen=\(generation) source=\(Self.apoloSource(url))"
         )
         do {
+            apoloLoadingBackend = backend
+            defer {
+                if apoloGeneration == generation, apoloLoadingBackend === backend {
+                    apoloLoadingBackend = nil
+                }
+            }
             if isLiveRadio {
                 try await backend.loadLive(
                     stationURL: url,
@@ -2968,6 +2977,11 @@ extension PlayerController {
                     isAtmos: isAtmos
                 )
             }
+            guard apoloIsActive, apoloGeneration == generation,
+                  apoloBackend === backend,
+                  NowPlaying.shared.videoId == videoId,
+                  selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
+            apoloLoadingBackend = nil
             let loadMs = Self.msSince(apoloBegan)
             Log.player.info(
                 "APOLO_BETA loadReturned videoId=\(videoId ?? "nil") ms=\(loadMs)"
