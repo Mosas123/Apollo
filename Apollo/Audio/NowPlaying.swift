@@ -191,6 +191,8 @@ final class NowPlaying {
     private static let maxConsecutiveFailures = 3
     /// Timestamps of the last mid-play failure per videoId, to bound retries.
     private var lastFailureAt: [String: Date] = [:]
+    @ObservationIgnored private var addonFailureRecovery: AddonFailureRecovery?
+    @ObservationIgnored private var addonRecoveryTask: Task<Void, Never>?
 
     private static let queueKey = "nowPlaying.queue"
     private static let positionKey = "nowPlaying.lastPosition"
@@ -342,6 +344,7 @@ final class NowPlaying {
     /// `context` is the caller's label (see `PlaybackQueue`); the brain uses
     /// it, with the current tab, to know where the queue was started from.
     func setQueue(_ songs: [SongItem], startIndex: Int, context: String? = nil) {
+        invalidateAddonRecovery()
         playbackGeneration += 1
         // Previous queues must not consume the new queue's failure budget.
         consecutiveFailures = 0
@@ -501,6 +504,7 @@ final class NowPlaying {
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
         RadioSession.shared.noteTrackStarted()
+        invalidateAddonRecovery()
         playbackGeneration += 1
         let intent = playbackGeneration
         let song = queueSongs[queueIndex]
@@ -774,6 +778,7 @@ final class NowPlaying {
     }
 
     func bumpPlaybackIntent() {
+        invalidateAddonRecovery()
         playbackGeneration += 1
         // Invalidating the old request also releases its UI-level skip guard.
         isResolvingNext = false
@@ -1078,6 +1083,66 @@ final class NowPlaying {
         }
     }
 
+    private func invalidateAddonRecovery() {
+        addonRecoveryTask?.cancel()
+        addonRecoveryTask = nil
+        addonFailureRecovery = nil
+    }
+
+    func ownsAddonRecovery(_ ticket: AddonRecoveryTicket) -> Bool {
+        videoId == ticket.videoId && playbackGeneration == ticket.generation
+            && addonFailureRecovery?.owns(ticket) == true
+    }
+
+    private func recoverAddonFailure(videoId: String, quality: AddonRecoveryQuality) {
+        if var state = addonFailureRecovery, state.matches(videoId, playbackGeneration) {
+            // A duplicate failure while resolving must not launch another request.
+            guard state.phase != .resolving else { return }
+            state.failAgain(quality: quality)
+            _ = state.finishDrain()
+            addonFailureRecovery = state
+        } else {
+            invalidateAddonRecovery()
+            var state = AddonFailureRecovery(videoId: videoId, generation: playbackGeneration, quality: quality)
+            _ = state.finishDrain()
+            addonFailureRecovery = state
+        }
+        isPlaying = false
+        startAddonRecovery(explicit: false)
+    }
+
+    @discardableResult
+    func retryAddonFailureExplicitly() -> Bool {
+        guard let state = addonFailureRecovery, state.matches(videoId, playbackGeneration),
+              state.phase != .loaded else { return false }
+        startAddonRecovery(explicit: true)
+        return true
+    }
+
+    private func startAddonRecovery(explicit: Bool) {
+        guard var state = addonFailureRecovery, state.matches(videoId, playbackGeneration),
+              let ticket = state.begin(explicit: explicit,
+                  permitted: PlayerController.shared.canRecoverAfterSourceFailure, token: UUID()) else { return }
+        addonFailureRecovery = state
+        addonRecoveryTask = Task {
+            var loaded = false
+            do {
+                _ = try await PlaybackManager.shared.resolveAndPlay(
+                    videoId: ticket.videoId, intent: ticket.generation,
+                    addonRecoveryQuality: ticket.quality, addonRecoveryTicket: ticket
+                )
+                loaded = PlayerController.shared.isBackendAlignedWithSelection
+            } catch {
+                Log.nowPlaying.notice("ADDON_RECOVERY failed gen=\(ticket.generation)")
+            }
+            guard ownsAddonRecovery(ticket), var current = addonFailureRecovery else { return }
+            current.complete(ticket, loaded: loaded)
+            addonFailureRecovery = current
+            addonRecoveryTask = nil
+            if !loaded { isPlaying = false }
+        }
+    }
+
     private func recoverFromPlaybackFailure(videoId: String?) {
         guard let videoId else {
             isPlaying = false
@@ -1087,6 +1152,10 @@ final class NowPlaying {
         let recoveryQuality = MusicPlaybackIdentity.isAddon(videoId)
             ? AddonRecoveryQuality(badge: qualityBadgeLabel, lossless: currentLosslessLabel) : nil
         PlayerController.shared.handleVideoStreamFailure()
+        if let recoveryQuality {
+            recoverAddonFailure(videoId: videoId, quality: recoveryQuality)
+            return
+        }
         if let last = lastFailureAt[videoId], Date().timeIntervalSince(last) < 30 {
             isPlaying = false
             return
