@@ -28,9 +28,11 @@ actor PlaybackManager {
     }
 
     private func isCurrentIntent(_ intentGeneration: Int) async -> Bool {
-        await MainActor.run {
-            NowPlaying.shared.playbackGeneration == intentGeneration
+        guard !Task.isCancelled else { return false }
+        let current = await MainActor.run {
+            !Task.isCancelled && NowPlaying.shared.playbackGeneration == intentGeneration
         }
+        return current && !Task.isCancelled
     }
 
     private init() {}
@@ -1705,9 +1707,11 @@ actor PlaybackManager {
         return localResult
     }
 
-    private func pauseOutgoingTrack(for incomingVideoId: String) async {
+    private func pauseOutgoingTrack(for incomingVideoId: String, intentGeneration: Int) async {
         await MainActor.run {
-            guard NowPlaying.shared.isPlaying,
+            guard !Task.isCancelled,
+                  NowPlaying.shared.playbackGeneration == intentGeneration,
+                  NowPlaying.shared.isPlaying,
                   let previous = PlayerController.shared.currentVideoId,
                   previous != incomingVideoId else { return }
             // Internal cross-track pause must not impersonate an explicit user Pause.
@@ -1745,6 +1749,7 @@ actor PlaybackManager {
         } else {
             intentGeneration = await MainActor.run { NowPlaying.shared.playbackGeneration }
         }
+        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
         PlaybackPerf.ensureStarted(generation: intentGeneration, trigger: "resolveAndPlay", videoId: videoId)
         PlaybackPerf.step(generation: intentGeneration, "playbackManagerEnter", videoId: videoId)
         Log.player.info(
@@ -1782,7 +1787,7 @@ actor PlaybackManager {
         // video/audio rematching, even when the music beta is enabled.
         if let episode = await queueSong(for: videoId),
            episode.contentKind == .episode || episode.contentKind == .podcast {
-            await pauseOutgoingTrack(for: videoId)
+            await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
             // RSS podcasts are already direct audio URLs; only true YouTube
             // episode carriers go through the YouTube stream resolver here.
             if MusicPlaybackIdentity.isPodcast(videoId) {
@@ -1812,14 +1817,14 @@ actor PlaybackManager {
             )
         }
         if MusicPlaybackIdentity.isLegacyPencari(videoId) {
-            await pauseOutgoingTrack(for: videoId)
+            await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
             let result = try await resolveLegacyPencari(videoId: videoId)
             try await playNetworkResult(result, videoId: videoId, intentGeneration: intentGeneration)
             scheduleUpgradePrefetch(videoId: videoId)
             return result
         }
         if MusicPlaybackIdentity.isExternal(videoId) {
-            await pauseOutgoingTrack(for: videoId)
+            await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
             let result: PlaybackResult
             if MusicPlaybackIdentity.isQobuz(videoId) {
                 result = try await resolveQobuz(videoId: videoId)
@@ -1887,7 +1892,7 @@ actor PlaybackManager {
             var usable = cached.age < 90
             var verifyMs = 0
             if !usable {
-                await pauseOutgoingTrack(for: videoId)
+                await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 let verifyStart = PlaybackPerf.now()
                 usable = await Self.verifyStream(upgrade.streamUrl)
                 verifyMs = PlaybackPerf.elapsedMs(since: verifyStart)
@@ -1915,7 +1920,7 @@ actor PlaybackManager {
         if fastStartAllowed, let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
             if let upgrade = prefetchedUpgrade(videoId: videoId),
                Self.shouldPreferUpgrade(upgrade, over: cached) {
-                await pauseOutgoingTrack(for: videoId)
+                await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 let verifyStart = PlaybackPerf.now()
                 if await Self.verifyStream(upgrade.streamUrl) {
                     PlaybackPerf.step(
@@ -1935,7 +1940,7 @@ actor PlaybackManager {
                prefers320FastStart,
                let warmedHigh = searchWarmLossyCache[videoId],
                Date().timeIntervalSince(warmedHigh.at) < upgradeTTL(for: warmedHigh.result) {
-                await pauseOutgoingTrack(for: videoId)
+                await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
                 PlaybackPerf.step(
                     generation: intentGeneration,
                     "warmLossyFastHit",
@@ -1962,7 +1967,7 @@ actor PlaybackManager {
         }
 
         let pauseStart = PlaybackPerf.now()
-        await pauseOutgoingTrack(for: videoId)
+        await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
         PlaybackPerf.step(
             generation: intentGeneration,
             "pauseOutgoing",
@@ -2143,6 +2148,7 @@ actor PlaybackManager {
                     intentGeneration: intentGeneration
                 )
             } catch {
+                guard !(error is CancellationError), await self.isCurrentIntent(intentGeneration) else { throw CancellationError() }
                 // YouTube has no stream: JioSaavn/AAC can still cover it, even
                 // in Standard/Low (only when YouTube failed).
                 if self.lossySourcesAllowed,
@@ -2387,9 +2393,10 @@ actor PlaybackManager {
         videoId: String,
         intentGeneration: Int
     ) async throws -> PlaybackResult {
+        try Task.checkCancellation()
         let snapshot: (isCurrent: Bool, song: SongItem?) = await MainActor.run {
             let np = NowPlaying.shared
-            guard np.playbackGeneration == intentGeneration else {
+            guard !Task.isCancelled, np.playbackGeneration == intentGeneration else {
                 return (false, nil)
             }
             return (true, np.queueSongs.first { $0.videoId == videoId })
@@ -2398,7 +2405,7 @@ actor PlaybackManager {
             Log.player.info(
                 "PLAY_INTENT drop result gen=\(intentGeneration) videoId=\(videoId)"
             )
-            return result
+            throw CancellationError()
         }
         let queueSong = snapshot.song
         let matchStart = PlaybackPerf.now()
@@ -2470,6 +2477,7 @@ actor PlaybackManager {
                 mimeType: audioResult.mimeType
             )
         }
+        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
         let playbackURL = prebufferedURL?.absoluteString
             ?? proxyInfo?.url.absoluteString
             ?? audioResult.streamUrl
@@ -2505,10 +2513,11 @@ actor PlaybackManager {
                 || queueSong?.contentKind == .episode
                 || queueSong?.contentKind == .podcast
         )
+        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
         let sourceName = sourceName(for: audioResult, videoId: videoId)
         await MainActor.run {
             let np = NowPlaying.shared
-            guard np.playbackGeneration == intentGeneration else { return }
+            guard !Task.isCancelled, np.playbackGeneration == intentGeneration else { return }
             np.currentSourceName = sourceName
             np.currentResult = audioResult
         }
