@@ -1106,7 +1106,13 @@ extension PlayerController {
             detail: "playing=\(actuallyPlaying)"
         )
         Task { @MainActor [weak self] in
-            guard let self, !self.apoloIsActive else { return }
+            guard let self, !self.apoloIsActive,
+                  let pendingVideoId, let pendingGeneration,
+                  NowPlaying.shared.videoId == pendingVideoId,
+                  NowPlaying.shared.playbackGeneration == pendingGeneration,
+                  self.sharedState.withLock({
+                      $0.pendingVideoId == pendingVideoId && $0.pendingGeneration == pendingGeneration
+                  }) else { return }
             if let meta = self.pendingMetadata {
                 self.pendingMetadata = nil
                 NowPlaying.shared.update(
@@ -1136,7 +1142,9 @@ extension PlayerController {
             let checkId = pendingVideoId
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard self.sharedState.withLock({ $0.currentVideoId }) == checkId else { return }
+                guard !self.apoloIsActive,
+                      NowPlaying.shared.playbackGeneration == pendingGeneration,
+                      self.sharedState.withLock({ $0.currentVideoId }) == checkId else { return }
                 self.updateNowPlayingArtwork()
                 self.updateNowPlayingProgress()
             }
@@ -2639,7 +2647,8 @@ extension PlayerController {
         }
         assertAudioSession()
         guard apoloIsActive, apoloGeneration == generation,
-              NowPlaying.shared.videoId == videoId else { return }
+              NowPlaying.shared.videoId == videoId,
+                  selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
 
         // Initialize the player state once, before audio starts. `update`
         // starts the timer and requests this song's artwork; `isPlaying`
@@ -2727,7 +2736,8 @@ extension PlayerController {
                 stepMs: loadMs
             )
             guard apoloIsActive, apoloGeneration == generation,
-                  NowPlaying.shared.videoId == videoId else { return }
+                  NowPlaying.shared.videoId == videoId,
+                  selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
             if let failedMessage = apoloFailedMessage(from: backend.state) {
                 Log.player.error("APOLO_BETA load ended in failed state: \(failedMessage)")
                 fallbackFromApolo(url: url, videoId: videoId, generation: generation)
@@ -2745,7 +2755,8 @@ extension PlayerController {
                     detail: "startAt=\(String(format: "%.2f", startAt))"
                 )
                 guard apoloIsActive, apoloGeneration == generation,
-                      NowPlaying.shared.videoId == videoId else { return }
+                      NowPlaying.shared.videoId == videoId,
+                  selectionGeneration == nil || selectionGeneration == NowPlaying.shared.playbackGeneration else { return }
                 if let failedMessage = apoloFailedMessage(from: backend.state) {
                     Log.player.error("APOLO_BETA seek ended in failed state: \(failedMessage)")
                     fallbackFromApolo(url: url, videoId: videoId, generation: generation)
