@@ -87,8 +87,8 @@ struct StreamFallbackTests {
     @Test("Cache hit returns without network")
     func cacheHit() async throws {
         let cache = StreamCache()
-        await cache.set(videoId: "cached-v", result: cachedResult(videoId: "cached-v"), context: .init(chain: []))
         let client = InnerTubeClient(config: .youtube)
+        await cache.set(videoId: "cached-v", result: cachedResult(videoId: "cached-v"), context: .init(chain: [], sessionScope: await client.streamSessionSnapshot().scope))
         let request = StreamResolveRequest(videoId: "cached-v", chain: [], policy: .playback)
         let result = try await StreamFallback.resolveFirstValid(request, using: client, cache: cache)
         #expect(result.itag == 251)
@@ -97,8 +97,8 @@ struct StreamFallbackTests {
     @Test("Fallback may reuse only a still-fresh cached URL")
     func expiredFallback() async throws {
         let cache = StreamCache()
-        await cache.set(videoId: "expired-v", result: cachedResult(videoId: "expired-v"), context: .init(chain: []))
         let client = InnerTubeClient(config: .youtube)
+        await cache.set(videoId: "expired-v", result: cachedResult(videoId: "expired-v"), context: .init(chain: [], sessionScope: await client.streamSessionSnapshot().scope))
         var policy = FallbackPolicy.playback
         policy.useCache = false
         let request = StreamResolveRequest(videoId: "expired-v", chain: [], policy: policy)
@@ -200,7 +200,7 @@ struct StreamFallbackTests {
         let cache = StreamCache()
         let client = InnerTubeClient(config: .youtube)
         let request = StreamResolveRequest(videoId: "session-v", chain: [])
-        await cache.set(videoId: "session-v", result: cachedResult(videoId: "session-v"), context: .init(chain: []))
+        await cache.set(videoId: "session-v", result: cachedResult(videoId: "session-v"), context: .init(chain: [], sessionScope: await client.streamSessionSnapshot().scope))
         #expect((try? await StreamFallback.resolveFirstValid(request, using: client, cache: cache)) != nil)
         await client.updateLocale(YouTubeLocale(gl: "CO", hl: "es"))
         #expect((try? await StreamFallback.resolveFirstValid(request, using: client, cache: cache)) == nil)
@@ -211,7 +211,7 @@ struct StreamFallbackTests {
         let cache = StreamCache()
         let client = InnerTubeClient(config: .youtube)
         let request = StreamResolveRequest(videoId: "cancelled-v", chain: [])
-        await cache.set(videoId: "cancelled-v", result: cachedResult(videoId: "cancelled-v"), context: .init(chain: []))
+        await cache.set(videoId: "cancelled-v", result: cachedResult(videoId: "cancelled-v"), context: .init(chain: [], sessionScope: await client.streamSessionSnapshot().scope))
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             do {
@@ -224,6 +224,26 @@ struct StreamFallbackTests {
             }
         }
         #expect(await task.value)
+    }
+
+    @Test("Anonymous cache is isolated by instance and restored after region changes")
+    func scopedCache() async {
+        let cache = StreamCache()
+        let first = InnerTubeClient(config: .youtube)
+        let second = InnerTubeClient(config: .youtube)
+        let request = StreamResolveRequest(videoId: "scope-v", chain: [])
+        let original = StreamCache.Context(chain: [], sessionScope: await first.streamSessionSnapshot().scope)
+        await cache.set(videoId: "scope-v", result: cachedResult(videoId: "scope-v"), context: original)
+        #expect((try? await StreamFallback.resolveFirstValid(request, using: first, cache: cache)) != nil)
+        #expect((try? await StreamFallback.resolveFirstValid(request, using: second, cache: cache)) == nil)
+        #expect(await cache.get(videoId: "scope-v") == nil)
+        await first.updateLocale(YouTubeLocale(gl: "CO", hl: "es"))
+        #expect((try? await StreamFallback.resolveFirstValid(request, using: first, cache: cache)) == nil)
+        let fresh = StreamCache.Context(chain: [], sessionScope: await first.streamSessionSnapshot().scope)
+        await cache.set(videoId: "scope-v", result: cachedResult(videoId: "scope-v"), context: fresh)
+        #expect((try? await StreamFallback.resolveFirstValid(request, using: first, cache: cache)) != nil)
+        #expect(await cache.get(videoId: "scope-v", context: original) == nil)
+        #expect(StreamCache.safeLifetime(reported: 59, urls: ["https://example/s"], now: Date(), originalLifetime: 120) == nil)
     }
 
     @Test("Empty chain with no cache throws allClientsFailed")
