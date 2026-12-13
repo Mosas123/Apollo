@@ -116,6 +116,16 @@ struct PlaybackGuardChecks {
             generation: 8, videoId: "END OF BEGINNING"
         ), "Superseded resolver must not publish after manual skip")
 
+        // APL-011: pending Spotify row is authoritative before a carrier exists.
+        let pendingID = "spotify:pending-jackboys"
+        precondition(PlaybackIntentGuard.owns(expectedGeneration: 19, expectedVideoId: pendingID, generation: 19, videoId: pendingID))
+        precondition(!PlaybackIntentGuard.owns(expectedGeneration: 19, expectedVideoId: pendingID, generation: 19, videoId: "previous-carrier"))
+        precondition(!PlaybackIntentGuard.owns(expectedGeneration: 19, expectedVideoId: pendingID, generation: 20, videoId: pendingID))
+        precondition(!PlaybackIntentGuard.owns(expectedGeneration: 19, expectedVideoId: pendingID, generation: 19, videoId: nil))
+        precondition(!PlaybackPausePolicy.shouldPlay(generation: 19, explicitlyPausedGeneration: 19, desiredPlaying: true, isNewSelection: true, isEngineFallback: false))
+        precondition(!skipUnavailable(recoverable: false))
+        precondition(skipUnavailable(recoverable: true))
+
         // IPA #464 stress test: Next then immediate Pause while the next
         // source is resolving. The displayed button belongs to the NEW
         // selection, even if the previous backend still reports .paused.
