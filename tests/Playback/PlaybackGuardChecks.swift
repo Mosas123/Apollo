@@ -126,6 +126,15 @@ struct PlaybackGuardChecks {
         precondition(!skipUnavailable(recoverable: false))
         precondition(skipUnavailable(recoverable: true))
 
+        // APL-002: a catalogue lookup can replace its carrier without
+        // changing the user's selection generation.
+        precondition(PlaybackPausePolicy.pauseApplies(generation: 19, pausedGeneration: 19, pausedID: "old-carrier", selectedID: pendingID, isResolvingSelection: true))
+        precondition(PlaybackPausePolicy.pauseApplies(generation: 19, pausedGeneration: 19, pausedID: nil, selectedID: pendingID, isResolvingSelection: true))
+        precondition(!PlaybackPausePolicy.pauseApplies(generation: 20, pausedGeneration: 19, pausedID: pendingID, selectedID: pendingID, isResolvingSelection: true))
+        precondition(!PlaybackPausePolicy.pauseApplies(generation: 19, pausedGeneration: 19, pausedID: "old-carrier", selectedID: pendingID, isResolvingSelection: false))
+        precondition(PlaybackPausePolicy.pauseApplies(generation: 19, pausedGeneration: 19, pausedID: pendingID, selectedID: pendingID, isResolvingSelection: false))
+        precondition(!PlaybackPausePolicy.pauseApplies(generation: 19, pausedGeneration: nil, pausedID: nil, selectedID: pendingID, isResolvingSelection: true))
+
         // IPA #464 stress test: Next then immediate Pause while the next
         // source is resolving. The displayed button belongs to the NEW
         // selection, even if the previous backend still reports .paused.
