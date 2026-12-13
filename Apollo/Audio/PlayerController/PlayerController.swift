@@ -3130,6 +3130,20 @@ extension PlayerController {
                     self.recoveryAdvanced = true
                     self.traceRecovery("apoloClockAdvanced.notAcousticProof")
                 }
+                // A seek owns timeout recovery while it is executing. The
+                // general monitor must not advance the queue on a transient
+                // finished state or spend a second loading/idle budget.
+                let seekOwnsRecovery = self.apoloInitialSeekBackend === backend
+                    || self.apoloSeekExecutingBackend === backend
+                if seekOwnsRecovery {
+                    finiteAudioWatchdog.reset()
+                    switch backend.state {
+                    case .loading, .idle, .finished:
+                        continue
+                    default:
+                        break
+                    }
+                }
                 switch backend.state {
                 case .finished:
                     let decoderPosition = backend.currentTime
