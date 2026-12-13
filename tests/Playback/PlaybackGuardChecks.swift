@@ -289,6 +289,26 @@ struct PlaybackGuardChecks {
             decoderPosition: 192,
             expectedDuration: 200
         ), "At least 5 percent difference is also required")
+        func recoverSeekEnd(position: Double = 40, duration: Double = 180,
+                            target: Double? = 60, desired: Bool = true,
+                            interrupted: Bool = false) -> Bool {
+            PlaybackEndEvidence.shouldRecoverAfterSeek(
+                decoderPosition: position, backendDuration: duration,
+                recentSeekTarget: target, desiredPlaying: desired,
+                interruptionActive: interrupted
+            )
+        }
+        precondition(recoverSeekEnd())
+        precondition(!recoverSeekEnd(target: nil))
+        precondition(!recoverSeekEnd(position: 179))
+        precondition(!recoverSeekEnd(target: 179))
+        precondition(!recoverSeekEnd(duration: 0))
+        precondition(!recoverSeekEnd(duration: 25))
+        precondition(!recoverSeekEnd(desired: false))
+        precondition(!recoverSeekEnd(interrupted: true))
+        precondition(!recoverSeekEnd(position: .nan))
+        precondition(!recoverSeekEnd(target: .infinity))
+        print("PASS: 10 post-seek EOF recovery evidence checks")
         // Apple Music -> Apollo: an unsuccessful AVAudioSession activation
         // leaves Play deferred; only the same generation's live intent may
         // retry when the app becomes active. Explicit Pause always wins.
