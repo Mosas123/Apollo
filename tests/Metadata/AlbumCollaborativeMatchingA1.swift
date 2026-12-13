@@ -241,6 +241,53 @@ struct AlbumCollaborativeMatchingA1 {
         }
         print("ALBUM_A3_PARSER_PASS cases=\(parserFixtures.count)")
 
+        // S9.3.2.15: experimental diagnostics on raw runs before deduplication.
+        // A clean diagnostic is NOT a certificate of complete track credits.
+        func ambiguity(_ runs: [[String: Any]]) -> Set<String> {
+            var flags = Set<String>()
+            var idsByName: [String: Set<String>] = [:]
+            var namesByID: [String: Set<String>] = [:]
+            for run in runs {
+                for credit in ArtistCredits.parse(runs: [run]) {
+                    let name = credit.name.lowercased()
+                    if let id = credit.browseId, ArtistCredits.isArtistLink(run) {
+                        idsByName[name, default: []].insert(id)
+                        namesByID[id, default: []].insert(name)
+                    } else {
+                        flags.insert("unverifiedLink")
+                        if credit.name.range(of: "(?i)\\s+(?:feat\\.?|featuring|ft\\.?)\\s+", options: .regularExpression) != nil {
+                            flags.insert("joinedText")
+                        }
+                    }
+                }
+            }
+            if idsByName.values.contains(where: { $0.count > 1 }) { flags.insert("conflictingIDs") }
+            if namesByID.values.contains(where: { $0.count > 1 }) { flags.insert("conflictingNames") }
+            if ArtistCredits.parse(runs: runs).isEmpty { flags.insert("noCredits") }
+            return flags
+        }
+        let ambiguous: [(String, [[String: Any]], Set<String>)] = [
+            ("same name different IDs", [linked("Artist", "UCfirst"), linked("Artist", "UCsecond")], ["conflictingIDs"]),
+            ("different names same ID", [linked("Artist", "UCfirst"), linked("Other", "UCfirst")], ["conflictingNames"]),
+            ("duplicate same ID", [linked("Artist", "UCfirst"), linked("Artist", "UCfirst")], []),
+            ("case duplicate", [linked("Artist", "UCfirst"), linked("ARTIST", "UCfirst")], []),
+            ("topic normalized", [linked("Artist", "UCfirst"), linked("Artist - Topic", "UCfirst")], []),
+            ("plain credit", [plain("Artist")], ["unverifiedLink"]),
+            ("plain joined credit", [plain("Artist feat. Other")], ["unverifiedLink", "joinedText"]),
+            ("linked atomic band", [linked("Earth, Wind & Fire", "UCband")], []),
+            ("unlinked release", [plain("Release Name")], ["unverifiedLink"]),
+            ("album link only", [linked("Album", "MPREb_album")], ["noCredits"]),
+            ("empty", [], ["noCredits"]),
+            ("two distinct linked collaborators", [linked("JACKBOYS", "UCjack"), plain("&"), linked("Sheck Wes", "UCsheck")], [])
+        ]
+        for (name, runs, expected) in ambiguous {
+            let actual = ambiguity(runs)
+            precondition(actual == expected, "A3 ambiguity mismatch: \(name)")
+            print("ALBUM_A3_AMBIGUITY case=\(name) flags=\(actual.sorted())")
+        }
+        print("ALBUM_A3_AMBIGUITY_PASS cases=\(ambiguous.count)")
+
+
 
 
 
