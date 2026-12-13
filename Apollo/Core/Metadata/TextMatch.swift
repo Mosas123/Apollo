@@ -286,6 +286,27 @@ extension TextMatch {
         return queries
     }
 
+    /// Spotify track credit entries are searched as whole names. This is
+    /// retrieval only: it never authorizes accepting a carrier.
+    static func spotifyCarrierSearchQueries(title: String, artists: [String], album: String?) -> [String] {
+        let title = queryTitle(title)
+        guard !title.isEmpty else { return [] }
+        var acts: [String] = []
+        for name in artists {
+            let key = normalize(name)
+            if !key.isEmpty, !acts.contains(key) { acts.append(key) }
+        }
+        // Keep title-only retrieval for old rows; the resolver still requires
+        // performer evidence before accepting a result.
+        guard let first = acts.first else { return [title] }
+        var queries = acts.prefix(3).map { "\(title) \($0)" }
+        if queries.count < 3, let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty {
+            let query = "\(title) \(first) \(album)"
+            if !queries.contains(query) { queries.append(query) }
+        }
+        return queries
+    }
+
     struct RecordingQuery {
         let title: String
         let artist: String
