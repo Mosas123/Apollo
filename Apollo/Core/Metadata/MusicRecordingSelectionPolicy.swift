@@ -148,24 +148,34 @@ enum MusicRecordingSelectionPolicy {
         wanted: WantedRecording,
         candidate: CandidateRecording
     ) -> Bool {
-        guard isStudioAudio(candidate.type),
-              !wanted.artist.isEmpty,
-              candidate.artists.contains(where: {
+        albumAudioRejection(wanted: wanted, candidate: candidate) == nil
+    }
+
+    enum AlbumAudioRejection: String, Sendable {
+        case nonATV, missingArtist, performerMismatch, recordingMismatch, suspiciousVersion, releaseMismatch, missingDuration, durationMismatch
+    }
+
+    static func albumAudioRejection(
+        wanted: WantedRecording,
+        candidate: CandidateRecording
+    ) -> AlbumAudioRejection? {
+        guard isStudioAudio(candidate.type) else { return .nonATV }
+        guard !wanted.artist.isEmpty else { return .missingArtist }
+        guard candidate.artists.contains(where: {
                   // Cross-catalogue fuzzy artist matching accepts
                   // "Bad Bunny Tribute" as a substring of "Bad Bunny".
                   // Recording substitution requires stricter identity.
                   TextMatch.normalizeArtist($0)
                       == TextMatch.normalizeArtist(wanted.artist)
-              }),
-              TextMatch.recordingsMatch(wanted.title, candidate.title),
-              !TextMatch.isSuspiciousVersion(candidate.title)
-        else { return false }
+              }) else { return .performerMismatch }
+        guard TextMatch.recordingsMatch(wanted.title, candidate.title) else { return .recordingMismatch }
+        guard !TextMatch.isSuspiciousVersion(candidate.title) else { return .suspiciousVersion }
 
         let targetAlbum = TextMatch.normalizeTitle(wanted.album ?? "")
         let sourceAlbum = TextMatch.normalizeTitle(candidate.album ?? "")
         if !targetAlbum.isEmpty, !sourceAlbum.isEmpty,
            !TextMatch.albumsMatch(wanted.album ?? "", candidate.album ?? "") {
-            return false
+            return .releaseMismatch
         }
 
         // An album match can substitute for missing duration. Otherwise
@@ -174,7 +184,7 @@ enum MusicRecordingSelectionPolicy {
             && !sourceAlbum.isEmpty
             && TextMatch.albumsMatch(wanted.album ?? "", candidate.album ?? "")
         if wanted.duration <= 0 || candidate.duration <= 0 {
-            return sameAlbum
+            return sameAlbum ? nil : .missingDuration
         }
         // A music video may include a spoken introduction or outro that
         // is absent from the official studio master. The exact release
@@ -183,7 +193,7 @@ enum MusicRecordingSelectionPolicy {
         // 3-minute song. Exact artist/title plus an official ATV identity
         // justify the wider limit even if the old video row has no album.
         let maxDifference = (sameAlbum || wanted.originalWasVideo) ? 60 : 20
-        return abs(wanted.duration - candidate.duration) <= maxDifference
+        return abs(wanted.duration - candidate.duration) <= maxDifference ? nil : .durationMismatch
     }
 }
 
