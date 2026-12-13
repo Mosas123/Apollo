@@ -82,6 +82,14 @@ jobs:
           bash scripts/test-sponsorblock-source-scope.sh
           bash scripts/test-eclipse-addon-url.sh
 
+      - name: Validate consolidation regressions before IPA
+        if: github.ref == 'refs/heads/fix/apollo-playback-stability-20261212'
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          swift --version
+          bash tests/run-consolidation-regressions.sh
+
       - name: Build iOS IPA
         run: ./build_ipa.sh
         env:
