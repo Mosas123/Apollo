@@ -190,11 +190,14 @@ public enum StreamFallback: Sendable {
             max(0, Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded()))
         }
 
+        let session = await innerTube.streamSessionSnapshot()
+        try Task.checkCancellation()
         let context = StreamCache.Context(audioQuality: request.options.audioQuality,
                                           videoQuality: request.options.videoQuality,
                                           chain: request.chain,
                                           validateStreams: request.policy.validateStreams)
-        let cacheCompatible = !request.options.forDownload
+        let cacheCompatible = session.anonymous && session.revision == 0
+            && !request.options.forDownload
             && !request.policy.preferAAC
             && request.options.preferredFormat == nil
             && request.options.poToken == nil
@@ -205,6 +208,7 @@ public enum StreamFallback: Sendable {
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) cacheHit=true client=\(cached.clientName) totalMs=\(msSince(totalStart))"
             )
+            guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
             return cached
         }
 
@@ -266,6 +270,7 @@ public enum StreamFallback: Sendable {
                     providers: providers
                 )
                 try Task.checkCancellation()
+                guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
                 let resolveMs = msSince(resolveStart)
 
                 var validateMs = 0
@@ -286,6 +291,7 @@ public enum StreamFallback: Sendable {
                     }
                 }
 
+                guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
                 if request.policy.preferAAC {
                     let mime = result.mimeType.lowercased()
                     if !(mime.contains("mp4a") || mime.contains("aac")) {
@@ -328,6 +334,7 @@ public enum StreamFallback: Sendable {
         }
 
         try Task.checkCancellation()
+        guard await innerTube.streamSessionSnapshot().revision == session.revision else { throw CancellationError() }
         if request.policy.preferAAC, let fallback = nonAACFallback {
             ApolloTubeLog.notice(
                 "PERF_TUBE videoId=\(request.videoId) winner=\(fallback.clientName)(nonAAC) itag=\(fallback.itag) totalMs=\(msSince(totalStart)) attempts=[\(attempts.joined(separator: ", "))]"
