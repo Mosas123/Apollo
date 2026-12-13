@@ -194,7 +194,7 @@ final class SpotifyAudioResolver {
     }
 
     private func resolveOne(_ song: SongItem) async -> SongItem? {
-        let queries = TextMatch.carrierSearchQueries(title: song.title, artists: song.artists.map(\.name), album: song.album)
+        let queries = TextMatch.spotifyCarrierSearchQueries(title: song.title, artists: song.artists.map(\.name), album: song.album)
         guard !queries.isEmpty else { return nil }
         // Soft budget: do not start additional searches after four seconds.
         // The current network operation retains its own transport timeout.
