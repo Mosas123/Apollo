@@ -96,6 +96,15 @@ enum PlaybackPausePolicy {
         desiredPlaying && explicitlyPausedGeneration != generation
     }
 
+    /// Loading and terminal events must not initiate recovery or advance
+    /// the queue while playback permission is suspended.
+    static func recoveryIsSuspended(
+        desiredPlaying: Bool, explicitlyPaused: Bool,
+        interruptionActive: Bool, activationPending: Bool
+    ) -> Bool {
+        !desiredPlaying || explicitlyPaused || interruptionActive || activationPending
+    }
+
     /// An intentionally paused decoder is not stalled. Re-start the timeout
     /// budget only after the user asks the backend to play again.
     static func watchdogIsSuspended(
