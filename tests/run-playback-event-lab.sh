@@ -144,4 +144,16 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/QueueCatalogueRetryChecks.swift" \
   -o "$work/QueueCatalogueRetryChecks"
 "$work/QueueCatalogueRetryChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=2'
+{
+  printf 'import Foundation\n'
+  sed -n '/^struct PlaybackMetadataSnapshot: Sendable {/,/^}$/p' "$root/Apollo/Audio/NowPlaying.swift"
+  printf 'final class TerminalMetadataExtract {\n var videoId: String?\n var title = ""\n var artist = ""\n var albumTitle = ""\n var artists: [Artist] = []\n var confirmedMetadata: (videoId: String, value: Resolved)?\n var publishedArtwork: (videoId: String, url: String)?\n var queueSongs: [Row] = []\n var queueIndex = 0\n var hasFailedCatalogueSelection = false\n'
+  sed -n '/^    var currentMetadata: PlaybackMetadataSnapshot? {/,/^    }$/p; /^    func metadataSnapshot(for videoId:/,/^    }$/p; /^    var displayTitle:/p; /^    var displayAlbumTitle:/p; /^    var displayArtist: String {/,/^    }$/p' "$root/Apollo/Audio/NowPlaying.swift"
+  printf '}\n'
+} > "$work/TerminalMetadataExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$work/TerminalMetadataExtract.swift" \
+  "$root/tests/Playback/QueueTerminalMetadataChecks.swift" \
+  -o "$work/QueueTerminalMetadataChecks"
+"$work/QueueTerminalMetadataChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3'
