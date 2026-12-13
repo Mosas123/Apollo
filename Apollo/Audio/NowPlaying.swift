@@ -500,12 +500,18 @@ final class NowPlaying {
         logContext: String,
         manageResolvingFlag: Bool = true,
         afterResolve: (() -> Void)? = nil,
-        inheritedStart: TimeInterval? = nil
+        inheritedStart: TimeInterval? = nil,
+        continuingCatalogGeneration: Int? = nil
     ) {
         guard queueSongs.indices.contains(queueIndex) else { return }
-        RadioSession.shared.noteTrackStarted()
-        invalidateAddonRecovery()
-        playbackGeneration += 1
+        if let continuingCatalogGeneration {
+            guard continuingCatalogGeneration == playbackGeneration else { return }
+            PlayerController.shared.transferCatalogPause(generation: continuingCatalogGeneration, to: queueSongs[queueIndex].videoId)
+        } else {
+            RadioSession.shared.noteTrackStarted()
+            invalidateAddonRecovery()
+            playbackGeneration += 1
+        }
         let intent = playbackGeneration
         let song = queueSongs[queueIndex]
         let tapStart = inheritedStart ?? PlaybackPerf.now()
@@ -517,7 +523,7 @@ final class NowPlaying {
         )
         // A genuine Next/Previous/queue tap should recover a stale session.
         // EOF and repeat-current advances must never do so on their own.
-        if logContext != "playNextAutomatic" && logContext != "repeatCurrent" {
+        if continuingCatalogGeneration == nil && logContext != "playNextAutomatic" && logContext != "repeatCurrent" {
             PlayerController.shared.markExplicitSelectionForInterruptionRecovery(
                 videoId: song.videoId, generation: intent
             )
@@ -544,7 +550,8 @@ final class NowPlaying {
                     logContext: logContext,
                     manageResolvingFlag: manageResolvingFlag,
                     afterResolve: afterResolve,
-                    inheritedStart: tapStart
+                    inheritedStart: tapStart,
+                    continuingCatalogGeneration: intent
                 )
                 return
             }
@@ -575,7 +582,7 @@ final class NowPlaying {
                     stepMs: PlaybackPerf.elapsedMs(since: spStart),
                     detail: "sourceId=\(song.videoId)"
                 )
-                guard playbackGeneration == intent,
+                guard !Task.isCancelled, playbackGeneration == intent,
                       queueSongs.indices.contains(queueIndex),
                       queueSongs[queueIndex].videoId == song.videoId else { return }
                 queueSongs[queueIndex] = resolved
@@ -584,7 +591,8 @@ final class NowPlaying {
                     logContext: logContext,
                     manageResolvingFlag: manageResolvingFlag,
                     afterResolve: afterResolve,
-                    inheritedStart: tapStart
+                    inheritedStart: tapStart,
+                    continuingCatalogGeneration: intent
                 )
             }
             return
