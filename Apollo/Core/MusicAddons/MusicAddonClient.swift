@@ -717,11 +717,7 @@ actor MusicAddonClient {
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 15
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse,
-                      data.count <= 8 * 1024 * 1024 else {
-                    throw MusicAddonClientError.noStream
-                }
+                let (data, http) = try await Self.boundedJSON(request)
                 return EclipsePreparationPolicy.Reply(
                     status: http.statusCode,
                     retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
@@ -735,14 +731,31 @@ actor MusicAddonClient {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse,
+        guard let (data, http) = try? await Self.boundedJSON(request),
               (200..<300).contains(http.statusCode) else { return nil }
-        // Add-on JSON responses are small; refuse a hostile/huge payload
-        // before it reaches JSONSerialization.
-        if let length = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init),
-           length > 8 * 1024 * 1024 { return nil }
-        return data.count <= 8 * 1024 * 1024 ? data : nil
+        return data
+    }
+
+    // Bound the accumulated JSON even for chunked or compressed responses.
+    // Non-success bodies are unnecessary; retain only status and headers.
+    private static func boundedJSON(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let limit = 8 * 1024 * 1024
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw MusicAddonClientError.noStream
+        }
+        guard (200..<300).contains(http.statusCode) else { return (Data(), http) }
+        guard http.expectedContentLength <= Int64(limit) else {
+            throw MusicAddonClientError.noStream
+        }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw MusicAddonClientError.noStream }
+            data.append(byte)
+            if data.count & 4095 == 0 { try Task.checkCancellation() }
+        }
+        try Task.checkCancellation()
+        return (data, http)
     }
 
     private static func describe(_ stream: [String: Any]) -> String {
