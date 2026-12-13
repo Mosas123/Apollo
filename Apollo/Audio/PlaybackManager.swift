@@ -11,12 +11,7 @@ import Foundation
 actor PlaybackManager {
     static let shared = PlaybackManager()
 
-    private struct SharedResolution {
-        let token: UUID
-        let worker: Task<Void, Never>
-        var consumers: [UUID: CheckedContinuation<PlaybackResult, Error>]
-    }
-    private var inflightResolutions: [String: SharedResolution] = [:]
+    private let resolutionRegistry = SharedPlaybackResolution<PlaybackResult>()
     private var albumAudioMatchCache: [String: (videoId: String?, at: Date)] = [:]
 
 
@@ -2699,54 +2694,8 @@ actor PlaybackManager {
         key: String,
         operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult
     ) async throws -> PlaybackResult {
-        let consumer = UUID()
-        let result = try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PlaybackResult, Error>) in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                if var existing = inflightResolutions[key] {
-                    existing.consumers[consumer] = continuation
-                    inflightResolutions[key] = existing
-                    return
-                }
-                let token = UUID()
-                let worker = Task { [self] in
-                    let outcome: Result<PlaybackResult, Error>
-                    do { outcome = .success(try await operation(self)) }
-                    catch { outcome = .failure(error) }
-                    self.finishSharedResolution(key: key, token: token, outcome: outcome)
-                }
-                inflightResolutions[key] = SharedResolution(
-                    token: token, worker: worker, consumers: [consumer: continuation]
-                )
-            }
-        } onCancel: {
-            Task { await self.cancelSharedResolution(key: key, consumer: consumer) }
-        }
-        try Task.checkCancellation()
-        return result
-    }
-
-    private func cancelSharedResolution(key: String, consumer: UUID) {
-        guard var entry = inflightResolutions[key],
-              let continuation = entry.consumers.removeValue(forKey: consumer) else { return }
-        if entry.consumers.isEmpty {
-            inflightResolutions.removeValue(forKey: key)
-            entry.worker.cancel()
-        } else {
-            inflightResolutions[key] = entry
-        }
-        continuation.resume(throwing: CancellationError())
-    }
-
-    private func finishSharedResolution(key: String, token: UUID, outcome: Result<PlaybackResult, Error>) {
-        guard let entry = inflightResolutions[key], entry.token == token else { return }
-        inflightResolutions.removeValue(forKey: key)
-        for continuation in entry.consumers.values {
-            continuation.resume(with: outcome)
+        try await resolutionRegistry.resolve(key: key) { [self] in
+            try await operation(self)
         }
     }
 
@@ -2962,4 +2911,72 @@ actor PlaybackManager {
             providers: .apolloLive
         )
     }
+}
+
+// MARK: - Shared resolution lifecycle (Foundation-only regression target)
+actor SharedPlaybackResolution<Value: Sendable> {
+    private struct SharedResolution {
+        let token: UUID
+        let worker: Task<Void, Never>
+        var consumers: [UUID: CheckedContinuation<Value, Error>]
+    }
+    private var inflightResolutions: [String: SharedResolution] = [:]
+
+    func consumerCount(for key: String) -> Int { inflightResolutions[key]?.consumers.count ?? 0 }
+
+    func resolve(
+        key: String,
+        operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        let consumer = UUID()
+        let result = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Value, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if var existing = inflightResolutions[key] {
+                    existing.consumers[consumer] = continuation
+                    inflightResolutions[key] = existing
+                    return
+                }
+                let token = UUID()
+                let worker = Task { [self] in
+                    let outcome: Result<Value, Error>
+                    do { outcome = .success(try await operation()) }
+                    catch { outcome = .failure(error) }
+                    self.finishSharedResolution(key: key, token: token, outcome: outcome)
+                }
+                inflightResolutions[key] = SharedResolution(
+                    token: token, worker: worker, consumers: [consumer: continuation]
+                )
+            }
+        } onCancel: {
+            Task { await self.cancelSharedResolution(key: key, consumer: consumer) }
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
+    private func cancelSharedResolution(key: String, consumer: UUID) {
+        guard var entry = inflightResolutions[key],
+              let continuation = entry.consumers.removeValue(forKey: consumer) else { return }
+        if entry.consumers.isEmpty {
+            inflightResolutions.removeValue(forKey: key)
+            entry.worker.cancel()
+        } else {
+            inflightResolutions[key] = entry
+        }
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func finishSharedResolution(key: String, token: UUID, outcome: Result<Value, Error>) {
+        guard let entry = inflightResolutions[key], entry.token == token else { return }
+        inflightResolutions.removeValue(forKey: key)
+        for continuation in entry.consumers.values {
+            continuation.resume(with: outcome)
+        }
+    }
+
 }
