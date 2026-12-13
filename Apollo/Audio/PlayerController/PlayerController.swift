@@ -196,6 +196,8 @@ final class PlayerController {
     private var recoveryEnd: TimeInterval?
     private var recoveryPositionAtEnd: TimeInterval?
     private var recoveryAdvanced = false
+    private var recoveryPCMBaseline: (generation: UInt64, selection: Int, revision: UInt64)?
+    private var recoveryPCMObserved = false
     private var recoveryObservedState: String?
 
     /// Video-mode state. Reads happen on the event loop thread from event handlers;
@@ -1065,6 +1067,12 @@ extension PlayerController {
             pendingAudioSessionResume = nil
         }
         if apoloIsActive {
+            if !paused, recoveryEnd != nil, let backend = apoloBackend {
+                recoveryPCMBaseline = (apoloGeneration, NowPlaying.shared.playbackGeneration, backend.firstPCMRevision)
+                recoveryPCMObserved = false
+            } else if paused {
+                recoveryPCMBaseline = nil
+            }
             if paused { apoloBackend?.pause() } else { apoloBackend?.play() }
         } else {
             withMpv { mpv in
@@ -1977,6 +1985,8 @@ extension PlayerController {
             recoveryEnd = nil
             recoveryPositionAtEnd = nil
             recoveryAdvanced = false
+            recoveryPCMBaseline = nil
+            recoveryPCMObserved = false
             recoveryObservedState = nil
             apoloAudioInterruptionActive = true
             interruptionRouteGeneration = routeChangeGeneration
@@ -2562,6 +2572,7 @@ extension PlayerController {
     /// Releases the experimental renderer before mpv takes over. Also makes
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
+        recoveryPCMBaseline = nil
         let hasExecutingOperation = activeBackendHasPendingOperation
         apoloLoadingBackend = nil
         apoloInitialSeekWatchdog?.cancel()
@@ -3232,6 +3243,15 @@ extension PlayerController {
                    backend.currentTime > previousPosition + 0.15 {
                     self.recoveryAdvanced = true
                     self.traceRecovery("apoloClockAdvanced.notAcousticProof")
+                }
+                if let baseline = self.recoveryPCMBaseline,
+                   baseline.generation == generation,
+                   baseline.selection == NowPlaying.shared.playbackGeneration,
+                   !self.recoveryPCMObserved,
+                   !self.apoloAudioInterruptionActive,
+                   backend.firstPCMRevision != baseline.revision {
+                    self.recoveryPCMObserved = true
+                    self.traceRecovery("rendererFirstPCMObserved.notAcousticProof")
                 }
                 // A seek owns timeout recovery while it is executing. The
                 // general monitor must not advance the queue on a transient
