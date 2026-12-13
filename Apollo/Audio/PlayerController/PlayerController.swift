@@ -232,6 +232,8 @@ final class PlayerController {
     private var volumeOverride: Double?
     private var pendingSeek: (target: TimeInterval, deadline: Date)?
     private var seekRequestSerial: UInt64 = 0
+    private var apoloSeekWorker: Task<Void, Never>?
+    private var queuedApoloSeek: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)?
     private var metadataDebounceTask: Task<Void, Never>?
 
     // Opt-in audio-only beta. Apollo retains queue, system commands and session.
@@ -763,22 +765,11 @@ extension PlayerController {
         pendingSeek = (target, Date().addingTimeInterval(1.5))
         NowPlaying.shared.currentTime = target
         if apoloIsActive {
-            let generation = apoloGeneration
-            Task { @MainActor [weak self] in
-                guard let self, self.apoloIsActive,
-                      self.apoloGeneration == generation,
-                      self.seekRequestSerial == serial,
-                      self.playRequestSerial == sourceSerial,
-                      NowPlaying.shared.playbackGeneration == selection,
-                      NowPlaying.shared.videoId == selectedID else { return }
-                await self.apoloBackend?.seek(to: target)
-                guard self.apoloIsActive,
-                      self.apoloGeneration == generation,
-                      self.seekRequestSerial == serial,
-                      self.playRequestSerial == sourceSerial,
-                      NowPlaying.shared.playbackGeneration == selection,
-                      NowPlaying.shared.videoId == selectedID else { return }
-                self.updateNowPlayingProgress()
+            queuedApoloSeek = (target, serial, selection, sourceSerial, apoloGeneration, selectedID)
+            if apoloSeekWorker == nil {
+                apoloSeekWorker = Task { @MainActor [weak self] in
+                    await self?.drainApoloSeeks()
+                }
             }
             return
         }
@@ -791,6 +782,27 @@ extension PlayerController {
             pendingSeek = nil
             updateNowPlayingProgress()
         }
+    }
+
+    // At most one backend seek is in flight and one latest target is queued.
+    // Do not cancel-and-replace an already executing backend seek: cancellation
+    // alone cannot guarantee that the engine has stopped mutating its timeline.
+    private func drainApoloSeeks() async {
+        defer { apoloSeekWorker = nil }
+        while let request = queuedApoloSeek {
+            queuedApoloSeek = nil
+            guard ownsApoloSeek(request), let backend = apoloBackend else { continue }
+            await backend.seek(to: request.target)
+            guard ownsApoloSeek(request) else { continue }
+            updateNowPlayingProgress()
+        }
+    }
+
+    private func ownsApoloSeek(_ request: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)) -> Bool {
+        apoloIsActive && apoloGeneration == request.backend
+            && seekRequestSerial == request.serial && playRequestSerial == request.source
+            && NowPlaying.shared.playbackGeneration == request.selection
+            && NowPlaying.shared.videoId == request.id
     }
 
     func setPaused(
@@ -2354,6 +2366,7 @@ extension PlayerController {
     /// Releases the experimental renderer before mpv takes over. Also makes
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
+        queuedApoloSeek = nil
         apoloGeneration &+= 1
         apoloMonitorTask?.cancel()
         apoloMonitorTask = nil
