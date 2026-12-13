@@ -239,6 +239,7 @@ final class PlayerController {
     private var volumeOverride: Double?
     private var pendingSeek: (target: TimeInterval, deadline: Date)?
     private var seekRequestSerial: UInt64 = 0
+    private var recentCompletedApoloSeek: (target: TimeInterval, deadline: ContinuousClock.Instant, selection: Int, source: UInt64, backend: UInt64, serial: UInt64)?
     private var apoloSeekWorker: Task<Void, Never>?
     private var apoloSeekWorkerToken: UUID?
     private var apoloSeekWatchdog: Task<Void, Never>?
@@ -769,6 +770,7 @@ extension PlayerController {
         let target = duration.isFinite && duration > 0
             ? min(max(0, time), duration) : max(0, time)
         seekRequestSerial &+= 1
+        recentCompletedApoloSeek = nil
         let serial = seekRequestSerial
         let selection = NowPlaying.shared.playbackGeneration
         let sourceSerial = playRequestSerial
@@ -820,6 +822,7 @@ extension PlayerController {
             apoloSeekWatchdog = nil
             apoloSeekExecutingBackend = nil
             guard ownsApoloSeek(request), apoloBackend === backend else { continue }
+            recentCompletedApoloSeek = (request.target, ContinuousClock.now + .seconds(2), request.selection, request.source, request.backend, request.serial)
             updateNowPlayingProgress()
         }
     }
@@ -828,6 +831,7 @@ extension PlayerController {
     // in-flight seek retains its old backend until it returns; that backend
     // must never be reused for the next load.
     private func retireApoloSeekWorker() {
+        recentCompletedApoloSeek = nil
         apoloSeekWatchdog?.cancel()
         apoloSeekWatchdog = nil
         queuedApoloSeek = nil
@@ -917,6 +921,19 @@ extension PlayerController {
                                revisionAfter: self.audioInterruptionRevision)
             }
         }
+    }
+
+    private func recentCompletedSeekTarget() -> TimeInterval? {
+        guard let evidence = recentCompletedApoloSeek,
+              ContinuousClock.now < evidence.deadline,
+              evidence.selection == NowPlaying.shared.playbackGeneration,
+              evidence.source == playRequestSerial,
+              evidence.backend == apoloGeneration,
+              evidence.serial == seekRequestSerial else {
+            recentCompletedApoloSeek = nil
+            return nil
+        }
+        return evidence.target
     }
 
     private func ownsApoloSeek(_ request: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)) -> Bool {
@@ -3167,7 +3184,7 @@ extension PlayerController {
                     if !isLiveRadio, PlaybackEndEvidence.shouldRecoverAfterSeek(
                         decoderPosition: decoderPosition,
                         backendDuration: mediaDuration,
-                        recentSeekTarget: self.pendingSeek.flatMap { Date() < $0.deadline ? $0.target : nil },
+                        recentSeekTarget: self.recentCompletedSeekTarget(),
                         desiredPlaying: self.wantsPlayback && !self.isExplicitlyPausedForCurrentSelection,
                         interruptionActive: self.apoloAudioInterruptionActive
                     ) {
