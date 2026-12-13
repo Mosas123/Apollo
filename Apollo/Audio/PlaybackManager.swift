@@ -1808,8 +1808,15 @@ actor PlaybackManager {
                 qualityLabel: Self.qualityLabel(result),
                 intentGeneration: intentGeneration,
                 sourceMIMEType: result.mimeType,
-                isAtmos: result.audioQuality.lowercased().contains("atmos")
+                isAtmos: result.audioQuality.lowercased().contains("atmos"),
+                addonRecoveryTicket: addonRecoveryTicket
             )
+            try Task.checkCancellation()
+            if let ticket = addonRecoveryTicket {
+                guard await MainActor.run(body: { NowPlaying.shared.ownsAddonRecovery(ticket) }) else {
+                    throw CancellationError()
+                }
+            }
             let externalSourceName = sourceName(for: result, videoId: videoId)
             if await isCurrentIntent(intentGeneration) {
                 await MainActor.run {
