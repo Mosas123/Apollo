@@ -34,6 +34,8 @@ enum MusicAddonClientError: Error, Equatable {
     case invalidURL
     case noResults
     case noStream
+    case expiredStream
+    case invalidExpiry
 }
 
 struct AddonTrack: Sendable, Equatable {
@@ -114,6 +116,12 @@ struct AddonStream: Sendable {
     var isHiRes: Bool = false
     /// Declared file size, when the addon reports it.
     var sizeBytes: Int? = nil
+    // Absolute expiry supplied by Eclipse, never inferred from a URL.
+    var expiresAt: Date? = nil
+
+    func isFresh(at now: Date = Date()) -> Bool {
+        expiresAt.map { $0 > now } ?? true
+    }
 }
 
 /// Short-lived cache for addon search/album responses. Stream URLs are never
@@ -456,7 +464,17 @@ actor MusicAddonClient {
         requireLossless: Bool = false
     ) async throws -> AddonStream {
         if eclipseMode {
-            return try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
+            // Shared across client instances, including preload and recovery.
+            // Do not occupy a slot for catalogue calls or media byte ranges.
+            do {
+                let stream = try await eclipseStream(id: id, preferAtmos: preferAtmos, quality: quality)
+                Log.player.info("ECLIPSE_RESOLVE outcome=success")
+                return stream
+            } catch {
+                let diagnostic = EclipseResolutionDiagnostic.classify(error)
+                Log.player.info(diagnostic.message)
+                throw error
+            }
         }
         return try await stremioStream(
             type: type, id: id, preferAtmos: preferAtmos,
@@ -485,7 +503,8 @@ actor MusicAddonClient {
         ) else {
             throw MusicAddonClientError.invalidURL
         }
-        guard let data = await fetch(url),
+        let data = try await fetchEclipseStream(url)
+        guard
               let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
               let raw = root["url"] as? String,
@@ -494,6 +513,18 @@ actor MusicAddonClient {
               scheme == "https" || scheme == "http",
               streamURL.user == nil, streamURL.password == nil else {
             throw MusicAddonClientError.noStream
+        }
+        let expiresAt: Date?
+        if let rawExpiry = root["expiresAt"], !(rawExpiry is NSNull) {
+            guard let seconds = rawExpiry as? Double, seconds.isFinite else {
+                throw MusicAddonClientError.invalidExpiry
+            }
+            guard seconds > Date().timeIntervalSince1970 else {
+                throw MusicAddonClientError.expiredStream
+            }
+            expiresAt = Date(timeIntervalSince1970: seconds)
+        } else {
+            expiresAt = nil
         }
         let format = ((root["format"] as? String) ?? (root["codec"] as? String) ?? "")
             .lowercased()
@@ -517,7 +548,8 @@ actor MusicAddonClient {
                 isEncrypted: encrypted,
                 sampleRateHz: sampleRate,
                 bitDepth: bitDepth,
-                sizeBytes: size
+                sizeBytes: size,
+                expiresAt: expiresAt
             )
         }
         if haystack.contains("flac") || haystack.contains("lossless") || haystack.contains("hires") || haystack.contains("hi-res") {
@@ -530,7 +562,8 @@ actor MusicAddonClient {
                 sampleRateHz: sampleRate,
                 bitDepth: bitDepth,
                 isHiRes: hiRes,
-                sizeBytes: size
+                sizeBytes: size,
+                expiresAt: expiresAt
             )
         }
         let ext = streamURL.pathExtension.lowercased()
@@ -557,7 +590,8 @@ actor MusicAddonClient {
                 isEncrypted: encrypted,
                 sampleRateHz: sampleRate,
                 bitDepth: bitDepth,
-                sizeBytes: size
+                sizeBytes: size,
+                expiresAt: expiresAt
             )
         }
         return AddonStream(
@@ -568,7 +602,8 @@ actor MusicAddonClient {
             isEncrypted: encrypted,
             sampleRateHz: sampleRate,
             bitDepth: bitDepth,
-            sizeBytes: size
+            sizeBytes: size,
+            expiresAt: expiresAt
         )
     }
 
@@ -672,6 +707,28 @@ actor MusicAddonClient {
         return data
     }
 
+    // Retry only the Eclipse JSON resolution endpoint, never media ranges.
+    private func fetchEclipseStream(_ url: URL) async throws -> Data {
+        try await EclipsePreparationPolicy.resolve { 
+            // Each attempt owns its gate slot only while the HTTP request runs.
+            try await EclipseStreamGate.shared.run {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 15
+                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      data.count <= 8 * 1024 * 1024 else {
+                    throw MusicAddonClientError.noStream
+                }
+                return EclipsePreparationPolicy.Reply(
+                    status: http.statusCode,
+                    retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+                    data: data
+                )
+            }
+        }
+    }
+
     private func fetch(_ url: URL) async -> Data? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -739,5 +796,185 @@ actor MusicAddonClient {
         case "ogg", "opus": return (tier, "audio/ogg", bitrate)
         default: return (tier, "audio/mpeg", bitrate)
         }
+    }
+}
+
+
+// A conservative process-wide ceiling for Eclipse stream resolution.
+// Cancellation never releases an active slot before its operation returns.
+actor EclipseStreamGate {
+    enum Priority: Int, Sendable { case background, normal, urgent }
+    enum AdmissionError: Error { case queueFull }
+    static let shared = EclipseStreamGate()
+    private let limit: Int
+    private let maxQueued: Int
+    private let urgentReserve: Int
+    private var active = 0
+    private struct Waiter {
+        let id: UUID
+        let priority: Priority
+        let continuation: CheckedContinuation<Void, Error>
+    }
+    private var waiters: [Waiter] = []
+    private var priorityStreak = 0
+
+    init(limit: Int = 3, maxQueued: Int = 128, urgentReserve: Int = 8) {
+        self.limit = max(1, limit)
+        self.maxQueued = max(1, maxQueued)
+        self.urgentReserve = min(max(0, urgentReserve), max(1, maxQueued) - 1)
+    }
+
+    func run<T: Sendable>(priority: Priority = .normal,
+                          _ operation: @Sendable () async throws -> T) async throws -> T {
+        try await acquire(priority: priority)
+        defer { release() }
+        try Task.checkCancellation()
+        let result = try await operation()
+        try Task.checkCancellation()
+        return result
+    }
+
+    func snapshot() -> (active: Int, queued: Int, limit: Int) {
+        (active, waiters.count, limit)
+    }
+
+    private func acquire(priority: Priority) async throws {
+        try Task.checkCancellation()
+        if active < limit && waiters.isEmpty {
+            active += 1
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if waiters.count >= (priority == .urgent ? maxQueued : maxQueued - urgentReserve) {
+                    continuation.resume(throwing: AdmissionError.queueFull)
+                } else {
+                    waiters.append(Waiter(id: id, priority: priority, continuation: continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+
+    private func release() {
+        guard !waiters.isEmpty else {
+            active -= 1
+            priorityStreak = 0
+            return
+        }
+        // After four priority overtakes, serve the oldest waiter.
+        // FIFO within a priority; never preempt an active operation.
+        var index = 0
+        if priorityStreak < 4 {
+            for i in waiters.indices where waiters[i].priority.rawValue > waiters[index].priority.rawValue {
+                index = i
+            }
+        }
+        priorityStreak = index == 0 ? 0 : priorityStreak + 1
+        waiters.remove(at: index).continuation.resume()
+    }
+}
+
+enum EclipsePreparationPolicy {
+    struct Reply: Sendable {
+        let status: Int
+        let retryAfter: String?
+        let data: Data
+    }
+    enum Failure: Error, Equatable {
+        case http(Int)
+        case preparationExhausted
+    }
+
+    // Conservative client limits: at most 2 retries, 30 seconds total
+    // scheduled waiting. Missing or malformed headers do not trigger retry.
+    static func delay(status: Int, header: String?, remaining: Int) -> Int? {
+        guard status == 503, remaining > 0,
+              let header, let seconds = Int(header.trimmingCharacters(in: .whitespaces)),
+              seconds >= 0 else { return nil }
+        let delay = max(1, min(30, seconds))
+        return delay <= remaining ? delay : nil
+    }
+
+    static func resolve(
+        request: @Sendable () async throws -> Reply,
+        sleep: @Sendable (Int) async throws -> Void = { seconds in
+            try await Task.sleep(for: .seconds(seconds))
+        }
+    ) async throws -> Data {
+        var remaining = 30
+        for attempt in 0...2 {
+            try Task.checkCancellation()
+            let reply = try await request()
+            try Task.checkCancellation()
+            if (200..<300).contains(reply.status) { return reply.data }
+            guard reply.status == 503 else { throw Failure.http(reply.status) }
+            guard attempt < 2,
+                  let seconds = delay(status: reply.status, header: reply.retryAfter, remaining: remaining) else {
+                throw Failure.preparationExhausted
+            }
+            remaining -= seconds
+            try await sleep(seconds)
+        }
+        throw Failure.preparationExhausted
+    }
+}
+
+
+// Only fixed labels and bounded numeric HTTP status are emitted.
+// Never stringify arbitrary errors or include provider data.
+enum EclipseResolutionDiagnostic: Sendable, Equatable {
+    case cancelled, queueFull, preparationExhausted, expired, invalidExpiry
+    case invalidResponse, invalidURL, transport, other
+    case http(Int)
+
+    static func classify(_ error: Error) -> Self {
+        if error is CancellationError { return .cancelled }
+        if let error = error as? URLError {
+            return error.code == .cancelled ? .cancelled : .transport
+        }
+        if error is EclipseStreamGate.AdmissionError { return .queueFull }
+        if let error = error as? EclipsePreparationPolicy.Failure {
+            switch error {
+            case .http(let status): return .http(status)
+            case .preparationExhausted: return .preparationExhausted
+            }
+        }
+        if let error = error as? MusicAddonClientError {
+            switch error {
+            case .expiredStream: return .expired
+            case .invalidExpiry: return .invalidExpiry
+            case .invalidURL: return .invalidURL
+            case .noStream, .noResults, .unsupportedProtocol: return .invalidResponse
+            }
+        }
+        return .other
+    }
+
+    var message: String {
+        let outcome: String
+        switch self {
+        case .cancelled: outcome = "cancelled"
+        case .queueFull: outcome = "queue_full"
+        case .preparationExhausted: outcome = "preparation_exhausted"
+        case .expired: outcome = "expired"
+        case .invalidExpiry: outcome = "invalid_expiry"
+        case .invalidResponse: outcome = "invalid_response"
+        case .invalidURL: outcome = "invalid_url"
+        case .transport: outcome = "transport"
+        case .other: outcome = "other"
+        case .http(let status):
+            outcome = (100...599).contains(status) ? "http status=\(status)" : "http status=unknown"
+        }
+        return "ECLIPSE_RESOLVE outcome=" + outcome
     }
 }
