@@ -704,6 +704,7 @@ extension PlayerController {
     func seek(to time: TimeInterval) {
         // A live station is nonseekable, regardless of MPV or Apolo route.
         guard NowPlaying.shared.playbackKind != .radio else { return }
+        NowPlaying.shared.clearInterruptedPlayback()
         pendingSeek = (time, Date().addingTimeInterval(1.5))
         NowPlaying.shared.currentTime = time
         if apoloIsActive {
@@ -2080,6 +2081,10 @@ extension PlayerController {
         guard var props else { return }
         guard props.dur > 0 else { return }
 
+        // Confirm against the raw backend clock, before any optimistic UI seek.
+        if playState.value == .playing, pendingSeek == nil {
+            np.confirmInterruptedPlayback(for: currentVideoId, observed: props.pos)
+        }
         if let seek = pendingSeek {
             if Date() < seek.deadline, abs(props.pos - seek.target) > 0.5 {
                 props.pos = seek.target
@@ -3031,8 +3036,9 @@ extension PlayerController {
         Log.player.info(
             "PLAYBACK_INTENT fallback preserving desired=\(wantsPlayback) pausedGen=\(explicitlyPausedSelectionGeneration ?? -1)"
         )
-        if !isLiveRadio {
-            NowPlaying.shared.rememberInterruptedPlayback(position, for: videoId)
+        if !isLiveRadio, isBackendAlignedWithSelection, pendingSeek == nil,
+           let observed = apoloBackend?.currentTime {
+            NowPlaying.shared.rememberInterruptedPlayback(observed, for: videoId)
         }
         let title = NowPlaying.shared.displayTitle
         let artist = NowPlaying.shared.displayArtist
