@@ -17,10 +17,17 @@ final class SearchService {
     func search(query: String, params: String? = nil, client: YouTubeClient = .webRemix) async throws -> [String: Any] {
         // Each caller owns its request. A global "latest search" slot caused
         // podcasts, radio and For You to cancel each other silently.
+        try Task.checkCancellation()
         let task = Task { () -> TubeJSON in
-            try await innerTube.search(query: query, params: params, client: client)
+            try Task.checkCancellation()
+            return try await innerTube.search(query: query, params: params, client: client)
         }
-        let result = try await task.value
+        let result = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
         return result.value
     }
 
