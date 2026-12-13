@@ -31,4 +31,15 @@ let package = Package(
 )
 SWIFT
 swift run --package-path "$work/grdb" EventLab
-echo 'PLAYBACK_EVENT_LAB_PASS suites=3'
+# Compile the actual production store, excluding only the unrelated UI recorder.
+src="$work/grdb/Sources/EventLab"
+rm "$src/main.swift"
+awk '/^@MainActor$/ { exit } { print }' "$root/Apollo/Playback/PlaybackEventStore.swift" > "$src/PlaybackEventStore.swift"
+grep -q '^actor PlaybackEventStore {' "$src/PlaybackEventStore.swift"
+cp "$root/Apollo/Playback/PlaybackEvent.swift" "$src/"
+cp "$root/Apollo/Playback/PlaybackEventPolicy.swift" "$src/"
+cp "$root/Apollo/Database/Entities/PlaybackEventEntity.swift" "$src/"
+cp "$root/Apollo/Database/DatabaseMigrations.swift" "$src/"
+cp "$root/tests/Playback/PlaybackEventProductionChecks.swift" "$src/main.swift"
+swift run --package-path "$work/grdb" EventLab
+echo 'PLAYBACK_EVENT_LAB_PASS suites=4'
