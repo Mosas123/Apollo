@@ -18,6 +18,7 @@ public actor InnerTubeClient {
 
     var auth: AuthState
     private var authRevision: UInt64 = 0
+    private let streamSessionID = UUID()
 
     public init(config: ApolloTubeConfig, auth: AuthState = .guest) {
         self.config = config
@@ -39,8 +40,9 @@ public actor InnerTubeClient {
         self.auth = auth
     }
 
-    public func streamSessionSnapshot() -> (revision: UInt64, anonymous: Bool) {
-        (authRevision, auth.cookies.isEmpty && auth.sapisid == nil && auth.dataSyncId == nil)
+    public func streamSessionSnapshot() -> (revision: UInt64, anonymous: Bool, scope: StreamCache.SessionScope) {
+        (authRevision, auth.cookies.isEmpty && auth.sapisid == nil && auth.dataSyncId == nil,
+         StreamCache.SessionScope(clientID: streamSessionID, revision: authRevision))
     }
 
     public func currentAuth() -> AuthState {
