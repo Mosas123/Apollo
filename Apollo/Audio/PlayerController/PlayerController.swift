@@ -2317,10 +2317,10 @@ extension PlayerController {
             if duration > 0 { nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = duration }
             nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
         }
-        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = !isLiveRadio
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = !isLiveRadio && !np.hasFailedCatalogueSelection
         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackQueueIndex] = np.queueIndex
         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackQueueCount] = np.queueSongs.count
-        if let image = np.thumbnailUIImage {
+        if !np.hasFailedCatalogueSelection, let image = np.thumbnailUIImage {
             nowPlayingInfo[MPMediaItemPropertyArtwork] = Self.makeArtwork(from: image)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
