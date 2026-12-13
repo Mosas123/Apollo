@@ -231,6 +231,7 @@ final class PlayerController {
     /// follow the user setting.
     private var volumeOverride: Double?
     private var pendingSeek: (target: TimeInterval, deadline: Date)?
+    private var seekRequestSerial: UInt64 = 0
     private var metadataDebounceTask: Task<Void, Never>?
 
     // Opt-in audio-only beta. Apollo retains queue, system commands and session.
@@ -747,25 +748,48 @@ extension PlayerController {
     }
 
     func seek(to time: TimeInterval) {
-        // A live station is nonseekable, regardless of MPV or Apolo route.
-        guard NowPlaying.shared.playbackKind != .radio else { return }
+        // Live stations and unresolved selections cannot safely seek.
+        guard NowPlaying.shared.playbackKind != .radio,
+              time.isFinite, isBackendAlignedWithSelection else { return }
+        let duration = NowPlaying.shared.duration
+        let target = duration.isFinite && duration > 0
+            ? min(max(0, time), duration) : max(0, time)
+        seekRequestSerial &+= 1
+        let serial = seekRequestSerial
+        let selection = NowPlaying.shared.playbackGeneration
+        let sourceSerial = playRequestSerial
+        let selectedID = NowPlaying.shared.videoId
         NowPlaying.shared.clearInterruptedPlayback()
-        pendingSeek = (time, Date().addingTimeInterval(1.5))
-        NowPlaying.shared.currentTime = time
+        pendingSeek = (target, Date().addingTimeInterval(1.5))
+        NowPlaying.shared.currentTime = target
         if apoloIsActive {
             let generation = apoloGeneration
             Task { @MainActor [weak self] in
                 guard let self, self.apoloIsActive,
-                      self.apoloGeneration == generation else { return }
-                await self.apoloBackend?.seek(to: time)
+                      self.apoloGeneration == generation,
+                      self.seekRequestSerial == serial,
+                      self.playRequestSerial == sourceSerial,
+                      NowPlaying.shared.playbackGeneration == selection,
+                      NowPlaying.shared.videoId == selectedID else { return }
+                await self.apoloBackend?.seek(to: target)
+                guard self.apoloIsActive,
+                      self.apoloGeneration == generation,
+                      self.seekRequestSerial == serial,
+                      self.playRequestSerial == sourceSerial,
+                      NowPlaying.shared.playbackGeneration == selection,
+                      NowPlaying.shared.videoId == selectedID else { return }
                 self.updateNowPlayingProgress()
             }
             return
         }
-        withMpv { mpv in
-            var val = time
-            let result = mpv_set_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
-            if result < 0 { Log.player.error("seek failed: mpv error \(result)") }
+        let result = withMpv { mpv in
+            var val = target
+            return mpv_set_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &val)
+        } ?? -1
+        if result < 0 {
+            Log.player.error("seek failed: mpv error \(result)")
+            pendingSeek = nil
+            updateNowPlayingProgress()
         }
     }
 
