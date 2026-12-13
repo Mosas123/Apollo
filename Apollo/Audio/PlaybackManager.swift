@@ -459,7 +459,7 @@ actor PlaybackManager {
         for candidate in candidates {
             guard let cached = candidate else { continue }
             let age = now.timeIntervalSince(cached.at)
-            guard age >= 0, age < upgradeTTL(for: cached.result) else { continue }
+            guard PlaybackCachePolicy.isFresh(age: age, ttl: upgradeTTL(for: cached.result)) else { continue }
             let acceptable: Bool
             if let preference = addonPreference {
                 acceptable = Self.resultMatches(cached.result, preference: preference)
@@ -2343,7 +2343,7 @@ actor PlaybackManager {
 
         let candidateID: String?
         if let cached = albumAudioMatchCache[videoId],
-           (0..<(cached.videoId == nil ? 600.0 : 3_600.0)).contains(Date().timeIntervalSince(cached.at)) {
+           PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at), ttl: cached.videoId == nil ? 600 : 3_600) {
             candidateID = cached.videoId
             if candidateID == nil {
                 Log.player.info("MUSIC_MATCH negativeCacheHit selected=\(videoId)")
@@ -2434,7 +2434,7 @@ actor PlaybackManager {
             let now = Date()
             albumAudioMatchCache = albumAudioMatchCache.filter { entry in
                 let age = now.timeIntervalSince(entry.value.at)
-                return age >= 0 && age < (entry.value.videoId == nil ? 600 : 3_600)
+                return PlaybackCachePolicy.isFresh(age: age, ttl: entry.value.videoId == nil ? 600 : 3_600)
             }
             if albumAudioMatchCache[videoId] == nil, albumAudioMatchCache.count >= 100,
                let oldest = albumAudioMatchCache.min(by: { $0.value.at < $1.value.at })?.key {
