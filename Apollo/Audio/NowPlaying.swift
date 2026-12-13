@@ -176,6 +176,7 @@ final class NowPlaying {
     @ObservationIgnored private var enrichTask: Task<Void, Never>?
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
     @ObservationIgnored private var catalogResolutionTask: Task<Void, Never>?
+    @ObservationIgnored private var playbackResolutionTask: Task<Void, Never>?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
     @ObservationIgnored private var radioMetadataTask: Task<Void, Never>?
@@ -347,6 +348,8 @@ final class NowPlaying {
     func setQueue(_ songs: [SongItem], startIndex: Int, context: String? = nil) {
         catalogResolutionTask?.cancel()
         catalogResolutionTask = nil
+        playbackResolutionTask?.cancel()
+        playbackResolutionTask = nil
         invalidateAddonRecovery()
         playbackGeneration += 1
         // Previous queues must not consume the new queue's failure budget.
@@ -513,6 +516,8 @@ final class NowPlaying {
         } else {
             catalogResolutionTask?.cancel()
             catalogResolutionTask = nil
+            playbackResolutionTask?.cancel()
+            playbackResolutionTask = nil
             RadioSession.shared.noteTrackStarted()
             invalidateAddonRecovery()
             playbackGeneration += 1
@@ -622,15 +627,20 @@ final class NowPlaying {
             videoId: song.videoId,
             stepMs: PlaybackPerf.elapsedMs(since: uiStart)
         )
-        Task {
+        playbackResolutionTask = Task { @MainActor in
+            defer {
+                if playbackGeneration == intent { playbackResolutionTask = nil }
+            }
             var failed: Error?
             var wasCancelled = false
             let resolveCallStart = PlaybackPerf.now()
             do {
+                try Task.checkCancellation()
                 try await PlaybackManager.shared.resolveAndPlay(
                     videoId: song.videoId,
                     intent: intent
                 )
+                try Task.checkCancellation()
             } catch is CancellationError {
                 wasCancelled = true
             } catch {
@@ -802,6 +812,8 @@ final class NowPlaying {
     func bumpPlaybackIntent() {
         catalogResolutionTask?.cancel()
         catalogResolutionTask = nil
+        playbackResolutionTask?.cancel()
+        playbackResolutionTask = nil
         invalidateAddonRecovery()
         playbackGeneration += 1
         // Invalidating the old request also releases its UI-level skip guard.
