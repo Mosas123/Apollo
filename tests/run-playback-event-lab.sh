@@ -40,6 +40,7 @@ cp "$root/Apollo/Playback/PlaybackEvent.swift" "$src/"
 cp "$root/Apollo/Playback/PlaybackEventPolicy.swift" "$src/"
 cp "$root/Apollo/Database/Entities/PlaybackEventEntity.swift" "$src/"
 cp "$root/Apollo/Database/DatabaseMigrations.swift" "$src/"
+cp "$root/Apollo/Database/DatabaseSchema.swift" "$src/"
 cp "$root/tests/Playback/PlaybackEventProductionChecks.swift" "$src/main.swift"
 swift run --package-path "$work/grdb" EventLab
 echo 'PLAYBACK_EVENT_LAB_PASS suites=4'
