@@ -145,6 +145,18 @@ struct PlaybackEventPersistenceA1 {
             let result = await sink.snapshot()
             precondition(!first && !second && pending == 1 && result.2 == 2)
         }
-        print("PLAYBACK_EVENT_A1_PASS rounds=160 simulatedSink=true")
+        // A cancelled consumer must not cancel the shared writer.
+        for _ in 0..<32 {
+            let sink = SinkProbe()
+            let writer = Writer { try await sink.write($0) }
+            await writer.enqueue(0)
+            let caller = Task { await writer.flush() }
+            caller.cancel()
+            _ = await caller.value
+            let ok = await writer.flush()
+            let result = await sink.snapshot()
+            precondition(ok && result.0 == [0] && result.1 == 1 && result.2 == 1)
+        }
+        print("PLAYBACK_EVENT_A1_PASS rounds=192 simulatedSink=true")
     }
 }
