@@ -74,6 +74,17 @@ enum EclipseRecordingIdentity {
         !cancelled && normalizedISRC(isrc) != nil && (status == 400 || status == 422)
     }
 
+    /// Use an optional lookup only to break an ambiguity among already
+    /// verified candidates that lack a positive ISRC match.
+    static func shouldLookupRecordingID(wanted: String?, candidateCodes: [String?]) -> Bool {
+        guard let wanted = normalizedISRC(wanted), candidateCodes.count > 1 else { return false }
+        return !candidateCodes.contains { normalizedISRC($0) == wanted }
+    }
+
+    static func corroboratesLookupID(_ lookupID: String?, candidateID: String, verified: Bool) -> Bool {
+        verified && lookupID != nil && lookupID == candidateID
+    }
+
     /// The lookup response is only an opaque ID, never a verified track.
     static func lookupTrackID(data: Data) -> String? {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
