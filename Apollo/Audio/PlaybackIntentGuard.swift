@@ -242,3 +242,32 @@ enum PlaybackPrefetchPolicy {
         upcomingIDs.contains(catalogID) || upcomingIDs.contains(sourceID)
     }
 }
+
+/// Positional identity is separate from the playable carrier and catalogue ID.
+enum QueuePositionPolicy {
+    struct Identity {
+        let videoID: String
+        let catalogID: String?
+    }
+
+    static func validates(positions: [Int], current: [Identity], original: [Identity]) -> Bool {
+        guard positions.count == current.count,
+              positions.count == original.count,
+              Set(positions).count == positions.count else { return false }
+        for (index, position) in positions.enumerated() {
+            guard original.indices.contains(position) else { return false }
+            let lhs = current[index]
+            let rhs = original[position]
+            guard (lhs.catalogID ?? lhs.videoID) == (rhs.catalogID ?? rhs.videoID)
+                    || lhs.videoID == rhs.videoID else { return false }
+        }
+        return true
+    }
+
+    static func remap(positions: [Int], order: [Int]) -> [Int]? {
+        guard positions.count == order.count,
+              Set(order).count == order.count,
+              order.allSatisfy({ positions.indices.contains($0) }) else { return nil }
+        return order.map { positions[$0] }
+    }
+}
