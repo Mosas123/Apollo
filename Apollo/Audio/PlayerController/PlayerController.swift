@@ -168,14 +168,14 @@ final class PlayerController {
         )
     }
     var canAdvanceQueueAutomatically: Bool {
-        guard !apoloAudioInterruptionActive,
-              !isAudioSessionResumePendingForCurrentSelection,
-              headsetHandoffIntent == nil,
-              unplugManualPlayPermit == nil else { return false }
-        return PlaybackPausePolicy.shouldAdvanceAutomatically(
+        PlaybackPausePolicy.allowsAutomaticQueueAdvance(
             generation: NowPlaying.shared.playbackGeneration,
             explicitlyPausedGeneration: userPauseGeneration(for: NowPlaying.shared.videoId),
-            desiredPlaying: wantsPlayback
+            desiredPlaying: wantsPlayback,
+            interruptionActive: apoloAudioInterruptionActive,
+            activationPending: isAudioSessionResumePendingForCurrentSelection,
+            handoffPending: headsetHandoffIntent != nil,
+            manualPlayRequired: unplugManualPlayPermit != nil
         )
     }
     /// Resolve can fail before play() sets desiredPlaying for a new selection.
