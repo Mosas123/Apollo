@@ -233,6 +233,8 @@ final class PlayerController {
     private var pendingSeek: (target: TimeInterval, deadline: Date)?
     private var seekRequestSerial: UInt64 = 0
     private var apoloSeekWorker: Task<Void, Never>?
+    private var apoloSeekWorkerToken: UUID?
+    private weak var apoloSeekExecutingBackend: ApoloAudioBackend?
     private var queuedApoloSeek: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)?
     private var metadataDebounceTask: Task<Void, Never>?
 
@@ -767,8 +769,10 @@ extension PlayerController {
         if apoloIsActive {
             queuedApoloSeek = (target, serial, selection, sourceSerial, apoloGeneration, selectedID)
             if apoloSeekWorker == nil {
+                let token = UUID()
+                apoloSeekWorkerToken = token
                 apoloSeekWorker = Task { @MainActor [weak self] in
-                    await self?.drainApoloSeeks()
+                    await self?.drainApoloSeeks(token: token)
                 }
             }
             return
@@ -787,15 +791,35 @@ extension PlayerController {
     // At most one backend seek is in flight and one latest target is queued.
     // Do not cancel-and-replace an already executing backend seek: cancellation
     // alone cannot guarantee that the engine has stopped mutating its timeline.
-    private func drainApoloSeeks() async {
-        defer { apoloSeekWorker = nil }
-        while let request = queuedApoloSeek {
+    private func drainApoloSeeks(token: UUID) async {
+        defer {
+            if apoloSeekWorkerToken == token {
+                apoloSeekWorker = nil
+                apoloSeekWorkerToken = nil
+                apoloSeekExecutingBackend = nil
+            }
+        }
+        while apoloSeekWorkerToken == token, let request = queuedApoloSeek {
             queuedApoloSeek = nil
             guard ownsApoloSeek(request), let backend = apoloBackend else { continue }
+            apoloSeekExecutingBackend = backend
             await backend.seek(to: request.target)
-            guard ownsApoloSeek(request) else { continue }
+            guard apoloSeekWorkerToken == token else { return }
+            apoloSeekExecutingBackend = nil
+            guard ownsApoloSeek(request), apoloBackend === backend else { continue }
             updateNowPlayingProgress()
         }
+    }
+
+    // Retire the seek worker before reusing or replacing a source. An
+    // in-flight seek retains its old backend until it returns; that backend
+    // must never be reused for the next load.
+    private func retireApoloSeekWorker() {
+        queuedApoloSeek = nil
+        apoloSeekWorkerToken = nil
+        apoloSeekWorker?.cancel()
+        apoloSeekWorker = nil
+        apoloSeekExecutingBackend = nil
     }
 
     private func ownsApoloSeek(_ request: (target: TimeInterval, serial: UInt64, selection: Int, source: UInt64, backend: UInt64, id: String?)) -> Bool {
@@ -2366,7 +2390,8 @@ extension PlayerController {
     /// Releases the experimental renderer before mpv takes over. Also makes
     /// outstanding FFmpeg probe results and monitor ticks obsolete.
     private func deactivateApoloPlayback() {
-        queuedApoloSeek = nil
+        let hasExecutingSeek = apoloSeekExecutingBackend != nil && apoloSeekExecutingBackend === apoloBackend
+        retireApoloSeekWorker()
         apoloGeneration &+= 1
         apoloMonitorTask?.cancel()
         apoloMonitorTask = nil
@@ -2376,6 +2401,7 @@ extension PlayerController {
             apoloBackend?.stop()
             apoloIsActive = false
         }
+        if hasExecutingSeek { apoloBackend = nil }
     }
 
     /// Log-safe source description: scheme, extension and MIME only. Never
@@ -2653,6 +2679,7 @@ extension PlayerController {
         apoloGeneration &+= 1
         let newGeneration = apoloGeneration
         apoloMonitorTask?.cancel()
+        retireApoloSeekWorker()
         apoloBackend = staged
         outgoing.stop()
         let stagedAtSwap = staged.currentTime
