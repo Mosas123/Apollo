@@ -3320,7 +3320,7 @@ extension PlayerController {
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
                     switch backend.state {
-                    case .loading, .idle, .failed:
+                    case .loading, .idle, .failed, .finished:
                         if self.playState.value != .paused { self.playState.send(.paused) }
                         NowPlaying.shared.isPlaying = false
                         if isLiveRadio { NowPlaying.shared.radioPlaybackStatus = .paused }
@@ -3332,6 +3332,8 @@ extension PlayerController {
                 }
                 switch backend.state {
                 case .finished:
+                    // A terminal event observed while suspended is processed only
+                    // after the current selection has permission to play again.
                     let decoderPosition = backend.currentTime
                     let mediaDuration = backend.duration
                     let publishedDuration = NowPlaying.shared.duration
