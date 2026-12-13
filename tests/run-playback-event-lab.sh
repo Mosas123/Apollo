@@ -133,6 +133,7 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
 {
   printf 'import Foundation\nfinal class QueueRetryExtract {\n'
   printf '    var failedCatalogueSelection: (generation: Int, id: String)?\n    var isResolvingNext = false\n    var queueSongs: [QueueRow] = []\n    var queueIndex = 0\n    var playbackGeneration = 0\n    var retries = 0\n    func playCurrentSong(logContext: String) { retries += 1 }\n'
+  sed -n '/^    var hasFailedCatalogueSelection: Bool {/,/^    }$/p' "$root/Apollo/Audio/NowPlaying.swift"
   sed -n '/^    func retryUnresolvedCatalogueSelection()/,/^    }$/p' "$root/Apollo/Audio/NowPlaying.swift"
   printf '}\n'
 } > "$work/QueueRetryExtract.swift"
