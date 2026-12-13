@@ -63,6 +63,19 @@ enum PlaybackPausePolicy {
         isResolvingSelection ? selectionWantsPlayback : backendReportsPlaying
     }
 
+    /// During catalogue resolution the displayed carrier can still be the
+    /// previous track. The current generation owns the user's pause.
+    static func pauseApplies(
+        generation: Int,
+        pausedGeneration: Int?,
+        pausedID: String?,
+        selectedID: String?,
+        isResolvingSelection: Bool
+    ) -> Bool {
+        pausedGeneration == generation
+            && (isResolvingSelection || pausedID == selectedID)
+    }
+
     static func shouldPlay(
         generation: Int,
         explicitlyPausedGeneration: Int?,
