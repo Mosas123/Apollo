@@ -93,4 +93,18 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/SpotifyResolverA1Checks.swift" \
   -o "$work/SpotifyResolverA1Checks"
 "$work/SpotifyResolverA1Checks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=6'
+# S9.3.3.5: extract the real integrated scoring method (minimal test types).
+{
+  printf 'import Foundation\nstruct SpotifyResolverExtract {\n'
+  sed -n '/^    private func bestCandidate(for song:/,/^    }$/p' "$root/Apollo/Catalog/Spotify/SpotifyAudioResolver.swift" | sed 's/^    private func bestCandidate/    func bestCandidate/'
+  printf '}\n'
+} > "$work/SpotifyResolverExtract.swift"
+grep -q 'func bestCandidate' "$work/SpotifyResolverExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/Apollo/Core/Metadata/MusicVersionPolicy.swift" \
+  "$work/SpotifyResolverExtract.swift" \
+  "$root/tests/Metadata/SpotifyResolverProductionChecks.swift" \
+  -o "$work/SpotifyResolverProductionChecks"
+"$work/SpotifyResolverProductionChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=7'
