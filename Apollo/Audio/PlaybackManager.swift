@@ -347,7 +347,9 @@ actor PlaybackManager {
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var upgradePrefetchInFlight: Set<String> = []
     private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
+    private var inflightLosslessPriority: [String: EclipseStreamGate.LookupPriority] = [:]
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
+    private var inflightLossyPriority: [String: EclipseStreamGate.LookupPriority] = [:]
     private var recoverableLosslessMisses: Set<String> = []
     private var resolvedSourceNames: [String: String] = [:]
     private var queueObserver: NSObjectProtocol?
@@ -593,11 +595,19 @@ actor PlaybackManager {
         priority: EclipseStreamGate.Priority = .normal
     ) -> Task<PlaybackResult?, Never> {
         if let existing = inflightLosslessTasks[videoId] {
+            if priority == .urgent { inflightLosslessPriority[videoId]?.promote() }
             return existing
         }
+        let context = EclipseStreamGate.LookupPriority()
+        if priority == .urgent { context.promote() }
+        inflightLosslessPriority[videoId] = context
         let task = Task { [self] () -> PlaybackResult? in
-            let result = await self.resolveAddonLossless(videoId: videoId, preference: preference, priority: priority)
-            self.clearInflightLossless(videoId: videoId)
+            let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
+                await self.resolveAddonLossless(videoId: videoId, preference: preference, priority: priority)
+            }
+            if self.inflightLosslessPriority[videoId] === context {
+                self.clearInflightLossless(videoId: videoId)
+            }
             return result
         }
         inflightLosslessTasks[videoId] = task
@@ -606,6 +616,7 @@ actor PlaybackManager {
 
     private func clearInflightLossless(videoId: String) {
         inflightLosslessTasks.removeValue(forKey: videoId)
+        inflightLosslessPriority.removeValue(forKey: videoId)
     }
 
     private func sharedLossyTask(
@@ -614,11 +625,19 @@ actor PlaybackManager {
         priority: EclipseStreamGate.Priority = .normal
     ) -> Task<PlaybackResult?, Never> {
         if let existing = inflightLossyTasks[videoId] {
+            if priority == .urgent { inflightLossyPriority[videoId]?.promote() }
             return existing
         }
+        let context = EclipseStreamGate.LookupPriority()
+        if priority == .urgent { context.promote() }
+        inflightLossyPriority[videoId] = context
         let task = Task { [self] () -> PlaybackResult? in
-            let result = await self.resolveLossyBest(videoId: videoId, song: song, priority: priority)
-            self.clearInflightLossy(videoId: videoId)
+            let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
+                await self.resolveLossyBest(videoId: videoId, song: song, priority: priority)
+            }
+            if self.inflightLossyPriority[videoId] === context {
+                self.clearInflightLossy(videoId: videoId)
+            }
             return result
         }
         inflightLossyTasks[videoId] = task
@@ -627,6 +646,7 @@ actor PlaybackManager {
 
     private func clearInflightLossy(videoId: String) {
         inflightLossyTasks.removeValue(forKey: videoId)
+        inflightLossyPriority.removeValue(forKey: videoId)
     }
 
     /// Enforces a hard wall-clock budget even if an underlying network provider ignores Task cancellation.
@@ -1221,8 +1241,12 @@ actor PlaybackManager {
         upgradeResultCache[videoId] = nil
         searchWarmLossyCache[videoId] = nil
         recoverableLosslessMisses.remove(videoId)
+        inflightLosslessTasks[videoId]?.cancel()
         inflightLosslessTasks[videoId] = nil
+        inflightLosslessPriority[videoId] = nil
+        inflightLossyTasks[videoId]?.cancel()
         inflightLossyTasks[videoId] = nil
+        inflightLossyPriority[videoId] = nil
         upgradePrefetchTask?.cancel()
         upgradePrefetchTask = nil
 
