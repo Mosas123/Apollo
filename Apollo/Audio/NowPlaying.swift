@@ -191,7 +191,7 @@ final class NowPlaying {
     var lastManualSkipTime: Date?
     private(set) var isResolvingNext = false
     private var consecutiveFailures = 0
-    @ObservationIgnored private var failedCatalogueSelection: (generation: Int, id: String)?
+    private var failedCatalogueSelection: (generation: Int, id: String)?
     private static let maxConsecutiveFailures = 3
     /// Timestamps of the last mid-play failure per videoId, to bound retries.
     private var lastFailureAt: [String: Date] = [:]
@@ -911,6 +911,14 @@ final class NowPlaying {
     /// All playback surfaces, including the lock screen, read this snapshot.
     /// Resolved credits take precedence over the original navigable credits.
     var currentMetadata: PlaybackMetadataSnapshot? {
+        if hasFailedCatalogueSelection, queueSongs.indices.contains(queueIndex) {
+            let row = queueSongs[queueIndex]
+            return PlaybackMetadataSnapshot(
+                videoId: row.videoId, title: row.title,
+                artist: artistDisplayString(from: row.artists),
+                album: row.album, artworkURL: nil, source: nil
+            )
+        }
         guard let videoId else { return nil }
         let confirmed = confirmedMetadata.flatMap { $0.videoId == videoId ? $0.value : nil }
         let resolvedArtist = confirmed?.artist ?? ""
@@ -1176,6 +1184,10 @@ final class NowPlaying {
                 failedCatalogueSelection = (generation, failedVideoId)
                 PlayerController.shared.setPaused(true, forceBackendCommand: true, systemRecovery: true)
                 stopTimer()
+                currentTime = 0
+                duration = 0
+                isPlaying = false
+                PlayerController.shared.setNowPlayingMetadata()
             }
             isPlaying = false
         }
