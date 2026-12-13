@@ -1971,6 +1971,7 @@ extension PlayerController {
 
         switch type {
         case .began:
+            guard !apoloAudioInterruptionActive else { return }
             recoveryID &+= 1
             recoveryBegin = ProcessInfo.processInfo.systemUptime
             recoveryEnd = nil
@@ -2000,6 +2001,7 @@ extension PlayerController {
                 }
             }
         case .ended:
+            guard apoloAudioInterruptionActive else { return }
             let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
             let systemAllowsResume = options.contains(.shouldResume) || wasPlayingBeforeInterruption
@@ -2016,8 +2018,14 @@ extension PlayerController {
             traceRecovery("legacyEnded.systemAllowsResume=\(systemAllowsResume)")
             Log.player.info("AUDIO_INTERRUPTION ended")
             let interruptedIdentity = interruptedPlaybackIdentity
+            let endedRecoveryID = recoveryID
+            let endedCommandGeneration = playbackCommandGeneration
             Task { @MainActor in
-                guard let interruptedIdentity,
+                guard self.recoveryID == endedRecoveryID,
+                      self.playbackCommandGeneration == endedCommandGeneration,
+                      !self.apoloAudioInterruptionActive,
+                      !self.isExplicitlyPausedForCurrentSelection,
+                      let interruptedIdentity,
                       interruptedIdentity.id == NowPlaying.shared.videoId,
                       interruptedIdentity.generation == NowPlaying.shared.playbackGeneration
                 else {
