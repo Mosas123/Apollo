@@ -92,5 +92,26 @@ struct EclipseRecordingIdentityChecks {
             ) == expected)
         }
         print("ECLIPSE_AAC_FALLBACK_IDENTITY_PASS cases=\(identities.count)")
+        let lookupReplies: [(String, String?)] = [
+            (#"{"trackId":"track:123"}"#, "track:123"),
+            (#"{"id":"track:123"}"#, "track:123"),
+            (#"{"trackId":"track:123","id":"track:123"}"#, "track:123"),
+            (#"{"trackId":"a","id":"b"}"#, nil),
+            (#"{"trackId":null}"#, nil),
+            (#"{"trackId":null,"id":"a"}"#, nil),
+            (#"{"trackId":123}"#, nil),
+            (#"{"id":true}"#, nil),
+            (#"{"trackId":""}"#, nil),
+            (#"{"trackId":"  "}"#, nil),
+            (#"{"trackId":"a%3Ab/c?#"}"#, "a%3Ab/c?#"),
+            (#"{"item":{"id":"a"}}"#, nil),
+            (#"[]"#, nil),
+            (#"{"id":"a","trackId":false}"#, nil),
+            ("not JSON", nil)
+        ]
+        for (json, expected) in lookupReplies {
+            precondition(EclipseRecordingIdentity.lookupTrackID(data: Data(json.utf8)) == expected)
+        }
+        print("ECLIPSE_ISRC_LOOKUP_REPLY_PASS cases=\(lookupReplies.count)")
     }
 }
