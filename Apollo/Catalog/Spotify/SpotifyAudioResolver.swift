@@ -111,13 +111,30 @@ final class SpotifyAudioResolver {
     @MainActor
     private final class PodcastRaceState {
         private var continuation: CheckedContinuation<PodcastCarrier?, Never>?
+        private var tasks: [Task<Void, Never>] = []
         private var remaining = 2
+        private var finished = false
 
-        init(_ continuation: CheckedContinuation<PodcastCarrier?, Never>) {
+        func start(song: SongItem, continuation: CheckedContinuation<PodcastCarrier?, Never>) {
+            guard !finished, !Task.isCancelled else {
+                continuation.resume(returning: nil)
+                return
+            }
             self.continuation = continuation
+            tasks = [
+                Task { @MainActor in
+                    let match = await PodcastAudioResolver.shared.resolve(for: song)
+                    self.finish(match.map { .rss($0) })
+                },
+                Task { @MainActor in
+                    let resolved = await PodcastYouTubeResolver.shared.resolve(for: song)
+                    self.finish(resolved.map { .youtube($0) })
+                }
+            ]
         }
 
         func finish(_ value: PodcastCarrier?) {
+            guard !finished else { return }
             if let value {
                 finishOnce(value)
             } else {
@@ -126,33 +143,36 @@ final class SpotifyAudioResolver {
             }
         }
 
+        func cancel() { finishOnce(nil) }
+
         private func finishOnce(_ value: PodcastCarrier?) {
-            guard let continuation else { return }
-            self.continuation = nil
-            continuation.resume(returning: value)
+            guard !finished else { return }
+            finished = true
+            let pending = continuation
+            continuation = nil
+            for task in tasks { task.cancel() }
+            tasks.removeAll()
+            pending?.resume(returning: value)
         }
     }
 
-    /// This is an unstructured race on purpose: a structured task group waits
-    /// for the losing child before returning, which put the 8 s RSS timeout
-    /// back on the podcast play path. The first usable carrier wins.
+    /// The first usable carrier wins without waiting for an uncooperative loser.
     private func firstPodcastCarrier(for song: SongItem) async -> PodcastCarrier? {
-        await withCheckedContinuation { continuation in
-            let state = PodcastRaceState(continuation)
-            Task { @MainActor in
-                let match = await PodcastAudioResolver.shared.resolve(for: song)
-                state.finish(match.map { .rss($0) })
+        let state = PodcastRaceState()
+        let carrier: PodcastCarrier? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                state.start(song: song, continuation: continuation)
             }
-            Task { @MainActor in
-                let resolved = await PodcastYouTubeResolver.shared.resolve(for: song)
-                state.finish(resolved.map { .youtube($0) })
-            }
+        } onCancel: {
+            Task { @MainActor in state.cancel() }
         }
+        return Task.isCancelled ? nil : carrier
     }
 
     /// RSS and YouTube race each other; the first playable carrier wins.
     private func resolvePodcastEpisode(_ song: SongItem) async -> SongItem? {
         let carrier = await firstPodcastCarrier(for: song)
+        guard !Task.isCancelled else { return nil }
 
         switch carrier {
         case .rss(let match):
