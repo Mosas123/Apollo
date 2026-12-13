@@ -2144,28 +2144,35 @@ actor PlaybackManager {
             return played
         }
 
+        let audioQuality = SettingsStore.shared.effectiveAudioQuality
+        let scope = await InnerTubeClient.apolloShared.streamSessionSnapshot().scope
         let key = playKey(
             videoId: videoId,
             intentGeneration: intentGeneration
-        )
-        let result = try await sharedResolution(key: key) { [self] in
+        ) + ":\(audioQuality):\(scope.clientID):\(scope.revision)"
+        let result = try await sharedResolution(key: key) { manager in
             do {
-                return try await self.resolveAndPlayFromNetwork(
+                return try await manager.resolveAndPlayFromNetwork(
                     videoId: videoId,
-                    intentGeneration: intentGeneration
+                    intentGeneration: intentGeneration,
+                    audioQuality: audioQuality,
+                    scope: scope
                 )
             } catch {
-                guard !(error is CancellationError), await self.isCurrentIntent(intentGeneration) else { throw CancellationError() }
+                guard !(error is CancellationError), await manager.isCurrentIntent(intentGeneration),
+                      await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else { throw CancellationError() }
                 // YouTube has no stream: JioSaavn/AAC can still cover it, even
                 // in Standard/Low (only when YouTube failed).
-                if self.lossySourcesAllowed,
-                   let lossy = await self.resolveLossyBest(videoId: videoId) {
-                    if self.upgradeResultCache.count >= 100 {
-                        self.upgradeResultCache.removeAll(keepingCapacity: true)
+                if manager.lossySourcesAllowed,
+                   let lossy = await manager.resolveLossyBest(videoId: videoId) {
+                    guard await manager.isCurrentIntent(intentGeneration),
+                          await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else { throw CancellationError() }
+                    if manager.upgradeResultCache.count >= 100 {
+                        manager.upgradeResultCache.removeAll(keepingCapacity: true)
                     }
-                    self.upgradeResultCache[videoId] = (lossy, Date())
-                    try await self.playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration)
-                    self.scheduleUpgradePrefetch(videoId: videoId)
+                    manager.upgradeResultCache[videoId] = (lossy, Date())
+                    try await manager.playNetworkResult(lossy, videoId: videoId, intentGeneration: intentGeneration)
+                    manager.scheduleUpgradePrefetch(videoId: videoId)
                     return lossy
                 }
                 throw error
@@ -2179,16 +2186,22 @@ actor PlaybackManager {
     /// videoId by `resolveAndPlay`, which owns the in-flight dedup entry.
     private func resolveAndPlayFromNetwork(
         videoId: String,
-        intentGeneration: Int
+        intentGeneration: Int,
+        audioQuality: AudioQuality,
+        scope: StreamCache.SessionScope
     ) async throws -> PlaybackResult {
+        guard await isCurrentIntent(intentGeneration),
+              await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else { throw CancellationError() }
         let ytStart = PlaybackPerf.now()
         var request = StreamResolveRequest.playback(videoId: videoId)
-        request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
+        request.options.audioQuality = audioQuality
         let result = try await StreamFallback.resolveFirstValid(
             request,
             using: InnerTubeClient.apolloShared,
             providers: .apolloLive
         )
+        guard await isCurrentIntent(intentGeneration),
+              await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else { throw CancellationError() }
         PlaybackPerf.step(
             generation: intentGeneration,
             "youtubeStreamFallback",
@@ -2677,7 +2690,7 @@ actor PlaybackManager {
     /// cancels the underlying worker. Tokens fence late worker completions.
     private func sharedResolution(
         key: String,
-        operation: @escaping @Sendable () async throws -> PlaybackResult
+        operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult
     ) async throws -> PlaybackResult {
         let consumer = UUID()
         let result = try await withTaskCancellationHandler {
@@ -2695,7 +2708,7 @@ actor PlaybackManager {
                 let token = UUID()
                 let worker = Task { [self] in
                     let outcome: Result<PlaybackResult, Error>
-                    do { outcome = .success(try await operation()) }
+                    do { outcome = .success(try await operation(self)) }
                     catch { outcome = .failure(error) }
                     self.finishSharedResolution(key: key, token: token, outcome: outcome)
                 }
@@ -2913,11 +2926,11 @@ actor PlaybackManager {
         let key = resolutionKey(videoId: videoId, forDownload: forDownload)
             + ":\(requestedQuality.rawValue):\(audioQuality):\(scope.clientID):\(scope.revision)"
             + (preferredFormat == nil ? "" : ":explicit:\(UUID())")
-        return try await sharedResolution(key: key) { [self] in
+        return try await sharedResolution(key: key) { manager in
             guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else {
                 throw CancellationError()
             }
-            let result = try await self.resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: forDownload, downloadQuality: requestedQuality, audioQuality: audioQuality)
+            let result = try await manager.resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: forDownload, downloadQuality: requestedQuality, audioQuality: audioQuality)
             guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else {
                 throw CancellationError()
             }
