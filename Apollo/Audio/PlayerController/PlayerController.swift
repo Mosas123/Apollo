@@ -2058,8 +2058,11 @@ extension PlayerController {
                 ) ?? false
                 let userWantsPlaying = self.sharedState.withLock { $0.desiredPlaying }
                 let speakerBlocked = outputIsBuiltIn && self.unplugManualPlayPermit != nil
-                let autoResumeAllowed = systemAllowsResume && !speakerBlocked
-                    && (handoffAllowed || (userWantsPlaying && self.headsetHandoffIntent == nil))
+                let autoResumeAllowed = InterruptionRecoveryPolicy.allowsAutomaticResume(
+                    systemAllowsResume: systemAllowsResume, speakerBlocked: speakerBlocked,
+                    handoffAllowed: handoffAllowed, hasHandoff: self.headsetHandoffIntent != nil,
+                    userWantsPlaying: userWantsPlaying
+                )
                 guard autoResumeAllowed else {
                     self.traceRecovery("resumeBlocked.userOrSpeakerOrIdentity")
                     self.wasPlayingBeforeInterruption = false
@@ -3275,13 +3278,14 @@ extension PlayerController {
                             // Missing firstPCM alone is not evidence of silence.
                             // Recover only a corroborated finite-track clock stall,
                             // away from the natural end, under the same play intent.
-                            if !isLiveRadio, case .playing = backend.state,
-                               !self.recoveryPCMObserved,
-                               position.isFinite, baseline.position.isFinite,
-                               abs(position - baseline.position) <= 0.15,
-                               PlaybackEndEvidence.isMateriallyEarly(
-                                   decoderPosition: position, expectedDuration: backend.duration
-                               ) {
+                            let reportsPlaying: Bool
+                            if case .playing = backend.state { reportsPlaying = true }
+                            else { reportsPlaying = false }
+                            if InterruptionRecoveryPolicy.shouldRecoverStall(
+                                isLive: isLiveRadio, reportsPlaying: reportsPlaying,
+                                newPCM: self.recoveryPCMObserved, position: position,
+                                baseline: baseline.position, duration: backend.duration
+                            ) {
                                 Log.player.warning("APOLO_BETA post-interruption clock stall; using mpv fallback")
                                 self.fallbackFromApolo(url: url, videoId: videoId,
                                                        generation: generation, confirmedPosition: position)
