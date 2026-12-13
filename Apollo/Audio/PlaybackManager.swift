@@ -432,21 +432,24 @@ actor PlaybackManager {
     /// touches the network for lossless. Misses go straight to YouTube.
     private func cachedUpgrade(videoId: String) -> (result: PlaybackResult, age: TimeInterval)? {
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
-        let lossyWarmAllowed = prefers320FastStart
-        guard let cached = upgradeResultCache[videoId]
-            ?? (lossyWarmAllowed ? searchWarmLossyCache[videoId] : nil) else { return nil }
-        let age = Date().timeIntervalSince(cached.at)
-        guard age < upgradeTTL(for: cached.result) else { return nil }
-        let acceptable: Bool
-        if let preference = addonPreference {
-            acceptable = Self.resultMatches(cached.result, preference: preference)
-        } else {
-            let quality = cached.result.audioQuality.lowercased()
-            acceptable = prefers320Lossy
-                && (quality.contains("jiosaavn") || quality.contains("addon-aac"))
+        let candidates = [upgradeResultCache[videoId],
+                          prefers320FastStart ? searchWarmLossyCache[videoId] : nil]
+        let now = Date()
+        for candidate in candidates {
+            guard let cached = candidate else { continue }
+            let age = now.timeIntervalSince(cached.at)
+            guard age >= 0, age < upgradeTTL(for: cached.result) else { continue }
+            let acceptable: Bool
+            if let preference = addonPreference {
+                acceptable = Self.resultMatches(cached.result, preference: preference)
+            } else {
+                let quality = cached.result.audioQuality.lowercased()
+                acceptable = prefers320Lossy
+                    && (quality.contains("jiosaavn") || quality.contains("addon-aac"))
+            }
+            if acceptable { return (cached.result, age) }
         }
-        guard acceptable else { return nil }
-        return (cached.result, age)
+        return nil
     }
 
     private func prefetchedUpgrade(videoId: String) -> PlaybackResult? {
