@@ -7,14 +7,7 @@ import Foundation
 final class SpotifyAudioResolver {
     static let shared = SpotifyAudioResolver()
 
-    private struct CacheEntry {
-        let song: SongItem
-        let insertedAt: ContinuousClock.Instant
-    }
-    private let clock = ContinuousClock()
-    private let cacheLimit = 512
-    private var cache: [String: CacheEntry] = [:]
-
+    private var cache = SpotifyCarrierCache<SongItem>()
     private struct QualityContext: Equatable {
         let mode: MusicQualityMode
         let hiRes: Bool
@@ -41,13 +34,7 @@ final class SpotifyAudioResolver {
     private func storeCarrier(_ song: SongItem, for id: String) {
         // RSS carriers may embed a signed audio URL. Resolve those again.
         guard !song.videoId.hasPrefix("podcast:") else { return }
-        let now = clock.now
-        cache = cache.filter { now - $0.value.insertedAt < .seconds(300) }
-        if cache[id] == nil, cache.count >= cacheLimit,
-           let oldest = cache.min(by: { $0.value.insertedAt < $1.value.insertedAt })?.key {
-            cache.removeValue(forKey: oldest)
-        }
-        cache[id] = CacheEntry(song: song, insertedAt: now)
+        cache.store(song, for: id)
     }
     private let lookups = SpotifySharedLookup<SongItem>()
 
@@ -66,12 +53,7 @@ final class SpotifyAudioResolver {
 
     func cached(_ videoId: String) -> SongItem? {
         refreshQualityContext()
-        guard let entry = cache[videoId] else { return nil }
-        guard clock.now - entry.insertedAt < .seconds(300) else {
-            cache.removeValue(forKey: videoId)
-            return nil
-        }
-        var result = entry.song
+        guard var result = cache.value(for: videoId) else { return nil }
         result.catalogID = Self.originalCatalogID(sourceID: videoId, catalogID: result.catalogID)
         return result
     }
@@ -443,4 +425,40 @@ final class SpotifySharedLookup<Value: Sendable> {
         inflight.removeValue(forKey: id)
         for continuation in lookup.consumers.values { continuation.resume(returning: result) }
     }
+}
+
+
+// MARK: - Carrier cache policy
+struct SpotifyCarrierCache<Value> {
+    private struct Entry {
+        let value: Value
+        let insertedAt: ContinuousClock.Instant
+        let order: UInt64
+    }
+    private var entries: [String: Entry] = [:]
+    private var sequence: UInt64 = 0
+    private let limit: Int
+    private let ttl: Duration
+    init(limit: Int = 512, ttl: Duration = .seconds(300)) {
+        self.limit = max(1, limit)
+        self.ttl = ttl
+    }
+    mutating func store(_ value: Value, for id: String, now: ContinuousClock.Instant = ContinuousClock().now) {
+        entries = entries.filter { now - $0.value.insertedAt < ttl }
+        if entries[id] == nil, entries.count >= limit,
+           let oldest = entries.min(by: { $0.value.order < $1.value.order })?.key {
+            entries.removeValue(forKey: oldest)
+        }
+        sequence += 1
+        entries[id] = Entry(value: value, insertedAt: now, order: sequence)
+    }
+    mutating func value(for id: String, now: ContinuousClock.Instant = ContinuousClock().now) -> Value? {
+        guard let entry = entries[id] else { return nil }
+        guard now - entry.insertedAt < ttl else {
+            entries.removeValue(forKey: id)
+            return nil
+        }
+        return entry.value
+    }
+    mutating func removeAll() { entries.removeAll(); sequence = 0 }
 }
