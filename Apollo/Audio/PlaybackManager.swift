@@ -460,17 +460,18 @@ actor PlaybackManager {
             guard let cached = candidate else { continue }
             let age = now.timeIntervalSince(cached.at)
             guard PlaybackCachePolicy.isFresh(age: age, ttl: upgradeTTL(for: cached.result)) else { continue }
-            let acceptable: Bool
-            if let preference = addonPreference {
-                acceptable = Self.resultMatches(cached.result, preference: preference)
-            } else {
-                let quality = cached.result.audioQuality.lowercased()
-                acceptable = prefers320Lossy
-                    && (quality.contains("jiosaavn") || quality.contains("addon-aac"))
-            }
-            if acceptable { return (cached.result, age) }
+            if acceptsCachedUpgrade(cached.result) { return (cached.result, age) }
         }
         return nil
+    }
+
+    private func acceptsCachedUpgrade(_ result: PlaybackResult) -> Bool {
+        if let preference = addonPreference {
+            return Self.resultMatches(result, preference: preference)
+        }
+        let quality = result.audioQuality.lowercased()
+        return prefers320Lossy
+            && (quality.contains("jiosaavn") || quality.contains("addon-aac"))
     }
 
     private func prefetchedUpgrade(videoId: String) -> PlaybackResult? {
@@ -1605,7 +1606,8 @@ actor PlaybackManager {
             guard !MusicPlaybackIdentity.isExternal(resolvedId) else { continue }
             if let cached = upgradeResultCache[resolvedId] {
                 let maxAge = min(refreshSoonExpiring ? 90 : 240, upgradeTTL(for: cached.result))
-                if PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at), ttl: maxAge) {
+                if PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at), ttl: maxAge),
+                   acceptsCachedUpgrade(cached.result) {
                     if offsetIndex == 0 {
                         await StreamPrebuffer.shared.warm(videoId: resolvedId, result: cached.result)
                     }
@@ -1656,7 +1658,7 @@ actor PlaybackManager {
             }
             guard !Task.isCancelled, ownsWarm else { return }
             if id == firstUpcomingId {
-                if let warmedResult {
+                if let warmedResult, acceptsCachedUpgrade(warmedResult) {
                     await StreamPrebuffer.shared.warm(videoId: id, result: warmedResult)
                 } else if let ytCached = await StreamCache.shared.get(videoId: id, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
                     await StreamPrebuffer.shared.warm(videoId: id, result: ytCached)
