@@ -3352,10 +3352,11 @@ extension PlayerController {
                     let decoderPosition = backend.currentTime
                     let mediaDuration = backend.duration
                     let publishedDuration = NowPlaying.shared.duration
-                    let early = PlaybackEndEvidence.isMateriallyEarly(
-                        decoderPosition: decoderPosition,
-                        expectedDuration: mediaDuration > 0 ? mediaDuration : publishedDuration
+                    let terminalEvidence = PlaybackEndEvidence.Sample(
+                        position: decoderPosition, mediaDuration: mediaDuration,
+                        publishedDuration: publishedDuration
                     )
+                    let early = terminalEvidence.isMateriallyEarly
                     let elapsedPlaying = firstObservedPlayingAt.map {
                         String(format: "%.3f", Date().timeIntervalSince($0))
                     } ?? "unconfirmed"
@@ -3385,7 +3386,7 @@ extension PlayerController {
                         self.fallbackFromApolo(url: url, videoId: videoId, generation: generation)
                     } else {
                         self.playState.send(.stopped)
-                        NowPlaying.shared.stopped(videoId: videoId, isEof: true)
+                        NowPlaying.shared.stopped(videoId: videoId, isEof: true, decoderEvidence: terminalEvidence)
                     }
                     return
                 case .failed(let message):
