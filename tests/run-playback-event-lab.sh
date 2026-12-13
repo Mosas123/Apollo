@@ -68,4 +68,17 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/AlbumCollaborativeMatchingA2.swift" \
   -o "$work/AlbumCollaborativeMatchingA2"
 "$work/AlbumCollaborativeMatchingA2"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=3'
+# S9.3.2.18: compile the exact production diagnostic method in isolation.
+{
+  printf 'import Foundation\nenum SearchParser {\n'
+  sed -n '/^    static func creditAuditSummary(from json:/,/^    }$/p' "$root/Apollo/Search/SearchParser.swift"
+  printf '}\n'
+} > "$work/SearchCreditAuditExtract.swift"
+grep -q 'static func creditAuditSummary' "$work/SearchCreditAuditExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/ApolloTube/ApolloTube/Sync/ArtistCredits.swift" \
+  "$work/SearchCreditAuditExtract.swift" \
+  "$root/tests/Metadata/SearchCreditAuditChecks.swift" \
+  -o "$work/SearchCreditAuditChecks"
+"$work/SearchCreditAuditChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=4'
