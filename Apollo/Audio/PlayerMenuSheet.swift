@@ -674,7 +674,11 @@ struct SongDetailsView: View {
                 resolvedDuration = duration
             }
         }
-        stream = await StreamCache.shared.get(videoId: song.videoId)
+        let session = await InnerTubeClient.apolloShared.streamSessionSnapshot()
+        let context = StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: session.scope)
+        let cached = await StreamCache.shared.get(videoId: song.videoId, context: context)
+        let currentSession = await InnerTubeClient.apolloShared.streamSessionSnapshot()
+        stream = !Task.isCancelled && currentSession.scope == session.scope ? cached : nil
         formatEntity = try? await DatabaseService.shared.fetchOne(FormatEntity.self, key: song.videoId)
         if let response: PlayerResponse = try? await InnerTubeClient.apolloShared.playerResponse(videoId: song.videoId),
            let raw = response.videoDetails?.viewCount,
