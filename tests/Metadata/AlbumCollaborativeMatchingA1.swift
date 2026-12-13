@@ -168,6 +168,48 @@ struct AlbumCollaborativeMatchingA1 {
         }
         print("ALBUM_A3_PROVENANCE_PASS cases=\(provenance.count)")
 
+        // S9.3.2.13: test-only transport contract; never certify parser output.
+        struct CreditEnvelope: Codable, Equatable {
+            let names: [String]
+            let origin: String
+            let coverageConfirmed: Bool
+        }
+        struct TransportRow: Codable {
+            var artists: [String]
+            var evidence: CreditEnvelope?
+            var eligible: Bool {
+                guard let evidence, evidence.origin == "directTrack",
+                      evidence.coverageConfirmed, !artists.isEmpty,
+                      artists == evidence.names else { return false }
+                return artists.allSatisfy { !TextMatch.normalize($0).isEmpty }
+            }
+        }
+        let direct = CreditEnvelope(names: known, origin: "directTrack", coverageConfirmed: true)
+        let row = TransportRow(artists: known, evidence: direct)
+        let encoded = try! JSONEncoder().encode(row)
+        let roundTrip = try! JSONDecoder().decode(TransportRow.self, from: encoded)
+        let legacy = try! JSONDecoder().decode(TransportRow.self, from: Data(#"{"artists":["JACKBOYS"]}"#.utf8))
+        let transport: [(String, Bool, Bool)] = [
+            ("direct fixture", row.eligible, true),
+            ("codable roundtrip", roundTrip.eligible && roundTrip.evidence == direct, true),
+            ("legacy no evidence", legacy.eligible, false),
+            ("carrier replaces credits", TransportRow(artists: ["Sheck Wes"], evidence: direct).eligible, false),
+            ("added credit", TransportRow(artists: known + ["Other Artist"], evidence: direct).eligible, false),
+            ("reordered snapshot", TransportRow(artists: Array(known.reversed()), evidence: direct).eligible, false),
+            ("album fallback", TransportRow(artists: known, evidence: .init(names: known, origin: "inheritedAlbum", coverageConfirmed: true)).eligible, false),
+            ("other track fallback", TransportRow(artists: known, evidence: .init(names: known, origin: "inheritedTrack", coverageConfirmed: true)).eligible, false),
+            ("scalar source", TransportRow(artists: known, evidence: .init(names: known, origin: "scalar", coverageConfirmed: true)).eligible, false),
+            ("direct unconfirmed", TransportRow(artists: known, evidence: .init(names: known, origin: "directTrack", coverageConfirmed: false)).eligible, false),
+            ("empty snapshot", TransportRow(artists: [], evidence: .init(names: [], origin: "directTrack", coverageConfirmed: true)).eligible, false),
+            ("blank snapshot", TransportRow(artists: [" "], evidence: .init(names: [" "], origin: "directTrack", coverageConfirmed: true)).eligible, false)
+        ]
+        for (name, actual, expected) in transport {
+            precondition(actual == expected, "A3 transport mismatch: \(name)")
+            print("ALBUM_A3_TRANSPORT case=\(name) eligible=\(actual)")
+        }
+        print("ALBUM_A3_TRANSPORT_PASS cases=\(transport.count)")
+
+
 
     }
 }
