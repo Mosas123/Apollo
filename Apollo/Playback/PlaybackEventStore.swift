@@ -8,40 +8,74 @@ actor PlaybackEventStore {
 
     private var buffer: [PlaybackEvent] = []
     private var flushTask: Task<Void, Never>?
+    private var writerTask: Task<Void, Never>?
+    private var timerGeneration: UInt64 = 0
     private let retentionDays = 90
+    private let batchSize = 20
 
     func enqueue(_ event: PlaybackEvent) {
         buffer.append(event)
-        if buffer.count >= 20 {
-            Task { await self.flush() }
-        } else if flushTask == nil {
+        if buffer.count >= batchSize {
+            startWriter()
+        } else if flushTask == nil && writerTask == nil {
+            timerGeneration &+= 1
+            let generation = timerGeneration
             flushTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
-                await self?.flush()
+                do { try await Task.sleep(for: .seconds(5)) }
+                catch { return }
+                await self?.timerFired(generation)
             }
         }
     }
 
-    func flush() async {
+    private func timerFired(_ generation: UInt64) {
+        guard generation == timerGeneration else { return }
+        flushTask = nil
+        startWriter()
+    }
+
+    private func startWriter() {
+        guard writerTask == nil, !buffer.isEmpty else { return }
+        timerGeneration &+= 1
         flushTask?.cancel()
         flushTask = nil
-        guard !buffer.isEmpty else { return }
-        let batch = buffer
-        buffer.removeAll(keepingCapacity: true)
-        let cutoff = Date().addingTimeInterval(-Double(retentionDays) * 24 * 60 * 60)
+        writerTask = Task { await self.drain() }
+    }
 
-        do {
-            try await DatabaseService.shared.write { db in
-                for event in batch {
-                    try PlaybackEventEntity(event: event).insert(db)
+    func flush() async {
+        startWriter()
+        // Awaiting an unstructured worker does not propagate cancellation
+        // from individual readers to the shared database writer.
+        await writerTask?.value
+    }
+
+    private func drain() async {
+        defer { writerTask = nil }
+        while !buffer.isEmpty {
+            let batch = Array(buffer.prefix(batchSize))
+            let cutoff = Date().addingTimeInterval(-Double(retentionDays) * 24 * 60 * 60)
+            do {
+                try await DatabaseService.shared.write { db in
+                    for event in batch {
+                        let entity = PlaybackEventEntity(event: event)
+                        // The transaction is serialized by GRDB; an existing
+                        // UUID is an already committed append-only event.
+                        if try !PlaybackEventEntity.exists(db, key: entity.id) {
+                            try entity.insert(db)
+                        }
+                    }
+                    try db.execute(
+                        sql: "DELETE FROM playback_event WHERE created_at < ?",
+                        arguments: [cutoff]
+                    )
                 }
-                try db.execute(
-                    sql: "DELETE FROM playback_event WHERE created_at < ?",
-                    arguments: [cutoff]
-                )
+                buffer.removeFirst(batch.count)
+            } catch {
+                // Keep uncommitted events in FIFO order. Retry on a future
+                // enqueue or explicit flush, never a tight failure loop.
+                Log.db.error("Could not persist \(batch.count) playback events; retained for retry: \(error)")
+                return
             }
-        } catch {
-            Log.db.error("Could not persist \(batch.count) playback events: \(error)")
         }
     }
 
