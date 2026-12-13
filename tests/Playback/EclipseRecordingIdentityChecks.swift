@@ -78,5 +78,19 @@ struct EclipseRecordingIdentityChecks {
             }
         }
         print("ECLIPSE_LEGACY_RESOLVE_RETRY_PASS cases=\(retryChecks)")
+        let identities: [(String, String, String, String, Bool)] = [
+            ("track:1", "track", "track:1", "track", false),
+            ("track:2", "track", "track:1", "track", true),
+            ("track:1", "music", "track:1", "track", true),
+            ("TRACK:1", "track", "track:1", "track", true),
+            ("a%3Ab", "track", "a:b", "track", true),
+            ("a/b", "track", "a%2Fb", "track", true)
+        ]
+        for (id, type, previousID, previousType, expected) in identities {
+            precondition(EclipseRecordingIdentity.isDifferentStreamIdentity(
+                candidateID: id, candidateType: type, attemptedID: previousID, attemptedType: previousType
+            ) == expected)
+        }
+        print("ECLIPSE_AAC_FALLBACK_IDENTITY_PASS cases=\(identities.count)")
     }
 }
