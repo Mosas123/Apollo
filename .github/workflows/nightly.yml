@@ -7,23 +7,45 @@ on:
   # Also build stacked PRs targeting feature branches.
   pull_request:
   workflow_dispatch:
+    inputs:
+      playback_event_lab_only:
+        description: 'Run S9.3.1 event laboratory only (no IPA)'
+        type: boolean
+        default: true
+        required: true
 
 concurrency:
   # PRs each get their own group so they do not cancel one another
-  group: apollo-nightly-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+  group: apollo-nightly-${{ github.event_name == 'workflow_dispatch' && inputs.playback_event_lab_only && 'event-lab' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
   cancel-in-progress: true
 
 env:
   FFMPEG_KIT_TAG: v9.0.2
 
 jobs:
+  playback-event-lab:
+    if: github.event_name == 'workflow_dispatch' && inputs.playback_event_lab_only && github.ref == 'refs/heads/fix/apollo-playback-stability-20261212'
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Run isolated playback event laboratory
+        run: bash tests/run-playback-event-lab.sh
+
   build-ios:
     name: Build iOS IPA
     runs-on: macos-26
     # Skip bot commits created by release publishing.
     if: >-
       github.event_name == 'pull_request' ||
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.playback_event_lab_only) ||
       (github.event_name == 'push' &&
        !contains(github.event.head_commit.message, '[skip ci]'))
     permissions:
