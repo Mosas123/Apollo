@@ -2307,7 +2307,7 @@ actor PlaybackManager {
 
         let candidateID: String?
         if let cached = albumAudioMatchCache[videoId],
-           Date().timeIntervalSince(cached.at) < (cached.videoId == nil ? 600 : 3_600) {
+           (0..<(cached.videoId == nil ? 600.0 : 3_600.0)).contains(Date().timeIntervalSince(cached.at)) {
             candidateID = cached.videoId
             if candidateID == nil {
                 Log.player.info("MUSIC_MATCH negativeCacheHit selected=\(videoId)")
@@ -2394,10 +2394,17 @@ actor PlaybackManager {
                 Log.player.info("MUSIC_MATCH lookupUnavailable selected=\(videoId) kind=searchError")
                 return result
             }
-            if albumAudioMatchCache.count >= 100 {
-                albumAudioMatchCache.removeAll(keepingCapacity: true)
+            guard await isCurrentIntent(intentGeneration), !Task.isCancelled else { return result }
+            let now = Date()
+            albumAudioMatchCache = albumAudioMatchCache.filter { entry in
+                let age = now.timeIntervalSince(entry.value.at)
+                return age >= 0 && age < (entry.value.videoId == nil ? 600 : 3_600)
             }
-            albumAudioMatchCache[videoId] = (found, Date())
+            if albumAudioMatchCache[videoId] == nil, albumAudioMatchCache.count >= 100,
+               let oldest = albumAudioMatchCache.min(by: { $0.value.at < $1.value.at })?.key {
+                albumAudioMatchCache.removeValue(forKey: oldest)
+            }
+            albumAudioMatchCache[videoId] = (found, now)
             candidateID = found
         }
 
