@@ -307,6 +307,28 @@ extension TextMatch {
         return queries
     }
 
+    /// Compare whole credit entries, not guessed group members. Catalogue
+    /// names retain their identity; only candidate channel labels are cleaned.
+    static func spotifyPerformerKey(_ name: String, carrier: Bool) -> String {
+        var text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if carrier {
+            text = channelArtistName(text)
+            text = text.replacingOccurrences(of: #"\s+-\s*topic\s*$"#,
+                                              with: "", options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(of: #"\s+official artist channel\s*$"#,
+                                              with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        return normalize(text)
+    }
+
+    static func spotifySharesPerformer(_ wanted: [String], _ candidates: [String]) -> Bool {
+        let keys = Set(wanted.map { spotifyPerformerKey($0, carrier: false) }.filter { !$0.isEmpty })
+        return candidates.contains {
+            let key = spotifyPerformerKey($0, carrier: true)
+            return !key.isEmpty && keys.contains(key)
+        }
+    }
+
     struct RecordingQuery {
         let title: String
         let artist: String
