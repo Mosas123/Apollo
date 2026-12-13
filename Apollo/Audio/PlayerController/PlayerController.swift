@@ -252,6 +252,17 @@ final class PlayerController {
 
     // Opt-in audio-only beta. Apollo retains queue, system commands and session.
     private var apoloBackend: ApoloAudioBackend?
+    private final class RetiredBackend {
+        weak var backend: ApoloAudioBackend?
+        init(_ backend: ApoloAudioBackend) { self.backend = backend }
+    }
+    private var retiredApoloBackends: [RetiredBackend] = []
+    private let retiredApoloBackendLimit = 2
+
+    private func canAllocateApoloBackend() -> Bool {
+        retiredApoloBackends.removeAll { $0.backend == nil }
+        return retiredApoloBackends.count < retiredApoloBackendLimit
+    }
     private var apoloIsActive = false
     private var apoloGeneration: UInt64 = 0
     /// Every explicit source load, not only queue-owned intents, receives a
@@ -617,6 +628,7 @@ extension PlayerController {
         let scheme = url.scheme?.lowercased() ?? ""
         if !bypassApolo,
            useApolo,
+           canAllocateApoloBackend(),
            (isLiveRadio
                 ? ["http", "https"].contains(scheme)
                 : ["file", "http", "https"].contains(scheme)) {
@@ -644,7 +656,7 @@ extension PlayerController {
             return
         }
         deactivateApoloPlayback()
-        NowPlaying.shared.activePlaybackEngine = bypassApolo ? "MPVKit (Fallback)" : "MPVKit"
+        NowPlaying.shared.activePlaybackEngine = (bypassApolo || (useApolo && !canAllocateApoloBackend())) ? "MPVKit (Fallback)" : "MPVKit"
 
         let prevVideoId = sharedState.withLock { $0.currentVideoId }
         let isNewSong = prevVideoId != nil && videoId != prevVideoId
@@ -2522,7 +2534,15 @@ extension PlayerController {
             apoloBackend?.stop()
             apoloIsActive = false
         }
-        if hasExecutingOperation { apoloBackend = nil }
+        if hasExecutingOperation {
+            if let backend = apoloBackend {
+                retiredApoloBackends.removeAll { $0.backend == nil }
+                if !retiredApoloBackends.contains(where: { $0.backend === backend }) {
+                    retiredApoloBackends.append(RetiredBackend(backend))
+                }
+            }
+            apoloBackend = nil
+        }
     }
 
     /// Log-safe source description: scheme, extension and MIME only. Never
