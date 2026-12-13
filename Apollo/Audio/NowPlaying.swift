@@ -980,17 +980,18 @@ final class NowPlaying {
         PlayerController.shared.setNowPlayingMetadata()
     }
 
-    func stopped(videoId: String?, isEof: Bool = true) {
+    func stopped(videoId: String?, isEof: Bool = true, decoderEvidence: PlaybackEndEvidence.Sample? = nil) {
         guard !hasFailedCatalogueSelection, self.videoId == videoId else { return }
-        let decoderPosition = PlayerController.shared.currentTime
+        let decoderPosition = decoderEvidence?.position ?? PlayerController.shared.currentTime
         let early = isEof && PlaybackEndEvidence.isMateriallyEarly(
-            decoderPosition: decoderPosition, expectedDuration: duration
+            decoderPosition: decoderPosition, expectedDuration: decoderEvidence?.expectedDuration ?? duration
         )
         Log.nowPlaying.info(
             "PLAYBACK_END received reason=\(isEof ? "eof" : "failure") "
                 + "videoId=\(videoId ?? "nil") gen=\(playbackGeneration) "
                 + "decoderPosition=\(String(format: "%.3f", decoderPosition)) "
                 + "publishedDuration=\(String(format: "%.3f", duration)) "
+                + "positionEvidence=\(decoderEvidence == nil ? "controller" : "apoloTerminal") "
                 + "early=\(early) kind=\(String(describing: playbackKind))"
         )
         if playbackKind == .radio {
