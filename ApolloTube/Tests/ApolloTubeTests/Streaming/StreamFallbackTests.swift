@@ -173,6 +173,59 @@ struct StreamFallbackTests {
         #expect(StreamFailureKind.classify(StreamError.noStreams) == .noFormats)
     }
 
+    @Test("Session revision changes on auth and region updates")
+    func sessionRevision() async {
+        let client = InnerTubeClient(config: .youtube)
+        let initial = await client.streamSessionSnapshot()
+        #expect(initial.revision == 0)
+        #expect(initial.anonymous)
+        let locale = YouTubeLocale(gl: "CO", hl: "es")
+        await client.updateLocale(locale)
+        let regional = await client.streamSessionSnapshot()
+        #expect(regional.revision == initial.revision + 1)
+        await client.updateLocale(locale)
+        #expect(await client.streamSessionSnapshot().revision == regional.revision)
+        await client.updateAuth(AuthState(cookies: ["SID": "synthetic"]))
+        let signed = await client.streamSessionSnapshot()
+        #expect(!signed.anonymous)
+        #expect(signed.revision == regional.revision + 1)
+        await client.updateAuth(.guest)
+        let guest = await client.streamSessionSnapshot()
+        #expect(guest.anonymous)
+        #expect(guest.revision == signed.revision + 1)
+    }
+
+    @Test("Changed session cannot reuse original cached stream")
+    func changedSessionCache() async {
+        let cache = StreamCache()
+        let client = InnerTubeClient(config: .youtube)
+        let request = StreamResolveRequest(videoId: "session-v", chain: [])
+        await cache.set(videoId: "session-v", result: cachedResult(videoId: "session-v"), context: .init(chain: []))
+        #expect((try? await StreamFallback.resolveFirstValid(request, using: client, cache: cache)) != nil)
+        await client.updateLocale(YouTubeLocale(gl: "CO", hl: "es"))
+        #expect((try? await StreamFallback.resolveFirstValid(request, using: client, cache: cache)) == nil)
+    }
+
+    @Test("Cancelled request cannot return a cached stream")
+    func cancelledCacheHit() async {
+        let cache = StreamCache()
+        let client = InnerTubeClient(config: .youtube)
+        let request = StreamResolveRequest(videoId: "cancelled-v", chain: [])
+        await cache.set(videoId: "cancelled-v", result: cachedResult(videoId: "cancelled-v"), context: .init(chain: []))
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await StreamFallback.resolveFirstValid(request, using: client, cache: cache)
+                return false
+            } catch is CancellationError {
+                return true
+            } catch {
+                return false
+            }
+        }
+        #expect(await task.value)
+    }
+
     @Test("Empty chain with no cache throws allClientsFailed")
     func emptyChain() async {
         let client = InnerTubeClient(config: .youtube)
