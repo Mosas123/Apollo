@@ -20,6 +20,7 @@ final class SpotifyAudioResolver {
         let hiRes: Bool
         let atmos: Bool
         let addons: Bool
+        let installations: [MusicAddonInstallation]
     }
     private var qualityContext: QualityContext?
 
@@ -28,7 +29,8 @@ final class SpotifyAudioResolver {
         let current = QualityContext(mode: settings.activeStreamingMode,
                                      hiRes: settings.activeStreamingPreferHiRes,
                                      atmos: settings.preferAtmos,
-                                     addons: settings.hasMusicAddons)
+                                     addons: settings.hasMusicAddons,
+                                     installations: MusicAddonsStore.shared.enabledStremioInstallations)
         guard qualityContext != current else { return }
         qualityContext = current
         cache.removeAll()
