@@ -3312,10 +3312,12 @@ extension PlayerController {
                 }
                 // Loading/idle/error notifications are not permission to
                 // restart audio while the selection is intentionally suspended.
-                let playbackSuspended = !self.wantsPlayback
-                    || self.isExplicitlyPausedForCurrentSelection
-                    || self.apoloAudioInterruptionActive
-                    || self.isAudioSessionResumePendingForCurrentSelection
+                let playbackSuspended = PlaybackPausePolicy.recoveryIsSuspended(
+                    desiredPlaying: self.wantsPlayback,
+                    explicitlyPaused: self.isExplicitlyPausedForCurrentSelection,
+                    interruptionActive: self.apoloAudioInterruptionActive,
+                    activationPending: self.isAudioSessionResumePendingForCurrentSelection
+                )
                 if playbackSuspended {
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
@@ -3428,9 +3430,7 @@ extension PlayerController {
                 case .playing:
                     finiteAudioWatchdog.reset()
                     liveRadioWatchdog.reset()
-                    if !self.wantsPlayback || self.isExplicitlyPausedForCurrentSelection
-                        || self.apoloAudioInterruptionActive
-                        || self.isAudioSessionResumePendingForCurrentSelection {
+                    if playbackSuspended {
                         if correctivePauseCommand != self.playbackCommandGeneration {
                             correctivePauseCommand = self.playbackCommandGeneration
                             correctivePauseAttempts = 0
