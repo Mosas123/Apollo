@@ -10,8 +10,23 @@ final class SpotifyAudioResolver {
     private var cache: [String: SongItem] = [:]
     private var inflight: [String: Task<SongItem?, Never>] = [:]
 
+    // Keep the existing carrier-based player contract, but never lose the
+    // catalogue key when older/imported rows lack catalogID.
+    nonisolated static func originalCatalogID(sourceID: String, catalogID: String?) -> String? {
+        guard sourceID.hasPrefix("spotify:"), !sourceID.isEmpty else { return catalogID }
+        return sourceID
+    }
+
+    private func preservingIdentity(_ carrier: SongItem, for original: SongItem) -> SongItem {
+        var result = carrier
+        result.catalogID = Self.originalCatalogID(sourceID: original.videoId, catalogID: original.catalogID)
+        return result
+    }
+
     func cached(_ videoId: String) -> SongItem? {
-        cache[videoId]
+        guard var result = cache[videoId] else { return nil }
+        result.catalogID = Self.originalCatalogID(sourceID: videoId, catalogID: result.catalogID)
+        return result
     }
 
     func resolve(_ song: SongItem) async -> SongItem? {
@@ -20,7 +35,7 @@ final class SpotifyAudioResolver {
             Task { await CatalogEnrichmentWorker.shared.enqueue([stub]) }
         }
 
-        if let cached = cache[song.videoId] { return cached }
+        if let cached = cached(song.videoId) { return cached }
 
         // Podcasts come from Spotify as metadata only. Resolve the publisher's
         // RSS enclosure and a YouTube carrier at the same time and use whichever
@@ -38,7 +53,7 @@ final class SpotifyAudioResolver {
         let task = Task { @MainActor [weak self] () -> SongItem? in
             guard let self else { return nil }
             let resolveStart = PlaybackPerf.now()
-            let result = await self.resolveOne(song)
+            let result = await self.resolveOne(song).map { self.preservingIdentity($0, for: song) }
             let resolveMs = PlaybackPerf.elapsedMs(since: resolveStart)
             if let result { self.cache[id] = result }
             self.inflight.removeValue(forKey: id)
@@ -113,11 +128,13 @@ final class SpotifyAudioResolver {
             if let artwork = match.artworkURL {
                 resolved.thumbnailUrl = artwork.absoluteString
             }
-            cache[song.videoId] = resolved
-            return resolved
+            let identified = preservingIdentity(resolved, for: song)
+            cache[song.videoId] = identified
+            return identified
         case .youtube(let resolved):
-            cache[song.videoId] = resolved
-            return resolved
+            let identified = preservingIdentity(resolved, for: song)
+            cache[song.videoId] = identified
+            return identified
         case nil:
             Log.searchView.error("No podcast audio match for \(song.videoId)")
             return nil
@@ -148,8 +165,7 @@ final class SpotifyAudioResolver {
 
         guard let best = bestCandidate(for: song, in: candidates) else {
             if let fallback = await fallbackCandidate(for: song) {
-                cache[song.videoId] = fallback
-                return fallback
+                return preservingIdentity(fallback, for: song)
             }
             Log.searchView.error("No audio match for Spotify track \(song.videoId)")
             return nil
