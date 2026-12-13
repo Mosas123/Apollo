@@ -20,6 +20,12 @@ final class ApoloAudioBackend {
         managesAudioSession: false
     )
     private let seekSignal = OSAllocatedUnfairLock(initialState: SeekSignalState())
+    private let rendererPCMRevision = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    /// First-PCM diagnostic events are renderer evidence, not proof of
+    /// audible output. Absence is not proof of silence on a resumed epoch.
+    var firstPCMRevision: UInt64 { rendererPCMRevision.withLock { $0 } }
+
 
     init() {
         // Apolo emits numeric telemetry only: no source URL or HTTP headers.
@@ -28,6 +34,7 @@ final class ApoloAudioBackend {
         engine.setDiagnosticHandler { [weak self] event in
             Log.player.info("APOLO_DIAG \(event)")
             self?.recordSeekDiagnostic(event)
+            self?.recordRendererDiagnostic(event)
         }
     }
 
@@ -46,6 +53,13 @@ final class ApoloAudioBackend {
 
     func postSeekFirstPCMPTS() -> Double? {
         seekSignal.withLock { $0.firstPCMPTS }
+    }
+
+    private nonisolated func recordRendererDiagnostic(_ event: String) {
+        guard event.hasPrefix("renderer.firstPCM "),
+              let pts = Self.parseDiagnosticDouble(key: "pts=", in: event),
+              pts.isFinite else { return }
+        rendererPCMRevision.withLock { $0 &+= 1 }
     }
 
     private nonisolated func recordSeekDiagnostic(_ event: String) {
