@@ -1586,7 +1586,7 @@ actor PlaybackManager {
             if id == firstUpcomingId {
                 if let warmedResult {
                     await StreamPrebuffer.shared.warm(videoId: id, result: warmedResult)
-                } else if let ytCached = await StreamCache.shared.get(videoId: id, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)) {
+                } else if let ytCached = await StreamCache.shared.get(videoId: id, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
                     await StreamPrebuffer.shared.warm(videoId: id, result: ytCached)
                 }
             }
@@ -1912,7 +1912,7 @@ actor PlaybackManager {
         // play immediately without pausing the outgoing track.
         let fastStartAllowed = addonPreference == nil
             || (SettingsStore.shared.upgradeDuringPlayback && allowsFastLossyStart)
-        if fastStartAllowed, let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)) {
+        if fastStartAllowed, let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
             if let upgrade = prefetchedUpgrade(videoId: videoId),
                Self.shouldPreferUpgrade(upgrade, over: cached) {
                 await pauseOutgoingTrack(for: videoId)
@@ -1986,7 +1986,7 @@ actor PlaybackManager {
             // Warm YouTube in parallel when fast-start + mid-track upgrade can
             // promote it later so a probe timeout never adds a second cold wait.
             var ytWarmTask: Task<Void, Never>?
-            if allowsFastLossyStart, await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)) == nil {
+            if allowsFastLossyStart, await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) == nil {
                 ytWarmTask = Task { [self] in
                     _ = try? await self.resolve(videoId: videoId)
                 }
@@ -2055,7 +2055,7 @@ actor PlaybackManager {
         // (JioSaavn / AAC 320) before YouTube, warming YouTube in parallel so
         // a JioSaavn miss doesn't pay a second full cold lookup afterwards.
         if addonPreference == nil, prefers320Lossy,
-           await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)) == nil {
+           await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) == nil {
             let raceStart = PlaybackPerf.now()
             let warmTask = Task { [self] in
                 _ = try? await self.resolve(videoId: videoId)
@@ -2094,7 +2094,7 @@ actor PlaybackManager {
             )
         }
 
-        if let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)) {
+        if let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
             // A prefetched upgrade can still be better than the cached stream.
             if let upgrade = prefetchedUpgrade(videoId: videoId),
                Self.shouldPreferUpgrade(upgrade, over: cached) {
@@ -2646,7 +2646,7 @@ actor PlaybackManager {
     }
 
     private func warmSearchYouTube(for song: SongItem, videoId: String) async {
-        guard await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)) == nil else { return }
+        guard await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) == nil else { return }
         _ = try? await resolve(videoId: videoId, song: song)
     }
 
@@ -2761,7 +2761,7 @@ actor PlaybackManager {
 
     /// Returns the muxed/video stream URL for video mode, preferring the cached one.
     func resolveMuxedURL(videoId: String) async throws -> String {
-        if let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)),
+        if let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)),
            let muxed = cached.muxedStreamUrl {
             return muxed
         }
@@ -2829,7 +2829,7 @@ actor PlaybackManager {
                 song: resolved
             )
         }
-        if !forDownload, preferredFormat == nil, let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality)) {
+        if !forDownload, preferredFormat == nil, let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
             return cached
         }
 
