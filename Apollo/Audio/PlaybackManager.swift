@@ -1681,7 +1681,16 @@ actor PlaybackManager {
         let upgradeAtmos = upgrade.audioQuality.lowercased().contains("atmos")
         let currentAtmos = current.audioQuality.lowercased().contains("atmos")
         if currentAtmos { return false }
-        if upgradeAtmos { return true }
+        if upgradeAtmos {
+            return SettingsStore.shared.activeStreamingMode != .cd
+                && SettingsStore.shared.activeStreamingMode != .off
+                && SettingsStore.shared.preferAtmos
+        }
+        if isHiResResult(upgrade),
+           SettingsStore.shared.activeStreamingMode == .cd
+                || !SettingsStore.shared.activeStreamingPreferHiRes {
+            return false
+        }
         let upgradeLossless = isLosslessResult(upgrade)
         let currentLossless = isLosslessResult(current)
         if upgradeLossless != currentLossless { return upgradeLossless }
