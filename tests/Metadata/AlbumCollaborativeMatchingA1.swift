@@ -209,6 +209,39 @@ struct AlbumCollaborativeMatchingA1 {
         }
         print("ALBUM_A3_TRANSPORT_PASS cases=\(transport.count)")
 
+        // S9.3.2.14: exercise the actual production ArtistCredits parser
+        // with synthetic provider-shaped runs, not live responses.
+        func linked(_ name: String, _ id: String) -> [String: Any] {
+            ["text": name, "navigationEndpoint": ["browseEndpoint": ["browseId": id]]]
+        }
+        func plain(_ name: String) -> [String: Any] { ["text": name] }
+        let parserFixtures: [(String, [[String: Any]], [ArtistCredit])] = [
+            ("collaboration", [linked("JACKBOYS", "UCjack"), plain(" & "), linked("Sheck Wes", "UCsheck")], [.init(name: "JACKBOYS", browseId: "UCjack"), .init(name: "Sheck Wes", browseId: "UCsheck")]),
+            ("atomic band", [linked("Earth, Wind & Fire", "UCband")], [.init(name: "Earth, Wind & Fire", browseId: "UCband")]),
+            ("unlinked artist", [plain("Sheck Wes")], [.init(name: "Sheck Wes", browseId: nil)]),
+            ("album link", [linked("JACKBOYS", "MPREb_album")], []),
+            ("playlist link", [linked("Playlist name", "VLplaylist")], []),
+            ("numeric linked", [linked("311", "UC311")], [.init(name: "311", browseId: "UC311")]),
+            ("numeric unlinked", [plain("311")], []),
+            ("duplicate upgrades id", [plain("Sheck Wes"), linked("Sheck Wes", "UCsheck")], [.init(name: "Sheck Wes", browseId: "UCsheck")]),
+            ("topic suffix", [linked("Sheck Wes - Topic", "UCtopic")], [.init(name: "Sheck Wes", browseId: "UCtopic")]),
+            ("stats and labels", [plain("Song"), plain("•"), plain("3:21"), plain("2026"), plain("100K views")], []),
+            ("empty input", [], []),
+            ("joined text stays atomic", [plain("JACKBOYS feat. Sheck Wes")], [.init(name: "JACKBOYS feat. Sheck Wes", browseId: nil)]),
+            ("conflicting duplicate IDs retained first", [linked("Artist", "UCfirst"), linked("Artist", "UCsecond")], [.init(name: "Artist", browseId: "UCfirst")]),
+            ("unlinked release indistinguishable", [plain("Release Name")], [.init(name: "Release Name", browseId: nil)])
+        ]
+        for (name, runs, expected) in parserFixtures {
+            let parsed = ArtistCredits.parse(runs: runs)
+            precondition(parsed == expected, "A3 parser mismatch: \(name)")
+            // No coverage guarantee exists on parser output, even with IDs.
+            let observed = TransportRow(artists: parsed.map(\.name), evidence: nil)
+            precondition(!observed.eligible, "Parser must not certify coverage: \(name)")
+            print("ALBUM_A3_PARSER case=\(name) count=\(parsed.count) eligible=\(observed.eligible)")
+        }
+        print("ALBUM_A3_PARSER_PASS cases=\(parserFixtures.count)")
+
+
 
 
     }
