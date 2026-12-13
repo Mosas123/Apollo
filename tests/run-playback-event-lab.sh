@@ -44,3 +44,13 @@ cp "$root/Apollo/Database/DatabaseSchema.swift" "$src/"
 cp "$root/tests/Playback/PlaybackEventProductionChecks.swift" "$src/main.swift"
 swift run --package-path "$work/grdb" EventLab
 echo 'PLAYBACK_EVENT_LAB_PASS suites=4'
+
+# S9.3.2 B0: actual recording policy, synthetic fixtures only.
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift" \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/ApolloTube/ApolloTube/Sync/ArtistCredits.swift" \
+  "$root/tests/Metadata/AlbumRecordingRejectionBaseline.swift" \
+  -o "$work/AlbumRecordingRejectionBaseline"
+"$work/AlbumRecordingRejectionBaseline"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=1'
