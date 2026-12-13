@@ -1025,19 +1025,27 @@ final class NowPlaying {
             PlayerController.shared.updateNowPlayingProgress()
             return
         }
-        currentTime = duration
-        if BrainSignals.shared.learns {
-            TasteProfileStore.shared.recordCompletion(artist: artist)
-        }
-        PlaybackEventRecorder.shared.completeCurrent(duration: duration)
-        if queueSongs.indices.contains(queueIndex) {
-            BrainSignals.shared.record(.complete, song: queueSongs[queueIndex])
-            RadioSession.shared.noteCompleted(queueSongs[queueIndex])
-        }
-        if let finishedId = videoId,
-           duration >= 600 || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" {
-            let episodeKey = queueSongs.first { $0.videoId == finishedId }?.catalogID ?? finishedId
-            Task { await EpisodePlaybackStore.shared.markPlayed(videoId: episodeKey) }
+        // A materially early Apolo terminal sample is not evidence of full
+        // listening. Preserve queue progression without inventing completion
+        // or a manual skip. Legacy callbacks keep their existing behavior.
+        if let decoderEvidence, decoderEvidence.isMateriallyEarly {
+            currentTime = decoderEvidence.position
+            Log.nowPlaying.info("PLAYBACK_END completion withheld early terminal sample gen=\(playbackGeneration)")
+        } else {
+            currentTime = duration
+            if BrainSignals.shared.learns {
+                TasteProfileStore.shared.recordCompletion(artist: artist)
+            }
+            PlaybackEventRecorder.shared.completeCurrent(duration: duration)
+            if queueSongs.indices.contains(queueIndex) {
+                BrainSignals.shared.record(.complete, song: queueSongs[queueIndex])
+                RadioSession.shared.noteCompleted(queueSongs[queueIndex])
+            }
+            if let finishedId = videoId,
+               duration >= 600 || musicVideoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" {
+                let episodeKey = queueSongs.first { $0.videoId == finishedId }?.catalogID ?? finishedId
+                Task { await EpisodePlaybackStore.shared.markPlayed(videoId: episodeKey) }
+            }
         }
         // EOF can arrive after a user paused or while Apolo was preparing
         // the next item. It must never consume the queue behind a Pause.
