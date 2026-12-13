@@ -43,5 +43,26 @@ struct EclipseRecordingIdentityChecks {
         precondition(key != EclipseRecordingIdentity.cacheComponent(nil))
         precondition(EclipseRecordingIdentity.cacheComponent(nil) == EclipseRecordingIdentity.cacheComponent("invalid"))
         print("ECLIPSE_ISRC_MATCH_CACHE_PASS cases=\(pairs.count + 4)")
+        let queries: [(Int?, String?, String?, String?)] = [
+            (180, "us-rc1-19-03813", "180000", "USRC11903813"),
+            (nil, nil, nil, nil),
+            (0, "invalid", nil, nil),
+            (-1, "USRC11903813", nil, "USRC11903813"),
+            (Int.max, nil, nil, nil),
+            (1, "GB-A1B-24-00001", "1000", "GBA1B2400001")
+        ]
+        for (duration, code, expectedDuration, expectedCode) in queries {
+            let items = EclipseRecordingIdentity.resolveQuery(
+                title: "A & B", artist: "C + D", durationSeconds: duration, isrc: code
+            )
+            precondition(items.count == 2 + (expectedDuration == nil ? 0 : 1) + (expectedCode == nil ? 0 : 1))
+            var components = URLComponents(string: "https://example.invalid/private/resolve")!
+            components.queryItems = items
+            let decoded = URLComponents(url: components.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            let values = Dictionary(uniqueKeysWithValues: decoded.map { ($0.name, $0.value ?? "") })
+            precondition(values["title"] == "A & B" && values["artist"] == "C + D")
+            precondition(values["durationMs"] == expectedDuration && values["isrc"] == expectedCode)
+        }
+        print("ECLIPSE_ISRC_RESOLVE_QUERY_PASS cases=\(queries.count)")
     }
 }
