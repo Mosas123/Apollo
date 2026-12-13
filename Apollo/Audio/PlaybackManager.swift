@@ -2905,18 +2905,30 @@ actor PlaybackManager {
         // `.lossless` is for provider downloads (handled before this point);
         // YouTube itself must still resolve a lossy format.
         if quality == .lossless { quality = .high }
-        let key = resolutionKey(videoId: videoId, forDownload: forDownload)
-            + (forDownload ? ":\(quality.rawValue)" : "")
         let requestedQuality = quality
+        let audioQuality = SettingsStore.shared.effectiveAudioQuality
+        let scope = await InnerTubeClient.apolloShared.streamSessionSnapshot().scope
+        // Explicit Format objects can carry distinct signed URLs even for the
+        // same itag. Do not coalesce them or put their credentials in keys.
+        let key = resolutionKey(videoId: videoId, forDownload: forDownload)
+            + ":\(requestedQuality.rawValue):\(audioQuality):\(scope.clientID):\(scope.revision)"
+            + (preferredFormat == nil ? "" : ":explicit:\(UUID())")
         return try await sharedResolution(key: key) { [self] in
-            try await self.resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: forDownload, downloadQuality: requestedQuality)
+            guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else {
+                throw CancellationError()
+            }
+            let result = try await self.resolveFromNetwork(videoId: videoId, preferredFormat: preferredFormat, forDownload: forDownload, downloadQuality: requestedQuality, audioQuality: audioQuality)
+            guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope else {
+                throw CancellationError()
+            }
+            return result
         }
     }
 
-    private func resolveFromNetwork(videoId: String, preferredFormat: Format?, forDownload: Bool, downloadQuality: DownloadQuality) async throws -> PlaybackResult {
+    private func resolveFromNetwork(videoId: String, preferredFormat: Format?, forDownload: Bool, downloadQuality: DownloadQuality, audioQuality: AudioQuality) async throws -> PlaybackResult {
         var request = forDownload ? StreamResolveRequest.download(videoId: videoId) : .playback(videoId: videoId)
         request.options.preferredFormat = preferredFormat
-        request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
+        request.options.audioQuality = audioQuality
         request.options.downloadQuality = downloadQuality
         return try await StreamFallback.resolveFirstValid(
             request,
