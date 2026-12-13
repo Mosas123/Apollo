@@ -54,6 +54,31 @@ struct SpotifyResolverProductionChecks {
             precondition(actual == expected, "Production resolver mismatch: \(name)")
         }
         print("SPOTIFY_RESOLVER_PRODUCTION_PASS cases=\(cases.count)")
+        let identityCases: [(String, [String], [String], Bool)] = [
+            ("whole group", ["Earth, Wind & Fire"], ["Earth, Wind & Fire"], true),
+            ("group fragment", ["Earth, Wind & Fire"], ["Fire"], false),
+            ("first fragment", ["Earth, Wind & Fire"], ["Earth"], false),
+            ("third collaborator", ["Artist", "Second", "Third"], ["Third"], true),
+            ("unknown aggregate", ["Artist FEAT. Second"], ["Second"], false),
+            ("unknown aggregate exact", ["Artist FEAT. Second"], ["Artist feat. Second"], true),
+            ("topic label", ["Artist"], ["Artist - Topic"], true),
+            ("VEVO label", ["Artist"], ["ArtistVEVO"], true),
+            ("official artist channel", ["Artist"], ["Artist Official Artist Channel"], true),
+            ("accent folding", ["Beyoncé"], ["Beyonce"], true),
+            ("substring", ["New Order"], ["New Order UK"], false),
+            ("distinct article", ["The Artist"], ["Artist"], false),
+            ("catalogue suffix", ["Artist Music"], ["Artist"], false),
+            ("unknown candidate aggregate", ["Second"], ["Artist FEAT. Second"], false),
+            ("empty credits", [" "], ["Artist"], false)
+        ]
+        for (name, wanted, candidate, expected) in identityCases {
+            let actual = SpotifyResolverExtract().bestCandidate(
+                for: song("wanted", wanted), in: [song("carrier", candidate)]
+            ) != nil
+            precondition(actual == expected, "Spotify identity mismatch: \(name)")
+        }
+        print("SPOTIFY_IDENTITY_PRODUCTION_PASS cases=\(identityCases.count)")
+
         let searches: [(String, [String], String?, [String])] = [
             ("whole band", ["Earth, Wind & Fire"], nil, ["Track earth wind fire"]),
             ("three collaborators", ["Artist", "Second", "Third"], "Album", ["Track artist", "Track second", "Track third"]),
