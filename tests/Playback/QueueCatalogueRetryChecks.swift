@@ -24,10 +24,13 @@ struct QueueCatalogueRetryChecks {
             sut.playbackGeneration = gen
             sut.queueSongs = row.map { [QueueRow(videoId: $0)] } ?? []
             sut.isResolvingNext = resolving
+            let owns = failureGen == gen && row == failureID
+            precondition(sut.hasFailedCatalogueSelection == owns, "terminal ownership: \(name)")
             precondition(sut.retryUnresolvedCatalogueSelection() == expected, name)
             precondition(sut.retries == (expected ? 1 : 0), name)
             precondition(!sut.retryUnresolvedCatalogueSelection(), "duplicate retry: \(name)")
         }
         print("QUEUE_CATALOGUE_RETRY_PASS cases=\(rows.count)")
+        print("QUEUE_CATALOGUE_ALIGNMENT_PASS cases=\(rows.count)")
     }
 }
