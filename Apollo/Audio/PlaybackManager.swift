@@ -493,7 +493,8 @@ actor PlaybackManager {
         interactive: Bool = false,
         budget: Double? = nil,
         ignoreCache: Bool = false,
-        preferFullLosslessUpgrade: Bool = false
+        preferFullLosslessUpgrade: Bool = false,
+        backgroundPrefetch: Bool = false
     ) async -> PlaybackResult? {
         guard let preference = addonPreference else { return nil }
         let cached = ignoreCache ? nil : upgradeResultCache[videoId].flatMap {
@@ -510,7 +511,7 @@ actor PlaybackManager {
         if SettingsStore.shared.activeStreamingMode == .high {
             let fallback = await resolveLossyBestWithinBudget(
                 videoId: videoId,
-                seconds: budget ?? (interactive ? 6 : 12), priority: interactive ? .urgent : .normal
+                seconds: budget ?? (interactive ? 6 : 12), priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal)
             )
             if let fallback {
                 cacheUpgradeResult(fallback, for: videoId)
@@ -518,7 +519,7 @@ actor PlaybackManager {
             return fallback
         }
 
-        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: interactive ? .urgent : .normal)
+        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal))
 
         if preferFullLosslessUpgrade || !lossySourcesAllowed || !prefers320Lossy {
             let lossless = await awaitWithBudget(
@@ -529,7 +530,7 @@ actor PlaybackManager {
             if preferFullLosslessUpgrade, allowsFastLossyStart, prefers320FastStart {
                 let fallback = await resolveLossyBestWithinBudget(
                     videoId: videoId,
-                    seconds: min(budget ?? 10.0, 10.0), priority: interactive ? .urgent : .normal
+                    seconds: min(budget ?? 10.0, 10.0), priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal)
                 )
                 if let fallback {
                     cacheUpgradeResult(fallback, for: videoId)
@@ -542,7 +543,7 @@ actor PlaybackManager {
         // In Auto mode with add-ons, start lossless and verified 320 kbps lossy
         // at the same time so slow lossless add-ons never force long cold waits.
         let raceStart = PlaybackPerf.now()
-        let lossyTask = sharedLossyTask(videoId: videoId, priority: interactive ? .urgent : .normal)
+        let lossyTask = sharedLossyTask(videoId: videoId, priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal))
         let losslessGrace = interactive ? min(budget ?? 4.0, 0.42) : min(budget ?? 8.0, 1.2)
         if let lossless = await awaitWithBudget(losslessTask, seconds: losslessGrace) {
             return lossless
@@ -1547,9 +1548,10 @@ actor PlaybackManager {
                 warmedResult = await resolvePreferredUpgrade(
                     videoId: id,
                     budget: 30,
-                    ignoreCache: refreshSoonExpiring
+                    ignoreCache: refreshSoonExpiring,
+                    backgroundPrefetch: true
                 )
-            } else if let lossy = await resolveLossyBest(videoId: id) {
+            } else if let lossy = await resolveLossyBest(videoId: id, priority: .background) {
                 if upgradeResultCache.count >= 100 {
                     upgradeResultCache.removeAll(keepingCapacity: true)
                 }
