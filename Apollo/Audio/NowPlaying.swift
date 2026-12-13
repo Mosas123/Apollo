@@ -191,6 +191,7 @@ final class NowPlaying {
     var lastManualSkipTime: Date?
     private(set) var isResolvingNext = false
     private var consecutiveFailures = 0
+    @ObservationIgnored private var failedCatalogueSelection: (generation: Int, id: String)?
     private static let maxConsecutiveFailures = 3
     /// Timestamps of the last mid-play failure per videoId, to bound retries.
     private var lastFailureAt: [String: Date] = [:]
@@ -1171,6 +1172,9 @@ final class NowPlaying {
             playNext(automatic: true)
         } else {
             consecutiveFailures = 0
+            if let generation = unresolvedCatalogGeneration {
+                failedCatalogueSelection = (generation, failedVideoId)
+            }
             isPlaying = false
         }
     }
@@ -1179,9 +1183,13 @@ final class NowPlaying {
     /// must retry the selected row, not resume the previous decoder.
     @discardableResult
     func retryUnresolvedCatalogueSelection() -> Bool {
-        guard !isResolvingNext, queueSongs.indices.contains(queueIndex),
-              SpotifyCatalogID.isSpotify(queueSongs[queueIndex].videoId),
-              !isPlaying else { return false }
+        guard let failure = failedCatalogueSelection,
+              !isResolvingNext, queueSongs.indices.contains(queueIndex),
+              PlaybackIntentGuard.owns(expectedGeneration: failure.generation,
+                  expectedVideoId: failure.id, generation: playbackGeneration,
+                  videoId: queueSongs[queueIndex].videoId),
+              SpotifyCatalogID.isSpotify(failure.id) else { return false }
+        failedCatalogueSelection = nil
         playCurrentSong(logContext: "retryUnresolvedCatalogueSelection")
         return true
     }
