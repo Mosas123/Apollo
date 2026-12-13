@@ -137,5 +137,37 @@ struct AlbumCollaborativeMatchingA1 {
         }
         print("ALBUM_A3_COMPLETENESS_PASS cases=\(matrix.count)")
 
+        // S9.3.2.12: provenance and completeness are independent.
+        enum CreditOrigin { case directTrack, inheritedAlbum, inheritedTrack, scalar, unknown }
+        enum CreditCoverage { case confirmedComplete, partial, unknown }
+        func provenanceGate(_ origin: CreditOrigin, _ coverage: CreditCoverage, _ credits: [String], _ names: [String], ids: [String?] = []) -> Bool {
+            // IDs are optional metadata, not proof of completeness.
+            let complete = origin == .directTrack && coverage == .confirmedComplete
+                && !credits.isEmpty && credits.allSatisfy { !TextMatch.normalize($0).isEmpty }
+            return gated(complete, credits, names)
+        }
+        let provenance: [(String, Bool, Bool)] = [
+            ("direct confirmed", provenanceGate(.directTrack, .confirmedComplete, known, ["Sheck Wes"]), true),
+            ("direct partial", provenanceGate(.directTrack, .partial, known, ["Sheck Wes"]), false),
+            ("direct unknown", provenanceGate(.directTrack, .unknown, known, ["Sheck Wes"]), false),
+            ("album inherited", provenanceGate(.inheritedAlbum, .confirmedComplete, known, ["Sheck Wes"]), false),
+            ("other track inherited", provenanceGate(.inheritedTrack, .confirmedComplete, known, ["Sheck Wes"]), false),
+            ("scalar", provenanceGate(.scalar, .confirmedComplete, known, ["Sheck Wes"]), false),
+            ("unknown origin", provenanceGate(.unknown, .confirmedComplete, known, ["Sheck Wes"]), false),
+            ("direct no ids", provenanceGate(.directTrack, .confirmedComplete, known, ["Sheck Wes"], ids: [nil, nil, nil]), true),
+            ("direct ids unknown coverage", provenanceGate(.directTrack, .unknown, known, ["Sheck Wes"], ids: ["a", "b", "c"]), false),
+            ("empty credits", provenanceGate(.directTrack, .confirmedComplete, [], ["Sheck Wes"]), false),
+            ("blank credit", provenanceGate(.directTrack, .confirmedComplete, known + [" "], ["Sheck Wes"]), false),
+            ("inherited baseline primary", provenanceGate(.inheritedAlbum, .unknown, known, ["JACKBOYS"]), true),
+            ("direct rejects unrelated", provenanceGate(.directTrack, .confirmedComplete, known, ["JACKBOYS", "Other Artist"]), false),
+            ("partial preserves baseline", provenanceGate(.directTrack, .partial, known, ["JACKBOYS", "Other Artist"]), true)
+        ]
+        for (name, actual, expected) in provenance {
+            precondition(actual == expected, "A3 provenance mismatch: \(name)")
+            print("ALBUM_A3_PROVENANCE case=\(name) accepted=\(actual)")
+        }
+        print("ALBUM_A3_PROVENANCE_PASS cases=\(provenance.count)")
+
+
     }
 }
