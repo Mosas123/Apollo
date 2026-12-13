@@ -289,7 +289,14 @@ enum AddonSourceResolver {
             // /stream route is keyed by ID alone, not by type.
             return track.id != resolved.id
         }
-        let unique = dedupe(remaining, preferAtmos: false, preferHiRes: false)
+        guard !Task.isCancelled else { return nil }
+        var fallback = remaining
+        if let preferred = await corroboratedLookupCandidate(remaining, in: client, criteria: criteria) {
+            if let match = await resolveLossy(preferred, in: client, priority: priority) { return match }
+            fallback.removeAll { $0.id == preferred.id }
+        }
+        guard !Task.isCancelled else { return nil }
+        let unique = dedupe(fallback, preferAtmos: false, preferHiRes: false)
         guard let top = unique.max(by: {
             score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
                 < score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
@@ -401,6 +408,15 @@ enum AddonSourceResolver {
             }
         }
 
+        guard !Task.isCancelled else { return nil }
+        if let preferred = await corroboratedLookupCandidate(collected, in: client, criteria: criteria) {
+            if let match = await resolveBest(
+                [preferred], in: client, requireCD: requireCD,
+                preferAtmos: preferAtmos, preferHiRes: preferHiRes, priority: priority
+            ) { return match }
+            collected.removeAll { $0.id == preferred.id }
+        }
+        guard !Task.isCancelled else { return nil }
         let unique = dedupe(collected, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
         guard !unique.isEmpty else { return nil }
         let ranked = unique
@@ -417,6 +433,27 @@ enum AddonSourceResolver {
             preferHiRes: preferHiRes,
             priority: priority
         )
+    }
+
+    /// Consult the optional ID-only route only for multiple distinct,
+    /// independently verified candidates. Never synthesize a track from it.
+    private static func corroboratedLookupCandidate(
+        _ tracks: [AddonTrack], in client: MusicAddonClient, criteria: Criteria
+    ) async -> AddonTrack? {
+        guard !Task.isCancelled else { return nil }
+        var seen = Set<String>()
+        let verified = tracks.filter {
+            Self.verified($0, for: criteria) && seen.insert($0.id).inserted
+        }
+        guard EclipseRecordingIdentity.shouldLookupRecordingID(
+            wanted: criteria.isrc, candidateCodes: verified.map(\.isrc)
+        ), let id = await client.lookupRecordingID(isrc: criteria.isrc),
+           !Task.isCancelled else { return nil }
+        return verified.first {
+            EclipseRecordingIdentity.corroboratesLookupID(
+                id, candidateID: $0.id, verified: Self.verified($0, for: criteria)
+            )
+        }
     }
 
     /// Text search results that pass the hard metadata filters.
