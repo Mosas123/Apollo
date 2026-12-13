@@ -1536,9 +1536,14 @@ actor PlaybackManager {
 
     /// Warms catalogue metadata + album cover for the next queue track.
     private func prefetchNextMetadata(after videoId: String) async {
-        let queue = await MainActor.run { NowPlaying.shared.queueSongs }
-        guard let index = queue.firstIndex(where: { $0.videoId == videoId }),
-              queue.indices.contains(index + 1) else { return }
+        let snapshot = await MainActor.run {
+            (NowPlaying.shared.videoId, NowPlaying.shared.queueSongs, NowPlaying.shared.queueIndex)
+        }
+        let queue = snapshot.1
+        let index = snapshot.2
+        guard snapshot.0 == videoId, queue.indices.contains(index),
+              queue[index].videoId == videoId,
+              queue.indices.contains(index + 1), !Task.isCancelled else { return }
         let next = queue[index + 1]
         guard !MusicPlaybackIdentity.isExternal(next.videoId) else { return }
         let artist = next.artists.first?.name ?? ""
@@ -1565,11 +1570,12 @@ actor PlaybackManager {
         let lossyOnly = addonPreference == nil && prefers320Lossy
         guard addonPreference != nil || lossyOnly else { return }
         let selection = await MainActor.run {
-            (NowPlaying.shared.videoId, NowPlaying.shared.playbackGeneration, NowPlaying.shared.queueSongs)
+            (NowPlaying.shared.videoId, NowPlaying.shared.playbackGeneration, NowPlaying.shared.queueSongs, NowPlaying.shared.queueIndex)
         }
         guard !Task.isCancelled, selection.0 == videoId else { return }
         let queue = selection.2
-        guard let index = queue.firstIndex(where: { $0.videoId == videoId }) else { return }
+        let index = selection.3
+        guard queue.indices.contains(index), queue[index].videoId == videoId else { return }
         let upcomingSongs = Array(queue.dropFirst(index + 1).prefix(count))
 
         var targets: [(sourceID: String, catalogID: String)] = []
@@ -1625,11 +1631,12 @@ actor PlaybackManager {
             let stillUpcoming = await MainActor.run { () -> Bool in
                 guard NowPlaying.shared.playbackGeneration == selection.1,
                       let current = NowPlaying.shared.videoId, current == videoId,
-                      let position = NowPlaying.shared.queueSongs.firstIndex(where: { $0.videoId == current }) else {
+                      NowPlaying.shared.queueSongs.indices.contains(NowPlaying.shared.queueIndex),
+                      NowPlaying.shared.queueSongs[NowPlaying.shared.queueIndex].videoId == current else {
                     return false
                 }
                 return PlaybackPrefetchPolicy.containsTarget(
-                    upcomingIDs: NowPlaying.shared.queueSongs.dropFirst(position + 1).prefix(3).map { $0.videoId },
+                    upcomingIDs: NowPlaying.shared.queueSongs.dropFirst(NowPlaying.shared.queueIndex + 1).prefix(3).map { $0.videoId },
                     catalogID: target.catalogID, sourceID: id
                 )
             }
