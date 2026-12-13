@@ -107,10 +107,26 @@ enum PlaybackPausePolicy {
 }
 
 
-/// Diagnostic classification only: never changes EOF handling or the queue.
+/// Conservative evidence for diagnosing EOF and narrowly scoped seek recovery.
 /// Not every reported duration is exact; require both a meaningful absolute
 /// and relative gap before flagging a suspicious early finish in device logs.
 enum PlaybackEndEvidence {
+    /// A diagnostic duration discrepancy alone is insufficient for recovery.
+    /// Require a recent seek target and the decoder position to both be
+    /// materially before the backend's own finite duration.
+    static func shouldRecoverAfterSeek(
+        decoderPosition: TimeInterval,
+        backendDuration: TimeInterval,
+        recentSeekTarget: TimeInterval?,
+        desiredPlaying: Bool,
+        interruptionActive: Bool
+    ) -> Bool {
+        guard desiredPlaying, !interruptionActive,
+              let target = recentSeekTarget else { return false }
+        return isMateriallyEarly(decoderPosition: decoderPosition, expectedDuration: backendDuration)
+            && isMateriallyEarly(decoderPosition: target, expectedDuration: backendDuration)
+    }
+
     static func isMateriallyEarly(
         decoderPosition: TimeInterval,
         expectedDuration: TimeInterval
