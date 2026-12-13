@@ -1678,6 +1678,7 @@ actor PlaybackManager {
         )
         if await isCurrentIntent(intentGeneration) {
             await MainActor.run {
+                guard !Task.isCancelled, NowPlaying.shared.playbackGeneration == intentGeneration else { return }
                 NowPlaying.shared.currentSourceName = "Downloaded"
                 NowPlaying.shared.updateVideoAvailability()
             }
@@ -1701,6 +1702,7 @@ actor PlaybackManager {
         )
         if await isCurrentIntent(intentGeneration) {
             await MainActor.run {
+                guard !Task.isCancelled, NowPlaying.shared.playbackGeneration == intentGeneration else { return }
                 NowPlaying.shared.currentResult = localResult
             }
         }
@@ -1874,6 +1876,8 @@ actor PlaybackManager {
             let externalSourceName = sourceName(for: result, videoId: videoId)
             if await isCurrentIntent(intentGeneration) {
                 await MainActor.run {
+                    guard !Task.isCancelled, NowPlaying.shared.playbackGeneration == intentGeneration else { return }
+                    if let ticket = addonRecoveryTicket, !NowPlaying.shared.ownsAddonRecovery(ticket) { return }
                     NowPlaying.shared.currentSourceName = externalSourceName
                     NowPlaying.shared.currentResult = result
                 }
@@ -2050,7 +2054,12 @@ actor PlaybackManager {
                 scheduleUpgradePrefetch(videoId: videoId)
                 return played
             }
-            _ = await ytWarmTask?.value
+            _ = await withTaskCancellationHandler {
+                await ytWarmTask?.value
+            } onCancel: { [ytWarmTask] in
+                ytWarmTask?.cancel()
+            }
+            guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
             Log.player.info(
                 "SOURCE_FIRST unavailable videoId=\(videoId) tier=\(qualityMode.rawValue) tryingVerifiedYouTubeATV"
             )
@@ -2089,7 +2098,12 @@ actor PlaybackManager {
                 throw CancellationError()
             }
             let warmWaitStart = PlaybackPerf.now()
-            _ = await warmTask.value
+            _ = await withTaskCancellationHandler {
+                await warmTask.value
+            } onCancel: {
+                warmTask.cancel()
+            }
+            guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
             PlaybackPerf.step(
                 generation: intentGeneration,
                 "lossyMissAndWarmWait",
@@ -2132,6 +2146,7 @@ actor PlaybackManager {
         if let existing = inflightResolutions[key] {
             let waitStart = PlaybackPerf.now()
             let result = try await existing.value
+            guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
             PlaybackPerf.step(
                 generation: intentGeneration,
                 "joinedInflightResolve",
