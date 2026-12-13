@@ -1174,9 +1174,19 @@ final class NowPlaying {
             consecutiveFailures = 0
             if let generation = unresolvedCatalogGeneration {
                 failedCatalogueSelection = (generation, failedVideoId)
+                PlayerController.shared.setPaused(true, forceBackendCommand: true, systemRecovery: true)
+                stopTimer()
             }
             isPlaying = false
         }
+    }
+
+    var hasFailedCatalogueSelection: Bool {
+        guard let failure = failedCatalogueSelection,
+              queueSongs.indices.contains(queueIndex) else { return false }
+        return PlaybackIntentGuard.owns(expectedGeneration: failure.generation,
+            expectedVideoId: failure.id, generation: playbackGeneration,
+            videoId: queueSongs[queueIndex].videoId)
     }
 
     /// A terminal catalogue failure has no playable carrier. Explicit Play
