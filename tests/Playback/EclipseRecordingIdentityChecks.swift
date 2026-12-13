@@ -113,5 +113,30 @@ struct EclipseRecordingIdentityChecks {
             precondition(EclipseRecordingIdentity.lookupTrackID(data: Data(json.utf8)) == expected)
         }
         print("ECLIPSE_ISRC_LOOKUP_REPLY_PASS cases=\(lookupReplies.count)")
+        let lookupCases: [(String?, [String?], Bool)] = [
+            (nil, [nil, nil], false),
+            ("invalid", [nil, nil], false),
+            ("USABC2400001", [], false),
+            ("USABC2400001", [nil], false),
+            ("USABC2400001", [nil, nil], true),
+            ("USABC2400001", ["invalid", nil], true),
+            ("USABC2400001", ["us-abc-24-00001", nil], false),
+            ("USABC2400001", [nil, "USABC2400001", nil], false)
+        ]
+        for (wanted, codes, expected) in lookupCases {
+            precondition(EclipseRecordingIdentity.shouldLookupRecordingID(wanted: wanted, candidateCodes: codes) == expected)
+        }
+        let corroboration: [(String?, String, Bool, Bool)] = [
+            ("a", "a", true, true),
+            ("a", "a", false, false),
+            ("a", "b", true, false),
+            (nil, "a", true, false),
+            ("a%3Ab", "a:b", true, false),
+            ("A", "a", true, false)
+        ]
+        for (lookup, candidate, verified, expected) in corroboration {
+            precondition(EclipseRecordingIdentity.corroboratesLookupID(lookup, candidateID: candidate, verified: verified) == expected)
+        }
+        print("ECLIPSE_ISRC_CORROBORATION_PASS cases=\(lookupCases.count + corroboration.count)")
     }
 }
