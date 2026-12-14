@@ -474,7 +474,7 @@ enum DeezerMediaAdmission {
 /// not certify the whole file, recording identity or mastering provenance.
 enum DeezerLocalMediaInspectionError: Error, Equatable {
     case notLocalRegularFile, sizeOutOfBounds, invalidFLACHeader, inconsistentFormat
-    case noDecodedAudio
+    case noDecodedAudio, unsupportedCodec
 }
 
 enum DeezerLocalFLACInspector {
@@ -534,5 +534,49 @@ enum DeezerLocalFLACInspector {
         try Task.checkCancellation()
         return .init(codec:.flac,sampleRateHz:rate,bitDepth:bits,channels:channels,
                      durationSeconds:Double(totalFrames) / Double(rate),hasVerifiedAtmos:false)
+    }
+}
+
+
+/// D5.3C.3B.5: inspect AAC via the native audio file parser and a bounded
+/// initial decode. Encoded AAC does not have a source PCM bit depth.
+enum DeezerLocalAACInspector {
+    static func observe(_ url: URL) throws -> DeezerObservedAudio {
+        try Task.checkCancellation()
+        guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        guard let size = info.fileSize, (32...(256 * 1024 * 1024)).contains(size) else {
+            throw DeezerLocalMediaInspectionError.sizeOutOfBounds
+        }
+        let file = try AVAudioFile(forReading:url)
+        let encoded = file.fileFormat
+        let processing = file.processingFormat
+        // Initially admit AAC-LC only; HE-AAC and other variants require
+        // their own fixtures before admission. Never infer codec by suffix.
+        guard encoded.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC else {
+            throw DeezerLocalMediaInspectionError.unsupportedCodec
+        }
+        let rate = encoded.sampleRate
+        let channels = encoded.channelCount
+        let length = file.length
+        guard rate.isFinite, (8000...192000).contains(rate), rate.rounded() == rate,
+              (1...8).contains(channels), processing.sampleRate == rate,
+              processing.channelCount == channels, length > 0 else {
+            throw DeezerLocalMediaInspectionError.inconsistentFormat
+        }
+        let frames = AVAudioFrameCount(min(length,4096))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat:processing,frameCapacity:frames) else {
+            throw DeezerLocalMediaInspectionError.noDecodedAudio
+        }
+        try file.read(into:buffer,frameCount:frames)
+        guard buffer.frameLength == frames else { throw DeezerLocalMediaInspectionError.noDecodedAudio }
+        try Task.checkCancellation()
+        return .init(codec:.aac,sampleRateHz:Int(rate),bitDepth:nil,channels:Int(channels),
+                     durationSeconds:Double(length) / rate,hasVerifiedAtmos:false)
     }
 }

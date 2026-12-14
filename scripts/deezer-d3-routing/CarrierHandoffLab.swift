@@ -513,7 +513,73 @@ final class HandoffRig {
                     })
                 }
             }
-            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4 PASS: 44/44 cases")
+            try await test("native AAC inspector decodes real stereo M4A") {
+                try withAACFixture(m4aAAC,ext:"m4a") { url in
+                    let a = try DeezerLocalAACInspector.observe(url)
+                    try check(a.codec == .aac && a.sampleRateHz == 44100 && a.channels == 2 &&
+                        a.bitDepth == nil && !a.hasVerifiedAtmos && (0.23...0.30).contains(a.durationSeconds))
+                }
+            }
+            try await test("native AAC inspector distinguishes mono ADTS") {
+                try withAACFixture(adtsAAC,ext:"aac") { url in
+                    let a = try DeezerLocalAACInspector.observe(url)
+                    try check(a.codec == .aac && a.sampleRateHz == 48000 && a.channels == 1 &&
+                        a.bitDepth == nil && (0.23...0.32).contains(a.durationSeconds))
+                }
+            }
+            try await test("AAC fixture cannot be passed as native FLAC") {
+                try withAACFixture(m4aAAC,ext:"m4a") { url in
+                    do {
+                        _ = try DeezerLocalFLACInspector.observe(url)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.invalidFLACHeader {}
+                }
+                try withFLACFixture(cdFLAC) { url in
+                    do {
+                        _ = try DeezerLocalAACInspector.observe(url)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.unsupportedCodec {}
+                }
+            }
+            try await test("invalid and truncated AAC cannot produce observation") {
+                for data in [Data(repeating:0,count:128),Data(m4aAAC.prefix(128))] {
+                    try withAACFixture(data,ext:"m4a") { url in
+                        var rejected = false
+                        do { _ = try DeezerLocalAACInspector.observe(url) }
+                        catch { rejected = true }
+                        try check(rejected)
+                    }
+                }
+            }
+            try await test("AAC inspector refuses remote and symlink inputs") {
+                do {
+                    _ = try DeezerLocalAACInspector.observe(URL(string:"https://example.invalid/audio.m4a")!)
+                    throw HandoffLabError.assertion
+                } catch DeezerLocalMediaInspectionError.notLocalRegularFile {}
+                try withAACFixture(m4aAAC,ext:"m4a") { url in
+                    let link = url.deletingLastPathComponent().appendingPathComponent("link.m4a")
+                    try FileManager.default.createSymbolicLink(at:link,withDestinationURL:url)
+                    do {
+                        _ = try DeezerLocalAACInspector.observe(link)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.notLocalRegularFile {}
+                }
+            }
+            try await test("observed AAC cannot substitute a full-length canonical recording") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.high)
+                let p = try await f.preparation.prepare(selected:r.selected,source:.jioSaavn,
+                    expected:r.context,current:{r.context},search:{ _, _ in
+                        [candidate(id:"jiosaavn:track9",kind:.declaredAudio)]
+                    })
+                let observed = try withAACFixture(m4aAAC,ext:"m4a") { try DeezerLocalAACInspector.observe($0) }
+                try await mediaRejected(.durationMismatch) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                        receipt($0,observed:observed,expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5 PASS: 50/50 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -585,6 +651,26 @@ private extension CarrierHandoffLab {
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false)
         defer { try? FileManager.default.removeItem(at:directory) }
         let url = directory.appendingPathComponent("fixture.flac")
+        try data.write(to:url)
+        return try body(url)
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    // Original FFmpeg-generated quarter-second silence; independently
+    // inspected with ffprobe. M4A AAC-LC stereo 44.1 kHz and mono ADTS 48 kHz.
+    @MainActor static var m4aAAC: Data {
+        Data(base64Encoded:"AAAAHGZ0eXBNNEEgAAACAE00QSBpc29taXNvMgAAAAhmcmVlAAAAYW1kYXTeAgBMYXZjNjEuMTkuMTAxAEIgCMEYOCEQBGCMHCEQBGCMHCEQBGCMHCEQBGCMHCEQBGCMHCEQBGCMHCEQBGCMHCEQBGCMHCEQBGCMHCEQBGCMHAAAAyptb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAA+gABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACVXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAA+gAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAAPoAAAQAAAEAAAAAAc1tZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAKxEAAAvEVXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAF4bWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAE8c3RibAAAAGpzdHNkAAAAAAAAAAEAAABabXA0YQAAAAAAAAABAAAAAAAAAAAAAgAQAAAAAKxEAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAAXcAAAAKLQWAgIAFEhBW5QAGgICAAQIAAAAgc3R0cwAAAAAAAAACAAAACwAABAAAAAABAAADEQAAABxzdHNjAAAAAAAAAAEAAAABAAAADAAAAAEAAABEc3RzegAAAAAAAAAAAAAADAAAABcAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAABRzdGNvAAAAAAAAAAEAAAAsAAAAGnNncGQBAAAAcm9sbAAAAAIAAAAB//8AAAAcc2JncAAAAAByb2xsAAAAAQAAAAwAAAABAAAAYXVkdGEAAABZbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAsaWxzdAAAACSpdG9vAAAAHGRhdGEAAAABAAAAAExhdmY2MS43LjEwMw==")!
+    }
+    @MainActor static var adtsAAC: Data {
+        Data(base64Encoded:"//FMQAOf/N4CAExhdmM2MS4xOS4xMDEAAjBADv/xTEABf/wBGCAH//FMQAF//AEYIAf/8UxAAX/8ARggB//xTEABf/wBGCAH//FMQAF//AEYIAf/8UxAAX/8ARggB//xTEABf/wBGCAH//FMQAF//AEYIAf/8UxAAX/8ARggB//xTEABf/wBGCAH//FMQAF//AEYIAf/8UxAAX/8ARggBw==")!
+    }
+    @MainActor static func withAACFixture<T>(_ data: Data, ext: String, _ body: (URL) throws -> T) throws -> T {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let url = directory.appendingPathComponent("fixture").appendingPathExtension(ext)
         try data.write(to:url)
         return try body(url)
     }
