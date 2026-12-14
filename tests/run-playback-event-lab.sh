@@ -283,4 +283,33 @@ grep -Fq 'guard await isCurrentAddonResult(audioResult) else { throw Cancellatio
 grep -Fq 'guard await isCurrentAddonResult(result), await isCurrentIntent(intentGeneration) else { return false }' "$root/Apollo/Audio/PlaybackManager.swift"
 test "$(grep -Fc 'addonConfigurationRevision: installation.runtimeConfigurationRevision' "$root/Apollo/Audio/PlaybackManager.swift")" -eq 2
 echo 'ECLIPSE_FINAL_DISPATCH_STATIC_PASS'
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1 finalDispatch=1'
+# Reuse the production artwork policy; only add the podcast-specific regression.
+sed -n '/^enum MusicArtworkSelectionPolicy {/,/^}$/p' "$root/Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift" > "$work/PodcastArtworkPolicy.swift"
+cat > "$work/PodcastArtworkChecks.swift" <<'SWIFT'
+import Foundation
+@main struct PodcastArtworkChecks {
+    static func main() {
+        let cases: [(String?, Bool)] = [
+            (nil, true), ("", true), ("  ", true),
+            ("https://i.ytimg.com/vi/abc/hqdefault.jpg", true),
+            ("https://is1-ssl.mzstatic.com/episode.jpg", false),
+            ("https://i.scdn.co/image/episode", false),
+            ("https://cdn.example.org/show.jpg", false)
+        ]
+        for (url, expected) in cases {
+            precondition(MusicArtworkSelectionPolicy.needsPodcastShowArtwork(url) == expected)
+        }
+        print("PODCAST_ARTWORK_POLICY_PASS cases=\(cases.count)")
+    }
+}
+SWIFT
+# Extract only the two relevant methods, not unrelated music matching dependencies.
+{
+  printf 'import Foundation\nenum MusicArtworkSelectionPolicy {\n'
+  sed -n '/^    static func needsPodcastShowArtwork(/,/^    }$/p; /^    static func isVideoThumbnail(/,/^    }$/p' "$work/PodcastArtworkPolicy.swift"
+  printf '}\n'
+} > "$work/PodcastArtworkExtract.swift"
+swiftc -parse-as-library -swift-version 6 "$work/PodcastArtworkExtract.swift" "$work/PodcastArtworkChecks.swift" -o "$work/PodcastArtworkChecks"
+"$work/PodcastArtworkChecks"
+grep -Fq 'guard MusicArtworkSelectionPolicy.needsPodcastShowArtwork(thumb) else { return }' "$root/Apollo/Audio/NowPlaying.swift"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1 finalDispatch=1 podcastArtwork=1'
