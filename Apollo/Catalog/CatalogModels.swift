@@ -4,6 +4,7 @@ import Foundation
 /// directly: an audio provider resolves them to a stream later.
 enum CatalogSource: String, Codable, Hashable, Sendable {
     case spotify
+    case deezer
     case youtube
     case addon
     case apple
