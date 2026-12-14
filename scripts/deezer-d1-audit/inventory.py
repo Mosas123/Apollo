@@ -57,6 +57,7 @@ def main():
         "Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift",
         "Apollo/Catalog/CatalogueCarrierMatching.swift",
         "Apollo/Catalog/CatalogueAddonShortlist.swift",
+        "Apollo/Catalog/CatalogueAddonResolution.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
         "Apollo/Catalog/CatalogModels.swift",
     }
