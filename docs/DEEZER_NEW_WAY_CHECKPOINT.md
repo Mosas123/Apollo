@@ -17,6 +17,10 @@ Goal: remove Spotify as a runtime music catalogue dependency, not merely hide it
 - [ ] Next: isolated offline Swift DTO/parser tests using minimal synthetic JSON shaped like observed fields, including optional ISRC, explicit/readable, duration conversion, numeric IDs, unknown fields, API error envelopes and missing optional fields. Then validate normal native URLSession access and terms before any runtime catalogue activation. CI live 403 remains unresolved; do not attempt to evade it.
 
 ## D1 — provider contract
+### D1.1 — offline typed track parser (implemented; CI pending)
+- Added `scripts/deezer-d1/DeezerTrackParser.swift` and `main.swift` in a standalone lab, not app target. 18 named synthetic fixture cases, Int64 IDs, optional ISRC/flags/duration, milliseconds with overflow guard, error envelope precedence, size limit, missing/invalid fields, empty page; no preview or pagination URL retention. Provisional namespace only. No runtime activation or networking.
+- CI: macOS 15 Swift 6 compilation and execution via `.github/workflows/deezer-d1.yml`; no API calls. D0 browser evidence remains distinct from native app access and CI 403. Pending actual test results; D1.2 transport/adapter design only after parser gate.
+
 Add typed Deezer catalogue adapter behind a development-only selection, stable provider-qualified IDs (deezer:track/album/artist/playlist or equivalent after auditing existing conventions), bounded URLSession transport, cancellation, cache/TTL, distinguish empty results from errors, explicit filtering, region availability, track detail ISRC/contributors when available. No Spotify fallback in Deezer mode. Test fixtures and exhaustive CatalogSource switches before enabling.
 ## D2 — UI catalogue
 Search, track, album, artist, playlist, pagination; then Home/Explore charts, genres and editorial where actually supported. Apple/iTunes and MusicBrainz optional enrichment with provenance. Preserve current UI and local library.
