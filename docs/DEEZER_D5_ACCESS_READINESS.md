@@ -17,3 +17,7 @@ The new native transport is deliberately inaccessible through the live factory. 
 ## Independent work while blocked
 
 Finish real GRDB transaction and restoration integration, typed screen composition without activation, complete pagination and secondary navigation coverage; preserve existing library and nonmusic functionality. Avoid accumulating mock-only labs as a substitute for a working app. Consider a documented, authorized catalogue alternative only with the user's agreement; no silent fallback or migration to another provider. Keep the existing Spotify path unchanged until approved replacement and real QA are established.
+
+## User-confirmed scope clarification
+
+Deezer metadata only; Apollo will not request or depend on Deezer audio, including preview playback. Independent audio providers are ApolloTube, JioSaavn and compatible user-installed addons, subject to applicable source permissions. No new priority or quality override was requested. Metadata authorization and independent carrier integration/QA are separate workstreams; absence of Deezer audio access is not a blocker. ApoloEngine remains the intended playback engine. Existing S5 and engine boundaries unchanged.
