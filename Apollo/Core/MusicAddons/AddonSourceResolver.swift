@@ -35,6 +35,14 @@ enum AddonSourceResolver {
         return components.joined(separator: "|")
     }
 
+    // A changed manifest, permission or enablement must not reuse a
+    // previous resolved URL. Compare the full value, not just its stable key.
+    @MainActor
+    private static func configurationIsCurrent(_ snapshot: [MusicAddonInstallation], lossy: Bool) -> Bool {
+        let current = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
+        return snapshot == (lossy ? current.filter(\.audioCapabilities.aac320) : current)
+    }
+
     private struct Criteria: Sendable {
         let title: String
         let artist: String
@@ -79,6 +87,7 @@ enum AddonSourceResolver {
         let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
         guard !installations.isEmpty else { return nil }
 
+        let revision = MusicAddonsStore.shared.configurationRevision
         let criteria = makeCriteria(for: song)
         let cacheKey = Self.cacheKey(
             title: song.title,
@@ -89,7 +98,7 @@ enum AddonSourceResolver {
             requireCD: requireCD,
             preferAtmos: preferAtmos,
             preferHiRes: preferHiRes
-        )
+        ) + "|config:" + String(revision)
         let policy = AddonStreamQualityPolicy(
             mode: requireCD ? .cd : .lossless,
             preferHiRes: preferHiRes, preferAtmos: preferAtmos
@@ -99,7 +108,9 @@ enum AddonSourceResolver {
            Self.verified(cached.track, for: criteria),
            !cached.stream.isEncrypted,
            policy.accepts(cached.stream),
-           !Task.isCancelled {
+           !Task.isCancelled,
+           revision == MusicAddonsStore.shared.configurationRevision,
+           configurationIsCurrent(installations, lossy: false) {
             return cached
         }
 
@@ -115,7 +126,12 @@ enum AddonSourceResolver {
                 preferHiRes: preferHiRes,
                 priority: priority
             ) {
+                guard !Task.isCancelled,
+                      revision == MusicAddonsStore.shared.configurationRevision,
+                      configurationIsCurrent(installations, lossy: false) else { return nil }
                 await AddonMatchCache.shared.store(match, for: cacheKey)
+                guard !Task.isCancelled,
+                      revision == MusicAddonsStore.shared.configurationRevision else { return nil }
                 return match
             }
         }
@@ -211,6 +227,7 @@ enum AddonSourceResolver {
             .filter(\.audioCapabilities.aac320)
         guard !installations.isEmpty else { return nil }
 
+        let revision = MusicAddonsStore.shared.configurationRevision
         let criteria = makeCriteria(for: song)
         let cacheKey = Self.cacheKey(
             title: song.title,
@@ -221,12 +238,14 @@ enum AddonSourceResolver {
             requireCD: false,
             preferAtmos: false,
             preferHiRes: false
-        ) + "|aac320"
+        ) + "|aac320|config:" + String(revision)
         if let cached = await AddonMatchCache.shared.get(cacheKey),
            installations.contains(where: { $0.key == cached.track.installationKey }),
            Self.verified(cached.track, for: criteria),
            AddonStreamQualityPolicy.acceptsHighFallback(cached.stream),
-           !Task.isCancelled {
+           !Task.isCancelled,
+           revision == MusicAddonsStore.shared.configurationRevision,
+           configurationIsCurrent(installations, lossy: true) {
             return cached
         }
 
@@ -242,8 +261,16 @@ enum AddonSourceResolver {
             for await (key, candidate, latency) in group {
                 if let candidate {
                     await AddonHealth.shared.recordSuccess(key, latency: latency)
+                    guard !Task.isCancelled,
+                          revision == MusicAddonsStore.shared.configurationRevision,
+                          configurationIsCurrent(installations, lossy: true) else {
+                        group.cancelAll()
+                        return nil
+                    }
                     await AddonMatchCache.shared.store(candidate, for: cacheKey)
                     group.cancelAll()
+                    guard !Task.isCancelled,
+                          revision == MusicAddonsStore.shared.configurationRevision else { return nil }
                     return candidate
                 }
                 await AddonHealth.shared.recordMiss(key, latency: latency)
