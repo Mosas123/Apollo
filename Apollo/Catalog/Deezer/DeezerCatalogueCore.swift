@@ -593,8 +593,14 @@ enum DeezerDetailParser {
         let error: APIError
     }
     static func parse<T: DeezerDetailEntity>(_ type: T.Type, data: Data, expectedID: Int64) throws -> T {
-        guard data.count <= DeezerHTTPPolicy.maxBytes else { throw DeezerDetailError.oversized }
         guard expectedID > 0 else { throw DeezerRouteError.invalidID }
+        let entity = try decode(type, data: data)
+        guard entity.id == expectedID else { throw DeezerDetailError.identityMismatch }
+        return entity
+    }
+
+    fileprivate static func decode<T: DeezerDetailEntity>(_ type: T.Type, data: Data) throws -> T {
+        guard data.count <= DeezerHTTPPolicy.maxBytes else { throw DeezerDetailError.oversized }
         let decoder = JSONDecoder()
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw DeezerDetailError.malformed
@@ -605,7 +611,6 @@ enum DeezerDetailParser {
         }
         guard let entity = try? decoder.decode(type, from: data) else { throw DeezerDetailError.malformed }
         guard entity.valid else { throw DeezerDetailError.invalidEntity }
-        guard entity.id == expectedID else { throw DeezerDetailError.identityMismatch }
         return entity
     }
 }
@@ -621,6 +626,24 @@ struct DeezerCatalogueDetails: Sendable {
         try Task.checkCancellation()
         try DeezerHTTPPolicy.validate(status: payload.status, mimeType: payload.mimeType)
         return try DeezerDetailParser.parse(type, data: payload.body, expectedID: id)
+    }
+
+    func exact(_ code: DeezerExactCode) async throws -> DeezerUnifiedResult {
+        try Task.checkCancellation()
+        let request = try code.request()
+        let payload = try await exchange(request)
+        try Task.checkCancellation()
+        try DeezerHTTPPolicy.validate(status: payload.status, mimeType: payload.mimeType)
+        switch code {
+        case .isrc:
+            let track = try DeezerDetailParser.decode(DeezerTrackDetail.self, data: payload.body)
+            guard code.matches(track.isrc) else { throw DeezerDetailError.identityMismatch }
+            return .track(track)
+        case .upc:
+            let album = try DeezerDetailParser.decode(DeezerAlbumDetail.self, data: payload.body)
+            guard code.matches(album.upc) else { throw DeezerDetailError.identityMismatch }
+            return .album(album)
+        }
     }
 }
 
@@ -734,6 +757,18 @@ actor DeezerUnifiedCatalogue {
             case .artist: return .artists(try await client.artists(query: query, window: window))
             case .playlist: return .playlists(try await client.playlists(query: query, window: window))
             }
+        }
+    }
+
+    func advancedSearch(_ query: DeezerAdvancedQuery, window: DeezerPageWindow) async throws -> DeezerUnifiedResult {
+        try await search(.track, query: query.encodedQuery(), window: window)
+    }
+
+    func exact(_ code: DeezerExactCode) async throws -> DeezerUnifiedResult {
+        let request = try code.request()
+        let client = details
+        return try await resolve(request) {
+            try await client.exact(code)
         }
     }
 
