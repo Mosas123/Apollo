@@ -67,6 +67,7 @@ def main():
         "Apollo/Catalog/Deezer/DeezerScreenComposition.swift",
         "Apollo/Catalog/Deezer/DeezerDetailComposition.swift",
         "Apollo/Catalog/Deezer/DeezerNavigation.swift",
+        "Apollo/Catalog/Deezer/DeezerNativeTransport.swift",
         "Apollo/Detail/AlbumDetailView.swift",
         "Apollo/Detail/ArtistDetailView.swift",
         "Apollo/Detail/PlaylistDetailView.swift",

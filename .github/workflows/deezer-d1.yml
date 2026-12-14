@@ -40,6 +40,8 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerScreenComposition.swift'
       - 'Apollo/Catalog/Deezer/DeezerDetailComposition.swift'
       - 'Apollo/Catalog/Deezer/DeezerNavigation.swift'
+      - 'Apollo/Catalog/Deezer/DeezerNativeTransport.swift'
+      - 'scripts/deezer-d5-transport/**'
       - 'Apollo/Detail/AlbumDetailView.swift'
       - 'Apollo/Detail/ArtistDetailView.swift'
       - 'Apollo/Detail/PlaylistDetailView.swift'
@@ -260,6 +262,11 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerNavigation.swift scripts/deezer-d5-screens/NavigationLab.swift -o "$RUNNER_TEMP/deezer-navigation"
       - name: Run offline navigation and share fixtures
         run: '"$RUNNER_TEMP/deezer-navigation"'
+      - name: Compile disabled native catalogue transport
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift Apollo/Catalog/Deezer/DeezerNativeTransport.swift scripts/deezer-d5-transport/NativeTransportLab.swift -o "$RUNNER_TEMP/deezer-native-transport"
+      - name: Run offline native admission and response fixtures (no live requests)
+        run: '"$RUNNER_TEMP/deezer-native-transport"'
   integration-compile:
     name: D5.0 Full iOS compile and link (no IPA)
     needs: parser
