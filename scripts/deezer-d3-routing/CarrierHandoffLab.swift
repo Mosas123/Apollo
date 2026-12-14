@@ -351,7 +351,115 @@ final class HandoffRig {
                         expected:r.context,current:{r.context},search:{ _, _ in [candidate(),candidate(),candidate(title:"Wrong song")] })
                 }
             }
-            print("D3.4B + D5.3C.3B.1/B.2 PASS: 28/28 cases")
+            try await test("observed CD admission retains canonical identity and limits lifetime") {
+                let r = try HandoffRig()
+                r.change(mode:.cd)
+                let p = try r.prepare(await r.resolve())
+                let admitted = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                    receipt($0,observed:audio(),expiry:r.now.addingTimeInterval(60))
+                })
+                try check(admitted.catalogueSong.videoId == "deezer:track:9" && admitted.ticket.carrierID == p.carrierID)
+                try check(admitted.expiresAt == r.now.addingTimeInterval(5))
+                try admitted.revalidate(current:r.context,now:r.now)
+            }
+            try await test("declared lossless cannot admit observed AAC") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                try await mediaRejected(.qualityMismatch) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                        receipt($0,observed:audio(codec:.aac,bits:nil),expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            try await test("CD rejects 48 kHz 24-bit and multichannel observations") {
+                let r = try HandoffRig()
+                r.change(mode:.cd)
+                let p = try r.prepare(await r.resolve())
+                for a in [audio(rate:48000),audio(bits:24),audio(channels:6)] {
+                    try await mediaRejected(.qualityMismatch) {
+                        _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                            receipt($0,observed:a,expiry:r.now.addingTimeInterval(60))
+                        })
+                    }
+                }
+            }
+            try await test("unknown FLAC bit depth and invalid media facts rejected") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                for a in [audio(bits:nil),audio(rate:0),audio(channels:0),audio(duration:.nan)] {
+                    try await mediaRejected(.invalidFacts) {
+                        _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                            receipt($0,observed:a,expiry:r.now.addingTimeInterval(60))
+                        })
+                    }
+                }
+            }
+            try await test("media timing must corroborate catalogue recording") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                try await mediaRejected(.durationMismatch) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                        receipt($0,observed:audio(duration:180),expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            try await test("probe receipt cannot substitute another attempt or carrier") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                for variant in 0..<3 {
+                    try await mediaRejected(.mismatchedReceipt) {
+                        _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{ t in
+                            .init(probeID:variant == 0 ? UUID() : t.probeID,
+                                attemptID:variant == 1 ? UUID() : t.attemptID,
+                                carrierID:variant == 2 ? .youtube("AAAAAAAAAAA") : t.carrierID,
+                                observed:audio(),expiresAt:r.now.addingTimeInterval(60))
+                        })
+                    }
+                }
+            }
+            try await test("selection revision change during probe rejects publication") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                try await mediaRejected(.staleContext) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{ t in
+                        r.change(revision:2)
+                        return receipt(t,observed:audio(),expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            try await test("expired addon never starts probe and late receipt fails") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                try await mediaRejected(.expired) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now.addingTimeInterval(5)},probe:{ _ in
+                        throw HandoffLabError.assertion
+                    })
+                }
+                try await mediaRejected(.expired) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                        receipt($0,observed:audio(),expiry:r.now)
+                    })
+                }
+            }
+            try await test("ApolloTube observation permits lossy but not false FLAC") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                let p = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                    expected:r.context,current:{r.context},search:{ _, _ in [candidate()] })
+                let admitted = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                    receipt($0,observed:audio(codec:.opus,bits:nil),expiry:r.now.addingTimeInterval(60))
+                })
+                try check(admitted.expiresAt == r.now.addingTimeInterval(15))
+                try await mediaRejected(.qualityMismatch) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                        receipt($0,observed:audio(),expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            try await test("admission invalidated at consumer by expiry or reselection") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                let a = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                    receipt($0,observed:audio(),expiry:r.now.addingTimeInterval(60))
+                })
+                try await mediaRejected(.expired) { try a.revalidate(current:r.context,now:r.now.addingTimeInterval(5)) }
+                r.change(generation:true)
+                try await mediaRejected(.staleContext) { try a.revalidate(current:r.context,now:r.now) }
+            }
+            print("D3.4B + D5.3C.3B.1/B.2/B.3 PASS: 38/38 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -386,5 +494,24 @@ private extension CarrierHandoffLab {
                                                 _ body: @MainActor () async throws -> Void) async throws {
         do { try await body(); throw HandoffLabError.assertion }
         catch let error as DeezerIndependentPreparationError { try check(error == expected) }
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    @MainActor static func audio(codec: DeezerObservedCodec = .flac, rate: Int = 44100,
+                                 bits: Int? = 16, channels: Int = 2, duration: Double = 240,
+                                 atmos: Bool = false) -> DeezerObservedAudio {
+        .init(codec:codec,sampleRateHz:rate,bitDepth:bits,channels:channels,
+              durationSeconds:duration,hasVerifiedAtmos:atmos)
+    }
+    @MainActor static func receipt(_ t: DeezerMediaProbeTicket, observed: DeezerObservedAudio,
+                                   expiry: Date) -> DeezerMediaProbeReceipt {
+        .init(probeID:t.probeID,attemptID:t.attemptID,carrierID:t.carrierID,observed:observed,expiresAt:expiry)
+    }
+    @MainActor static func mediaRejected(_ expected: DeezerMediaAdmissionError,
+                                         _ body: @MainActor () async throws -> Void) async throws {
+        do { try await body(); throw HandoffLabError.assertion }
+        catch let e as DeezerMediaAdmissionError { try check(e == expected) }
     }
 }

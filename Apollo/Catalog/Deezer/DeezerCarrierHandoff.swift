@@ -13,6 +13,7 @@ struct DeezerPreparedCarrierHandoff {
     let context: CatalogueAddonResolutionContext
     let attemptID: UUID
     let qualityRank: Int
+    let expiresAt: Date?
 
     var catalogueID: String { catalogueSong.videoId }
 }
@@ -59,7 +60,7 @@ enum DeezerCarrierHandoff {
         try Task.checkCancellation()
         return DeezerPreparedCarrierHandoff(catalogueSong: song,
             carrierID: resolution.provisional.evidence.carrierID, context: current,
-            attemptID: resolution.attemptID, qualityRank: rechecked.qualityRank)
+            attemptID: resolution.attemptID, qualityRank: rechecked.qualityRank, expiresAt: offer.stream.expiresAt)
     }
 }
 
@@ -280,6 +281,186 @@ extension DeezerIndependentAudioPreparation {
             let rows = try await search(DeezerIndependentSourceAdapter.query(request),limit)
             try Task.checkCancellation()
             return try DeezerIndependentSourceAdapter.jioSaavn(rows,limit:limit)
+        }
+    }
+}
+
+
+/// D5.3C.3B.3: facts reported by an injected media inspector, not
+/// provider labels, URL suffixes or a proof of recording/master provenance.
+/// No inspector, transport or player is enabled by these types.
+enum DeezerObservedCodec: Sendable, Equatable {
+    case flac, aac, opus, eac3, unknown
+}
+
+struct DeezerObservedAudio: Sendable, Equatable {
+    let codec: DeezerObservedCodec
+    let sampleRateHz: Int
+    let bitDepth: Int?
+    let channels: Int
+    let durationSeconds: Double
+    let hasVerifiedAtmos: Bool
+}
+
+enum DeezerMediaAdmissionError: Error, Equatable {
+    case staleContext, mismatchedReceipt, invalidFacts, durationMismatch
+    case qualityMismatch, expired
+}
+
+struct DeezerMediaProbeTicket: Sendable {
+    let probeID: UUID
+    let attemptID: UUID
+    let carrierID: CatalogueCarrierID
+    let context: CatalogueAddonResolutionContext
+}
+
+struct DeezerMediaProbeReceipt: Sendable {
+    let probeID: UUID
+    let attemptID: UUID
+    let carrierID: CatalogueCarrierID
+    let observed: DeezerObservedAudio
+    let expiresAt: Date
+}
+
+/// Transient admission result. Still no URL, player invocation, storage,
+/// media authorization, or proof that two recordings have identical PCM.
+struct DeezerAdmittedMedia {
+    let catalogueSong: SongItem
+    let ticket: DeezerMediaProbeTicket
+    let observed: DeezerObservedAudio
+    let expiresAt: Date
+
+    fileprivate init(song: SongItem, ticket: DeezerMediaProbeTicket,
+                     observed: DeezerObservedAudio, expiresAt: Date) {
+        catalogueSong = song
+        self.ticket = ticket
+        self.observed = observed
+        self.expiresAt = expiresAt
+    }
+
+    @MainActor
+    func revalidate(current: CatalogueAddonResolutionContext, now: Date) throws {
+        try Task.checkCancellation()
+        guard current == ticket.context else { throw DeezerMediaAdmissionError.staleContext }
+        guard now.timeIntervalSinceReferenceDate.isFinite, now < expiresAt else {
+            throw DeezerMediaAdmissionError.expired
+        }
+    }
+}
+
+@MainActor
+enum DeezerMediaAdmission {
+    /// Metadata selection and media observation are different gates.
+    /// The caller must inspect the same authorized carrier attempt; this
+    /// correlation is process-local, not a signed provider attestation.
+    static func inspect(
+        _ prepared: DeezerIndependentCandidateHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        probe: @MainActor (DeezerMediaProbeTicket) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerAdmittedMedia {
+        try await inspect(song:prepared.catalogueSong,carrier:prepared.carrier.carrierID,
+            attempt:prepared.attemptID,expected:prepared.context,declaredRank:nil,
+            sourceExpiry:nil,current:current,now:now,probe:probe)
+    }
+
+    static func inspect(
+        _ prepared: DeezerPreparedCarrierHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        probe: @MainActor (DeezerMediaProbeTicket) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerAdmittedMedia {
+        try await inspect(song:prepared.catalogueSong,carrier:prepared.carrierID,
+            attempt:prepared.attemptID,expected:prepared.context,declaredRank:prepared.qualityRank,
+            sourceExpiry:prepared.expiresAt,current:current,now:now,probe:probe)
+    }
+
+    private static func inspect(
+        song: SongItem, carrier: CatalogueCarrierID, attempt: UUID,
+        expected: CatalogueAddonResolutionContext, declaredRank: Int?, sourceExpiry: Date?,
+        current: @MainActor () -> CatalogueAddonResolutionContext, now: @MainActor () -> Date,
+        probe: @MainActor (DeezerMediaProbeTicket) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerAdmittedMedia {
+        try Task.checkCancellation()
+        guard current() == expected,
+              let id = DeezerPlaybackBoundary.trackID(expected.catalogueID),
+              DeezerPlaybackBoundary.route(playbackID:song.videoId,catalogueID:song.catalogID) == .catalogueTrack(id)
+        else { throw DeezerMediaAdmissionError.staleContext }
+        let start = now()
+        guard start.timeIntervalSinceReferenceDate.isFinite,
+              sourceExpiry.map({ $0.timeIntervalSinceReferenceDate.isFinite && $0 > start }) ?? true
+        else { throw DeezerMediaAdmissionError.expired }
+        let ticket = DeezerMediaProbeTicket(probeID:UUID(),attemptID:attempt,carrierID:carrier,context:expected)
+        let result = try await probe(ticket)
+        try Task.checkCancellation()
+        guard current() == expected else { throw DeezerMediaAdmissionError.staleContext }
+        guard result.probeID == ticket.probeID, result.attemptID == attempt, result.carrierID == carrier
+        else { throw DeezerMediaAdmissionError.mismatchedReceipt }
+        let end = now()
+        guard end.timeIntervalSinceReferenceDate.isFinite, end >= start,
+              result.expiresAt.timeIntervalSinceReferenceDate.isFinite
+        else { throw DeezerMediaAdmissionError.expired }
+        // Even a long-lived provider URL cannot make this observation durable.
+        // Revalidate at the eventual consumer; unknown source expiry is not
+        // replaced by an invented provider expiry.
+        let expiry = min(result.expiresAt, sourceExpiry ?? result.expiresAt, end.addingTimeInterval(15))
+        guard end < expiry else { throw DeezerMediaAdmissionError.expired }
+        let audio = result.observed
+        guard (8_000...384_000).contains(audio.sampleRateHz), (1...32).contains(audio.channels),
+              audio.durationSeconds.isFinite, audio.durationSeconds > 0,
+              audio.bitDepth.map({ (8...32).contains($0) }) ?? true,
+              !audio.hasVerifiedAtmos || audio.codec == .eac3
+        else { throw DeezerMediaAdmissionError.invalidFacts }
+        // Duration corroborates the selection, but cannot identify a master.
+        // Unknown catalogue timing remains fail-closed for this experimental gate.
+        guard song.duration > 0,
+              abs(Double(song.duration) - audio.durationSeconds) <= Double(max(5, song.duration / 30))
+        else { throw DeezerMediaAdmissionError.durationMismatch }
+        try checkQuality(audio,carrier:carrier,declaredRank:declaredRank,context:expected)
+        try Task.checkCancellation()
+        guard current() == expected else { throw DeezerMediaAdmissionError.staleContext }
+        return DeezerAdmittedMedia(song:song,ticket:ticket,observed:audio,expiresAt:expiry)
+    }
+
+    private static func checkQuality(_ a: DeezerObservedAudio, carrier: CatalogueCarrierID,
+                                     declaredRank: Int?, context: CatalogueAddonResolutionContext) throws {
+        let flac = a.codec == .flac
+        let lossy = a.codec == .aac || a.codec == .opus
+        let atmos = a.codec == .eac3 && a.hasVerifiedAtmos
+        // FLAC bit depth must come from inspection, not a PCM output format.
+        guard !flac || a.bitDepth != nil else { throw DeezerMediaAdmissionError.invalidFacts }
+        let hiRes = flac && ((a.bitDepth ?? 0) > 16 || a.sampleRateHz > 48_000)
+        let policy = context.policy
+        guard flac || lossy || atmos, !hiRes || policy.allowHiRes, !atmos || policy.allowAtmos
+        else { throw DeezerMediaAdmissionError.qualityMismatch }
+
+        switch carrier {
+        case .youtube:
+            guard declaredRank == nil, lossy else { throw DeezerMediaAdmissionError.qualityMismatch }
+        case .external(let id):
+            switch id.source {
+            case .jiosaavn:
+                guard declaredRank == nil, a.codec == .aac, context.mode != .off
+                else { throw DeezerMediaAdmissionError.qualityMismatch }
+            case .addon:
+                guard context.mode != .off, let ref = AddonPlaybackID.decode(carrier.playbackID),
+                      context.enabledKeys.contains(ref.k), let rank = declaredRank,
+                      (rank == 5 && atmos) || (rank == 4 && hiRes) ||
+                      (rank == 3 && flac && !hiRes) || ((rank == 1 || rank == 2) && lossy)
+                else { throw DeezerMediaAdmissionError.qualityMismatch }
+            default: throw DeezerMediaAdmissionError.qualityMismatch
+            }
+        }
+
+        switch context.mode {
+        case .cd:
+            guard flac, a.bitDepth == 16, a.sampleRateHz == 44_100, a.channels == 2
+            else { throw DeezerMediaAdmissionError.qualityMismatch }
+        case .lossless:
+            guard flac || atmos else { throw DeezerMediaAdmissionError.qualityMismatch }
+        case .high, .off:
+            guard lossy else { throw DeezerMediaAdmissionError.qualityMismatch }
+        case .auto: break
         }
     }
 }
