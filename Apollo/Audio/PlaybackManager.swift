@@ -521,13 +521,13 @@ actor PlaybackManager {
                 )
                 return nil
             }
-            if let cached = cachedUpgrade(videoId: next.videoId) {
+            if let cached = await cachedUpgrade(videoId: next.videoId) {
                 return (cached.result, true)
             }
             try? await Task.sleep(for: .milliseconds(200))
         }
         guard !Task.isCancelled, await stillCurrent() else { return nil }
-        if let cached = cachedUpgrade(videoId: next.videoId) {
+        if let cached = await cachedUpgrade(videoId: next.videoId) {
             return (cached.result, true)
         }
         do {
