@@ -20,6 +20,8 @@ public struct PlaybackResult: Sendable, Hashable, Codable {
     public let duration: Int?
     public let expiresInSeconds: Int
     public let clientName: String
+    /// Process-local addon registry revision, absent for non-addon and legacy results.
+    public let addonConfigurationRevision: UInt64?
     public let musicVideoType: String?
     /// Has video dimensions.
     public let hasVideoContent: Bool
@@ -48,7 +50,8 @@ public struct PlaybackResult: Sendable, Hashable, Codable {
         muxedStreamUrl: String?,
         muxedWidth: Int? = nil,
         muxedHeight: Int? = nil,
-        loudnessDb: Double?
+        loudnessDb: Double?,
+        addonConfigurationRevision: UInt64? = nil
     ) {
         self.streamUrl = streamUrl
         self.itag = itag
@@ -61,6 +64,7 @@ public struct PlaybackResult: Sendable, Hashable, Codable {
         self.duration = duration
         self.expiresInSeconds = expiresInSeconds
         self.clientName = clientName
+        self.addonConfigurationRevision = addonConfigurationRevision
         self.musicVideoType = musicVideoType
         self.hasVideoContent = hasVideoContent
         self.muxedStreamUrl = muxedStreamUrl
