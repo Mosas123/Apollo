@@ -14,6 +14,8 @@ on:
       - 'scripts/deezer-d1-adapter/**'
       - 'scripts/deezer-d1-audit/**'
       - 'scripts/deezer-d1-identity/**'
+      - 'scripts/deezer-d2-capabilities/**'
+      - 'Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift'
       - 'Apollo/Core/MusicSources/MusicCatalog.swift'
       - 'Apollo/Catalog/CatalogModels.swift'
       - 'Apollo/Catalog/CatalogProvider.swift'
@@ -89,3 +91,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Core/MusicSources/MusicCatalog.swift scripts/deezer-d1-identity/ApolloQualifiedCatalogueID.swift scripts/deezer-d1-identity/IdentityLab.swift -o "$RUNNER_TEMP/deezer-identity"
       - name: Run offline catalogue identity fixtures
         run: '"$RUNNER_TEMP/deezer-identity"'
+      - name: Compile Apollo capability policy lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift scripts/deezer-d2-capabilities/CapabilityLab.swift -o "$RUNNER_TEMP/deezer-capabilities"
+      - name: Run offline capability fixtures
+        run: '"$RUNNER_TEMP/deezer-capabilities"'
