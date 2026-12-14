@@ -706,7 +706,56 @@ final class HandoffRig {
                     } catch DeezerDemuxEvidenceError.conflictingObservation {}
                 }
             }
-            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6/B.7 PASS: 62/62 cases")
+            try await test("app selection state binds canonical ID and exact quality snapshot") {
+                let r = try HandoffRig(), state = DeezerPlaybackSelectionState()
+                try state.begin(r.selected)
+                let c = state.snapshot(revision:7,enabledKeys:["a","b"],mode:.lossless,
+                    preferHiRes:false,preferAtmos:false)
+                try check(c.catalogueID == "deezer:track:9" && c.configurationRevision == 7 &&
+                    c.enabledKeys == ["a","b"] && c.mode == .lossless &&
+                    !c.policy.allowHiRes && !c.policy.allowAtmos)
+            }
+            try await test("same-song reselection generates a distinct lifetime") {
+                let r = try HandoffRig(), state = DeezerPlaybackSelectionState()
+                func snapshot() -> CatalogueAddonResolutionContext {
+                    state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:false)
+                }
+                try state.begin(r.selected)
+                let first = snapshot()
+                try state.begin(r.selected)
+                let second = snapshot()
+                try check(first.catalogueID == second.catalogueID && first.selectionGeneration != second.selectionGeneration)
+            }
+            try await test("explicit invalidation clears canonical selection") {
+                let r = try HandoffRig(), state = DeezerPlaybackSelectionState()
+                try state.begin(r.selected)
+                let first = state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:false)
+                state.invalidate()
+                let next = state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:false)
+                try check(next.catalogueID.isEmpty && first.selectionGeneration != next.selectionGeneration)
+            }
+            try await test("invalid selection clears any earlier admitted intent") {
+                let r = try HandoffRig(), state = DeezerPlaybackSelectionState()
+                try state.begin(r.selected)
+                r.selected.videoId = "AAAAAAAAAAA"
+                try await preparationRejected(.invalidSelection) { try state.begin(r.selected) }
+                let next = state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:false)
+                try check(next.catalogueID.isEmpty)
+            }
+            try await test("configuration and quality changes invalidate snapshot equality") {
+                let r = try HandoffRig(), state = DeezerPlaybackSelectionState()
+                try state.begin(r.selected)
+                let first = state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:false)
+                let changes = [
+                    state.snapshot(revision:2,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:false),
+                    state.snapshot(revision:1,enabledKeys:[],mode:.auto,preferHiRes:false,preferAtmos:false),
+                    state.snapshot(revision:1,enabledKeys:["a"],mode:.cd,preferHiRes:false,preferAtmos:false),
+                    state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:true,preferAtmos:false),
+                    state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:true)
+                ]
+                try check(changes.allSatisfy { $0 != first && $0.selectionGeneration == first.selectionGeneration })
+            }
+            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6/B.7/B.8 PASS: 67/67 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

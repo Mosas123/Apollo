@@ -751,3 +751,94 @@ enum DeezerEngineLocalDemux {
     }
 }
 #endif
+
+
+/// D5.3C.3B.8: selection lifetime shared by the experimental app composition.
+/// A new selection (even the same canonical ID) invalidates prior work.
+/// It never mutates the existing player, queue, library or gapless state.
+@MainActor
+final class DeezerPlaybackSelectionState {
+    private var catalogueID = ""
+    private var generation = UUID()
+
+    func begin(_ song: SongItem) throws {
+        invalidate()
+        try Task.checkCancellation()
+        guard let id = DeezerPlaybackBoundary.trackID(song.videoId),
+              DeezerPlaybackBoundary.route(playbackID:song.videoId,catalogueID:song.catalogID) == .catalogueTrack(id),
+              song.contentKind == nil || song.contentKind == .music,
+              song.recordingPreference != .musicVideo, song.isVideo != true else {
+            throw DeezerIndependentPreparationError.invalidSelection
+        }
+        catalogueID = song.videoId
+    }
+
+    func invalidate() {
+        catalogueID = ""
+        generation = UUID()
+    }
+
+    func snapshot(revision: UInt64, enabledKeys: Set<String>, mode: MusicQualityMode,
+                  preferHiRes: Bool, preferAtmos: Bool) -> CatalogueAddonResolutionContext {
+        .init(catalogueID:catalogueID,selectionGeneration:generation,
+              configurationRevision:revision,enabledKeys:enabledKeys,mode:mode,
+              preferHiRes:preferHiRes,preferAtmos:preferAtmos)
+    }
+}
+
+#if canImport(ApoloEngine)
+/// Real app-target settings and installed-addon bridge. No default caller.
+/// The Deezer provider authorization gate remains closed. This adapter does
+/// not confer permission to retrieve media from a third party.
+@MainActor
+final class DeezerAppAudioSelection {
+    private let state = DeezerPlaybackSelectionState()
+
+    func begin(_ song: SongItem) throws -> CatalogueAddonResolutionContext {
+        try state.begin(song)
+        return current()
+    }
+
+    func invalidate() { state.invalidate() }
+
+    func current() -> CatalogueAddonResolutionContext {
+        let settings = SettingsStore.shared
+        let store = MusicAddonsStore.shared
+        let keys = Set(store.enabledStremioInstallations.filter {
+            !MusicAddonsStore.isSample($0) && $0.manifest.capabilities.contains(.stream)
+        }.map(\.key))
+        return state.snapshot(revision:store.configurationRevision,enabledKeys:keys,
+            mode:settings.activeStreamingMode,preferHiRes:settings.preferHiRes,
+            preferAtmos:settings.preferAtmos)
+    }
+
+    /// Resolve only the exact already-selected installation and track. No
+    /// addon discovery, fallback, credentials, stream decryption, playback
+    /// or new network implementation. Existing client is not called while
+    /// catalogue access is disabled; actual provider permission is separate.
+    func resolveSelectedAddon(_ ticket: CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt {
+        try Task.checkCancellation()
+        guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail) else {
+            throw CatalogError.unsupported
+        }
+        guard current() == ticket.context, ticket.context.mode != .off,
+              ticket.context.enabledKeys.contains(ticket.ref.k),
+              let installation = MusicAddonsStore.shared.installation(key:ticket.ref.k),
+              installation.runtimeConfigurationRevision == ticket.context.configurationRevision,
+              installation.manifest.protocolKind == .stremio,
+              installation.manifest.capabilities.contains(.stream),
+              !MusicAddonsStore.isSample(installation) else {
+            throw CatalogueAddonResolutionError.staleContext
+        }
+        let client = try MusicAddonClient(installation:installation)
+        let stream = try await client.resolveStream(type:ticket.ref.t,id:ticket.ref.i,
+            preferAtmos:ticket.allowAtmos,quality:ticket.requestedQuality,
+            allowHiRes:ticket.allowHiRes,requireLossless:ticket.requireLossless)
+        try Task.checkCancellation()
+        guard current() == ticket.context else {
+            throw CatalogueAddonResolutionError.staleContext
+        }
+        return .init(attemptID:ticket.attemptID,ref:ticket.ref,stream:stream)
+    }
+}
+#endif
