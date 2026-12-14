@@ -10,6 +10,12 @@ struct MusicAddonInstallation: Sendable, Codable, Equatable {
 
     var key: String { "\(manifestURL.absoluteString)#\(manifest.id)" }
     var permitsLocalNetwork: Bool { allowsLocalNetwork == true }
+
+    // Set on store snapshots only; optional for backward-compatible decoding.
+    var runtimeConfigurationRevision: UInt64? = nil
+    var cacheNamespace: String {
+        "\(runtimeConfigurationRevision ?? 0)|\(key.utf8.count):\(key)"
+    }
 }
 
 /// Pure in-memory state machine. In a later PR a settings UI/persistence layer
