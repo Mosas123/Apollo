@@ -4,7 +4,8 @@ enum LabFailure: Error { case assertion(String), unexpectedExchange }
 func check(_ condition: Bool, _ message: String) throws {
     guard condition else { throw LabFailure.assertion(message) }
 }
-func run(_ name: String, _ body: () async throws -> Void) async throws {
+@MainActor
+func run(_ name: String, _ body: @MainActor () async throws -> Void) async throws {
     try await body()
     print("PASS \(name)")
 }
@@ -13,7 +14,8 @@ func mock(status: Int = 200, mime: String? = "application/json", body: String = 
         DeezerHTTPPayload(status: status, mimeType: mime, body: Data(body.utf8))
     }
 }
-func expectHTTP(_ expected: DeezerHTTPError, _ body: () async throws -> Void) async throws {
+@MainActor
+func expectHTTP(_ expected: DeezerHTTPError, _ body: @MainActor () async throws -> Void) async throws {
     do {
         try await body()
         throw LabFailure.assertion("expected \(expected)")
