@@ -1,0 +1,139 @@
+import Foundation
+
+enum HandoffLabError: Error { case assertion }
+
+@MainActor
+final class HandoffRig {
+    let now = Date(timeIntervalSince1970: 1000)
+    let evidence: DeezerRecordingEvidence
+    var selected: SongItem
+    var context: CatalogueAddonResolutionContext
+    init() throws {
+        let json = #"{"id":9,"title":"GANG GANG","duration":240,"explicit_lyrics":true,"isrc":"USSM12503074","artist":{"id":2,"name":"JACKBOYS"},"album":{"id":7,"title":"JACKBOYS","cover_xl":"https://example.invalid/cover.jpg"},"contributors":[{"id":3,"name":"Sheck Wes","role":"Featured"}]}"#
+        let detail = try DeezerDetailParser.parse(DeezerTrackDetail.self, data:Data(json.utf8),expectedID:9)
+        evidence = try DeezerRecordingEvidence(detail:detail,expectedID:9)
+        selected = try DeezerCatalogueUIMapper.song(from:evidence.catalogueTrack)
+        context = .init(catalogueID:evidence.catalogueID,selectionGeneration:UUID(),
+            configurationRevision:1,enabledKeys:["a"],mode:.lossless,preferHiRes:false,preferAtmos:false)
+    }
+    func resolve(id:String = "provider:track:9", request:CatalogueRecordingRequest? = nil) async throws -> CatalogueBoundAddonResolution {
+        let track = AddonTrack(installationKey:"a",type:"track",id:id,title:"GANG GANG",poster:nil,
+            detail:nil,artist:"JACKBOYS",album:"JACKBOYS",durationSeconds:242,isrc:"USSM12503074")
+        return try await CatalogueAddonResolution.resolve(request:request ?? evidence.carrierRequest,track:track,
+            expected:context,current:{self.context},now:{self.now},exchange:{ t in
+                let stream = AddonStream(kind:.url(URL(string:"https://example.invalid/audio?temporary=fixture")!),
+                    mimeType:"audio/flac",bitrate:900,qualityTier:"Lossless",sampleRateHz:44100,bitDepth:16,
+                    expiresAt:self.now.addingTimeInterval(5))
+                return .init(attemptID:t.attemptID,ref:t.ref,stream:stream)
+            })
+    }
+    func prepare(_ r:CatalogueBoundAddonResolution, now:Date? = nil) throws -> DeezerPreparedCarrierHandoff {
+        try DeezerCarrierHandoff.prepare(selected:selected,evidence:evidence,resolution:r,current:context,now:now ?? self.now)
+    }
+    func change(revision:UInt64? = nil, generation:Bool = false, mode:MusicQualityMode? = nil) {
+        let c = context
+        context = .init(catalogueID:c.catalogueID,selectionGeneration:generation ? UUID() : c.selectionGeneration,
+            configurationRevision:revision ?? c.configurationRevision,enabledKeys:c.enabledKeys,
+            mode:mode ?? c.mode,preferHiRes:c.preferHiRes,preferAtmos:c.preferAtmos)
+    }
+}
+
+@main struct CarrierHandoffLab {
+    @MainActor static func check(_ ok:Bool) throws { guard ok else { throw HandoffLabError.assertion } }
+    @MainActor static func rejected(_ expected:DeezerCarrierHandoffError,_ body:() throws -> Void) throws {
+        do { try body(); throw HandoffLabError.assertion }
+        catch let e as DeezerCarrierHandoffError { try check(e == expected) }
+    }
+    @MainActor static func test(_ name:String,_ body:@MainActor () async throws -> Void) async throws {
+        try await body()
+        print("PASS \(name)")
+    }
+    @MainActor static func main() async {
+        do {
+            try await test("catalogue identity and opaque carrier remain separate") {
+                let r = try HandoffRig(), b = try await r.resolve()
+                let p = try r.prepare(b)
+                let ref = AddonPlaybackID.decode(p.carrierID.playbackID)
+                try check(p.catalogueID == "deezer:track:9" && p.catalogueSong.catalogID == p.catalogueID)
+                try check(ref?.k == "a" && ref?.i == "provider:track:9" && p.attemptID == b.attemptID)
+                try check(p.qualityRank == 3 && p.context == r.context)
+            }
+            try await test("canonical detail restores artwork credits duration and flags") {
+                let r = try HandoffRig()
+                r.selected.title = "Old search title"
+                r.selected.thumbnailUrl = "https://example.invalid/stale.jpg"
+                r.selected.duration = 100
+                r.selected.sourceAttribution = "Old provider"
+                let p = try r.prepare(await r.resolve())
+                try check(p.catalogueSong.title == "GANG GANG" && p.catalogueSong.duration == 240)
+                try check(p.catalogueSong.artists.map(\.name) == ["JACKBOYS","Sheck Wes"] &&
+                    p.catalogueSong.albumId == "deezer:album:7" && p.catalogueSong.isExplicit &&
+                    p.catalogueSong.isrc == "USSM12503074")
+                try check(p.catalogueSong.thumbnailUrl == "https://example.invalid/cover.jpg" && p.catalogueSong.sourceAttribution == nil)
+            }
+            try await test("selection-local annotations survive without carrier substitution") {
+                let r = try HandoffRig()
+                r.selected.playlistId = "deezer:playlist:11"
+                r.selected.likeStatus = "LIKE"
+                r.selected.stationReason = "fixture reason"
+                let p = try r.prepare(await r.resolve())
+                try check(p.catalogueSong.playlistId == r.selected.playlistId &&
+                    p.catalogueSong.likeStatus == r.selected.likeStatus && p.catalogueSong.stationReason == r.selected.stationReason)
+            }
+            try await test("different carrier attempts preserve one canonical key") {
+                let r = try HandoffRig()
+                let p = try r.prepare(await r.resolve(id:"one"))
+                let q = try r.prepare(await r.resolve(id:"two"))
+                try check(p.catalogueSong == q.catalogueSong && p.carrierID != q.carrierID && p.attemptID != q.attemptID)
+            }
+            try await test("malformed or wrong selection cannot receive a carrier") {
+                let r = try HandoffRig(), b = try await r.resolve()
+                for id in ["deezer:track:10","deezer:track:09","AAAAAAAAAAA","deezer:album:9"] {
+                    r.selected.videoId = id
+                    try rejected(.invalidSelection) { _ = try r.prepare(b) }
+                }
+            }
+            try await test("nonmusic video and conflicting catalogue provenance rejected") {
+                let r = try HandoffRig(), b = try await r.resolve()
+                let original = r.selected
+                r.selected.contentKind = .episode
+                try rejected(.invalidSelection) { _ = try r.prepare(b) }
+                r.selected = original; r.selected.recordingPreference = .musicVideo
+                try rejected(.invalidSelection) { _ = try r.prepare(b) }
+                r.selected = original; r.selected.catalogID = "deezer:track:10"
+                try rejected(.invalidSelection) { _ = try r.prepare(b) }
+            }
+            try await test("reselected song and changed configuration invalidate bound attempt") {
+                for variant in 0..<3 {
+                    let r = try HandoffRig(), b = try await r.resolve()
+                    if variant == 0 { r.change(generation:true) }
+                    else if variant == 1 { r.change(revision:2) }
+                    else { r.change(mode:.cd) }
+                    try rejected(.staleContext) { _ = try r.prepare(b) }
+                }
+            }
+            try await test("changed recording request cannot reuse bound attempt") {
+                let r = try HandoffRig()
+                let q = r.evidence.carrierRequest
+                let changed = CatalogueRecordingRequest(catalogueID:q.catalogueID,title:q.title,performers:q.performers,
+                    album:q.album,durationSeconds:241,isrc:q.isrc,explicit:q.explicit)
+                let b = try await r.resolve(request:changed)
+                try rejected(.evidenceChanged) { _ = try r.prepare(b) }
+            }
+            try await test("expiry rechecked at handoff") {
+                let r = try HandoffRig(), b = try await r.resolve()
+                try rejected(.expiredOrIneligible) { _ = try r.prepare(b,now:r.now.addingTimeInterval(5)) }
+            }
+            try await test("canonical row encodes without temporary URL and remains blocked") {
+                let r = try HandoffRig()
+                let p = try r.prepare(await r.resolve())
+                let data = try JSONEncoder().encode(p.catalogueSong)
+                let roundTrip = try JSONDecoder().decode(SongItem.self,from:data)
+                try check(roundTrip == p.catalogueSong && !String(decoding:data,as:UTF8.self).contains("temporary"))
+                try check(DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:roundTrip.videoId,catalogueID:roundTrip.catalogID))
+                try check(DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:p.carrierID.playbackID,catalogueID:roundTrip.catalogID))
+            }
+            print("D3.4B PASS: 10/10 cases")
+        } catch { print("D3.4B FAIL \(error)"); exit(1) }
+    }
+}

@@ -36,6 +36,23 @@ struct CatalogueAddonResolutionReceipt: Sendable {
     let stream: AddonStream
 }
 
+/// Keep the returned provisional offer bound to the exact request and
+/// selection snapshot that produced it. Only the resolver constructs this.
+struct CatalogueBoundAddonResolution: Sendable {
+    let request: CatalogueRecordingRequest
+    let context: CatalogueAddonResolutionContext
+    let attemptID: UUID
+    let provisional: CatalogueProvisionalAddon
+
+    fileprivate init(request: CatalogueRecordingRequest, context: CatalogueAddonResolutionContext,
+                     attemptID: UUID, provisional: CatalogueProvisionalAddon) {
+        self.request = request
+        self.context = context
+        self.attemptID = attemptID
+        self.provisional = provisional
+    }
+}
+
 enum CatalogueAddonResolutionError: Error, Equatable, Sendable {
     case staleContext, ineligibleTrack, mismatchedReceipt, rejectedStream
 }
@@ -51,7 +68,7 @@ enum CatalogueAddonResolution {
         current: @MainActor () -> CatalogueAddonResolutionContext,
         now: @MainActor () -> Date,
         exchange: @MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt
-    ) async throws -> CatalogueProvisionalAddon {
+    ) async throws -> CatalogueBoundAddonResolution {
         try Task.checkCancellation()
         guard expected == current(), request.catalogueID == expected.catalogueID else {
             throw CatalogueAddonResolutionError.staleContext
@@ -83,6 +100,7 @@ enum CatalogueAddonResolution {
         ).first else { throw CatalogueAddonResolutionError.rejectedStream }
         try Task.checkCancellation()
         guard expected == current() else { throw CatalogueAddonResolutionError.staleContext }
-        return result
+        return CatalogueBoundAddonResolution(request: request, context: expected,
+                                             attemptID: ticket.attemptID, provisional: result)
     }
 }

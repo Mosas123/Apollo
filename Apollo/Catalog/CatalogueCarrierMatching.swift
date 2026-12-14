@@ -2,7 +2,7 @@ import Foundation
 
 /// D3.2: metadata acceptance is independent of the catalogue and quality.
 /// Acceptance is not a stream URL, permission, media probe or playback success.
-struct CatalogueRecordingRequest: Sendable {
+struct CatalogueRecordingRequest: Equatable, Sendable {
     let catalogueID: String
     let title: String
     let performers: [String]

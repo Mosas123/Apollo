@@ -34,7 +34,7 @@ final class Rig {
         .init(attemptID:id ?? t.attemptID,ref:ref ?? t.ref,stream:stream ?? self.stream())
     }
     func run(track:AddonTrack? = nil, expected:CatalogueAddonResolutionContext? = nil,
-             exchange:@MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt) async throws -> CatalogueProvisionalAddon {
+             exchange:@MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt) async throws -> CatalogueBoundAddonResolution {
         try await CatalogueAddonResolution.resolve(request:wanted,track:track ?? self.track(),expected:expected ?? context,
             current:{self.context},now:{self.clock},exchange:{ ticket in
                 self.calls += 1
@@ -64,7 +64,7 @@ final class Rig {
                     try require(t.requestedQuality == .lossless && !t.allowHiRes && !t.allowAtmos && t.requireLossless)
                     return r.receipt(t)
                 }
-                try require(r.calls == 1 && out.evidence.catalogueID == r.wanted.catalogueID && out.qualityRank == 3)
+                try require(r.calls == 1 && out.provisional.evidence.catalogueID == r.wanted.catalogueID && out.provisional.qualityRank == 3 && out.request == r.wanted && out.context == r.context)
             }
             try await test("reject wrong metadata and disabled installation before exchange") {
                 let r = Rig()
