@@ -406,6 +406,140 @@ actor PlaybackManager {
     private var queueChangeTask: Task<Void, Never>?
     private var upgradePrefetchTask: Task<Void, Never>?
     private var prefetchRefreshTask: Task<Void, Never>?
+    private var gaplessPrepareTask: Task<Void, Never>?
+
+    /// Engine-driven advances bypass `resolveAndPlay`, so the app must start
+    /// the same prepare chain for the new current track.
+    func prepareGaplessAfterEngineAdvance(videoId: String) {
+        scheduleGaplessPrepare(after: videoId)
+    }
+
+    /// Resolves the next music item and hands it to Apolo while the current
+    /// track is still playing. The preload task can race the resolver cache,
+    /// so retry a few times before giving up; a missing successor turns the
+    /// next EOF into a reload.
+    private func scheduleGaplessPrepare(after videoId: String) {
+        guard SettingsStore.shared.apoloBetaEnabled else { return }
+        gaplessPrepareTask?.cancel()
+        gaplessPrepareTask = Task { [weak self] in
+            guard let self else { return }
+            // Let the normal preload start first; resolving at 400 ms used to
+            // miss when the same source was still in flight.
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            let next: SongItem? = await MainActor.run {
+                guard NowPlaying.shared.videoId == videoId,
+                      NowPlaying.shared.hasNext else { return nil }
+                let song = NowPlaying.shared.queueSongs[
+                    NowPlaying.shared.queueIndex + 1
+                ]
+                guard song.contentKind == .music else { return nil }
+                return song
+            }
+            guard let next else {
+                Log.player.info("GAPLESS_PREPARE_SKIP videoId=\(videoId) reason=noNext")
+                return
+            }
+            let source = await resolveGaplessSource(
+                expectedCurrent: videoId,
+                next: next
+            )
+            guard let source,
+                  let url = URL(string: source.result.streamUrl) else {
+                Log.player.warning("GAPLESS_PREPARE_FAILED videoId=\(next.videoId)")
+                return
+            }
+            let isCurrent = await MainActor.run {
+                NowPlaying.shared.videoId == videoId
+                    && NowPlaying.shared.hasNext
+                    && NowPlaying.shared.queueSongs[
+                        NowPlaying.shared.queueIndex + 1
+                    ].videoId == next.videoId
+            }
+            guard isCurrent, !Task.isCancelled else { return }
+            Log.player.info(
+                "GAPLESS_SOURCE videoId=\(next.videoId) client=\(source.result.clientName) cached=\(source.cached ? 1 : 0)"
+            )
+            await PlayerController.shared.enqueueApoloNext(
+                url: url,
+                title: self.cleanedTitle(
+                    next.title,
+                    artist: next.artistNamesDisplay
+                ),
+                artist: next.artistNamesDisplay,
+                videoId: next.videoId,
+                sourceMIMEType: source.result.mimeType,
+                isAtmos: source.result.audioQuality.lowercased().contains("atmos")
+            )
+            guard !Task.isCancelled else { return }
+            // The engine now opens the decoder off its audio queue. Do not
+            // enqueue again while that open is in flight: a second enqueue
+            // invalidates the reservation and restarts the preload.
+            for poll in 1...8 {
+                let prepared = await MainActor.run {
+                    PlayerController.shared.hasPreparedApoloNext(for: next.videoId)
+                }
+                if prepared {
+                    Log.player.info(
+                        "GAPLESS_PREPARE videoId=\(next.videoId) prepared=1 attempt=\(poll)"
+                    )
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+            }
+            // The preload may still finish; the EOF decision consults the
+            // engine directly, so this is informational, not a failure.
+            Log.player.info(
+                "GAPLESS_PREPARE_PENDING videoId=\(next.videoId) ready=0"
+            )
+        }
+    }
+    /// Resolves the same source the play path will prefer. The gapless
+    /// preload used to call `resolve` directly, which selected YouTube while
+    /// `resolveAndPlay` used a cached JioSaavn upgrade. Give the prefetch a
+    /// short grace, then fall back to the normal resolver.
+    private func resolveGaplessSource(
+        expectedCurrent: String,
+        next: SongItem
+    ) async -> (result: PlaybackResult, cached: Bool)? {
+        func stillCurrent() async -> Bool {
+            await MainActor.run {
+                NowPlaying.shared.videoId == expectedCurrent
+                    && NowPlaying.shared.hasNext
+                    && NowPlaying.shared.queueSongs[
+                        NowPlaying.shared.queueIndex + 1
+                    ].videoId == next.videoId
+            }
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            guard !Task.isCancelled else { return nil }
+            guard await stillCurrent() else {
+                Log.player.info(
+                    "GAPLESS_PREPARE_STALE videoId=\(expectedCurrent) next=\(next.videoId)"
+                )
+                return nil
+            }
+            if let cached = cachedUpgrade(videoId: next.videoId) {
+                return (cached.result, true)
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard !Task.isCancelled, await stillCurrent() else { return nil }
+        if let cached = cachedUpgrade(videoId: next.videoId) {
+            return (cached.result, true)
+        }
+        do {
+            return (try await resolve(videoId: next.videoId, song: next), false)
+        } catch {
+            Log.player.warning(
+                "GAPLESS_PREPARE_RESOLVE_FAILED videoId=\(next.videoId) error=\(error.localizedDescription)"
+            )
+            return nil
+        }
+    }
+
     private var activeUpgradeSwaps: Set<String> = []
 
     /// Lossy sources (YouTube/JioSaavn/AAC) are allowed unless the user asked
@@ -1846,6 +1980,7 @@ actor PlaybackManager {
                 NowPlaying.shared.updateVideoAvailability()
             }
         }
+        scheduleGaplessPrepare(after: videoId)
         let localResult = PlaybackResult(
             streamUrl: localPath.absoluteString,
             itag: 0,
@@ -2721,6 +2856,7 @@ actor PlaybackManager {
             np.currentSourceName = sourceName
             np.currentResult = audioResult
         }
+        scheduleGaplessPrepare(after: videoId)
         let rowType = queueSong?.musicVideoType
         Task {
             await publishVideoAvailability(

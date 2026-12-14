@@ -1861,7 +1861,46 @@ extension PlayerController {
         Log.player.info("AUDIO_RECOVERY id=\(self.recoveryID) event=\(event) uptimeMs=\(uptimeMs) sinceBeginMs=\(elapsed) sinceEndMs=\(postEnd)")
     }
 
+    /// Identity of the track the native engine is actually playing. Used to
+    /// reject an EOF that arrives after the engine already advanced.
+    var currentApoloExternalID: String? {
+        guard apoloIsActive, let backend = apoloBackend else { return nil }
+        return backend.currentExternalID
+    }
+
+    /// True when the engine already prepared exactly `videoId` as its next
+    /// item, so an EOF must not resolve/reload that same source again.
+    func hasPreparedApoloNext(for videoId: String) -> Bool {
+        guard apoloIsActive, let backend = apoloBackend else { return false }
+        return backend.hasPreparedNext
+            && backend.preparedNextExternalID == videoId
+    }
+
     @discardableResult
+    /// Preloads the next finite track in the Apolo native queue.
+    func enqueueApoloNext(
+        url: URL,
+        title: String,
+        artist: String,
+        videoId: String,
+        album: String? = nil,
+        artworkData: Data? = nil,
+        sourceMIMEType: String? = nil,
+        isAtmos: Bool = false
+    ) async {
+        guard apoloIsActive, let backend = apoloBackend else { return }
+        await backend.enqueueNext(
+            audioURL: url,
+            title: title,
+            artist: artist,
+            album: album,
+            artworkData: artworkData,
+            videoId: videoId,
+            sourceMIMEType: sourceMIMEType,
+            isAtmos: isAtmos
+        )
+    }
+
     func assertAudioSession(reason: String = "unspecified") -> Bool {
         let session = AVAudioSession.sharedInstance()
         let start = ProcessInfo.processInfo.systemUptime
@@ -2779,7 +2818,8 @@ extension PlayerController {
                 title: NowPlaying.shared.displayTitle,
                 artist: NowPlaying.shared.displayArtist,
                 sourceMIMEType: sourceMIMEType,
-                isAtmos: isAtmos
+                isAtmos: isAtmos,
+                externalID: videoId
             )
         } catch {
             staged.stop()
@@ -3037,6 +3077,29 @@ extension PlayerController {
             backend = ApoloAudioBackend()
             apoloBackend = backend
         }
+        backend.onTrackChange = { [weak self] track in
+            guard let self, let videoId = track.externalID else { return }
+            self.sharedState.withLock {
+                $0.currentVideoId = videoId
+                $0.pendingVideoId = nil
+            }
+            NowPlaying.shared.engineAdvanced(to: videoId)
+            // The engine advanced inside its own queue; the old monitor ends
+            // on the videoId guard, so start one for the new track and prepare
+            // its successor. Without this the next EOF has no observer and no
+            // prepared item.
+            self.monitorApolo(
+                url: track.url,
+                videoId: videoId,
+                generation: self.apoloGeneration,
+                isLiveRadio: false
+            )
+            Task {
+                await PlaybackManager.shared.prepareGaplessAfterEngineAdvance(
+                    videoId: videoId
+                )
+            }
+        }
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
         let apoloBegan = Date()
         // The watchdog must cover the load itself: a slow asset track lookup
@@ -3075,7 +3138,8 @@ extension PlayerController {
                     title: title ?? NowPlaying.shared.displayTitle,
                     artist: artist ?? NowPlaying.shared.displayArtist,
                     sourceMIMEType: sourceMIMEType,
-                    isAtmos: isAtmos
+                    isAtmos: isAtmos,
+                    externalID: videoId
                 )
             }
             guard apoloIsActive, apoloGeneration == generation,

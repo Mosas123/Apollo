@@ -519,6 +519,24 @@ final class NowPlaying {
         playCurrentSong(logContext: automatic ? "playNextAutomatic" : "playNext")
     }
 
+    /// Keeps the queue/UI in sync when Apolo advances on its own.
+    func engineAdvanced(to videoId: String) {
+        guard let index = queueSongs.firstIndex(where: { $0.videoId == videoId })
+        else { return }
+        playbackGeneration += 1
+        queueIndex = index
+        update(with: queueSongs[index])
+        currentTime = 0
+        duration = queueSongs[index].duration > 0
+            ? TimeInterval(queueSongs[index].duration) : 0
+        isPlaying = true
+        isResolvingNext = false
+        persistQueueState()
+        Log.nowPlaying.info(
+            "GAPLESS_ADVANCE videoId=\(videoId) gen=\(playbackGeneration)"
+        )
+    }
+
     func playPrevious() {
         guard hasPrevious else { return }
         // Previous is a manual selection too; never swallow it while a
@@ -1062,6 +1080,30 @@ final class NowPlaying {
         if isRepeatOn {
             repeatCurrent()
             return
+        }
+        // The engine can already own the next item on AVPlayer and FFmpeg.
+        // Reloading here would probe/open the same source again and turn a
+        // gapless transition into a 100–200 ms silence.
+        if let engineID = PlayerController.shared.currentApoloExternalID,
+           engineID != videoId {
+            Log.nowPlaying.info(
+                "PLAYBACK_END already advanced engine=\(engineID) "
+                    + "videoId=\(videoId ?? "nil") gen=\(playbackGeneration)"
+            )
+            isResolvingNext = false
+            return
+        }
+        if hasNext, queueSongs.indices.contains(queueIndex + 1) {
+            let nextID = queueSongs[queueIndex + 1].videoId
+            // PLAYBACK_END is published by the host only after it failed to
+            // consume `nextTrack` (or had none). A prepared item that survived
+            // would have produced onTrackChange instead. Log the anomaly and
+            // reload immediately; holding here only adds a 3 s dead zone.
+            if PlayerController.shared.hasPreparedApoloNext(for: nextID) {
+                Log.nowPlaying.warning(
+                    "PLAYBACK_END preparedUnused videoId=\(videoId ?? "nil") next=\(nextID)"
+                )
+            }
         }
         if hasNext {
             playNext(automatic: true)
