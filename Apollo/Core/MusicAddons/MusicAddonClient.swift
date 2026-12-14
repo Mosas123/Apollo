@@ -837,9 +837,11 @@ actor MusicAddonClient {
         return minutes * 60 + seconds
     }
 
-    private func cachedFetch(_ url: URL, key: String) async -> Data? {
+    private func cachedFetch(_ url: URL, key rawKey: String) async -> Data? {
+        let key = "\(installation.cacheNamespace)|\(rawKey)"
+        guard !Task.isCancelled else { return nil }
         if let cached = await AddonResponseCache.shared.data(for: key) { return cached }
-        guard let data = await fetch(url) else { return nil }
+        guard let data = await fetch(url), !Task.isCancelled else { return nil }
         await AddonResponseCache.shared.store(data, for: key)
         return data
     }
