@@ -339,12 +339,14 @@ enum AddonSourceResolver {
         // before expensive text queries, and also supports addons with no
         // /search route. Keep Apollo's independent metadata verification:
         // a provider response alone must never silently switch editions.
-        if let resolved = await client.resolveIdentity(
+        let resolved = await client.resolveIdentity(
             title: criteria.title,
             artist: criteria.artist,
             durationSeconds: criteria.duration,
             isrc: criteria.isrc
-        ), Self.verified(resolved, for: criteria),
+        )
+        guard !Task.isCancelled else { return nil }
+        if let resolved, Self.verified(resolved, for: criteria),
            let exact = await resolveBest(
                [resolved],
                in: client,
@@ -356,6 +358,7 @@ enum AddonSourceResolver {
             return exact
         }
 
+        guard !Task.isCancelled else { return nil }
         let hasAlbum = !(criteria.album ?? "").isEmpty
 
         var collected: [AddonTrack] = []
@@ -409,6 +412,9 @@ enum AddonSourceResolver {
         }
 
         guard !Task.isCancelled else { return nil }
+        if let resolved, Self.verified(resolved, for: criteria) {
+            collected.removeAll { $0.id == resolved.id }
+        }
         if let preferred = await corroboratedLookupCandidate(collected, in: client, criteria: criteria) {
             if let match = await resolveBest(
                 [preferred], in: client, requireCD: requireCD,
@@ -557,6 +563,7 @@ enum AddonSourceResolver {
         // first acceptable stream; only try the next candidate when this one
         // fails, is encrypted or is outside the user's quality limits.
         for track in tracks {
+            guard !Task.isCancelled else { return nil }
             let policy = AddonStreamQualityPolicy(
                 mode: requireCD ? .cd : .lossless,
                 preferHiRes: preferHiRes, preferAtmos: preferAtmos
@@ -570,7 +577,7 @@ enum AddonSourceResolver {
                       requireLossless: true,
                       priority: priority
                   ),
-                  !stream.isEncrypted, policy.accepts(stream) else { continue }
+                  !Task.isCancelled, !stream.isEncrypted, policy.accepts(stream) else { continue }
             return (Match(track: track, stream: stream), policy.rank(stream))
         }
         return nil
