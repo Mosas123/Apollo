@@ -43,6 +43,15 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerNativeTransport.swift'
       - 'Apollo/Catalog/Deezer/DeezerRecommendations.swift'
       - 'Apollo/Catalog/Deezer/DeezerProgressiveDiscovery.swift'
+      - 'Apollo/Catalog/Deezer/DeezerLibraryTransactions.swift'
+      - 'Apollo/Catalog/Deezer/DeezerLibraryDatabase.swift'
+      - 'scripts/deezer-d5-library/**'
+      - 'Apollo/Database/DatabaseMigrations.swift'
+      - 'Apollo/Database/DatabaseSchema.swift'
+      - 'Apollo/Database/Entities/SongEntity.swift'
+      - 'Apollo/Database/Entities/PlaylistEntity.swift'
+      - 'Apollo/Database/Entities/PlaylistSongMap.swift'
+      - 'Apollo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
       - 'scripts/deezer-d5-transport/**'
       - 'Apollo/Detail/AlbumDetailView.swift'
       - 'Apollo/Detail/ArtistDetailView.swift'
@@ -279,9 +288,23 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerScreenComposition.swift Apollo/Networking/Models/HomePage.swift Apollo/Catalog/Deezer/DeezerProgressiveDiscovery.swift scripts/deezer-d5-screens/ProgressiveDiscoveryLab.swift -o "$RUNNER_TEMP/deezer-progressive"
       - name: Run offline progressive discovery fixtures
         run: '"$RUNNER_TEMP/deezer-progressive"'
+  library-grdb:
+    name: D5.3A Real GRDB transactions (isolated memory)
+    if: github.ref == 'refs/heads/deezer-new-way'
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Execute actual migrations and canonical transactions
+        run: bash scripts/deezer-d5-library/run_grdb.sh
   integration-compile:
     name: D5.0 Full iOS compile and link (no IPA)
-    needs: parser
+    needs: [parser, library-grdb]
     if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]'))
     runs-on: macos-26
     timeout-minutes: 90
