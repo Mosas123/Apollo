@@ -160,6 +160,110 @@ enum TransactionLabError: Error { case assertion(String) }
                 catch DeezerLibraryTransactionError.transactionRequired {}
             }
             print("D5.3A PASS: 10/10 real GRDB groups")
+            try test("D5.3B selected playlist export includes complete canonical membership") {
+                let q = try database()
+                _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                let data = try q.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:["local-list"],in:$0) }
+                let restored = try DeezerLibrarySnapshotPolicy.decode(data)
+                try check(restored == snapshot(),"closure")
+            }
+            try test("selected song only excludes unrelated songs and collections") {
+                let q = try database()
+                _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                try q.write { try existing("spotify:track:abc").insert($0) }
+                let data = try q.read { try DeezerLibraryExport.data(songIDs:["deezer:track:9"],playlistIDs:[],in:$0) }
+                let s = try DeezerLibrarySnapshotPolicy.decode(data)
+                try check(s.songs.map(\.id) == ["deezer:track:9"] && s.playlists.isEmpty && s.memberships.isEmpty,"scope")
+            }
+            try test("explicit song and playlist members deduplicate deterministically") {
+                let q = try database()
+                _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                let a = try q.read { try DeezerLibraryExport.data(songIDs:["deezer:track:10","deezer:track:9"],playlistIDs:["local-list"],in:$0) }
+                let b = try q.read { try DeezerLibraryExport.data(songIDs:["deezer:track:9"],playlistIDs:["local-list"],in:$0) }
+                try check(a == b,"determinism")
+            }
+            try test("empty explicit selection does not export entire database") {
+                let q = try database()
+                _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                let data = try q.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:[],in:$0) }
+                let s = try DeezerLibrarySnapshotPolicy.decode(data)
+                try check(s.songs.isEmpty && s.playlists.isEmpty && s.memberships.isEmpty,"empty")
+            }
+            try test("remote playlist and foreign member never silently omitted") {
+                let q = try database()
+                _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                try q.write { db in
+                    try existing("AAAAAAAAAAA").insert(db)
+                    try PlaylistSongMap(id:nil,playlistId:"local-list",songId:"AAAAAAAAAAA",position:2,setVideoId:nil).insert(db)
+                    try PlaylistEntity(id:"remote-list",browseId:"remote",name:"Remote",thumbnailUrl:nil,isEditable:true,
+                        bookmarkedAt:now,remoteSongCount:nil,isAutoSync:false).insert(db)
+                }
+                for id in ["local-list","remote-list"] {
+                    do { _ = try q.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:[id],in:$0) }
+                        throw TransactionLabError.assertion("accepted foreign")
+                    } catch DeezerLibrarySnapshotError.invalidRow {}
+                }
+            }
+            try test("missing explicit IDs and dangling canonical members rejected") {
+                let q = try database()
+                do { _ = try q.read { try DeezerLibraryExport.data(songIDs:["deezer:track:9"],playlistIDs:[],in:$0) }
+                    throw TransactionLabError.assertion("missing song")
+                } catch DeezerLibraryExportError.missingSong {}
+                do { _ = try q.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:["missing"],in:$0) }
+                    throw TransactionLabError.assertion("missing list")
+                } catch DeezerLibraryExportError.missingPlaylist {}
+                try q.write { db in
+                    try PlaylistEntity(id:"local-list",browseId:nil,name:"List",thumbnailUrl:nil,isEditable:true,
+                        bookmarkedAt:now,remoteSongCount:nil).insert(db)
+                    try PlaylistSongMap(id:nil,playlistId:"local-list",songId:"deezer:track:9",position:0,setVideoId:nil).insert(db)
+                }
+                do { _ = try q.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:["local-list"],in:$0) }
+                    throw TransactionLabError.assertion("dangling")
+                } catch DeezerLibraryExportError.missingSong {}
+            }
+            try test("export rejects wrong provenance and malformed selection") {
+                let q = try database()
+                try q.write { try existing("deezer:track:9",episode:true).insert($0) }
+                do { _ = try q.read { try DeezerLibraryExport.data(songIDs:["deezer:track:9"],playlistIDs:[],in:$0) }
+                    throw TransactionLabError.assertion("episode")
+                } catch DeezerLibraryIdentityError.invalidIdentity {}
+                for id in ["deezer:track:09","spotify:track:abc","AAAAAAAAAAA"] {
+                    do { _ = try q.read { try DeezerLibraryExport.data(songIDs:[id],playlistIDs:[],in:$0) }
+                        throw TransactionLabError.assertion("malformed")
+                    } catch DeezerLibraryExportError.invalidSelection {}
+                }
+            }
+            try test("snapshot never contains remote tokens or signed artwork") {
+                let q = try database()
+                var row = existing("deezer:track:9")
+                row.libraryAddToken = "private-token-fixture"
+                row.thumbnailUrl = "https://example.invalid/?token=private-token-fixture"
+                let saved = row
+                try q.write { try saved.insert($0) }
+                let data = try q.read { try DeezerLibraryExport.data(songIDs:[saved.id],playlistIDs:[],in:$0) }
+                let text = String(decoding:data,as:UTF8.self)
+                try check(!text.contains("private-token-fixture") && !text.contains("https:"),"privacy")
+                let after = try q.read { try SongEntity.fetchOne($0,key:saved.id) }
+                try check(after == saved,"read only")
+            }
+            try test("real export restore export roundtrip across two databases") {
+                let first = try database(), second = try database()
+                _ = try first.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                let data = try first.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:["local-list"],in:$0) }
+                let decoded = try DeezerLibrarySnapshotPolicy.decode(data)
+                _ = try second.write { try DeezerLibraryTransactions.restore(decoded,in:$0,now:now.addingTimeInterval(1)) }
+                let after = try second.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:["local-list"],in:$0) }
+                try check(data == after,"roundtrip")
+            }
+            try test("selection row bounds enforced before loading records") {
+                let q = try database()
+                let ids = Set((1...25_001).map { "deezer:track:\($0)" })
+                do { _ = try q.read { try DeezerLibraryExport.data(songIDs:ids,playlistIDs:[],in:$0) }
+                    throw TransactionLabError.assertion("bound")
+                } catch DeezerLibrarySnapshotError.oversized {}
+            }
+            print("D5.3B PASS: 10/10 real GRDB export groups")
+
         } catch { print("D5.3A FAIL \(error)"); exit(1) }
     }
 }

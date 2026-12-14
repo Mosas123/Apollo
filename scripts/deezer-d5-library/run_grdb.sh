@@ -40,6 +40,7 @@ sources=(
   Apollo/Catalog/Deezer/DeezerLibraryIdentity.swift
   Apollo/Catalog/Deezer/DeezerLibrarySnapshot.swift
   Apollo/Catalog/Deezer/DeezerLibraryTransactions.swift
+  Apollo/Catalog/Deezer/DeezerLibraryExport.swift
   Apollo/Core/MusicSources/MusicCatalog.swift
   Apollo/Core/Metadata/TextMatch.swift
   Apollo/Core/Metadata/MusicVersionPolicy.swift

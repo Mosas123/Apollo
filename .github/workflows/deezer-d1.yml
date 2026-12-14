@@ -45,6 +45,7 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerProgressiveDiscovery.swift'
       - 'Apollo/Catalog/Deezer/DeezerLibraryTransactions.swift'
       - 'Apollo/Catalog/Deezer/DeezerLibraryDatabase.swift'
+      - 'Apollo/Catalog/Deezer/DeezerLibraryExport.swift'
       - 'scripts/deezer-d5-library/**'
       - 'Apollo/Database/DatabaseMigrations.swift'
       - 'Apollo/Database/DatabaseSchema.swift'
@@ -289,7 +290,7 @@ jobs:
       - name: Run offline progressive discovery fixtures
         run: '"$RUNNER_TEMP/deezer-progressive"'
   library-grdb:
-    name: D5.3A Real GRDB transactions (isolated memory)
+    name: D5.3A/B Real GRDB persistence and export (isolated memory)
     if: github.ref == 'refs/heads/deezer-new-way'
     runs-on: macos-26
     timeout-minutes: 25

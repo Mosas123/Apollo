@@ -12,6 +12,14 @@ extension DatabaseService {
         }
     }
 
+    /// The caller supplies explicit selections, not a global database dump.
+    func exportDeezerMetadata(songIDs: Set<String>, playlistIDs: Set<String>) async throws -> Data {
+        try Task.checkCancellation()
+        return try await dbPool.read { db in
+            try DeezerLibraryExport.data(songIDs:songIDs,playlistIDs:playlistIDs,in:db)
+        }
+    }
+
     func restoreDeezerMetadata(_ data: Data, now: Date = Date()) async throws -> DeezerLibraryRestoreResult {
         try Task.checkCancellation()
         let snapshot = try DeezerLibrarySnapshotPolicy.decode(data)
