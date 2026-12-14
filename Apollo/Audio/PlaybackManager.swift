@@ -1654,6 +1654,7 @@ actor PlaybackManager {
         var firstUpcomingId: String?
         for (offsetIndex, song) in upcomingSongs.enumerated() {
             guard !Task.isCancelled else { return }
+            guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { continue }
             let resolvedId: String
             if SpotifyCatalogID.isSpotify(song.videoId) {
                 let cached = await MainActor.run { SpotifyAudioResolver.shared.cached(song.videoId) }
@@ -2822,6 +2823,7 @@ actor PlaybackManager {
     }
 
     private nonisolated static func resolveSpotifyCandidate(_ song: SongItem) async -> SongItem? {
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { return nil }
         guard SpotifyCatalogID.isSpotify(song.videoId) else { return song }
         if let cached = await MainActor.run(body: {
             SpotifyAudioResolver.shared.cached(song.videoId)
@@ -2836,6 +2838,7 @@ actor PlaybackManager {
         includeAddonAAC: Bool
     ) async -> PlaybackResult? {
         guard !Task.isCancelled else { return nil }
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { return nil }
         let id = song.videoId
         guard !MusicPlaybackIdentity.isExternal(id) else { return nil }
         if let cached = await cachedUpgrade(videoId: id), cached.age < 90 {
@@ -2954,6 +2957,7 @@ actor PlaybackManager {
     /// (audio+video) stream; when the video offers none, falls back to an EDL
     /// that combines a DASH video-only stream with a separate audio stream.
     func resolveVideoStream(videoId: String) async throws -> String {
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId) else { throw MusicCatalogError.unavailableTrack }
         var request = StreamResolveRequest(videoId: videoId)
         request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
         switch try await StreamFallback.resolveVideo(
@@ -2976,6 +2980,7 @@ actor PlaybackManager {
 
     /// Returns the muxed/video stream URL for video mode, preferring the cached one.
     func resolveMuxedURL(videoId: String) async throws -> String {
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId) else { throw MusicCatalogError.unavailableTrack }
         if let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)),
            let muxed = cached.muxedStreamUrl {
             return muxed
@@ -2984,6 +2989,7 @@ actor PlaybackManager {
     }
 
     func resolveVideoOnlyURL(videoId: String) async throws -> String {
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId) else { throw MusicCatalogError.unavailableTrack }
         let request = StreamResolveRequest(videoId: videoId)
         switch try await StreamFallback.resolveVideo(
             request,
@@ -3009,6 +3015,8 @@ actor PlaybackManager {
         downloadQuality: DownloadQuality? = nil,
         song: SongItem? = nil
     ) async throws -> PlaybackResult {
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId, catalogueID: song?.catalogID),
+              !DeezerPlaybackBoundary.reserves(song?.videoId) else { throw MusicCatalogError.unavailableTrack }
         // Downloads/previews resolve through this entry point too. Without
         // this branch a podcast RSS enclosure was sent to the YouTube resolver.
         if MusicPlaybackIdentity.isPodcast(videoId) {

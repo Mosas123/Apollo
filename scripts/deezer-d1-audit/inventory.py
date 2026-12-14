@@ -59,12 +59,31 @@ def main():
         "Apollo/Catalog/CatalogueAddonShortlist.swift",
         "Apollo/Catalog/CatalogueAddonResolution.swift",
         "Apollo/Catalog/CatalogueAddonCorroboration.swift",
+        "Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift",
+        "Apollo/Audio/PlaybackManager.swift",
+        "Apollo/Services/DownloadManager.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
         "Apollo/Catalog/CatalogModels.swift",
     }
     unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files]
     assert not unexpected, f"Unexpected changed paths since S5 base: {unexpected}"
-    print("PASS branch isolation: only Deezer labs, docs, workflows and approved disabled catalogue files changed since S5 base")
+    guard_only = {
+        "Apollo/Audio/PlaybackManager.swift": [
+            ("            guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { continue }\n", 1),
+            ("        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { return nil }\n", 2),
+            ("        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId) else { throw MusicCatalogError.unavailableTrack }\n", 3),
+            ("        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId, catalogueID: song?.catalogID),\n              !DeezerPlaybackBoundary.reserves(song?.videoId) else { throw MusicCatalogError.unavailableTrack }\n", 1),
+        ],
+        "Apollo/Services/DownloadManager.swift": [("        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: inputSong.videoId, catalogueID: inputSong.catalogID) else {\n            Log.downloadManager.error(\"Deezer catalogue playback is not enabled\")\n            return\n        }\n", 1)],
+    }
+    for file, additions in guard_only.items():
+        source = Path(file).read_text(encoding="utf-8")
+        for addition, count in additions:
+            assert source.count(addition) == count, f"Deezer guard changed: {file}"
+            source = source.replace(addition, "")
+        assert source == git("show", BASE + ":" + file).decode(), f"Non-guard edit since S5: {file}"
+    print("PASS D3.4A exact guard-only changes in existing playback/download files")
+    print("PASS branch isolation: Deezer labs, docs, workflows, disabled catalogue files and exact Deezer-only guards")
     print("D1.9 inventory PASS; semantic review and production integration still pending")
 
 if __name__ == "__main__":

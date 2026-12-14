@@ -32,6 +32,10 @@ on:
       - 'Apollo/Catalog/CatalogueAddonShortlist.swift'
       - 'Apollo/Catalog/CatalogueAddonResolution.swift'
       - 'Apollo/Catalog/CatalogueAddonCorroboration.swift'
+      - 'Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift'
+      - 'scripts/deezer-d3-routing/**'
+      - 'Apollo/Audio/PlaybackManager.swift'
+      - 'Apollo/Services/DownloadManager.swift'
       - 'Apollo/Catalog/CatalogueCarrierMatching.swift'
       - 'Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift'
       - 'Apollo/Core/Metadata/TextMatch.swift'
@@ -196,3 +200,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Catalog/CatalogueAddonCorroboration.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" scripts/deezer-d3-addons/AddonCorroborationLab.swift -o "$RUNNER_TEMP/deezer-addon-corroboration"
       - name: Run offline bounded metadata corroboration fixtures
         run: '"$RUNNER_TEMP/deezer-addon-corroboration"'
+      - name: Compile disabled Deezer playback boundary fixtures
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-routing/PlaybackBoundaryLab.swift -o "$RUNNER_TEMP/deezer-playback-boundary"
+      - name: Run offline Deezer playback boundary fixtures
+        run: '"$RUNNER_TEMP/deezer-playback-boundary"'

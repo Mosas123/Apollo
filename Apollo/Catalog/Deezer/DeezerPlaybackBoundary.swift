@@ -1,0 +1,49 @@
+import Foundation
+
+/// A catalogue row is not a carrier. During the disabled catalogue rollout,
+/// even a row with an apparent carrier and Deezer provenance must not enter
+/// an old resolver. This guard does not authorize or resolve playback.
+enum DeezerPlaybackBoundary {
+    enum Route: Equatable, Sendable {
+        case other
+        case catalogueTrack(Int64)
+        case pendingCarrier(Int64)
+        case unsupported
+    }
+
+    static func reserves(_ value: String?) -> Bool {
+        guard let value else { return false }
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return key == "deezer" || key.hasPrefix("deezer:")
+    }
+
+    static func trackID(_ value: String?) -> Int64? {
+        guard let value else { return nil }
+        let pieces = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard pieces.count == 3, pieces[0] == "deezer", pieces[1] == "track",
+              pieces[2].utf8.allSatisfy({ (48...57).contains($0) }),
+              let id = Int64(pieces[2]), id > 0, String(id) == pieces[2] else { return nil }
+        return id
+    }
+
+    static func route(playbackID: String, catalogueID: String? = nil) -> Route {
+        if reserves(playbackID) {
+            guard let id = trackID(playbackID),
+                  catalogueID == nil || catalogueID == playbackID else { return .unsupported }
+            return .catalogueTrack(id)
+        }
+        if reserves(catalogueID) {
+            guard let id = trackID(catalogueID),
+                  CatalogueCarrierID(playbackID: playbackID) != nil else { return .unsupported }
+            return .pendingCarrier(id)
+        }
+        return .other
+    }
+
+    /// All Deezer-provenance routes are blocked until the authorized
+    /// composition, actual audio verification and full-target QA are ready.
+    /// Existing non-Deezer paths deliberately retain their current behavior.
+    static func blocksLegacyPlayback(playbackID: String, catalogueID: String? = nil) -> Bool {
+        route(playbackID: playbackID, catalogueID: catalogueID) != .other
+    }
+}

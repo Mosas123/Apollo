@@ -425,6 +425,10 @@ extension DownloadManager {
         preResolved: DownloadSource? = nil,
         retried: Bool = false
     ) async {
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: inputSong.videoId, catalogueID: inputSong.catalogID) else {
+            Log.downloadManager.error("Deezer catalogue playback is not enabled")
+            return
+        }
         let song: SongItem
         if SpotifyCatalogID.isSpotify(inputSong.videoId) {
             guard let resolved = await SpotifyAudioResolver.shared.resolve(inputSong) else {
