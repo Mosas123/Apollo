@@ -131,7 +131,7 @@ struct DeezerIndependentAudioPreparation {
         search: @MainActor (CatalogueRecordingRequest, Int) async throws -> [CatalogueCarrierCandidate]
     ) async throws -> DeezerIndependentCandidateHandoff {
         _ = try validate(selected, expected: expected, current: current)
-        guard !expected.mode.prefersLossless, !expected.preferAtmos else {
+        guard !expected.mode.prefersLossless, !expected.policy.allowAtmos else {
             throw DeezerIndependentPreparationError.ineligibleQuality
         }
         if case .jioSaavn = source, expected.mode == .off {
@@ -142,12 +142,17 @@ struct DeezerIndependentAudioPreparation {
         let candidates = try await search(recording.carrierRequest, Self.candidateLimit)
         _ = try validate(selected, expected: expected, current: current)
         guard candidates.count <= Self.candidateLimit else { throw DeezerIndependentPreparationError.tooManyCandidates }
-        // Do not select a favorable row when another row with that ID
-        // contradicts it. A duplicate ID is conservatively quarantined.
-        var counts: [String: Int] = [:]
-        for candidate in candidates { counts[candidate.playbackID, default: 0] += 1 }
+        // Identical top-card/shelf copies are one candidate. Contradictory
+        // observations for the same ID are quarantined before matching.
+        var unique: [String: CatalogueCarrierCandidate] = [:]
+        var conflicts = Set<String>()
+        for candidate in candidates {
+            if let previous = unique[candidate.playbackID], previous != candidate {
+                conflicts.insert(candidate.playbackID)
+            } else { unique[candidate.playbackID] = candidate }
+        }
         var eligible: [CatalogueAcceptedCarrier] = []
-        for candidate in candidates where counts[candidate.playbackID] == 1 {
+        for candidate in unique.values where !conflicts.contains(candidate.playbackID) {
             guard case .success(let match) = CatalogueCarrierMatching.evaluate(recording.carrierRequest, candidate),
                   belongs(match.carrierID, to: source) else { continue }
             eligible.append(match)
@@ -186,5 +191,95 @@ struct DeezerIndependentAudioPreparation {
         _ = try validate(selected, expected: expected, current: current)
         return try DeezerCarrierHandoff.prepare(selected: selected, evidence: recording,
             resolution: bound, current: current(), now: now())
+    }
+}
+
+
+/// D5.3C.3B.2: bridge existing provider result models without inventing
+/// recording evidence. No transport factory, stream URL or playback call.
+enum DeezerIndependentSourceAdapterError: Error, Equatable {
+    case invalidQuery, excessiveRows
+}
+
+@MainActor
+enum DeezerIndependentSourceAdapter {
+    static func query(_ request: CatalogueRecordingRequest) throws -> String {
+        let artist = request.performers.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = TextMatch.queryTitle(request.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = artist + " " + title
+        guard !artist.isEmpty, !title.isEmpty, query.utf8.count <= 512,
+              !query.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw DeezerIndependentSourceAdapterError.invalidQuery
+        }
+        return query
+    }
+
+    static func apolloTube(_ sections: [SearchSection], limit: Int) throws -> [CatalogueCarrierCandidate] {
+        guard (1...50).contains(limit) else { throw DeezerIndependentSourceAdapterError.excessiveRows }
+        var count = 0
+        var candidates: [CatalogueCarrierCandidate] = []
+        for section in sections {
+            for item in section.items {
+                count += 1
+                guard count <= limit else { throw DeezerIndependentSourceAdapterError.excessiveRows }
+                guard case .song(let row) = item,
+                      let id = CatalogueCarrierID(playbackID: row.videoId),
+                      case .youtube = id else { continue }
+                let kind: CatalogueCarrierKind
+                if row.isVideo == true || ["MUSIC_VIDEO_TYPE_OMV","MUSIC_VIDEO_TYPE_UGC"].contains(row.musicVideoType ?? "") {
+                    kind = .video
+                } else if row.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" {
+                    kind = .studioAudio
+                } else { kind = .unknown }
+                // SongItem.isExplicit is nonoptional and legacy parsers may
+                // default absent evidence to false. Do not assert it here.
+                candidates.append(.init(playbackID:row.videoId,title:row.title,
+                    performers:row.artists.map(\.name),album:row.album,
+                    durationSeconds:row.duration > 0 ? row.duration : nil,
+                    isrc:row.isrc,explicit:nil,kind:kind))
+            }
+        }
+        return candidates
+    }
+
+    static func jioSaavn(_ rows: [MusicCatalogTrack], limit: Int) throws -> [CatalogueCarrierCandidate] {
+        guard (1...50).contains(limit), rows.count <= limit else {
+            throw DeezerIndependentSourceAdapterError.excessiveRows
+        }
+        return rows.compactMap { row in
+            guard row.id.source == .jiosaavn, row.isStreamable else { return nil }
+            // The existing model has no album or explicit fields. Never copy
+            // those values from Deezer to manufacture corroboration.
+            return .init(playbackID:row.id.storageKey,title:row.title,
+                performers:[row.artist],album:nil,
+                durationSeconds:row.durationSeconds > 0 ? row.durationSeconds : nil,
+                isrc:row.isrc,explicit:nil,kind:.declaredAudio)
+        }
+    }
+}
+
+extension DeezerIndependentAudioPreparation {
+    func prepareApolloTube(
+        selected: SongItem, expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        search: @MainActor (String, Int) async throws -> [SearchSection]
+    ) async throws -> DeezerIndependentCandidateHandoff {
+        try await prepare(selected:selected,source:.apolloTube,expected:expected,current:current) { request, limit in
+            let rows = try await search(DeezerIndependentSourceAdapter.query(request),limit)
+            try Task.checkCancellation()
+            return try DeezerIndependentSourceAdapter.apolloTube(rows,limit:limit)
+        }
+    }
+
+    func prepareJioSaavn(
+        selected: SongItem, expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        search: @MainActor (String, Int) async throws -> [MusicCatalogTrack]
+    ) async throws -> DeezerIndependentCandidateHandoff {
+        try await prepare(selected:selected,source:.jioSaavn,expected:expected,current:current) { request, limit in
+            let rows = try await search(DeezerIndependentSourceAdapter.query(request),limit)
+            try Task.checkCancellation()
+            return try DeezerIndependentSourceAdapter.jioSaavn(rows,limit:limit)
+        }
     }
 }

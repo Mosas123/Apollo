@@ -266,7 +266,92 @@ final class HandoffRig {
                 let calls = await f.calls
                 try check(calls == 0)
             }
-            print("D3.4B + D5.3C.3B.1 PASS: 20/20 cases")
+            try await test("real ApolloTube model bridge preserves canonical ID and accepts duplicate shelves") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                var carrier = r.selected
+                carrier.videoId = "AAAAAAAAAAA"
+                carrier.catalogID = nil
+                carrier.musicVideoType = "MUSIC_VIDEO_TYPE_ATV"
+                let row = carrier
+                let p = try await f.preparation.prepareApolloTube(selected:r.selected,expected:r.context,
+                    current:{r.context},search:{ query, limit in
+                        try check(query.contains("JACKBOYS") && query.contains("GANG GANG") && limit == 50)
+                        return [SearchSection(title:"Top result",items:[.song(row)]),
+                                SearchSection(title:"Songs",items:[.song(row)])]
+                    })
+                try check(p.catalogueSong.videoId == "deezer:track:9" && p.carrier.carrierID.playbackID == "AAAAAAAAAAA")
+            }
+            try await test("ApolloTube video and unknown typing not promoted") {
+                let r = try HandoffRig()
+                var row = r.selected
+                row.videoId = "AAAAAAAAAAA"
+                for type in ["MUSIC_VIDEO_TYPE_OMV","MUSIC_VIDEO_TYPE_UGC",nil] {
+                    row.musicVideoType = type
+                    let rows = try DeezerIndependentSourceAdapter.apolloTube([.init(title:"Songs",items:[.song(row)])],limit:50)
+                    try check(rows.count == 1 && rows[0].kind != .studioAudio && rows[0].explicit == nil)
+                }
+                row.musicVideoType = "MUSIC_VIDEO_TYPE_ATV"
+                row.isVideo = true
+                let rows = try DeezerIndependentSourceAdapter.apolloTube([.init(title:"Songs",items:[.song(row)])],limit:50)
+                try check(rows[0].kind == .video)
+            }
+            try await test("ApolloTube bound counts non-song and repeated rows") {
+                let r = try HandoffRig()
+                do {
+                    _ = try DeezerIndependentSourceAdapter.apolloTube([.init(title:"Songs",items:Array(repeating:.song(r.selected),count:51))],limit:50)
+                    throw HandoffLabError.assertion
+                } catch DeezerIndependentSourceAdapterError.excessiveRows {}
+            }
+            try await test("real JioSaavn model bridge preserves unknown evidence") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.high)
+                let row = MusicCatalogTrack(id:.init(source:.jiosaavn,rawValue:"track9"),title:"GANG GANG",
+                    artist:"JACKBOYS",durationSeconds:240,artworkURL:nil,permalinkURL:nil,isStreamable:true)
+                let converted = try DeezerIndependentSourceAdapter.jioSaavn([row],limit:50)
+                try check(converted.count == 1 && converted[0].album == nil && converted[0].explicit == nil && converted[0].isrc == nil)
+                let p = try await f.preparation.prepareJioSaavn(selected:r.selected,expected:r.context,current:{r.context},
+                    search:{ _, _ in [row] })
+                try check(p.carrier.carrierID.playbackID == "jiosaavn:track9" && p.catalogueSong.catalogID == "deezer:track:9")
+            }
+            try await test("JioSaavn wrong source and nonstreamable rows rejected") {
+                let a = MusicCatalogTrack(id:.init(source:.qobuz,rawValue:"9"),title:"GANG GANG",artist:"JACKBOYS",
+                    durationSeconds:240,artworkURL:nil,permalinkURL:nil,isStreamable:true)
+                let b = MusicCatalogTrack(id:.init(source:.jiosaavn,rawValue:"9"),title:"GANG GANG",artist:"JACKBOYS",
+                    durationSeconds:240,artworkURL:nil,permalinkURL:nil,isStreamable:false)
+                let rows = try DeezerIndependentSourceAdapter.jioSaavn([a,b],limit:50)
+                try check(rows.isEmpty)
+            }
+            try await test("missing duration and release are not manufactured") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.high)
+                let row = MusicCatalogTrack(id:.init(source:.jiosaavn,rawValue:"9"),title:"GANG GANG",artist:"JACKBOYS",
+                    durationSeconds:0,artworkURL:nil,permalinkURL:nil,isStreamable:true)
+                try await preparationRejected(.noMatch) {
+                    _ = try await f.preparation.prepareJioSaavn(selected:r.selected,expected:r.context,current:{r.context},
+                        search:{ _, _ in [row] })
+                }
+            }
+            try await test("effective Atmos flag does not block High or Off") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                for mode in [MusicQualityMode.high,.off] {
+                    let c = r.context
+                    r.context = .init(catalogueID:c.catalogueID,selectionGeneration:UUID(),configurationRevision:c.configurationRevision,
+                        enabledKeys:c.enabledKeys,mode:mode,preferHiRes:false,preferAtmos:true)
+                    let p = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                        expected:r.context,current:{r.context},search:{ _, _ in [candidate()] })
+                    try check(p.carrier.carrierID.playbackID == "AAAAAAAAAAA")
+                }
+            }
+            try await test("conflicting copies remain quarantined after exact deduplication") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                try await preparationRejected(.noMatch) {
+                    _ = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                        expected:r.context,current:{r.context},search:{ _, _ in [candidate(),candidate(),candidate(title:"Wrong song")] })
+                }
+            }
+            print("D3.4B + D5.3C.3B.1/B.2 PASS: 28/28 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
