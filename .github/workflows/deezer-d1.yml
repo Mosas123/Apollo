@@ -38,6 +38,8 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerLibraryReferences.swift'
       - 'Apollo/Catalog/Deezer/DeezerLibrarySnapshot.swift'
       - 'Apollo/Catalog/Deezer/DeezerScreenComposition.swift'
+      - 'Apollo/Catalog/Deezer/DeezerDetailComposition.swift'
+      - 'Apollo/Detail/DetailModels.swift'
       - 'scripts/deezer-d5-screens/**'
       - 'Apollo/Networking/Models/HomePage.swift'
       - 'scripts/deezer-d4-library/**'
@@ -240,6 +242,11 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerScreenComposition.swift Apollo/Networking/Models/HomePage.swift scripts/deezer-d5-screens/ScreenCompositionLab.swift -o "$RUNNER_TEMP/deezer-screens"
       - name: Run offline screen composition fixtures
         run: '"$RUNNER_TEMP/deezer-screens"'
+      - name: Compile actual detail models and editorial composition
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerScreenComposition.swift Apollo/Networking/Models/HomePage.swift Apollo/Catalog/Deezer/DeezerDetailComposition.swift Apollo/Detail/DetailModels.swift scripts/deezer-d5-screens/DetailCompositionLab.swift -o "$RUNNER_TEMP/deezer-detail-screens"
+      - name: Run offline detail and editorial fixtures
+        run: '"$RUNNER_TEMP/deezer-detail-screens"'
   integration-compile:
     name: D5.0 Full iOS compile and link (no IPA)
     needs: parser

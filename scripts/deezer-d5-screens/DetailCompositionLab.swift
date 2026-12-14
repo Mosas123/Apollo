@@ -1,0 +1,113 @@
+import Foundation
+
+enum DetailCompositionLabError: Error { case assertion(String) }
+actor DetailScreenFixture {
+    private(set) var paths: [String] = []
+    let privatePlaylist: Bool
+    let fail: String?
+    init(privatePlaylist: Bool = false, fail: String? = nil) { self.privatePlaylist = privatePlaylist; self.fail = fail }
+    func exchange(_ request: URLRequest) throws -> DeezerHTTPPayload {
+        let path = request.url?.path ?? ""
+        paths.append(path)
+        if path == fail { return .init(status:403,mimeType:"application/json",body:Data("{}".utf8)) }
+        let body: String
+        switch path {
+        case "/album/7": body = #"{"id":7,"title":"Album","artist":{"id":2,"name":"Album artist"},"nb_tracks":4,"release_date":"2025-01-01","cover_xl":"https://example.invalid/cover.jpg"}"#
+        case "/album/7/tracks": body = #"{"data":[{"id":9,"title":"First","duration":120},{"id":1,"title":"Second","artist":{"id":3,"name":"Guest"},"duration":90}],"total":4}"#
+        case "/playlist/4": body = privatePlaylist ? #"{"id":4,"title":"Private","public":false}"# : #"{"id":4,"title":"Public","public":true,"nb_tracks":2}"#
+        case "/playlist/4/tracks": body = #"{"data":[{"id":9,"title":"First"},{"id":9,"title":"First"}],"total":2}"#
+        case "/artist/2": body = #"{"id":2,"name":"Artist","nb_fan":123}"#
+        case "/artist/2/top": body = #"{"data":[{"id":9,"title":"First","artist":{"id":2,"name":"Artist"}}],"total":1}"#
+        case "/artist/2/albums": body = #"{"data":[{"id":7,"title":"Album","record_type":"album"},{"id":8,"title":"Single","record_type":"single"}],"total":3}"#
+        case "/artist/2/related": body = #"{"data":[{"id":3,"name":"Guest"}],"total":1}"#
+        case "/artist/2/playlists": body = #"{"data":[{"id":4,"title":"Public","public":true},{"id":5,"title":"Private","public":false}],"total":2}"#
+        case "/editorial/12/selection": body = #"{"data":[{"id":7,"title":"Pick"}],"total":1}"#
+        case "/editorial/12/releases": body = #"{"data":[{"id":8,"title":"New"}],"total":1}"#
+        default: throw DetailCompositionLabError.assertion("unexpected "+path)
+        }
+        return .init(status:200,mimeType:"application/json",body:Data(body.utf8))
+    }
+}
+@main struct DetailCompositionLab {
+    @MainActor static func make(_ f: DetailScreenFixture) -> DeezerDetailComposition {
+        .init(client:DeezerUnifiedCatalogue { try await f.exchange($0) })
+    }
+    @MainActor static func check(_ ok:Bool,_ note:String) throws { guard ok else { throw DetailCompositionLabError.assertion(note) } }
+    @MainActor static func test(_ name:String,_ body:@MainActor () async throws -> Void) async throws {
+        do { try await body(); print("PASS \(name)") }
+        catch { print("FAIL \(name): \(error)"); throw error }
+    }
+    @MainActor static func main() async {
+        do {
+            try await test("album detail preserves parent and partial page") {
+                let d = try await make(DetailScreenFixture()).album("deezer:album:7",limit:2)
+                try check(d.value.browseId == "deezer:album:7" && d.value.songCount == 4 && d.nextOffset == 2,"page")
+                try check(d.value.songs.map(\.videoId) == ["deezer:track:9","deezer:track:1"] && d.value.duration == 210,"order")
+                try check(d.value.songs.allSatisfy { $0.albumId == "deezer:album:7" } && d.value.year == 2025,"album")
+            }
+            try await test("sparse relation never invents performer credits") {
+                let d = try await make(DetailScreenFixture()).album("deezer:album:7",limit:2)
+                try check(d.value.songs[0].artists.isEmpty && d.value.songs[1].artists.first?.id == "deezer:artist:3","credits")
+            }
+            try await test("playlist preserves repeated recording positions") {
+                let d = try await make(DetailScreenFixture()).playlist("deezer:playlist:4",limit:2)
+                try check(d.nextOffset == nil && d.value.songs.map(\.videoId) == ["deezer:track:9","deezer:track:9"],"repeat")
+                try check(d.value.songs.allSatisfy { $0.albumId == nil },"unknown album")
+            }
+            try await test("private playlist never fetches relation") {
+                let f = DetailScreenFixture(privatePlaylist:true)
+                do { _ = try await make(f).playlist("deezer:playlist:4"); throw DetailCompositionLabError.assertion("accepted") }
+                catch CatalogError.unsupported {}
+                let p = await f.paths
+                try check(p == ["/playlist/4"],"no relation")
+            }
+            try await test("artist top discography related and public playlists") {
+                let d = try await make(DetailScreenFixture()).artist("deezer:artist:2",limit:2)
+                try check(d.value.browseId == "deezer:artist:2" && d.value.songs.count == 1,"artist")
+                try check(d.value.albums.map(\.browseId) == ["deezer:album:7"] && d.value.singles.map(\.browseId) == ["deezer:album:8"],"releases")
+                try check(d.value.relatedArtists.count == 1 && d.value.playlists.count == 1 && d.albumsNextOffset == 2,"relations")
+            }
+            try await test("editorial selections and releases remain separate") {
+                let f = DetailScreenFixture()
+                let sections = try await make(f).editorial(.editorial(12),limit:2)
+                try check(sections.map(\.title) == ["Editorial picks","New releases"],"sections")
+                try check(sections.flatMap(\.items).map(\.id) == ["deezer:album:7","deezer:album:8"],"ids")
+            }
+            try await test("genre cannot be used as editorial scope") {
+                let f = DetailScreenFixture()
+                do { _ = try await make(f).editorial(.genre(12)); throw DetailCompositionLabError.assertion("accepted") }
+                catch CatalogError.invalidResponse {}
+                let p = await f.paths
+                try check(p.isEmpty,"no exchange")
+            }
+            try await test("wrong detail kind and noncanonical IDs fail before exchange") {
+                let f = DetailScreenFixture(), d = make(f)
+                for key in ["deezer:artist:7","deezer:album:07","deezer:album:0","spotify:album:7"] {
+                    do { _ = try await d.album(key); throw DetailCompositionLabError.assertion("accepted") }
+                    catch CatalogError.invalidResponse {}
+                }
+                let p = await f.paths
+                try check(p.isEmpty,"no exchange")
+            }
+            try await test("relation denial propagates without fallback") {
+                let f = DetailScreenFixture(fail:"/album/7/tracks")
+                do { _ = try await make(f).album("deezer:album:7"); throw DetailCompositionLabError.assertion("accepted") }
+                catch DeezerHTTPError.http(403) {}
+                let p = await f.paths
+                try check(p == ["/album/7","/album/7/tracks"],"no fallback")
+            }
+            try await test("cancelled detail never starts exchange") {
+                let f = DetailScreenFixture(), d = make(f)
+                let task = Task { @MainActor in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    do { _ = try await d.artist("deezer:artist:2"); throw DetailCompositionLabError.assertion("accepted") }
+                    catch is CancellationError {}
+                }
+                try await task.value
+                let p = await f.paths
+                try check(p.isEmpty,"cancelled")
+            }
+            print("D5.1B PASS: 10/10 cases")
+        } catch { print("D5.1B FAIL \(error)"); exit(1) }
+    }
+}

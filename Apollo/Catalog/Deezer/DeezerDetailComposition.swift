@@ -1,0 +1,135 @@
+import Foundation
+
+/// First-page projection, not a complete collection or a playback queue.
+struct DeezerCollectionProjection<Value> {
+    let value: Value
+    let nextOffset: Int?
+    let reachedOffsetBound: Bool
+}
+
+struct DeezerArtistProjection {
+    let value: ArtistDetailInfo
+    let topNextOffset: Int?
+    let albumsNextOffset: Int?
+    let relatedNextOffset: Int?
+    let playlistsNextOffset: Int?
+}
+
+/// Injected composition only. No runtime screen activation or transport.
+@MainActor
+struct DeezerDetailComposition {
+    let client: DeezerUnifiedCatalogue
+
+    static func rawID(_ key: String, kind: DeezerSearchKind) throws -> Int64 {
+        let prefix = "deezer:\(kind.rawValue):"
+        guard key.hasPrefix(prefix) else { throw CatalogError.invalidResponse }
+        let raw = String(key.dropFirst(prefix.count))
+        guard let id = Int64(raw), id > 0, String(id) == raw else { throw CatalogError.invalidResponse }
+        return id
+    }
+
+    private func song(_ row: DeezerDetailTrackRow, parent: CatalogAlbumRef? = nil) throws -> SongItem {
+        // Parent album metadata is known for album relations. Never invent
+        // performer credits from the album artist, or an album for a playlist.
+        let album = row.album.map {
+            CatalogAlbumRef(id: DeezerApolloMapper.id(.album,$0.id), title:$0.title,
+                            artworkURL:DeezerApolloMapper.artwork($0.coverXL) ?? DeezerApolloMapper.artwork($0.coverBig))
+        } ?? parent
+        let track = CatalogTrack(id:DeezerApolloMapper.id(.track,row.id),source:.deezer,title:row.title,
+            artists:row.artist.map { [DeezerApolloMapper.artist($0)] } ?? [],album:album,
+            durationMS:(row.duration ?? 0) * 1000,isrc:DeezerApolloMapper.normalizedISRC(row.isrc),
+            artworkURL:album?.artworkURL ?? parent?.artworkURL,externalURL:nil,isExplicit:row.explicitLyrics ?? true)
+        return try DeezerCatalogueUIMapper.song(from:track)
+    }
+
+    private func duration(_ songs: [SongItem]) throws -> Int {
+        var sum = 0
+        for song in songs {
+            let (next, overflow) = sum.addingReportingOverflow(song.duration)
+            guard !overflow else { throw CatalogError.invalidResponse }
+            sum = next
+        }
+        return sum
+    }
+
+    func album(_ key: String, limit: Int = 50) async throws -> DeezerCollectionProjection<AlbumDetailInfo> {
+        let id = try Self.rawID(key,kind:.album), window = try DeezerPageWindow(limit:limit)
+        try Task.checkCancellation()
+        guard case .album(let a) = try await client.detail(.album,id:id) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        guard case .relationTracks(let page) = try await client.discover(.albumTracks(id:id),window:window) else {
+            throw CatalogError.invalidResponse
+        }
+        try Task.checkCancellation()
+        let cover = DeezerApolloMapper.artwork(a.coverXL) ?? DeezerApolloMapper.artwork(a.coverBig)
+        let parent = CatalogAlbumRef(id:key,title:a.title,artworkURL:cover)
+        let songs = try page.items.map { try song($0,parent:parent) }
+        let artists = a.artist.map { [YTArtist(name:$0.name,id:DeezerApolloMapper.id(.artist,$0.id))] } ?? []
+        let value = AlbumDetailInfo(title:a.title,artists:artists,
+            year:a.releaseDate.flatMap { Int($0.prefix(4)) }.flatMap { (1901...2099).contains($0) ? $0 : nil },
+            songCount:page.total ?? a.trackCount ?? songs.count,duration:try duration(songs),
+            thumbnailUrl:cover?.absoluteString,playlistId:nil,browseId:key,songs:songs,
+            genre:a.genres?.data.first(where: { $0.id > 0 })?.name)
+        return .init(value:value,nextOffset:page.nextOffset,reachedOffsetBound:page.reachedOffsetBound)
+    }
+
+    func playlist(_ key: String, limit: Int = 50) async throws -> DeezerCollectionProjection<PlaylistDetailInfo> {
+        let id = try Self.rawID(key,kind:.playlist), window = try DeezerPageWindow(limit:limit)
+        try Task.checkCancellation()
+        guard case .playlist(let p) = try await client.detail(.playlist,id:id), p.isPublic == true else {
+            throw CatalogError.unsupported
+        }
+        try Task.checkCancellation()
+        guard case .relationTracks(let page) = try await client.discover(.playlistTracks(id:id),window:window) else {
+            throw CatalogError.invalidResponse
+        }
+        try Task.checkCancellation()
+        let songs = try page.items.map { try song($0) }
+        let value = PlaylistDetailInfo(title:p.title,authorName:nil,authorBrowseId:nil,authorAvatarUrl:nil,
+            descriptionText:nil,songCount:page.total ?? p.trackCount ?? songs.count,duration:try duration(songs),
+            thumbnailUrl:nil,playlistId:key,songs:songs)
+        return .init(value:value,nextOffset:page.nextOffset,reachedOffsetBound:page.reachedOffsetBound)
+    }
+
+    func artist(_ key: String, limit: Int = 20) async throws -> DeezerArtistProjection {
+        let id = try Self.rawID(key,kind:.artist), w = try DeezerPageWindow(limit:limit)
+        try Task.checkCancellation()
+        guard case .artist(let a) = try await client.detail(.artist,id:id) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        guard case .tracks(let top) = try await client.discover(.artistTop(id:id),window:w) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        guard case .albums(let releases) = try await client.discover(.artistAlbums(id:id),window:w) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        guard case .artists(let related) = try await client.discover(.artistRelated(id:id),window:w) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        guard case .playlists(let lists) = try await client.discover(.artistPlaylists(id:id),window:w) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        let songs = try top.items.map { try DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) }
+        let albums = try releases.items.filter { $0.recordType?.lowercased() != "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
+        let singles = try releases.items.filter { $0.recordType?.lowercased() == "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
+        let artists = try related.items.map { try DeezerCatalogueUIMapper.artist(from:DeezerApolloMapper.artist($0)) }
+        let playlists = try lists.items.filter { $0.isPublic == true }.map { try DeezerCatalogueUIMapper.playlist(from:DeezerApolloMapper.playlist($0)) }
+        let cover = DeezerApolloMapper.artwork(a.pictureXL)?.absoluteString
+        let value = ArtistDetailInfo(name:a.name,thumbnailUrl:cover,subscriberCountText:a.fanCount.map { "\($0) fans" },
+            descriptionText:nil,isSubscribed:false,browseId:key,songs:songs,albums:albums,singles:singles,
+            playlists:playlists,relatedArtists:artists,heroImageResolved:true)
+        return .init(value:value,topNextOffset:top.nextOffset,albumsNextOffset:releases.nextOffset,
+                     relatedNextOffset:related.nextOffset,playlistsNextOffset:lists.nextOffset)
+    }
+
+    /// Editorial IDs are not genre IDs. Explicit scope only; no fabricated
+    /// personalized feed or inferred mapping between directories.
+    func editorial(_ scope: DeezerExploreScope, limit: Int = 20) async throws -> [HomePage.Section] {
+        guard case .editorial(let id) = scope, id >= 0 else { throw CatalogError.invalidResponse }
+        let w = try DeezerPageWindow(limit:limit)
+        try Task.checkCancellation()
+        guard case .albums(let selection) = try await client.discover(.editorialSelection(id:id),window:w) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        guard case .albums(let releases) = try await client.discover(.editorialReleases(id:id),window:w) else { throw CatalogError.invalidResponse }
+        try Task.checkCancellation()
+        return try [("Editorial picks",selection.items),("New releases",releases.items)].compactMap { title, items in
+            guard !items.isEmpty else { return nil }
+            return HomePage.Section(title:title,items:try items.map { .album(try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0))) })
+        }
+    }
+}
