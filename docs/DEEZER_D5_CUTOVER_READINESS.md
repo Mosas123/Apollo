@@ -29,3 +29,7 @@ Existing Nightly uses macos-26, latest-stable Xcode, FFmpegKit v9.0.2 and build_
 5. D5.4: remove unused Spotify session/GraphQL/provider dependencies only after replacement works; verify source inventory, full compile and device QA. Preserve unrelated data and S5 behavior. No destructive reset or migration table.
 
 This is a readiness report, not an assertion that any D5 runtime replacement is complete. The existing live Spotify path remains unchanged in this commit. Full compilation is pending.
+
+## D5.0 result
+
+#44 / 49275312983: parser and full iOS compile/link SUCCESS, Xcode 26.6, engine pin checked out as required, no IPA. D5.1A fixture screen composition now prepared; runtime view models remain unchanged.
