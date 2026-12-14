@@ -1,10 +1,11 @@
-name: Deezer D1.1 Swift parser
+name: Deezer D1 Swift parser and HTTP
 on:
   push:
     branches: [deezer-new-way]
     paths:
       - '.github/workflows/deezer-d1.yml'
       - 'scripts/deezer-d1/**'
+      - 'scripts/deezer-d1-http/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,3 +24,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1/main.swift -o "$RUNNER_TEMP/deezer-parser"
       - name: Run offline fixtures
         run: '"$RUNNER_TEMP/deezer-parser"'
+      - name: Compile standalone HTTP lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-http/DeezerTrackHTTPClient.swift scripts/deezer-d1-http/TransportLab.swift -o "$RUNNER_TEMP/deezer-http"
+      - name: Run offline HTTP fixtures
+        run: '"$RUNNER_TEMP/deezer-http"'
