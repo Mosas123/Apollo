@@ -13,6 +13,8 @@ on:
       - 'scripts/deezer-d1-unified/**'
       - 'scripts/deezer-d1-adapter/**'
       - 'scripts/deezer-d1-audit/**'
+      - 'scripts/deezer-d1-identity/**'
+      - 'Apollo/Core/MusicSources/MusicCatalog.swift'
       - 'Apollo/Catalog/CatalogModels.swift'
       - 'Apollo/Catalog/CatalogProvider.swift'
   workflow_dispatch:
@@ -82,3 +84,8 @@ jobs:
         run: '"$RUNNER_TEMP/deezer-adapter"'
       - name: Audit working branch integration and S5 isolation
         run: python3 scripts/deezer-d1-audit/inventory.py
+      - name: Compile standalone catalogue identity lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Core/MusicSources/MusicCatalog.swift scripts/deezer-d1-identity/ApolloQualifiedCatalogueID.swift scripts/deezer-d1-identity/IdentityLab.swift -o "$RUNNER_TEMP/deezer-identity"
+      - name: Run offline catalogue identity fixtures
+        run: '"$RUNNER_TEMP/deezer-identity"'
