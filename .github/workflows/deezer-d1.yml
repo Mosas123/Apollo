@@ -1,0 +1,25 @@
+name: Deezer D1.1 Swift parser
+on:
+  push:
+    branches: [deezer-new-way]
+    paths:
+      - '.github/workflows/deezer-d1.yml'
+      - 'scripts/deezer-d1/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parser:
+    if: github.ref == 'refs/heads/deezer-new-way'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile standalone Swift 6 lab
+        run: |
+          swiftc --version
+          swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1/main.swift -o "$RUNNER_TEMP/deezer-parser"
+      - name: Run offline fixtures
+        run: '"$RUNNER_TEMP/deezer-parser"'
