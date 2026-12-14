@@ -3,7 +3,7 @@ Base: e86ea446f801f5a1e7ab4af5fabf1676a127fd81 (fix/apollo-playback-stability-20
 Branch: deezer-new-way. Scope: Apollo iOS only.
 Goal: remove Spotify as a runtime music catalogue dependency, not merely hide it behind another forced session. Keep legacy Spotify identifiers/imports readable during migration; no Spotify network fallback in the final music path.
 
-## D0 — inventory and evidence (offline PASS; live access BLOCKED)
+## D0 — inventory and evidence (offline PASS; browser evidence PASS; CI live BLOCKED)
 - [x] Isolate from S5 fixes; no changes to main, ApoloEngine, ApoloFF or gapless.
 - [x] Inspect CatalogModels, SpotifyCatalogProvider, SpotifyAnonymousSession/TOTP/Pathfinder search references, Home/Explore, identity and radio dependencies.
 - [x] Existing DeezerRadioClient already uses public artist search, related, radio, ISRC track lookup and album genres; MetadataResolver and AlbumCoverStore already use Deezer. Reuse proven matching and cache patterns, not the current silent-error behavior or first-result artist fallback.
@@ -13,7 +13,8 @@ Goal: remove Spotify as a runtime music catalogue dependency, not merely hide it
 - [ ] Review current Deezer developer terms and permission for distribution; public accessibility is not a license. New application registration remains closed as of late November 2026. No private APIs, credentials, impersonation or attempts to bypass access limits.
 
 - [x] User-reported iPhone browser smoke test (2026-12-14): `https://api.deezer.com/search?q=travis%20scott` returned JSON containing songs. This differs from the CI `/search/track` request. No raw payload, headers, authentication state or native URLSession trace inspected. This establishes reported browser availability only, not native app permission or a general CI/IP restriction.
-- [ ] Compare the exact public `/search/track?q=Travis%20Scott%20JACKBOYS&limit=5` request in the ordinary iPhone browser; stop if denied. Keep D0 partially blocked pending native client validation and terms review; use offline fixtures for CI, not workarounds to the 403.
+- [x] User supplied iPhone Safari screenshot in response to exact `/search/track?q=Travis%20Scott%20JACKBOYS&limit=5` test (2026-12-14). Visible JSON includes DUMBO, track ID 3457399831, ISRC USSM12503074, readable true, duration 238 seconds, explicit_lyrics true, rank 724459, artist Travis Scott ID 4495513, artist picture_xl 1000x1000, album JACKBOYS 2 ID 787248701, cover variants, title_short/title_version and preview field. Screenshot shows host but not full query or HTTP headers; no raw payload or native client trace. Search response can include ISRC directly, unlike current SpotifyCatalogProvider search mapping (isrc nil). Do not persist signed preview URL or treat it as full audio. 
+- [ ] Next: isolated offline Swift DTO/parser tests using minimal synthetic JSON shaped like observed fields, including optional ISRC, explicit/readable, duration conversion, numeric IDs, unknown fields, API error envelopes and missing optional fields. Then validate normal native URLSession access and terms before any runtime catalogue activation. CI live 403 remains unresolved; do not attempt to evade it.
 
 ## D1 — provider contract
 Add typed Deezer catalogue adapter behind a development-only selection, stable provider-qualified IDs (deezer:track/album/artist/playlist or equivalent after auditing existing conventions), bounded URLSession transport, cancellation, cache/TTL, distinguish empty results from errors, explicit filtering, region availability, track detail ISRC/contributors when available. No Spotify fallback in Deezer mode. Test fixtures and exhaustive CatalogSource switches before enabling.
