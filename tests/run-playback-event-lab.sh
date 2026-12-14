@@ -312,4 +312,16 @@ SWIFT
 swiftc -parse-as-library -swift-version 6 "$work/PodcastArtworkExtract.swift" "$work/PodcastArtworkChecks.swift" -o "$work/PodcastArtworkChecks"
 "$work/PodcastArtworkChecks"
 grep -Fq 'guard MusicArtworkSelectionPolicy.needsPodcastShowArtwork(thumb) else { return }' "$root/Apollo/Audio/NowPlaying.swift"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1 finalDispatch=1 podcastArtwork=1'
+# Reuse historical PR artwork/matching suite, without counting overlapping cases twice.
+swiftc -parse-as-library \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift" \
+  "$root/tests/Playback/StudioAudioMatchChecks.swift" \
+  -o "$work/StudioAudioMatchChecks"
+"$work/StudioAudioMatchChecks"
+echo 'ARTWORK_HISTORICAL_POLICY_PASS suites=1'
+# The latest CDN request owns both successful and failed async publications.
+test "$(grep -Fc 'artworkCDNRequestID == requestID' "$root/Apollo/Audio/NowPlaying.swift")" -eq 3
+grep -Fq 'artworkCDNRequestID = requestID' "$root/Apollo/Audio/NowPlaying.swift"
+echo 'ARTWORK_CDN_OWNERSHIP_STATIC_PASS'
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1 finalDispatch=1 podcastArtwork=1 artworkHistorical=1 artworkOwnership=1'
