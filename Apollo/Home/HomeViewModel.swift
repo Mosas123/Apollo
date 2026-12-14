@@ -36,6 +36,17 @@ final class HomeViewModel {
 
     private let cleanup = HomeViewModelCleanup()
 
+    // Explicit experimental composition only. No default live client.
+    private var deezerDiscovery: DeezerProgressiveDiscovery?
+    private var deezerLoading = false
+    var usesDeezerCatalogue: Bool { deezerDiscovery != nil }
+
+    convenience init(deezerDiscovery: DeezerProgressiveDiscovery) {
+        self.init()
+        self.deezerDiscovery = deezerDiscovery
+    }
+
+
     deinit {
         if let observer = cleanup.notificationObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -60,6 +71,11 @@ final class HomeViewModel {
     private nonisolated func refreshLocalSections() {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            if self.usesDeezerCatalogue {
+                await self.storeDeezerLocalSections()
+                self.mergeSections()
+                return
+            }
             let settings = SettingsStore.shared
             async let qp: HomeSection = settings.showQuickPicks
                 ? await personalization.buildQuickPicks(limit: settings.topListsLength)
@@ -105,6 +121,7 @@ final class HomeViewModel {
     }
 
     func refresh() async {
+        if usesDeezerCatalogue && deezerLoading { return }
         guard !isRefreshing else { return }
         isRefreshing = true
         cachedLocalSections = []
@@ -126,6 +143,10 @@ final class HomeViewModel {
     // MARK: - Home Data Loading
 
     private func load() async {
+        if let deezerDiscovery {
+            await loadDeezer(deezerDiscovery)
+            return
+        }
         loadGeneration += 1
         let generation = loadGeneration
         isLoading = true
@@ -153,6 +174,56 @@ final class HomeViewModel {
         guard generation == loadGeneration else { return }
         mergeSections()
         isLoading = false
+    }
+
+    // Read local display rows without launching legacy remote enrichment.
+    private func storeDeezerLocalSections() async {
+        let db = DatabaseService.shared
+        let settings = SettingsStore.shared
+        let liked = settings.showQuickPicks
+            ? (try? await db.fetchLikedSongs()) ?? [] : []
+        let recent = (try? await db.fetchRecentSongs(days: 30, limit: 6)) ?? []
+        let forgotten = (try? await db.fetchForgottenFavorites(days: 60, limit: 10)) ?? []
+        let picks = Array(liked.shuffled().prefix(max(1, settings.topListsLength)))
+        cachedLocalSections = [
+            .quickPicks(items: picks.toSongItems().map(YTItem.song)),
+            .keepListening(items: recent.toSongItems().map(YTItem.song)),
+            .forgottenFavorites(items: forgotten.toSongItems().map(YTItem.song))
+        ].filter { !$0.items.isEmpty }
+    }
+
+    private func loadDeezer(_ discovery: DeezerProgressiveDiscovery) async {
+        guard !deezerLoading, !Task.isCancelled else { return }
+        deezerLoading = true
+        defer { deezerLoading = false; isLoading = false }
+        loadGeneration += 1
+        cleanup.chipTask?.cancel()
+        previousHomePage = nil
+        selectedChip = nil
+        isLoading = true
+        error = nil
+        cachedPhase2Sections = []
+        homePage = HomePage(chips: [], sections: [], continuation: nil)
+        await storeDeezerLocalSections()
+        mergeSections()
+        if !homeSections.isEmpty { isLoading = false }
+        do {
+            try Task.checkCancellation()
+            try await discovery.load(editorialID: 0, includeGenres: false, asOf: Date()) { update in
+                guard !Task.isCancelled else { return }
+                if case .shelf(_, let shelf) = update, !shelf.items.isEmpty {
+                    homePage?.sections.append(shelf)
+                    mergeSections()
+                    if !homeSections.isEmpty { isLoading = false }
+                }
+            }
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            // Keep only completed rows; cancellation is not a provider error.
+        } catch {
+            self.error = error
+        }
+        mergeSections()
     }
 
     private func ensureQuickPicksAvailable(generation: Int) async {
@@ -290,6 +361,7 @@ final class HomeViewModel {
     }
 
     func toggleChip(_ chip: HomePage.Chip?) {
+        guard !usesDeezerCatalogue else { return }
         cleanup.chipTask?.cancel()
         if chip == nil || chip?.title == selectedChip?.title {
             homePage = previousHomePage
@@ -331,6 +403,7 @@ final class HomeViewModel {
     }
 
     func loadMoreIfNeeded(currentIndex: Int, total: Int) {
+        guard !usesDeezerCatalogue else { return }
         guard total - currentIndex <= 3,
               let continuation = homePage?.continuation,
               !isLoadingMore else { return }

@@ -130,6 +130,15 @@ final class SearchViewModel {
     private static let sortKey = "Search.sort"
     private static let maxHistoryEntries = 20
 
+    private var deezerScreen: DeezerScreenComposition?
+    private var deezerRequestID = UUID()
+    var usesDeezerCatalogue: Bool { deezerScreen != nil }
+
+    convenience init(deezerScreen: DeezerScreenComposition) {
+        self.init()
+        self.deezerScreen = deezerScreen
+    }
+
     init() {
         let raw = UserDefaults.standard.string(forKey: Self.sortKey)
         sort = SearchSort(rawValue: raw ?? "") ?? .relevant
@@ -331,6 +340,10 @@ final class SearchViewModel {
     }
 
     private func fetchResults(for query: String) async {
+        if let deezerScreen {
+            await fetchDeezerResults(for: query, screen: deezerScreen)
+            return
+        }
         isFetching = true
         defer { isFetching = false }
         audiusTracks = []
@@ -382,6 +395,51 @@ final class SearchViewModel {
         }
 
         updateResultPhase()
+    }
+
+    private func fetchDeezerResults(for query: String, screen: DeezerScreenComposition) async {
+        guard !Task.isCancelled, query == submittedQuery else { return }
+        let requestID = UUID()
+        deezerRequestID = requestID
+        isFetching = true
+        isFallbackMode = false
+        defer {
+            if deezerRequestID == requestID { isFetching = false }
+        }
+        async let localResults = try? SearchService.shared.localSearch(query: query)
+        do {
+            let sections = try await screen.search(query: query)
+            guard !Task.isCancelled, deezerRequestID == requestID, query == submittedQuery else { return }
+            resultCache[query] = sections
+            cacheOrder.removeAll { $0 == query }
+            cacheOrder.append(query)
+            if cacheOrder.count > 20 {
+                resultCache.removeValue(forKey: cacheOrder.removeFirst())
+            }
+            results = sections
+            error = nil
+        } catch {
+            guard !Task.isCancelled, deezerRequestID == requestID, query == submittedQuery else { return }
+            self.error = error
+        }
+        let local = await localResults
+        guard !Task.isCancelled, deezerRequestID == requestID, query == submittedQuery else { return }
+        if let local {
+            localSongs = local.songs
+            localArtists = local.artists
+            localAlbums = local.albums
+            localPlaylists = local.playlists
+        }
+        // A real local match remains accessible even when the remote music
+        // catalogue is unavailable. It is not an alternate remote catalogue.
+        let hasLocal = !localSongs.isEmpty || !localArtists.isEmpty ||
+            !localAlbums.isEmpty || !localPlaylists.isEmpty
+        if results.isEmpty && hasLocal {
+            isShowingLibrary = true
+            phase = .results
+        } else {
+            updateResultPhase()
+        }
     }
 
     /// Music Add-ons (Stremio, read-only): search every enabled addon and map
@@ -447,6 +505,8 @@ final class SearchViewModel {
     private func extractHero() {
         heroArtist = nil
         heroSongs = []
+        // Deezer artist rows are ordinary results, not a provider-declared hero.
+        guard !usesDeezerCatalogue else { return }
         guard let index = results.firstIndex(where: { section in
             if case .artist = section.items.first { return true }
             return false
@@ -591,6 +651,10 @@ final class SearchViewModel {
     // MARK: - Private helpers
 
     private func cancelTasks() {
+        if usesDeezerCatalogue {
+            deezerRequestID = UUID()
+            isFetching = false
+        }
         fetchTask?.cancel()
         suggestionTask?.cancel()
     }

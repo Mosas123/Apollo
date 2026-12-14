@@ -12,7 +12,7 @@ import SwiftUI
 struct HomeScreenView: View {
     @Environment(SettingsStore.self) private var settings
     @ObservedObject private var router = AppRouter.shared
-    @State private var viewModel = HomeViewModel()
+    @State private var viewModel: HomeViewModel
     private let accountState = AccountSheetState.shared
 
     @State private var pendingRoute: DetailRoute?
@@ -58,6 +58,10 @@ struct HomeScreenView: View {
         )
     }
 
+    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {
+        _viewModel = State(initialValue: deezerDiscovery.map { HomeViewModel(deezerDiscovery: $0) } ?? HomeViewModel())
+    }
+
     var body: some View {
         NavigationStack(path: $router.homePath) {
             ZStack(alignment: .top) {
@@ -67,7 +71,7 @@ struct HomeScreenView: View {
                 Group {
                     if viewModel.isLoading {
                         loadingContent
-                    } else if let error = viewModel.error {
+                    } else if let error = viewModel.error, !viewModel.usesDeezerCatalogue || viewModel.homeSections.isEmpty {
                         errorView(error)
                     } else {
                         homescreenContent
@@ -165,7 +169,14 @@ struct HomeScreenView: View {
                             .padding(.top, 28)
                     }
 
-                    Text("Catalogue data from Spotify · Audio by YouTube")
+                    if viewModel.usesDeezerCatalogue && viewModel.error != nil {
+                        Text("Some Home sections could not be loaded.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal)
+                    }
+
+                    Text(viewModel.usesDeezerCatalogue ? "Music metadata from Deezer · Independent audio sources" : "Catalogue data from Spotify · Audio by YouTube")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity)

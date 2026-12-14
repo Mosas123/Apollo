@@ -14,7 +14,7 @@ private struct SearchBarHeightKey: PreferenceKey {
 
 struct SearchView: View {
     @Environment(SettingsStore.self) private var settings
-    @State private var viewModel = SearchViewModel()
+    @State private var viewModel: SearchViewModel
     @ObservedObject private var router = AppRouter.shared
     @FocusState private var fieldFocused: Bool
 
@@ -23,6 +23,10 @@ struct SearchView: View {
     @State private var headerHeight: CGFloat = 60
     @State private var searchBarHeight: CGFloat = 60
     private let accountState = AccountSheetState.shared
+
+    init(deezerScreen: DeezerScreenComposition? = nil) {
+        _viewModel = State(initialValue: deezerScreen.map { SearchViewModel(deezerScreen: $0) } ?? SearchViewModel())
+    }
 
     var body: some View {
         NavigationStack(path: $router.searchPath) {
@@ -288,6 +292,13 @@ struct SearchView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 suggestionRows
+                if viewModel.usesDeezerCatalogue && viewModel.error != nil {
+                    Text("Music catalogue unavailable · local or previously loaded results")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
+                }
                 if viewModel.isFallbackMode {
                     Text("Spotify is unavailable · showing fallback sources")
                         .font(.caption)
