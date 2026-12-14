@@ -1,4 +1,6 @@
 import Foundation
+import AVFoundation
+import AudioToolbox
 
 enum DeezerCarrierHandoffError: Error, Equatable {
     case invalidSelection, staleContext, evidenceChanged, expiredOrIneligible
@@ -462,5 +464,75 @@ enum DeezerMediaAdmission {
             guard lossy else { throw DeezerMediaAdmissionError.qualityMismatch }
         case .auto: break
         }
+    }
+}
+
+
+/// D5.3C.3B.4: inspect an already-authorized, local native FLAC asset.
+/// No download, URLSession, provider access, arbitrary stream fetch or player.
+/// Only a bounded prefix and a bounded initial decode are checked; this does
+/// not certify the whole file, recording identity or mastering provenance.
+enum DeezerLocalMediaInspectionError: Error, Equatable {
+    case notLocalRegularFile, sizeOutOfBounds, invalidFLACHeader, inconsistentFormat
+    case noDecodedAudio
+}
+
+enum DeezerLocalFLACInspector {
+    static func observe(_ url: URL) throws -> DeezerObservedAudio {
+        try Task.checkCancellation()
+        guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        guard let size = info.fileSize, (43...(256 * 1024 * 1024)).contains(size) else {
+            throw DeezerLocalMediaInspectionError.sizeOutOfBounds
+        }
+        // FLAC STREAMINFO stores the original encoded bit depth; AVAudioFile's
+        // processing format can be Float32 even for CD, so never use that.
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        let header = try handle.read(upToCount:42) ?? Data()
+        let bytes = Array(header)
+        guard bytes.count == 42,
+              Array(bytes[0..<4]) == [0x66,0x4c,0x61,0x43],
+              bytes[4] & 0x7f == 0,
+              bytes[5] == 0, bytes[6] == 0, bytes[7] == 34
+        else { throw DeezerLocalMediaInspectionError.invalidFLACHeader }
+        let minimumBlock = Int(bytes[8]) << 8 | Int(bytes[9])
+        let maximumBlock = Int(bytes[10]) << 8 | Int(bytes[11])
+        var packed: UInt64 = 0
+        for byte in bytes[18..<26] { packed = (packed << 8) | UInt64(byte) }
+        let rate = Int((packed >> 44) & 0xfffff)
+        let channels = Int((packed >> 41) & 7) + 1
+        let bits = Int((packed >> 36) & 31) + 1
+        let totalFrames = packed & 0xfffffffff
+        guard minimumBlock >= 16, maximumBlock >= minimumBlock,
+              (8000...384000).contains(rate), (8...32).contains(bits),
+              totalFrames > 0
+        else { throw DeezerLocalMediaInspectionError.invalidFLACHeader }
+
+        try Task.checkCancellation()
+        // Independent system parser and bounded initial PCM decode. Reject
+        // a plausible header if the media cannot actually be opened/read.
+        let file = try AVAudioFile(forReading:url)
+        let encoded = file.fileFormat
+        let processing = file.processingFormat
+        guard encoded.streamDescription.pointee.mFormatID == kAudioFormatFLAC,
+              encoded.sampleRate == Double(rate), encoded.channelCount == AVAudioChannelCount(channels),
+              processing.sampleRate == Double(rate), processing.channelCount == AVAudioChannelCount(channels),
+              file.length > 0, UInt64(file.length) == totalFrames
+        else { throw DeezerLocalMediaInspectionError.inconsistentFormat }
+        let frames = AVAudioFrameCount(min(totalFrames,4096))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat:processing,frameCapacity:frames) else {
+            throw DeezerLocalMediaInspectionError.noDecodedAudio
+        }
+        try file.read(into:buffer,frameCount:frames)
+        guard buffer.frameLength == frames else { throw DeezerLocalMediaInspectionError.noDecodedAudio }
+        try Task.checkCancellation()
+        return .init(codec:.flac,sampleRateHz:rate,bitDepth:bits,channels:channels,
+                     durationSeconds:Double(totalFrames) / Double(rate),hasVerifiedAtmos:false)
     }
 }

@@ -459,7 +459,61 @@ final class HandoffRig {
                 r.change(generation:true)
                 try await mediaRejected(.staleContext) { try a.revalidate(current:r.context,now:r.now) }
             }
-            print("D3.4B + D5.3C.3B.1/B.2/B.3 PASS: 38/38 cases")
+            try await test("native FLAC inspector reads and decodes actual CD fixture") {
+                try withFLACFixture(cdFLAC) { url in
+                    let a = try DeezerLocalFLACInspector.observe(url)
+                    try check(a.codec == .flac && a.sampleRateHz == 44100 && a.bitDepth == 16 &&
+                        a.channels == 2 && abs(a.durationSeconds - 0.1) < 0.000001 && !a.hasVerifiedAtmos)
+                }
+            }
+            try await test("native FLAC inspector observes actual 24-bit HiRes source") {
+                try withFLACFixture(hiResFLAC) { url in
+                    let a = try DeezerLocalFLACInspector.observe(url)
+                    try check(a.codec == .flac && a.sampleRateHz == 96000 && a.bitDepth == 24 &&
+                        a.channels == 2 && abs(a.durationSeconds - 0.1) < 0.000001)
+                }
+            }
+            try await test("non-FLAC bytes cannot be promoted by file extension") {
+                try withFLACFixture(Data(repeating:0,count:128)) { url in
+                    do {
+                        _ = try DeezerLocalFLACInspector.observe(url)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.invalidFLACHeader {}
+                }
+            }
+            try await test("real FLAC header without frames cannot be admitted") {
+                try withFLACFixture(Data(cdFLAC.prefix(86))) { url in
+                    var rejected = false
+                    do { _ = try DeezerLocalFLACInspector.observe(url) }
+                    catch { rejected = true }
+                    try check(rejected)
+                }
+            }
+            try await test("remote URL and symbolic link fail local inspection boundary") {
+                do {
+                    _ = try DeezerLocalFLACInspector.observe(URL(string:"https://example.invalid/audio.flac")!)
+                    throw HandoffLabError.assertion
+                } catch DeezerLocalMediaInspectionError.notLocalRegularFile {}
+                try withFLACFixture(cdFLAC) { url in
+                    let link = url.deletingLastPathComponent().appendingPathComponent("link.flac")
+                    try FileManager.default.createSymbolicLink(at:link,withDestinationURL:url)
+                    do {
+                        _ = try DeezerLocalFLACInspector.observe(link)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.notLocalRegularFile {}
+                }
+            }
+            try await test("actual decoded fixture duration cannot substitute full track") {
+                let r = try HandoffRig()
+                let p = try r.prepare(await r.resolve())
+                let observed = try withFLACFixture(cdFLAC) { try DeezerLocalFLACInspector.observe($0) }
+                try await mediaRejected(.durationMismatch) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                        receipt($0,observed:observed,expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4 PASS: 44/44 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -513,5 +567,25 @@ private extension CarrierHandoffLab {
                                          _ body: @MainActor () async throws -> Void) async throws {
         do { try await body(); throw HandoffLabError.assertion }
         catch let e as DeezerMediaAdmissionError { try check(e == expected) }
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    // Original generated 100 ms stereo silence, FLAC 16/44.1 and 24/96.
+    // No external copyrighted track, network, encoder or fixture dependency.
+    @MainActor static var cdFLAC: Data {
+        Data(base64Encoded:"ZkxhQwAAACISABIAAAAQAAAQCsRC8AAAETqILHAppQl3abhb0Xb1dSaEhAAALAwAAABMYXZmNjEuNy4xMDMBAAAAFAAAAGVuY29kZXI9TGF2ZjYxLjcuMTAz//h5GAAROesAAAAAAACUJQ==")!
+    }
+    @MainActor static var hiResFLAC: Data {
+        Data(base64Encoded:"ZkxhQwAAACIgACAAAAAQAAASF3ADcAAAJYAlCqL8ueR/AQTb3PzgqIb8hAAALAwAAABMYXZmNjEuNy4xMDMBAAAAFAAAAGVuY29kZXI9TGF2ZjYxLjcuMTAz//jbHADiAAAAAAAAAAAMaf/4exwBBX/KAAAAAAAAAABK5g==")!
+    }
+    @MainActor static func withFLACFixture<T>(_ data: Data, _ body: (URL) throws -> T) throws -> T {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let url = directory.appendingPathComponent("fixture.flac")
+        try data.write(to:url)
+        return try body(url)
     }
 }
