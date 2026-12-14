@@ -876,6 +876,9 @@ actor PlaybackManager {
     }
 
     private func cacheUpgradeResult(_ result: PlaybackResult, for videoId: String) {
+        // AddonMatchCache owns revision-scoped addon URL reuse. This upper
+        // cache has no immutable provider revision on PlaybackResult.
+        guard result.clientName != "addon" else { return }
         if upgradeResultCache[videoId] == nil, upgradeResultCache.count >= 100,
            let oldest = upgradeResultCache.min(by: { $0.value.at < $1.value.at })?.key {
             upgradeResultCache.removeValue(forKey: oldest)
