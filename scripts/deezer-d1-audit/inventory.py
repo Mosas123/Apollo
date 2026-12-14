@@ -52,6 +52,7 @@ def main():
         "Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueCore.swift",
         "Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift",
+        "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
         "Apollo/Catalog/CatalogModels.swift",
     }
     unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files]
