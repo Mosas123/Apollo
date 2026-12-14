@@ -237,4 +237,15 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
 # Reuse the historical independent Hi-Res / Dolby policy suite.
 bash "$root/scripts/test-addon-quality-policy.sh"
 echo 'ECLIPSE_HISTORICAL_QUALITY_PASS suites=1'
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1'
+{
+  printf 'import Foundation\n'
+  sed -n '/^struct MusicAddonInstallation: Sendable, Codable, Equatable {/,/^}$/p' "$root/Apollo/Core/MusicAddons/MusicAddonRegistry.swift"
+  sed -n '/^actor AddonResponseCache {/,/^}$/p; /^struct AddonTrack: Sendable, Equatable {/,/^}$/p' "$root/Apollo/Core/MusicAddons/MusicAddonClient.swift"
+  sed -n '/^actor AddonAlbumCache {/,/^}$/p' "$root/Apollo/Core/MusicAddons/AddonSourceResolver.swift"
+} > "$work/EclipseConfigurationCacheExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$work/EclipseConfigurationCacheExtract.swift" \
+  "$root/tests/Playback/EclipseConfigurationCacheChecks.swift" \
+  -o "$work/EclipseConfigurationCacheChecks"
+"$work/EclipseConfigurationCacheChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1'
