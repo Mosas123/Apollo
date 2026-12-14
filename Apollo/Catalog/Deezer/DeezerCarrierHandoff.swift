@@ -1,6 +1,9 @@
 import Foundation
 import AVFoundation
 import AudioToolbox
+#if canImport(ApoloEngine)
+import ApoloEngine
+#endif
 
 enum DeezerCarrierHandoffError: Error, Equatable {
     case invalidSelection, staleContext, evidenceChanged, expiredOrIneligible
@@ -629,3 +632,122 @@ enum DeezerLocalOpusInspector {
                      durationSeconds:Double(length) / rate,hasVerifiedAtmos:false)
     }
 }
+
+
+/// D5.3C.3B.7: demux evidence is deliberately NOT DeezerObservedAudio.
+/// MediaProbe discovers streams but does not guarantee a decoded initial
+/// buffer, FLAC source bit depth or exact playable duration.
+struct DeezerDemuxTrackFacts: Sendable, Equatable {
+    let index: Int
+    let codec: String
+    let sampleRateHz: Int
+    let channels: Int
+    let isJOCProfile: Bool
+}
+
+enum DeezerDemuxEvidenceError: Error, Equatable {
+    case ambiguousAudio, unsupportedContainer, unsupportedCodec, invalidFacts, conflictingObservation
+}
+
+struct DeezerDemuxEvidence: Sendable, Equatable {
+    let container: String
+    let codec: DeezerObservedCodec
+    let sampleRateHz: Int
+    let channels: Int
+    let durationSeconds: Double
+    let hasJOCProfile: Bool
+
+    fileprivate init(container: String, codec: DeezerObservedCodec, sampleRateHz: Int,
+                     channels: Int, durationSeconds: Double, hasJOCProfile: Bool) {
+        self.container = container
+        self.codec = codec
+        self.sampleRateHz = sampleRateHz
+        self.channels = channels
+        self.durationSeconds = durationSeconds
+        self.hasJOCProfile = hasJOCProfile
+    }
+}
+
+enum DeezerEngineDemuxPolicy {
+    /// The pinned engine exposes FFmpeg format names, codec IDs by name,
+    /// sample rate/channel count and detected profile. No invented bit depth.
+    static func project(container: String, duration: Double,
+                        tracks: [DeezerDemuxTrackFacts]) throws -> DeezerDemuxEvidence {
+        guard tracks.count == 1, let t = tracks.first else {
+            throw DeezerDemuxEvidenceError.ambiguousAudio
+        }
+        guard t.index >= 0, (8000...384000).contains(t.sampleRateHz),
+              (1...32).contains(t.channels), duration.isFinite, duration > 0,
+              duration <= 24 * 3600 else { throw DeezerDemuxEvidenceError.invalidFacts }
+        let format = container.lowercased()
+        let codec: DeezerObservedCodec
+        switch (format, t.codec) {
+        case ("matroska,webm","opus"), ("ogg","opus"), ("caf","opus"):
+            codec = .opus
+        case ("mov,mp4,m4a,3gp,3g2,mj2","aac"), ("aac","aac"):
+            codec = .aac
+        case ("eac3","eac3"), ("mov,mp4,m4a,3gp,3g2,mj2","eac3"):
+            codec = .eac3
+        case ("flac","flac"): codec = .flac
+        case ("matroska,webm",_), ("ogg",_), ("caf",_), ("mov,mp4,m4a,3gp,3g2,mj2",_),
+             ("aac",_), ("eac3",_), ("flac",_):
+            throw DeezerDemuxEvidenceError.unsupportedCodec
+        default: throw DeezerDemuxEvidenceError.unsupportedContainer
+        }
+        guard !t.isJOCProfile || codec == .eac3,
+              codec != .opus || t.sampleRateHz == 48000 else {
+            throw DeezerDemuxEvidenceError.invalidFacts
+        }
+        return .init(container:format,codec:codec,sampleRateHz:t.sampleRateHz,
+                     channels:t.channels,durationSeconds:duration,hasJOCProfile:t.isJOCProfile)
+    }
+
+    /// Optional corroboration of independently observed decoded facts. Never
+    /// upgrade Atmos, infer bit depth or manufacture observations from demux.
+    static func corroborate(_ demux: DeezerDemuxEvidence,
+                            observed: DeezerObservedAudio) throws -> DeezerObservedAudio {
+        guard demux.codec == observed.codec, demux.sampleRateHz == observed.sampleRateHz,
+              demux.channels == observed.channels, observed.durationSeconds.isFinite,
+              abs(demux.durationSeconds - observed.durationSeconds) <= 1,
+              !observed.hasVerifiedAtmos || demux.hasJOCProfile else {
+            throw DeezerDemuxEvidenceError.conflictingObservation
+        }
+        return observed
+    }
+}
+
+#if canImport(ApoloEngine)
+/// Actual app-target adapter to the existing pinned engine. Only called for
+/// an already-authorized, immutable app-owned local file. Not an access
+/// policy for arbitrary user paths or remote URLs; no player or queue calls.
+/// Standalone labs test projection; full target build validates this bridge.
+enum DeezerEngineLocalDemux {
+    static func inspect(_ url: URL) throws -> DeezerDemuxEvidence {
+        try Task.checkCancellation()
+        guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        guard let size = info.fileSize, (32...(256 * 1024 * 1024)).contains(size) else {
+            throw DeezerLocalMediaInspectionError.sizeOutOfBounds
+        }
+        // Restrict entry to native Ogg and EBML containers, not playlist
+        // files or arbitrary input formats. The result remains demux-only.
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        let magic = try handle.read(upToCount:4) ?? Data()
+        guard magic == Data([0x4f,0x67,0x67,0x53]) || magic == Data([0x1a,0x45,0xdf,0xa3])
+        else { throw DeezerDemuxEvidenceError.unsupportedContainer }
+        let media = try MediaProbe.probe(url:url)
+        try Task.checkCancellation()
+        return try DeezerEngineDemuxPolicy.project(container:media.container,duration:media.duration,
+            tracks:media.audioTracks.map {
+                .init(index:$0.index,codec:$0.codec,sampleRateHz:$0.sampleRate,
+                      channels:$0.channels,isJOCProfile:$0.isAtmos)
+            })
+    }
+}
+#endif

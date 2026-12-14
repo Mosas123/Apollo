@@ -642,7 +642,71 @@ final class HandoffRig {
                     })
                 }
             }
-            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6 PASS: 56/56 cases")
+            try await test("engine demux contract recognizes WebM and Ogg Opus") {
+                for container in ["matroska,webm","ogg"] {
+                    let d = try DeezerEngineDemuxPolicy.project(container:container,duration:240,
+                        tracks:[demuxTrack()])
+                    try check(d.codec == .opus && d.sampleRateHz == 48000 && !d.hasJOCProfile)
+                }
+            }
+            try await test("engine demux contract rejects ambiguous audio tracks") {
+                for tracks in [[],[demuxTrack(),demuxTrack()]] {
+                    do {
+                        _ = try DeezerEngineDemuxPolicy.project(container:"ogg",duration:240,tracks:tracks)
+                        throw HandoffLabError.assertion
+                    } catch DeezerDemuxEvidenceError.ambiguousAudio {}
+                }
+            }
+            try await test("engine demux contract does not infer codec from container") {
+                do {
+                    _ = try DeezerEngineDemuxPolicy.project(container:"ogg",duration:240,tracks:[demuxTrack(codec:"vorbis")])
+                    throw HandoffLabError.assertion
+                } catch DeezerDemuxEvidenceError.unsupportedCodec {}
+                do {
+                    _ = try DeezerEngineDemuxPolicy.project(container:"hls",duration:240,tracks:[demuxTrack()])
+                    throw HandoffLabError.assertion
+                } catch DeezerDemuxEvidenceError.unsupportedContainer {}
+            }
+            try await test("EAC3 and JOC profile remain distinct demux facts") {
+                let ordinary = try DeezerEngineDemuxPolicy.project(container:"eac3",duration:240,
+                    tracks:[demuxTrack(codec:"eac3",channels:6)])
+                let joc = try DeezerEngineDemuxPolicy.project(container:"eac3",duration:240,
+                    tracks:[demuxTrack(codec:"eac3",channels:6,joc:true)])
+                try check(ordinary.codec == .eac3 && !ordinary.hasJOCProfile && joc.hasJOCProfile)
+                do {
+                    _ = try DeezerEngineDemuxPolicy.project(container:"ogg",duration:240,tracks:[demuxTrack(joc:true)])
+                    throw HandoffLabError.assertion
+                } catch DeezerDemuxEvidenceError.invalidFacts {}
+            }
+            try await test("engine demux rejects unknown duration and inconsistent Opus rate") {
+                for duration in [0.0,Double.nan,Double.infinity] {
+                    do {
+                        _ = try DeezerEngineDemuxPolicy.project(container:"ogg",duration:duration,tracks:[demuxTrack()])
+                        throw HandoffLabError.assertion
+                    } catch DeezerDemuxEvidenceError.invalidFacts {}
+                }
+                do {
+                    _ = try DeezerEngineDemuxPolicy.project(container:"ogg",duration:240,tracks:[demuxTrack(rate:44100)])
+                    throw HandoffLabError.assertion
+                } catch DeezerDemuxEvidenceError.invalidFacts {}
+            }
+            try await test("corroboration preserves independent decoded evidence without upgrading Atmos") {
+                let d = try DeezerEngineDemuxPolicy.project(container:"eac3",duration:240,
+                    tracks:[demuxTrack(codec:"eac3",channels:6,joc:true)])
+                let actual = audio(codec:.eac3,rate:48000,bits:nil,channels:6,atmos:false)
+                let verified = try DeezerEngineDemuxPolicy.corroborate(d,observed:actual)
+                try check(verified == actual)
+                let o = try DeezerEngineDemuxPolicy.project(container:"ogg",duration:240,tracks:[demuxTrack()])
+                for a in [audio(codec:.aac,rate:48000,bits:nil),
+                          audio(codec:.opus,rate:48000,bits:nil,channels:1),
+                          audio(codec:.opus,rate:48000,bits:nil,duration:245)] {
+                    do {
+                        _ = try DeezerEngineDemuxPolicy.corroborate(o,observed:a)
+                        throw HandoffLabError.assertion
+                    } catch DeezerDemuxEvidenceError.conflictingObservation {}
+                }
+            }
+            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6/B.7 PASS: 62/62 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -751,5 +815,13 @@ private extension CarrierHandoffLab {
     }
     @MainActor static var monoOpusOgg: Data {
         Data(base64Encoded:"T2dnUwACAAAAAAAAAAAOzgQPAAAAACC59/ABE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAA7OBA8BAAAAwYBTigE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAzAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABBgwAAAAAAAADs4EDwIAAAA13j8aDQMDAwMDAwMDAwMDAwP4//74//74//74//74//74//74//74//74//74//74//74//74//4=")!
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    @MainActor static func demuxTrack(codec: String = "opus", rate: Int = 48000,
+                                      channels: Int = 2, joc: Bool = false) -> DeezerDemuxTrackFacts {
+        .init(index:0,codec:codec,sampleRateHz:rate,channels:channels,isJOCProfile:joc)
     }
 }
