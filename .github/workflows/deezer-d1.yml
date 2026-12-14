@@ -20,6 +20,7 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift'
       - 'Apollo/Catalog/Deezer/DeezerDiscovery.swift'
       - 'scripts/deezer-d2-home/**'
+      - 'scripts/deezer-d2-explore/**'
       - 'scripts/deezer-d2-search/**'
       - 'Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift'
       - 'Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift'
@@ -112,3 +113,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift scripts/deezer-d2-home/DiscoveryLab.swift -o "$RUNNER_TEMP/deezer-home"
       - name: Run offline Home discovery fixtures
         run: '"$RUNNER_TEMP/deezer-home"'
+      - name: Compile Explore genre lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift scripts/deezer-d2-explore/GenreLab.swift -o "$RUNNER_TEMP/deezer-explore"
+      - name: Run offline Explore genre fixtures
+        run: '"$RUNNER_TEMP/deezer-explore"'

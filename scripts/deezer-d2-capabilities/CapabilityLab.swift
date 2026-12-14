@@ -17,15 +17,15 @@ func test(_ name: String, _ run: () throws -> Void) throws {
             try test("complete capability inventory") {
                 try require(DeezerCatalogueCapability.allCases.count == 23, "missing capabilities")
             }
-            try test("only eleven proven fixture capabilities") {
+            try test("only thirteen proven fixture capabilities") {
                 let supported = DeezerCatalogueCapability.allCases.filter { DeezerCataloguePolicy.allowsFixtureAccess(to: $0) }
-                try require(Set(supported) == Set([.searchTracks, .searchAlbums, .searchArtists, .searchPlaylists, .trackDetail, .albumDetail, .artistDetail, .playlistDetail, .advancedSearch, .isrcLookup, .upcLookup]), "fixture scope")
+                try require(Set(supported) == Set([.searchTracks, .searchAlbums, .searchArtists, .searchPlaylists, .trackDetail, .albumDetail, .artistDetail, .playlistDetail, .advancedSearch, .isrcLookup, .upcLookup, .charts, .editorial]), "fixture scope")
             }
             try test("all live access denied") {
                 try require(DeezerCatalogueCapability.allCases.allSatisfy { !DeezerCataloguePolicy.allowsLiveAccess(to: $0) }, "live access")
             }
             try test("discovery and metadata remain planned") {
-                let planned: [DeezerCatalogueCapability] = [.charts,.editorial,.genres,.artistTop,.discography,.relatedArtists,.radio,.advancedMetadata,.podcasts]
+                let planned: [DeezerCatalogueCapability] = [.genres,.artistTop,.discography,.relatedArtists,.radio,.advancedMetadata,.podcasts]
                 for capability in planned {
                     try require(DeezerCataloguePolicy.evidence(for: capability) == .planned, "premature support")
                     try require(!DeezerCataloguePolicy.allowsFixtureAccess(to: capability), "premature fixture support")

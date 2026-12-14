@@ -658,6 +658,8 @@ enum DeezerUnifiedResult: Sendable {
     case album(DeezerAlbumDetail)
     case artist(DeezerArtistDetail)
     case playlist(DeezerPlaylistDetail)
+    case genres(DeezerRoutedPage<DeezerGenreItem>)
+    case genre(DeezerGenreItem)
     case editorials(DeezerRoutedPage<DeezerEditorialItem>)
     case editorialChart(DeezerEditorialChart)
 
@@ -667,6 +669,7 @@ enum DeezerUnifiedResult: Sendable {
         case .albums(let p): return p.items.isEmpty
         case .artists(let p): return p.items.isEmpty
         case .playlists(let p): return p.items.isEmpty
+        case .genres(let p): return p.items.isEmpty
         case .editorials(let p): return p.items.isEmpty
         case .editorialChart(let chart): return chart.isEmpty
         default: return false
