@@ -165,7 +165,16 @@ enum TransactionLabError: Error { case assertion(String) }
                 _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
                 let data = try q.read { try DeezerLibraryExport.data(songIDs:[],playlistIDs:["local-list"],in:$0) }
                 let restored = try DeezerLibrarySnapshotPolicy.decode(data)
-                try check(restored == snapshot(),"closure")
+                // Snapshot v1 sorts the song table by canonical string key.
+                // Playlist order is represented independently by membership positions.
+                // Check every exported field against the fixture, not only ID sets.
+                let expected = snapshot()
+                try check(restored.version == expected.version,"closure version")
+                try check(restored.songs.map(\.id) == ["deezer:track:10","deezer:track:9"],"canonical song order")
+                try check(restored.songs == expected.songs.sorted { $0.id < $1.id },"closure song metadata")
+                try check(restored.playlists == expected.playlists,"closure playlists")
+                try check(restored.memberships == expected.memberships,"closure ordered membership")
+                try check(restored.memberships.map(\.songID) == ["deezer:track:9","deezer:track:10"],"playlist position order")
             }
             try test("selected song only excludes unrelated songs and collections") {
                 let q = try database()
@@ -264,6 +273,6 @@ enum TransactionLabError: Error { case assertion(String) }
             }
             print("D5.3B PASS: 10/10 real GRDB export groups")
 
-        } catch { print("D5.3A FAIL \(error)"); exit(1) }
+        } catch { print("D5.3A/B GRDB FAIL \(error)"); exit(1) }
     }
 }
