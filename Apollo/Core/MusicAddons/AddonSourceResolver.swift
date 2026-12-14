@@ -399,7 +399,7 @@ enum AddonSourceResolver {
         var usedAlbumIndex = false
         if let album = criteria.album, hasAlbum,
            let cached = await AddonAlbumCache.shared.get(
-               Self.albumKey(installationKey: installation.key, artist: criteria.artist, album: album)
+               Self.albumKey(installationKey: installation.cacheNamespace, artist: criteria.artist, album: album)
            ), !cached.isEmpty {
             let filtered = Self.filterAlbumTracks(
                 cached,
@@ -430,7 +430,7 @@ enum AddonSourceResolver {
                     group.addTask {
                         await albumCandidates(
                             in: client,
-                            installationKey: installation.key,
+                            installationKey: installation.cacheNamespace,
                             criteria: criteria,
                             preferAtmos: preferAtmos,
                             preferHiRes: preferHiRes
