@@ -95,8 +95,11 @@ enum AddonSourceResolver {
             preferHiRes: preferHiRes, preferAtmos: preferAtmos
         )
         if let cached = await AddonMatchCache.shared.get(cacheKey),
+           installations.contains(where: { $0.key == cached.track.installationKey }),
            Self.verified(cached.track, for: criteria),
-           policy.accepts(cached.stream) {
+           !cached.stream.isEncrypted,
+           policy.accepts(cached.stream),
+           !Task.isCancelled {
             return cached
         }
 
@@ -220,8 +223,10 @@ enum AddonSourceResolver {
             preferHiRes: false
         ) + "|aac320"
         if let cached = await AddonMatchCache.shared.get(cacheKey),
+           installations.contains(where: { $0.key == cached.track.installationKey }),
            Self.verified(cached.track, for: criteria),
-           AddonStreamQualityPolicy.acceptsHighFallback(cached.stream) {
+           AddonStreamQualityPolicy.acceptsHighFallback(cached.stream),
+           !Task.isCancelled {
             return cached
         }
 
@@ -686,25 +691,36 @@ actor AddonMatchCache {
 
     private struct Entry {
         let match: AddonSourceResolver.Match
-        let at: Date
+        let at: ContinuousClock.Instant
     }
 
     private var entries: [String: Entry] = [:]
-    private let ttl: TimeInterval = 240
+    private let ttl: Duration = .seconds(240)
     private let maxEntries = 200
 
-    func get(_ key: String) -> AddonSourceResolver.Match? {
+    func get(_ key: String, now: Date = Date(),
+             monotonicNow: ContinuousClock.Instant = ContinuousClock().now) -> AddonSourceResolver.Match? {
         guard let entry = entries[key] else { return nil }
-        guard Date().timeIntervalSince(entry.at) < ttl, entry.match.stream.isFresh(at: Date().addingTimeInterval(5)) else {
+        let age = entry.at.duration(to: monotonicNow)
+        guard age >= .zero, age < ttl, entry.match.stream.isFresh(at: now.addingTimeInterval(5)) else {
             entries[key] = nil
             return nil
         }
         return entry.match
     }
 
-    func store(_ match: AddonSourceResolver.Match, for key: String) {
-        if entries.count >= maxEntries { entries.removeAll(keepingCapacity: true) }
-        entries[key] = Entry(match: match, at: Date())
+    func store(_ match: AddonSourceResolver.Match, for key: String,
+               now: Date = Date(), monotonicNow: ContinuousClock.Instant = ContinuousClock().now) {
+        guard !match.stream.isEncrypted, match.stream.isFresh(at: now.addingTimeInterval(5)) else { return }
+        entries = entries.filter { _, entry in
+            let age = entry.at.duration(to: monotonicNow)
+            return age >= .zero && age < ttl && entry.match.stream.isFresh(at: now.addingTimeInterval(5))
+        }
+        if entries[key] == nil, entries.count >= maxEntries,
+           let oldest = entries.min(by: { $0.value.at < $1.value.at }) {
+            entries[oldest.key] = nil
+        }
+        entries[key] = Entry(match: match, at: monotonicNow)
     }
 }
 
