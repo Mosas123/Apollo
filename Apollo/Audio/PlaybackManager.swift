@@ -271,7 +271,7 @@ actor PlaybackManager {
                 || recoveryQuality?.requiresLossless == true,
             priority: .urgent
         )
-        try Task.checkCancellation()
+        try await validateAddonConfiguration(installation)
         guard stream.isFresh() else { throw MusicAddonClientError.expiredStream }
         guard !stream.isEncrypted, policy.accepts(stream) else {
             Log.player.info(
@@ -296,6 +296,7 @@ actor PlaybackManager {
             let resolved = try await StreamFallback.resolveFirstValid(
                 request, using: InnerTubeClient.apolloShared, providers: .apolloLive
             )
+            try await validateAddonConfiguration(installation)
             return PlaybackResult(
                 streamUrl: resolved.streamUrl,
                 itag: resolved.itag,
@@ -342,6 +343,15 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
+    }
+
+    private func validateAddonConfiguration(_ installation: MusicAddonInstallation) async throws {
+        try Task.checkCancellation()
+        let current = await MainActor.run {
+            MusicAddonsStore.shared.installation(key: installation.key)
+        }
+        try Task.checkCancellation()
+        guard current == installation else { throw CancellationError() }
     }
 
     // MARK: - Automatic lossless upgrade
