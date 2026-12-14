@@ -32,6 +32,13 @@ final class AlbumDetailViewModel {
         isLoading = true
         error = nil
 
+        if DeezerPlaybackBoundary.reserves(browseId) {
+            album = nil
+            error = CatalogError.unsupported
+            isLoading = false
+            return
+        }
+
         if SpotifyCatalogID.isAudiobook(browseId) || SpotifyCatalogID.isSpotify(browseId) {
             do {
                 let id = SpotifyCatalogID.rawID(browseId) ?? browseId

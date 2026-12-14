@@ -1,0 +1,65 @@
+import Foundation
+@main struct NavigationLab {
+    static func check(_ name:String,_ condition:() -> Bool) {
+        guard condition() else { print("D5.1C FAIL \(name)"); exit(1) }
+        print("PASS \(name)")
+    }
+    static func song(_ id:String, catalogueID:String? = nil) -> SongItem {
+        SongItem(videoId:id,title:"Fixture",artists:[],duration:120,isExplicit:false,catalogID:catalogueID)
+    }
+    static func main() {
+        typealias N = DeezerNavigation
+        check("canonical public music links") {
+            DeezerSearchKind.allCases.allSatisfy {
+                N.shareURL("deezer:\($0.rawValue):3457399831",kind:$0)?.absoluteString ==
+                    "https://www.deezer.com/\($0.rawValue)/3457399831"
+            }
+        }
+        check("malformed and mismatched kinds cannot generate links") {
+            ["deezer:album:9","deezer:track:09","Deezer:track:9","deezer:track:0","deezer:track:9/evil",
+             "deezer:track:9223372036854775808","deezer:track:+9","deezer:track:9?x=1"].allSatisfy {
+                N.shareURL($0,kind:.track) == nil
+            }
+        }
+        check("reserved malformed IDs never evaluate legacy fallback") {
+            var count = 0
+            let result = N.shareURL("deezer:track:09",kind:.track) {
+                count += 1; return URL(string:"https://example.invalid")
+            }
+            return result == nil && count == 0
+        }
+        check("other provider share behavior stays unchanged") {
+            var count = 0
+            let result = N.shareURL("spotify:album:abc",kind:.album) {
+                count += 1; return URL(string:"https://example.invalid")
+            }
+            return result?.host == "example.invalid" && count == 1
+        }
+        check("canonical song uses Deezer landing page") {
+            N.songShareURL(song("deezer:track:9",catalogueID:"deezer:track:9"))?.absoluteString ==
+                "https://www.deezer.com/track/9"
+        }
+        check("carrier shares canonical catalogue not audio provider") {
+            N.songShareURL(song("AAAAAAAAAAA",catalogueID:"deezer:track:9"))?.path == "/track/9"
+        }
+        check("conflicting or invalid song provenance rejected") {
+            N.songShareURL(song("deezer:track:9",catalogueID:"deezer:track:10")) == nil &&
+                N.songShareURL(song("bad",catalogueID:"deezer:track:9")) == nil
+        }
+        check("all Deezer song routes remain blocked") {
+            N.blocksSong(song("deezer:track:9")) && N.blocksSong(song("AAAAAAAAAAA",catalogueID:"deezer:track:9")) &&
+                N.blocksSong(song("deezer:track:09"))
+        }
+        check("music item router reserves catalogue identifiers") {
+            N.blocksItem(.song(song("deezer:track:9"))) &&
+            N.blocksItem(.artist(.init(browseId:"deezer:artist:2",name:"Artist",thumbnailUrl:nil,isSubscribed:false))) &&
+            N.blocksItem(.playlist(.init(id:"deezer:playlist:4",title:"List",author:nil,thumbnailUrl:nil,songCount:nil)))
+        }
+        check("existing music routes unaffected") {
+            !N.blocksItem(.song(song("AAAAAAAAAAA"))) &&
+            !N.blocksItem(.song(song("spotify:track:abc"))) &&
+            !N.blocksItem(.playlist(.init(id:"local-list",title:"List",author:nil,thumbnailUrl:nil,songCount:nil)))
+        }
+        print("D5.1C PASS: 10/10 cases")
+    }
+}

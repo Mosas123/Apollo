@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 enum AlbumActions {
     static func songs(for album: AlbumItem) async -> [SongItem] {
+        guard !DeezerPlaybackBoundary.reserves(album.browseId) else { return [] }
         if SpotifyCatalogID.isSpotify(album.browseId) {
             let id = SpotifyCatalogID.rawID(album.browseId) ?? album.browseId
             return (try? await SpotifyDetailService.shared.albumDetail(id: id).songs) ?? []
@@ -73,6 +74,9 @@ enum AlbumActions {
     }
 
     static func shareURL(for album: AlbumItem) -> URL? {
+        if DeezerPlaybackBoundary.reserves(album.browseId) {
+            return DeezerNavigation.shareURL(album.browseId, kind: .album)
+        }
         if let spotify = SpotifyCatalogID.shareURL(for: album.browseId) {
             return spotify
         }

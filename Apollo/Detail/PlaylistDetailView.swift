@@ -48,6 +48,13 @@ final class PlaylistDetailViewModel {
         isLoading = true
         error = nil
 
+        if DeezerPlaybackBoundary.reserves(playlistId) {
+            playlist = nil
+            error = CatalogError.unsupported
+            isLoading = false
+            return
+        }
+
         if SpotifyCatalogID.isSpotify(playlistId) {
             do {
                 let id = SpotifyCatalogID.rawID(playlistId) ?? playlistId

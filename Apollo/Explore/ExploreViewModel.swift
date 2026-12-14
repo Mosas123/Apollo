@@ -77,6 +77,7 @@ final class ExploreViewModel {
 
     /// Full category page backed by Spotify search.
     static func loadMoodDetail(_ mood: MoodItem) async -> [ExploreSection] {
+        guard !DeezerPlaybackBoundary.reserves(mood.params) else { return [] }
         do {
             let results = try await SpotifyCatalogProvider().search(mood.title, limit: 20)
             let items = results.tracks.map { YTItem.song(SpotifyCatalogMapper.song(from: $0)) }

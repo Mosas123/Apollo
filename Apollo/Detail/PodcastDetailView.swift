@@ -49,6 +49,13 @@ final class PodcastDetailViewModel {
         isLoading = true
         error = nil
 
+        if DeezerPlaybackBoundary.reserves(browseId) {
+            podcast = nil
+            error = CatalogError.unsupported
+            isLoading = false
+            return
+        }
+
         if SpotifyCatalogID.isPodcast(browseId) {
             do {
                 let id = SpotifyCatalogID.rawID(browseId) ?? browseId

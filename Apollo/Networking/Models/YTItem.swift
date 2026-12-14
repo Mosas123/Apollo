@@ -586,6 +586,9 @@ struct EpisodeItem {
 
 extension SongItem {
     var webUrl: String {
+        if DeezerNavigation.blocksSong(self) {
+            return DeezerNavigation.songShareURL(self)?.absoluteString ?? ""
+        }
         if let spotify = SpotifyCatalogID.shareURL(for: videoId) {
             return spotify.absoluteString
         }
@@ -627,6 +630,15 @@ extension YTItem {
     }
 
     var webUrl: String? {
+        if DeezerNavigation.blocksItem(self) {
+            switch self {
+            case .song(let song): return DeezerNavigation.songShareURL(song)?.absoluteString
+            case .album(let album): return DeezerNavigation.shareURL(album.browseId, kind: .album)?.absoluteString
+            case .artist(let artist): return DeezerNavigation.shareURL(artist.browseId, kind: .artist)?.absoluteString
+            case .playlist(let playlist): return DeezerNavigation.shareURL(playlist.id, kind: .playlist)?.absoluteString
+            case .podcast, .episode: return nil
+            }
+        }
         switch self {
         case .song(let s): return s.webUrl
         case .episode(let e): return e.webUrl

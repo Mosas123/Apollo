@@ -66,6 +66,15 @@ def main():
         "Apollo/Catalog/Deezer/DeezerLibrarySnapshot.swift",
         "Apollo/Catalog/Deezer/DeezerScreenComposition.swift",
         "Apollo/Catalog/Deezer/DeezerDetailComposition.swift",
+        "Apollo/Catalog/Deezer/DeezerNavigation.swift",
+        "Apollo/Detail/AlbumDetailView.swift",
+        "Apollo/Detail/ArtistDetailView.swift",
+        "Apollo/Detail/PlaylistDetailView.swift",
+        "Apollo/Detail/PodcastDetailView.swift",
+        "Apollo/Explore/ExploreViewModel.swift",
+        "Apollo/Detail/DetailRoute.swift",
+        "Apollo/Components/AlbumContextMenu.swift",
+        "Apollo/Networking/Models/YTItem.swift",
         "Apollo/Audio/PlaybackManager.swift",
         "Apollo/Services/DownloadManager.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
@@ -82,13 +91,41 @@ def main():
         ],
         "Apollo/Services/DownloadManager.swift": [("        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: inputSong.videoId, catalogueID: inputSong.catalogID) else {\n            Log.downloadManager.error(\"Deezer catalogue playback is not enabled\")\n            return\n        }\n", 1)],
     }
+    guard_only.update({
+        "Apollo/Detail/AlbumDetailView.swift": [
+            ("        if DeezerPlaybackBoundary.reserves(browseId) {\n            album = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n\n", 1),
+        ],
+        "Apollo/Detail/ArtistDetailView.swift": [
+            ("        if DeezerPlaybackBoundary.reserves(browseId) {\n            artist = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n\n", 1),
+        ],
+        "Apollo/Detail/PlaylistDetailView.swift": [
+            ("        if DeezerPlaybackBoundary.reserves(playlistId) {\n            playlist = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n\n", 1),
+        ],
+        "Apollo/Detail/PodcastDetailView.swift": [
+            ("        if DeezerPlaybackBoundary.reserves(browseId) {\n            podcast = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n\n", 1),
+        ],
+        "Apollo/Explore/ExploreViewModel.swift": [
+            ("        guard !DeezerPlaybackBoundary.reserves(mood.params) else { return [] }\n", 1),
+        ],
+        "Apollo/Detail/DetailRoute.swift": [
+            ("        guard !DeezerNavigation.blocksItem(item) else { return }\n", 1),
+        ],
+        "Apollo/Components/AlbumContextMenu.swift": [
+            ("        guard !DeezerPlaybackBoundary.reserves(album.browseId) else { return [] }\n", 1),
+            ("        if DeezerPlaybackBoundary.reserves(album.browseId) {\n            return DeezerNavigation.shareURL(album.browseId, kind: .album)\n        }\n", 1),
+        ],
+        "Apollo/Networking/Models/YTItem.swift": [
+            ("        if DeezerNavigation.blocksSong(self) {\n            return DeezerNavigation.songShareURL(self)?.absoluteString ?? \"\"\n        }\n", 1),
+            ("        if DeezerNavigation.blocksItem(self) {\n            switch self {\n            case .song(let song): return DeezerNavigation.songShareURL(song)?.absoluteString\n            case .album(let album): return DeezerNavigation.shareURL(album.browseId, kind: .album)?.absoluteString\n            case .artist(let artist): return DeezerNavigation.shareURL(artist.browseId, kind: .artist)?.absoluteString\n            case .playlist(let playlist): return DeezerNavigation.shareURL(playlist.id, kind: .playlist)?.absoluteString\n            case .podcast, .episode: return nil\n            }\n        }\n", 1),
+        ],
+    })
     for file, additions in guard_only.items():
         source = Path(file).read_text(encoding="utf-8")
         for addition, count in additions:
             assert source.count(addition) == count, f"Deezer guard changed: {file}"
             source = source.replace(addition, "")
         assert source == git("show", BASE + ":" + file).decode(), f"Non-guard edit since S5: {file}"
-    print("PASS D3.4A exact guard-only changes in existing playback/download files")
+    print("PASS D3.4A/D5.1C exact guard-only changes in existing playback/download/navigation/share files")
     print("PASS branch isolation: Deezer labs, docs, workflows, disabled catalogue files and exact Deezer-only guards")
     print("D1.9 inventory PASS; semantic review and production integration still pending")
 

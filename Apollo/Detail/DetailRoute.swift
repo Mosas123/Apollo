@@ -105,6 +105,7 @@ enum YTItemRouter {
         playSong: (SongItem) -> Void,
         appendRoute: (DetailRoute) -> Void
     ) {
+        guard !DeezerNavigation.blocksItem(item) else { return }
         switch item {
         case .song(let s):
             playSong(s)
