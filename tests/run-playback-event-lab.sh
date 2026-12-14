@@ -221,4 +221,17 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/EclipseResolverFlowChecks.swift" \
   -o "$work/EclipseResolverFlowChecks"
 "$work/EclipseResolverFlowChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1'
+{
+  printf 'import Foundation\nenum AddonSourceResolver {\n'
+  sed -n '/^    struct Match: Sendable {/,/^    }$/p' "$root/Apollo/Core/MusicAddons/AddonSourceResolver.swift"
+  printf '}\n'
+  sed -n '/^actor AddonMatchCache {/,/^}$/p' "$root/Apollo/Core/MusicAddons/AddonSourceResolver.swift"
+  sed -n '/^struct AddonTrack: Sendable, Equatable {/,/^}$/p' "$root/Apollo/Core/MusicAddons/MusicAddonClient.swift"
+} > "$work/EclipseMatchCacheExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$work/EclipseMatchCacheExtract.swift" \
+  "$work/EclipseAACStreamExtract.swift" \
+  "$root/tests/Playback/EclipseMatchCacheChecks.swift" \
+  -o "$work/EclipseMatchCacheChecks"
+"$work/EclipseMatchCacheChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1'
