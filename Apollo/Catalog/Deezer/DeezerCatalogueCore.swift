@@ -488,6 +488,15 @@ protocol DeezerDetailEntity: Decodable, Sendable {
     var valid: Bool { get }
 }
 
+/// An alternative is a provider hint only, never a verified substitution.
+struct DeezerAlternativeReference: Decodable, Sendable {
+    let id: Int64
+    let title: String?
+    let isrc: String?
+    let readable: Bool?
+    var valid: Bool { id > 0 }
+}
+
 struct DeezerTrackDetail: DeezerDetailEntity {
     static let kind = DeezerSearchKind.track
     let id: Int64
@@ -502,10 +511,41 @@ struct DeezerTrackDetail: DeezerDetailEntity {
     let contributors: [DeezerDetailContributor]?
     let trackPosition: Int?
     let diskNumber: Int?
+    let titleShort: String?
+    let rank: Int?
+    let releaseDate: String?
+    let bpm: Double?
+    let gain: Double?
+    let availableCountries: [String]?
+    let alternative: DeezerAlternativeReference?
+    let explicitContentLyrics: Int?
+    let explicitContentCover: Int?
+    let md5Image: String?
+    let unseen: Bool?
     enum CodingKeys: String, CodingKey {
         case id, title, isrc, duration, readable, artist, album, contributors
+        case rank, bpm, gain, alternative, unseen
+        case titleShort = "title_short", releaseDate = "release_date"
+        case availableCountries = "available_countries"
+        case explicitContentLyrics = "explicit_content_lyrics", explicitContentCover = "explicit_content_cover"
+        case md5Image = "md5_image"
         case titleVersion = "title_version", explicitLyrics = "explicit_lyrics"
         case trackPosition = "track_position", diskNumber = "disk_number"
+    }
+    // Zero BPM is unknown; gain zero remains raw metadata (may be a valid
+    // measurement or a provider sentinel). Never apply it to another carrier.
+    var tempoBPM: Double? {
+        guard let bpm, bpm.isFinite, bpm > 0, bpm <= 1000 else { return nil }
+        return bpm
+    }
+    // nil = unknown, [] = provider reported no countries. Not a license or
+    // a guarantee that an addon can resolve authorized full-length audio.
+    func reportedAvailability(country: String) -> Bool? {
+        let normalized = country.uppercased()
+        guard normalized.utf8.count == 2,
+              normalized.utf8.allSatisfy({ (65...90).contains($0) }),
+              let availableCountries else { return nil }
+        return availableCountries.contains(normalized)
     }
     var durationMS: Int? {
         guard let duration, duration >= 0, duration <= Int.max / 1000 else { return nil }
@@ -517,7 +557,16 @@ struct DeezerTrackDetail: DeezerDetailEntity {
         (album.map { $0.id > 0 && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? true) &&
         (duration == nil || durationMS != nil) &&
         (trackPosition.map { $0 > 0 } ?? true) && (diskNumber.map { $0 > 0 } ?? true) &&
-        (contributors?.allSatisfy(\.valid) ?? true)
+        (contributors?.allSatisfy(\.valid) ?? true) &&
+        (alternative?.valid ?? true) &&
+        (bpm.map { $0.isFinite && $0 >= 0 } ?? true) &&
+        (gain.map { $0.isFinite } ?? true) &&
+        (rank.map { $0 >= 0 } ?? true) &&
+        (availableCountries.map { countries in
+            countries.count <= 300 && countries.allSatisfy {
+                $0.utf8.count == 2 && $0.utf8.allSatisfy { (65...90).contains($0) }
+            }
+        } ?? true)
     }
 }
 
@@ -538,16 +587,41 @@ struct DeezerAlbumDetail: DeezerDetailEntity {
     let genres: Genres?
     let tracks: DeezerDetailTrackList?
     let coverXL: String?
+    let cover: String?
+    let coverSmall: String?
+    let coverMedium: String?
+    let coverBig: String?
+    let md5Image: String?
+    let genreID: Int64?
+    let trackCount: Int?
+    let duration: Int?
+    let fans: Int?
+    let recordType: String?
+    let available: Bool?
+    let alternative: DeezerAlternativeReference?
+    let explicitLyrics: Bool?
+    let explicitContentLyrics: Int?
+    let explicitContentCover: Int?
     enum CodingKeys: String, CodingKey {
         case id, title, upc, label, artist, contributors, genres, tracks
+        case cover, duration, fans, available, alternative
         case releaseDate = "release_date", coverXL = "cover_xl"
+        case coverSmall = "cover_small", coverMedium = "cover_medium", coverBig = "cover_big"
+        case md5Image = "md5_image", genreID = "genre_id", trackCount = "nb_tracks", recordType = "record_type"
+        case explicitLyrics = "explicit_lyrics"
+        case explicitContentLyrics = "explicit_content_lyrics", explicitContentCover = "explicit_content_cover"
     }
     var valid: Bool {
         id > 0 && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         (artist.map { $0.id > 0 && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? true) &&
         (contributors?.allSatisfy(\.valid) ?? true) &&
         (genres?.data.allSatisfy { $0.id >= 0 && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? true) &&
-        (tracks?.valid ?? true)
+        (tracks?.valid ?? true) &&
+        (alternative?.valid ?? true) &&
+        (genreID.map { $0 >= 0 } ?? true) &&
+        (trackCount.map { $0 >= 0 } ?? true) &&
+        (duration.map { $0 >= 0 && $0 <= Int.max / 1000 } ?? true) &&
+        (fans.map { $0 >= 0 } ?? true)
     }
 }
 
