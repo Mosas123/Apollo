@@ -153,7 +153,13 @@ final class MusicAddonsStore {
     private(set) var configurationRevision: UInt64 = 0
     private let storageKey = "apollo.musicAddons.declarative.v1"
 
-    var installations: [MusicAddonInstallation] { registry.installations }
+    var installations: [MusicAddonInstallation] {
+        registry.installations.map { entry in
+            var snapshot = entry
+            snapshot.runtimeConfigurationRevision = configurationRevision
+            return snapshot
+        }
+    }
 
     var enabledStremioInstallations: [MusicAddonInstallation] {
         installations.filter { $0.isEnabled && $0.manifest.protocolKind == .stremio }
