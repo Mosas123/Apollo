@@ -24,7 +24,10 @@ struct SearchView: View {
     @State private var searchBarHeight: CGFloat = 60
     private let accountState = AccountSheetState.shared
 
+    private let deezerDetails: DeezerDetailComposition?
+
     init(deezerScreen: DeezerScreenComposition? = nil) {
+        deezerDetails = deezerScreen.map { DeezerDetailComposition(client: $0.client) }
         _viewModel = State(initialValue: deezerScreen.map { SearchViewModel(deezerScreen: $0) } ?? SearchViewModel())
     }
 
@@ -126,6 +129,7 @@ struct SearchView: View {
                 _ = await (preloadArt, warmSongs)
             }
         }
+        .environment(\.deezerDetails, deezerDetails)
     }
 
     // MARK: - Top bar

@@ -58,7 +58,10 @@ struct HomeScreenView: View {
         )
     }
 
+    private let deezerDetails: DeezerDetailComposition?
+
     init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {
+        deezerDetails = deezerDiscovery.map { DeezerDetailComposition(client: $0.client) }
         _viewModel = State(initialValue: deezerDiscovery.map { HomeViewModel(deezerDiscovery: $0) } ?? HomeViewModel())
     }
 
@@ -106,6 +109,7 @@ struct HomeScreenView: View {
                 await warmHomeSongs()
             }
         }
+        .environment(\.deezerDetails, deezerDetails)
     }
 
     // MARK: - Content

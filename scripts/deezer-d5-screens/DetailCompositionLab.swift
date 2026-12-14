@@ -107,7 +107,54 @@ actor DetailScreenFixture {
                 let p = await f.paths
                 try check(p.isEmpty,"cancelled")
             }
-            print("D5.1B PASS: 10/10 cases")
+
+            try await test("canonical targets reject track, malformed and wrong-kind keys") {
+                for key in ["deezer:artist:7", "deezer:album:07", "deezer:album:0", " Deezer:album:7", "deezer:album:9223372036854775808", "spotify:album:7"] {
+                    try check(DeezerDetailTarget(key:key,kind:.album) == nil,"invalid target")
+                }
+                try check(DeezerDetailTarget(key:"deezer:track:9",kind:.track) == nil,"track forbidden")
+                try check(DeezerDetailTarget(key:"deezer:album:7",kind:.album)?.key == "deezer:album:7","canonical")
+            }
+            try await test("typed album dispatch retains incomplete page") {
+                let f = DetailScreenFixture()
+                let page = try await make(f).load(DeezerDetailTarget(key:"deezer:album:7",kind:.album)!)
+                guard case .album(let p) = page else { throw DetailCompositionLabError.assertion("wrong route") }
+                try check(page.title == "Album" && p.value.browseId == "deezer:album:7","identity")
+                let paths = await f.paths
+                try check(paths == ["/album/7","/album/7/tracks"],"route")
+            }
+            try await test("typed artist dispatch preserves related catalogue IDs") {
+                let f = DetailScreenFixture()
+                let page = try await make(f).load(DeezerDetailTarget(key:"deezer:artist:2",kind:.artist)!)
+                guard case .artist(let p) = page else { throw DetailCompositionLabError.assertion("wrong route") }
+                try check(page.title == "Artist" && p.value.relatedArtists.first?.browseId == "deezer:artist:3","related")
+                let paths = await f.paths
+                try check(paths == ["/artist/2","/artist/2/top","/artist/2/albums","/artist/2/related","/artist/2/playlists"],"route")
+            }
+            try await test("typed playlist dispatch keeps duplicate tracks") {
+                let page = try await make(DetailScreenFixture()).load(DeezerDetailTarget(key:"deezer:playlist:4",kind:.playlist)!)
+                guard case .playlist(let p) = page else { throw DetailCompositionLabError.assertion("wrong route") }
+                try check(page.title == "Public" && !page.isPartial && p.value.songs.count == 2,"playlist")
+            }
+            try await test("typed detail denial has no legacy fallback") {
+                let f = DetailScreenFixture(fail:"/artist/2")
+                do { _ = try await make(f).load(DeezerDetailTarget(key:"deezer:artist:2",kind:.artist)!); throw DetailCompositionLabError.assertion("accepted") }
+                catch DeezerHTTPError.http(403) {}
+                let paths = await f.paths
+                try check(paths == ["/artist/2"],"no fallback")
+            }
+            try await test("typed detail cancellation prevents exchange") {
+                let f = DetailScreenFixture(), d = make(f)
+                let task = Task { @MainActor in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    do { _ = try await d.load(DeezerDetailTarget(key:"deezer:playlist:4",kind:.playlist)!); throw DetailCompositionLabError.assertion("accepted") }
+                    catch is CancellationError {}
+                }
+                try await task.value
+                let paths = await f.paths
+                try check(paths.isEmpty,"no exchange")
+            }
+            print("D5.1B + D5.3C.3A PASS: 16/16 cases")
         } catch { print("D5.1B FAIL \(error)"); exit(1) }
     }
 }

@@ -53,21 +53,28 @@ enum DetailRoute: Hashable, Identifiable {
 /// Shared view resolving a `DetailRoute` to its target destination view.
 struct DetailRouteDestinationView: View {
     let route: DetailRoute
+    @Environment(\.deezerDetails) private var deezerDetails
 
     var body: some View {
         switch route {
         case .songDetails(let song):
-            SongDetailsView(song: song)
+            if DeezerNavigation.blocksSong(song) { deezerUnavailable }
+            else { SongDetailsView(song: song) }
         case .songAlbum(let song):
-            SongAlbumDestinationView(song: song)
+            if DeezerNavigation.blocksSong(song) {
+                if let key = song.albumId, DeezerDetailTarget(key: key, kind: .album) != nil {
+                    collection(key, kind: .album) { deezerUnavailable }
+                } else { deezerUnavailable }
+            } else { SongAlbumDestinationView(song: song) }
         case .songArtist(let song, let name):
-            SongArtistDestinationView(song: song, artistName: name)
+            if DeezerNavigation.blocksSong(song) { deezerUnavailable }
+            else { SongArtistDestinationView(song: song, artistName: name) }
         case .album(let browseId):
-            AlbumDetailView(browseId: browseId)
+            collection(browseId, kind: .album) { AlbumDetailView(browseId: browseId) }
         case .artist(let browseId):
-            ArtistDetailView(browseId: browseId)
+            collection(browseId, kind: .artist) { ArtistDetailView(browseId: browseId) }
         case .playlist(let playlistId):
-            PlaylistDetailView(playlistId: playlistId)
+            collection(playlistId, kind: .playlist) { PlaylistDetailView(playlistId: playlistId) }
         case .podcast(let browseId):
             PodcastDetailView(browseId: browseId)
         case .autoPlaylist(let autoRoute):
@@ -90,6 +97,21 @@ struct DetailRouteDestinationView: View {
             LibrarySongsView()
         }
     }
+
+    @ViewBuilder
+    private func collection<Legacy: View>(_ key: String, kind: DeezerSearchKind,
+                                           @ViewBuilder legacy: () -> Legacy) -> some View {
+        if DeezerPlaybackBoundary.reserves(key) {
+            if let target = DeezerDetailTarget(key: key, kind: kind), let deezerDetails {
+                DeezerReadOnlyDetailView(target: target, composition: deezerDetails)
+            } else { deezerUnavailable }
+        } else { legacy() }
+    }
+
+    private var deezerUnavailable: some View {
+        ContentUnavailableView("Catalogue unavailable", systemImage: "music.note",
+                               description: Text("This Deezer destination is not enabled."))
+    }
 }
 
 enum AutoPlaylistRoute: Hashable {
@@ -105,7 +127,18 @@ enum YTItemRouter {
         playSong: (SongItem) -> Void,
         appendRoute: (DetailRoute) -> Void
     ) {
-        guard !DeezerNavigation.blocksItem(item) else { return }
+        if DeezerNavigation.blocksItem(item) {
+            switch item {
+            case .album(let a) where DeezerDetailTarget(key: a.browseId, kind: .album) != nil:
+                appendRoute(.album(browseId: a.browseId))
+            case .artist(let a) where DeezerDetailTarget(key: a.browseId, kind: .artist) != nil:
+                appendRoute(.artist(browseId: a.browseId))
+            case .playlist(let p) where DeezerDetailTarget(key: p.id, kind: .playlist) != nil:
+                appendRoute(.playlist(playlistId: p.id))
+            default: break
+            }
+            return
+        }
         switch item {
         case .song(let s):
             playSong(s)
@@ -139,6 +172,112 @@ enum TopPeriod: String, CaseIterable, Hashable, Identifiable {
         case .year: return Calendar.current.date(byAdding: .year, value: -1, to: now) ?? now
         case .month: return Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now
         case .day: return Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now
+        }
+    }
+}
+
+
+// An explicitly injected catalogue client is shared with the parent screen.
+// No default factory, account session, playback, downloads or library mutations.
+private struct DeezerDetailsKey: EnvironmentKey {
+    static let defaultValue: DeezerDetailComposition? = nil
+}
+extension EnvironmentValues {
+    var deezerDetails: DeezerDetailComposition? {
+        get { self[DeezerDetailsKey.self] }
+        set { self[DeezerDetailsKey.self] = newValue }
+    }
+}
+
+private struct DeezerReadOnlyDetailView: View {
+    let target: DeezerDetailTarget
+    let composition: DeezerDetailComposition
+    @State private var page: DeezerDetailPage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let page {
+                List {
+                    Text("Music metadata only · Playback not enabled")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if page.isPartial {
+                        Text("Showing the first page of results")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    switch page {
+                    case .album(let p):
+                        if let year = p.value.year { Text(String(year)) }
+                        Section("Artists") {
+                            ForEach(p.value.artists.indices, id: \.self) { i in
+                                let artist = p.value.artists[i]
+                                if let id = artist.id, DeezerDetailTarget(key: id, kind: .artist) != nil {
+                                    NavigationLink(artist.name, value: DetailRoute.artist(browseId: id))
+                                } else { Text(artist.name) }
+                            }
+                        }
+                        tracks(p.value.songs)
+                    case .playlist(let p):
+                        tracks(p.value.songs)
+                    case .artist(let p):
+                        tracks(p.value.songs)
+                        albums(p.value.albums, title: "Albums")
+                        albums(p.value.singles, title: "Singles")
+                        Section("Related artists") {
+                            ForEach(p.value.relatedArtists.indices, id: \.self) { i in
+                                let a = p.value.relatedArtists[i]
+                                NavigationLink(a.name, value: DetailRoute.artist(browseId: a.browseId))
+                            }
+                        }
+                        Section("Playlists") {
+                            ForEach(p.value.playlists.indices, id: \.self) { i in
+                                let list = p.value.playlists[i]
+                                NavigationLink(list.title, value: DetailRoute.playlist(playlistId: list.id))
+                            }
+                        }
+                    }
+                }
+            } else if failed {
+                ContentUnavailableView("Catalogue unavailable", systemImage: "exclamationmark.triangle",
+                                       description: Text("Could not load the Deezer metadata."))
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(page?.title ?? "Deezer")
+        .task(id: target) {
+            page = nil
+            failed = false
+            do {
+                let loaded = try await composition.load(target)
+                try Task.checkCancellation()
+                page = loaded
+            } catch is CancellationError {
+                // A disappearing or replaced view must not publish stale data.
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+
+    private func tracks(_ rows: [SongItem]) -> some View {
+        Section("Tracks") {
+            if rows.isEmpty { Text("No tracks found").foregroundStyle(.secondary) }
+            ForEach(rows.indices, id: \.self) { i in
+                VStack(alignment: .leading) {
+                    Text(rows[i].title)
+                    Text(rows[i].artistNamesDisplay).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func albums(_ rows: [AlbumItem], title: String) -> some View {
+        Section(title) {
+            ForEach(rows.indices, id: \.self) { i in
+                let a = rows[i]
+                NavigationLink(a.title, value: DetailRoute.album(browseId: a.browseId))
+            }
         }
     }
 }

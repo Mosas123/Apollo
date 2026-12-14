@@ -15,7 +15,10 @@ struct ExploreView: View {
 
     private let accountState = AccountSheetState.shared
 
+    private let deezerDetails: DeezerDetailComposition?
+
     init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {
+        deezerDetails = deezerDiscovery.map { DeezerDetailComposition(client: $0.client) }
         _viewModel = State(initialValue: ExploreViewModel(deezerDiscovery: deezerDiscovery))
     }
 
@@ -56,6 +59,7 @@ struct ExploreView: View {
                 await ImagePreloader.shared.preload(urls)
             }
         }
+        .environment(\.deezerDetails, deezerDetails)
     }
 
     // MARK: - Content

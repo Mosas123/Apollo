@@ -42,11 +42,11 @@ enum CatalogueCarrierID: Hashable, Sendable {
     }
 }
 
-enum CatalogueCarrierKind: Sendable {
+enum CatalogueCarrierKind: Equatable, Sendable {
     case studioAudio, declaredAudio, unknown, video
 }
 
-struct CatalogueCarrierCandidate: Sendable {
+struct CatalogueCarrierCandidate: Equatable, Sendable {
     let playbackID: String
     let title: String
     let performers: [String]

@@ -5,6 +5,16 @@ import subprocess
 from pathlib import Path
 
 BASE = "e86ea446f801f5a1e7ab4af5fabf1676a127fd81"
+# User-approved gapless integration, frozen by exact commit and path.
+# Do not broaden the Deezer allowlist or relax guards for subsequent edits.
+PRE_GAPLESS = "ca12c7585edc0764e1b8ee19bf24fa089b45910e"
+GAPLESS_BASE = "df2443e946a5cf892551c66ed999f14a818abd8e"
+GAPLESS_PATHS = {
+    "Apollo/Audio/Apolo/ApoloAudioBackend.swift",
+    "Apollo/Audio/NowPlaying.swift",
+    "Apollo/Audio/PlaybackManager.swift",
+    "Apollo/Audio/PlayerController/PlayerController.swift",
+}
 PATTERNS = {
     "provider": r"\bSpotify(?:CatalogProvider|HomeService|DetailService|CatalogMapper|AudioResolver|AnonymousSession|PathfinderClient|StationSource|TOTP)\b",
     "identity": r"SpotifyCatalogID|spotify:|forSpotifyTrackID|spotify_id|spotifyID",
@@ -91,7 +101,12 @@ def main():
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
         "Apollo/Catalog/CatalogModels.swift",
     }
-    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files]
+    gapless_changed = set(git("diff", "--name-only", "-z", PRE_GAPLESS, GAPLESS_BASE).decode().split("\0")) - {""}
+    assert gapless_changed == GAPLESS_PATHS, f"Unexpected approved gapless scope: {gapless_changed}"
+    for file in sorted(GAPLESS_PATHS):
+        assert Path(file).read_bytes() == git("show", GAPLESS_BASE + ":" + file), f"Gapless file changed after reconciliation: {file}"
+    print("PASS four exact user-approved gapless files preserved")
+    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS]
     assert not unexpected, f"Unexpected changed paths since S5 base: {unexpected}"
     guard_only = {
         "Apollo/Audio/PlaybackManager.swift": [
@@ -137,11 +152,72 @@ def main():
             ("        if DeezerNavigation.blocksItem(self) {\n            switch self {\n            case .song(let song): return DeezerNavigation.songShareURL(song)?.absoluteString\n            case .album(let album): return DeezerNavigation.shareURL(album.browseId, kind: .album)?.absoluteString\n            case .artist(let artist): return DeezerNavigation.shareURL(artist.browseId, kind: .artist)?.absoluteString\n            case .playlist(let playlist): return DeezerNavigation.shareURL(playlist.id, kind: .playlist)?.absoluteString\n            case .podcast, .episode: return nil\n            }\n        }\n", 1),
         ],
     })
-    for file, additions in guard_only.items():
+    # Reverse only the new exact read-only screen additions before older checks.
+    detail_dispatch = {
+        "Apollo/Detail/DetailRoute.swift": [
+            [
+                "\n\n// An explicitly injected catalogue client is shared with the parent screen.\n// No default factory, account session, playback, downloads or library mutations.\nprivate struct DeezerDetailsKey: EnvironmentKey {\n    static let defaultValue: DeezerDetailComposition? = nil\n}\nextension EnvironmentValues {\n    var deezerDetails: DeezerDetailComposition? {\n        get { self[DeezerDetailsKey.self] }\n        set { self[DeezerDetailsKey.self] = newValue }\n    }\n}\n\nprivate struct DeezerReadOnlyDetailView: View {\n    let target: DeezerDetailTarget\n    let composition: DeezerDetailComposition\n    @State private var page: DeezerDetailPage?\n    @State private var failed = false\n\n    var body: some View {\n        Group {\n            if let page {\n                List {\n                    Text(\"Music metadata only · Playback not enabled\")\n                        .font(.footnote).foregroundStyle(.secondary)\n                    if page.isPartial {\n                        Text(\"Showing the first page of results\")\n                            .font(.footnote).foregroundStyle(.secondary)\n                    }\n                    switch page {\n                    case .album(let p):\n                        if let year = p.value.year { Text(String(year)) }\n                        Section(\"Artists\") {\n                            ForEach(p.value.artists.indices, id: \\.self) { i in\n                                let artist = p.value.artists[i]\n                                if let id = artist.id, DeezerDetailTarget(key: id, kind: .artist) != nil {\n                                    NavigationLink(artist.name, value: DetailRoute.artist(browseId: id))\n                                } else { Text(artist.name) }\n                            }\n                        }\n                        tracks(p.value.songs)\n                    case .playlist(let p):\n                        tracks(p.value.songs)\n                    case .artist(let p):\n                        tracks(p.value.songs)\n                        albums(p.value.albums, title: \"Albums\")\n                        albums(p.value.singles, title: \"Singles\")\n                        Section(\"Related artists\") {\n                            ForEach(p.value.relatedArtists.indices, id: \\.self) { i in\n                                let a = p.value.relatedArtists[i]\n                                NavigationLink(a.name, value: DetailRoute.artist(browseId: a.browseId))\n                            }\n                        }\n                        Section(\"Playlists\") {\n                            ForEach(p.value.playlists.indices, id: \\.self) { i in\n                                let list = p.value.playlists[i]\n                                NavigationLink(list.title, value: DetailRoute.playlist(playlistId: list.id))\n                            }\n                        }\n                    }\n                }\n            } else if failed {\n                ContentUnavailableView(\"Catalogue unavailable\", systemImage: \"exclamationmark.triangle\",\n                                       description: Text(\"Could not load the Deezer metadata.\"))\n            } else {\n                ProgressView()\n            }\n        }\n        .navigationTitle(page?.title ?? \"Deezer\")\n        .task(id: target) {\n            page = nil\n            failed = false\n            do {\n                let loaded = try await composition.load(target)\n                try Task.checkCancellation()\n                page = loaded\n            } catch is CancellationError {\n                // A disappearing or replaced view must not publish stale data.\n            } catch {\n                if !Task.isCancelled { failed = true }\n            }\n        }\n    }\n\n    private func tracks(_ rows: [SongItem]) -> some View {\n        Section(\"Tracks\") {\n            if rows.isEmpty { Text(\"No tracks found\").foregroundStyle(.secondary) }\n            ForEach(rows.indices, id: \\.self) { i in\n                VStack(alignment: .leading) {\n                    Text(rows[i].title)\n                    Text(rows[i].artistNamesDisplay).font(.caption).foregroundStyle(.secondary)\n                }\n            }\n        }\n    }\n\n    private func albums(_ rows: [AlbumItem], title: String) -> some View {\n        Section(title) {\n            ForEach(rows.indices, id: \\.self) { i in\n                let a = rows[i]\n                NavigationLink(a.title, value: DetailRoute.album(browseId: a.browseId))\n            }\n        }\n    }\n}\n",
+                ""
+            ],
+            [
+                "        if DeezerNavigation.blocksItem(item) {\n            switch item {\n            case .album(let a) where DeezerDetailTarget(key: a.browseId, kind: .album) != nil:\n                appendRoute(.album(browseId: a.browseId))\n            case .artist(let a) where DeezerDetailTarget(key: a.browseId, kind: .artist) != nil:\n                appendRoute(.artist(browseId: a.browseId))\n            case .playlist(let p) where DeezerDetailTarget(key: p.id, kind: .playlist) != nil:\n                appendRoute(.playlist(playlistId: p.id))\n            default: break\n            }\n            return\n        }\n        switch item {",
+                "        guard !DeezerNavigation.blocksItem(item) else { return }\n        switch item {"
+            ],
+            [
+                "    }\n\n    @ViewBuilder\n    private func collection<Legacy: View>(_ key: String, kind: DeezerSearchKind,\n                                           @ViewBuilder legacy: () -> Legacy) -> some View {\n        if DeezerPlaybackBoundary.reserves(key) {\n            if let target = DeezerDetailTarget(key: key, kind: kind), let deezerDetails {\n                DeezerReadOnlyDetailView(target: target, composition: deezerDetails)\n            } else { deezerUnavailable }\n        } else { legacy() }\n    }\n\n    private var deezerUnavailable: some View {\n        ContentUnavailableView(\"Catalogue unavailable\", systemImage: \"music.note\",\n                               description: Text(\"This Deezer destination is not enabled.\"))\n    }\n}\n\nenum AutoPlaylistRoute: Hashable {",
+                "    }\n}\n\nenum AutoPlaylistRoute: Hashable {"
+            ],
+            [
+                "    let route: DetailRoute\n    @Environment(\\.deezerDetails) private var deezerDetails\n\n    var body: some View {\n        switch route {\n        case .songDetails(let song):\n            if DeezerNavigation.blocksSong(song) { deezerUnavailable }\n            else { SongDetailsView(song: song) }\n        case .songAlbum(let song):\n            if DeezerNavigation.blocksSong(song) {\n                if let key = song.albumId, DeezerDetailTarget(key: key, kind: .album) != nil {\n                    collection(key, kind: .album) { deezerUnavailable }\n                } else { deezerUnavailable }\n            } else { SongAlbumDestinationView(song: song) }\n        case .songArtist(let song, let name):\n            if DeezerNavigation.blocksSong(song) { deezerUnavailable }\n            else { SongArtistDestinationView(song: song, artistName: name) }\n        case .album(let browseId):\n            collection(browseId, kind: .album) { AlbumDetailView(browseId: browseId) }\n        case .artist(let browseId):\n            collection(browseId, kind: .artist) { ArtistDetailView(browseId: browseId) }\n        case .playlist(let playlistId):\n            collection(playlistId, kind: .playlist) { PlaylistDetailView(playlistId: playlistId) }",
+                "    let route: DetailRoute\n\n    var body: some View {\n        switch route {\n        case .songDetails(let song):\n            SongDetailsView(song: song)\n        case .songAlbum(let song):\n            SongAlbumDestinationView(song: song)\n        case .songArtist(let song, let name):\n            SongArtistDestinationView(song: song, artistName: name)\n        case .album(let browseId):\n            AlbumDetailView(browseId: browseId)\n        case .artist(let browseId):\n            ArtistDetailView(browseId: browseId)\n        case .playlist(let playlistId):\n            PlaylistDetailView(playlistId: playlistId)"
+            ]
+        ],
+        "Apollo/Home/HomeScreenView.swift": [
+            [
+                "                await warmHomeSongs()\n            }\n        }\n        .environment(\\.deezerDetails, deezerDetails)\n    }\n",
+                "                await warmHomeSongs()\n            }\n        }\n    }\n"
+            ],
+            [
+                "    private let deezerDetails: DeezerDetailComposition?\n\n    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {\n        deezerDetails = deezerDiscovery.map { DeezerDetailComposition(client: $0.client) }\n",
+                "    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {\n"
+            ]
+        ],
+        "Apollo/Search/SearchView.swift": [
+            [
+                "                _ = await (preloadArt, warmSongs)\n            }\n        }\n        .environment(\\.deezerDetails, deezerDetails)\n    }\n",
+                "                _ = await (preloadArt, warmSongs)\n            }\n        }\n    }\n"
+            ],
+            [
+                "    private let deezerDetails: DeezerDetailComposition?\n\n    init(deezerScreen: DeezerScreenComposition? = nil) {\n        deezerDetails = deezerScreen.map { DeezerDetailComposition(client: $0.client) }\n",
+                "    init(deezerScreen: DeezerScreenComposition? = nil) {\n"
+            ]
+        ],
+        "Apollo/Explore/ExploreView.swift": [
+            [
+                "                await ImagePreloader.shared.preload(urls)\n            }\n        }\n        .environment(\\.deezerDetails, deezerDetails)\n    }\n",
+                "                await ImagePreloader.shared.preload(urls)\n            }\n        }\n    }\n"
+            ],
+            [
+                "    private let deezerDetails: DeezerDetailComposition?\n\n    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {\n        deezerDetails = deezerDiscovery.map { DeezerDetailComposition(client: $0.client) }\n",
+                "    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {\n"
+            ]
+        ]
+    }
+    def before_detail_dispatch(file):
         source = Path(file).read_text(encoding="utf-8")
+        for after, before in detail_dispatch.get(file, []):
+            assert source.count(after) == 1, f"Deezer detail dispatch changed: {file}"
+            source = source.replace(after, before)
+        return source
+    for file, additions in guard_only.items():
+        source = before_detail_dispatch(file)
         for addition, count in additions:
             assert source.count(addition) == count, f"Deezer guard changed: {file}"
             source = source.replace(addition, "")
+        if file in GAPLESS_PATHS:
+            # Exact gapless bytes already checked above; all original Deezer
+            # guard counts were also checked before this branch.
+            continue
         assert source == git("show", BASE + ":" + file).decode(), f"Non-guard edit since S5: {file}"
     screen_replacements = {
         "Apollo/Home/HomeViewModel.swift": [
@@ -173,13 +249,13 @@ def main():
         ],
     }
     for file, replacements in screen_replacements.items():
-        source = Path(file).read_text(encoding="utf-8")
+        source = before_detail_dispatch(file)
         for after, before in replacements:
             assert source.count(after) == 1, f"Deezer screen dispatch changed: {file}"
             source = source.replace(after, before)
         assert source == git("show", BASE + ":" + file).decode(), f"Non-Deezer edit since S5: {file}"
     print("PASS exact Deezer guards and injected Explore/Home/Search edits; existing base reconstructed")
-    print("PASS branch isolation: Deezer labs, docs, workflows, disabled catalogue files and exact Deezer-only additions")
+    print("PASS branch isolation: Deezer additions and exact pinned user gapless integration")
     print("D1.9 inventory PASS; semantic review and production integration still pending")
 
 if __name__ == "__main__":
