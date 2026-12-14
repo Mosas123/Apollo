@@ -10,6 +10,12 @@ enum DeezerDiscoveryRoute: Sendable {
     case editorialSelection(id: Int64)
     case editorialReleases(id: Int64)
     case editorialChart(id: Int64)
+    case artistTop(id: Int64)
+    case artistAlbums(id: Int64)
+    case artistRelated(id: Int64)
+    case artistPlaylists(id: Int64)
+    case albumTracks(id: Int64)
+    case playlistTracks(id: Int64)
 
     func request(window: DeezerPageWindow) throws -> URLRequest {
         let path: String
@@ -36,6 +42,24 @@ enum DeezerDiscoveryRoute: Sendable {
         case .editorialChart(let id):
             guard id >= 0 else { throw DeezerRouteError.invalidID }
             path = "/editorial/\(id)/charts"
+        case .artistTop(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/artist/\(id)/top"
+        case .artistAlbums(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/artist/\(id)/albums"
+        case .artistRelated(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/artist/\(id)/related"
+        case .artistPlaylists(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/artist/\(id)/playlists"
+        case .albumTracks(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/album/\(id)/tracks"
+        case .playlistTracks(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/playlist/\(id)/tracks"
         }
         var parts = URLComponents()
         parts.scheme = "https"
@@ -125,6 +149,62 @@ struct DeezerEditorialChart: Sendable {
     let playlists: [DeezerPlaylistSearchItem]
 
     var isEmpty: Bool { tracks.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty }
+}
+
+enum DeezerTrackRelation: Hashable, Sendable {
+    case album(Int64)
+    case playlist(Int64)
+}
+
+// A relation is not a track identity: duplicate recordings can occupy distinct
+// playlist positions. Do not deduplicate, sort, or infer missing artist/album.
+struct DeezerRelationTrackPage: Sendable {
+    let parent: DeezerTrackRelation
+    let offset: Int
+    let items: [DeezerDetailTrackRow]
+    let total: Int?
+    let nextOffset: Int?
+    let reachedOffsetBound: Bool
+}
+
+enum DeezerRelationParser {
+    private struct APIEnvelope: Decodable {
+        struct APIError: Decodable { let code: Int? }
+        let error: APIError
+    }
+
+    static func tracks(data: Data, parent: DeezerTrackRelation, window: DeezerPageWindow) throws -> DeezerRelationTrackPage {
+        guard data.count <= DeezerHTTPPolicy.maxBytes else { throw DeezerHTTPError.oversized }
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw DeezerDetailError.malformed
+        }
+        if root.keys.contains("error") {
+            guard let envelope = try? JSONDecoder().decode(APIEnvelope.self, from: data) else {
+                throw DeezerDetailError.malformed
+            }
+            throw DeezerDetailError.api(code: envelope.error.code)
+        }
+        guard let page = try? JSONDecoder().decode(DeezerDetailTrackList.self, from: data) else {
+            throw DeezerDetailError.malformed
+        }
+        guard page.valid else { throw DeezerDetailError.invalidEntity }
+        let end = window.offset + page.data.count
+        guard page.total.map({ page.data.isEmpty || $0 >= end }) ?? true else {
+            throw DeezerRouteError.invalidPageCount
+        }
+        // Album rows may omit the parent album; if it is present it must agree.
+        // A playlist can contain any album, so no analogous check there.
+        if case .album(let id) = parent {
+            guard page.data.allSatisfy({ $0.album.map { $0.id == id } ?? true }) else {
+                throw DeezerDetailError.identityMismatch
+            }
+        }
+        let next = try window.nextOffset(count: page.data.count, total: page.total)
+        let more = !page.data.isEmpty && (page.total.map { end < $0 } ?? (page.data.count == window.limit))
+        return DeezerRelationTrackPage(parent: parent, offset: window.offset, items: page.data,
+                                      total: page.total, nextOffset: next,
+                                      reachedOffsetBound: more && next == nil && end > DeezerPageWindow.maxOffset)
+    }
 }
 
 struct DeezerCatalogueDiscovery: Sendable {
@@ -220,6 +300,20 @@ struct DeezerCatalogueDiscovery: Sendable {
             return .albums(try entities(DeezerAlbumSearchItem.self, data: payload.body, window: window))
         case .editorialChart:
             return .editorialChart(try editorialChart(data: payload.body))
+        case .artistTop:
+            let page = try DeezerTrackParser.parse(payload.body)
+            return .tracks(DeezerRoutedPage(items: page.tracks, total: page.total,
+                                            nextOffset: try window.nextOffset(count: page.tracks.count, total: page.total)))
+        case .artistAlbums:
+            return .albums(try entities(DeezerAlbumSearchItem.self, data: payload.body, window: window))
+        case .artistRelated:
+            return .artists(try entities(DeezerArtistSearchItem.self, data: payload.body, window: window))
+        case .artistPlaylists:
+            return .playlists(try entities(DeezerPlaylistSearchItem.self, data: payload.body, window: window))
+        case .albumTracks(let id):
+            return .relationTracks(try DeezerRelationParser.tracks(data: payload.body, parent: .album(id), window: window))
+        case .playlistTracks(let id):
+            return .relationTracks(try DeezerRelationParser.tracks(data: payload.body, parent: .playlist(id), window: window))
         }
     }
 }

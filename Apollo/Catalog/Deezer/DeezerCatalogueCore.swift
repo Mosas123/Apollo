@@ -458,8 +458,13 @@ struct DeezerDetailTrackRow: Decodable, Sendable {
     let trackPosition: Int?
     let diskNumber: Int?
     let isrc: String?
+    let titleVersion: String?
+    let readable: Bool?
+    let explicitLyrics: Bool?
+    let rank: Int?
     enum CodingKeys: String, CodingKey {
-        case id, title, duration, artist, album, isrc
+        case id, title, duration, artist, album, isrc, readable, rank
+        case titleVersion = "title_version", explicitLyrics = "explicit_lyrics"
         case trackPosition = "track_position", diskNumber = "disk_number"
     }
     var valid: Bool {
@@ -662,6 +667,7 @@ enum DeezerUnifiedResult: Sendable {
     case genre(DeezerGenreItem)
     case editorials(DeezerRoutedPage<DeezerEditorialItem>)
     case editorialChart(DeezerEditorialChart)
+    case relationTracks(DeezerRelationTrackPage)
 
     var isEmpty: Bool {
         switch self {
@@ -672,6 +678,7 @@ enum DeezerUnifiedResult: Sendable {
         case .genres(let p): return p.items.isEmpty
         case .editorials(let p): return p.items.isEmpty
         case .editorialChart(let chart): return chart.isEmpty
+        case .relationTracks(let p): return p.items.isEmpty
         default: return false
         }
     }
