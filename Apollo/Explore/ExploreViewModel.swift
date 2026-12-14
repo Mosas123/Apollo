@@ -29,6 +29,15 @@ final class ExploreViewModel {
 
     private var hasLoaded = false
 
+    // Explicit dependency for experimental composition; ordinary app callers
+    // still construct the unchanged legacy path. No live factory here.
+    private let deezerDiscovery: DeezerProgressiveDiscovery?
+    private var deezerLoading = false
+
+    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {
+        self.deezerDiscovery = deezerDiscovery
+    }
+
     // MARK: - Loading
 
     func load() {
@@ -41,6 +50,10 @@ final class ExploreViewModel {
     }
 
     private func fetch() async {
+        if let deezerDiscovery {
+            await fetchDeezer(deezerDiscovery)
+            return
+        }
         phase = .loading
         error = nil
         do {
@@ -70,6 +83,43 @@ final class ExploreViewModel {
             Log.explore.error("Explore fetch failed: \(error)")
             self.error = error
             phase = .failed
+        }
+    }
+
+    /// Serialize refreshes in this path; the shared catalogue intentionally
+    /// rejects duplicate in-flight requests. Keep completed shelves on error.
+    private func fetchDeezer(_ discovery: DeezerProgressiveDiscovery) async {
+        guard !deezerLoading, !Task.isCancelled else { return }
+        deezerLoading = true
+        defer { deezerLoading = false }
+        phase = .loading
+        error = nil
+        sections = []
+        hasLoaded = false
+        do {
+            try await discovery.load(editorialID: 0, asOf: Date()) { update in
+                guard !Task.isCancelled else { return }
+                switch update {
+                case .shelf(_, let shelf):
+                    guard !shelf.items.isEmpty else { return }
+                    sections.append(ExploreSection(title: shelf.title,
+                        kind: shelf.isSongsOnly ? .rows : .cards,
+                        items: shelf.items, moods: []))
+                case .genres(let moods):
+                    guard !moods.isEmpty else { return }
+                    sections.append(ExploreSection(title: "Genres", kind: .moods,
+                        items: [], moods: moods))
+                }
+                phase = .loaded
+            }
+            try Task.checkCancellation()
+            phase = sections.isEmpty ? .empty : .loaded
+            hasLoaded = true
+        } catch is CancellationError {
+            phase = sections.isEmpty ? .idle : .loaded
+        } catch {
+            self.error = error
+            phase = sections.isEmpty ? .failed : .loaded
         }
     }
 

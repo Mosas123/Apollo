@@ -78,6 +78,7 @@ def main():
         "Apollo/Detail/PlaylistDetailView.swift",
         "Apollo/Detail/PodcastDetailView.swift",
         "Apollo/Explore/ExploreViewModel.swift",
+        "Apollo/Explore/ExploreView.swift",
         "Apollo/Detail/DetailRoute.swift",
         "Apollo/Components/AlbumContextMenu.swift",
         "Apollo/Networking/Models/YTItem.swift",
@@ -111,7 +112,14 @@ def main():
             ("        if DeezerPlaybackBoundary.reserves(browseId) {\n            podcast = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n\n", 1),
         ],
         "Apollo/Explore/ExploreViewModel.swift": [
+            ("    // Explicit dependency for experimental composition; ordinary app callers\n    // still construct the unchanged legacy path. No live factory here.\n    private let deezerDiscovery: DeezerProgressiveDiscovery?\n    private var deezerLoading = false\n\n    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {\n        self.deezerDiscovery = deezerDiscovery\n    }\n\n", 1),
+            ("        if let deezerDiscovery {\n            await fetchDeezer(deezerDiscovery)\n            return\n        }\n", 1),
+            ("    /// Serialize refreshes in this path; the shared catalogue intentionally\n    /// rejects duplicate in-flight requests. Keep completed shelves on error.\n    private func fetchDeezer(_ discovery: DeezerProgressiveDiscovery) async {\n        guard !deezerLoading, !Task.isCancelled else { return }\n        deezerLoading = true\n        defer { deezerLoading = false }\n        phase = .loading\n        error = nil\n        sections = []\n        hasLoaded = false\n        do {\n            try await discovery.load(editorialID: 0, asOf: Date()) { update in\n                guard !Task.isCancelled else { return }\n                switch update {\n                case .shelf(_, let shelf):\n                    guard !shelf.items.isEmpty else { return }\n                    sections.append(ExploreSection(title: shelf.title,\n                        kind: shelf.isSongsOnly ? .rows : .cards,\n                        items: shelf.items, moods: []))\n                case .genres(let moods):\n                    guard !moods.isEmpty else { return }\n                    sections.append(ExploreSection(title: \"Genres\", kind: .moods,\n                        items: [], moods: moods))\n                }\n                phase = .loaded\n            }\n            try Task.checkCancellation()\n            phase = sections.isEmpty ? .empty : .loaded\n            hasLoaded = true\n        } catch is CancellationError {\n            phase = sections.isEmpty ? .idle : .loaded\n        } catch {\n            self.error = error\n            phase = sections.isEmpty ? .failed : .loaded\n        }\n    }\n\n", 1),
             ("        guard !DeezerPlaybackBoundary.reserves(mood.params) else { return [] }\n", 1),
+        ],
+        "Apollo/Explore/ExploreView.swift": [
+            ("    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {\n        _viewModel = State(initialValue: ExploreViewModel(deezerDiscovery: deezerDiscovery))\n    }\n\n", 1),
+            ("            if viewModel.error != nil {\n                Text(\"Some Explore sections could not be loaded.\")\n                    .font(.footnote)\n                    .foregroundStyle(.secondary)\n                    .padding(.horizontal)\n            }\n", 1),
         ],
         "Apollo/Detail/DetailRoute.swift": [
             ("        guard !DeezerNavigation.blocksItem(item) else { return }\n", 1),
@@ -131,8 +139,8 @@ def main():
             assert source.count(addition) == count, f"Deezer guard changed: {file}"
             source = source.replace(addition, "")
         assert source == git("show", BASE + ":" + file).decode(), f"Non-guard edit since S5: {file}"
-    print("PASS D3.4A/D5.1C exact guard-only changes in existing playback/download/navigation/share files")
-    print("PASS branch isolation: Deezer labs, docs, workflows, disabled catalogue files and exact Deezer-only guards")
+    print("PASS exact Deezer guards and injected Explore additions; existing base reconstructed")
+    print("PASS branch isolation: Deezer labs, docs, workflows, disabled catalogue files and exact Deezer-only additions")
     print("D1.9 inventory PASS; semantic review and production integration still pending")
 
 if __name__ == "__main__":

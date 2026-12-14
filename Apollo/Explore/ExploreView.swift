@@ -15,6 +15,10 @@ struct ExploreView: View {
 
     private let accountState = AccountSheetState.shared
 
+    init(deezerDiscovery: DeezerProgressiveDiscovery? = nil) {
+        _viewModel = State(initialValue: ExploreViewModel(deezerDiscovery: deezerDiscovery))
+    }
+
     var body: some View {
         NavigationStack(path: $router.explorePath) {
             VStack(spacing: 0) {
@@ -80,6 +84,12 @@ struct ExploreView: View {
 
     private var sectionsList: some View {
         ScrollView {
+            if viewModel.error != nil {
+                Text("Some Explore sections could not be loaded.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+            }
             ExploreSectionsList(sections: viewModel.sections, pendingRoute: $pendingRoute)
                 .padding(.bottom, 16)
         }
