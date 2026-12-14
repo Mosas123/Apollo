@@ -312,7 +312,8 @@ actor PlaybackManager {
                 musicVideoType: nil,
                 hasVideoContent: false,
                 muxedStreamUrl: nil,
-                loudnessDb: nil
+                loudnessDb: nil,
+            addonConfigurationRevision: installation.runtimeConfigurationRevision
             )
         }
 
@@ -341,8 +342,19 @@ actor PlaybackManager {
             musicVideoType: nil,
             hasVideoContent: false,
             muxedStreamUrl: nil,
-            loudnessDb: nil
+            loudnessDb: nil,
+            addonConfigurationRevision: installation.runtimeConfigurationRevision
         )
+    }
+
+    private func isCurrentAddonResult(_ result: PlaybackResult) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        guard result.clientName == "addon" else { return true }
+        let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
+        guard !Task.isCancelled, result.addonConfigurationRevision == revision else { return false }
+        // Explicit addon selections already have their separate quality gate.
+        if MusicPlaybackIdentity.isExternal(result.videoId) { return true }
+        return acceptsCachedUpgrade(result)
     }
 
     private func validateAddonConfiguration(_ installation: MusicAddonInstallation) async throws {
@@ -1131,6 +1143,7 @@ actor PlaybackManager {
         )
         let upgradeSourceName = sourceName(for: result, videoId: videoId)
         let apoloActive = await MainActor.run { PlayerController.shared.isApoloActive }
+        guard await isCurrentAddonResult(result), await isCurrentIntent(intentGeneration) else { return false }
         if apoloActive {
             let swapped = await PlayerController.shared.crossfadeToApoloUpgrade(
                 urlString: playbackURL,
@@ -2658,6 +2671,7 @@ actor PlaybackManager {
         if let expectedScope {
             guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == expectedScope else { throw CancellationError() }
         }
+        guard await isCurrentAddonResult(audioResult) else { throw CancellationError() }
         try Task.checkCancellation()
         let playbackURL = prebufferedURL?.absoluteString
             ?? proxyInfo?.url.absoluteString
