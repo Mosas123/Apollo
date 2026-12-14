@@ -360,9 +360,11 @@ actor PlaybackManager {
     private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var upgradePrefetchInFlight: Set<String> = []
+    private var inflightLosslessRevisions: [String: UInt64] = [:]
     private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var inflightLosslessPreferences: [String: AddonQualityPreference] = [:]
     private var inflightLosslessPriority: [String: EclipseStreamGate.LookupPriority] = [:]
+    private var inflightLossyRevisions: [String: UInt64] = [:]
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var inflightLossyPriority: [String: EclipseStreamGate.LookupPriority] = [:]
     private var recoverableLosslessMisses: Set<String> = []
@@ -561,7 +563,7 @@ actor PlaybackManager {
             return fallback
         }
 
-        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal))
+        let losslessTask = await sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal))
 
         if preferFullLosslessUpgrade || !lossySourcesAllowed || !prefers320Lossy {
             let lossless = await awaitWithBudget(
@@ -585,7 +587,7 @@ actor PlaybackManager {
         // In Auto mode with add-ons, start lossless and verified 320 kbps lossy
         // at the same time so slow lossless add-ons never force long cold waits.
         let raceStart = PlaybackPerf.now()
-        let lossyTask = sharedLossyTask(videoId: videoId, priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal))
+        let lossyTask = await sharedLossyTask(videoId: videoId, priority: interactive ? .urgent : (backgroundPrefetch ? .background : .normal))
         let losslessGrace = interactive ? min(budget ?? 4.0, 0.42) : min(budget ?? 8.0, 1.2)
         if let lossless = await awaitWithBudget(losslessTask, seconds: losslessGrace) {
             return lossless
@@ -612,7 +614,7 @@ actor PlaybackManager {
             return cached.result
         }
         let raceStart = PlaybackPerf.now()
-        let losslessTask = sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: .urgent)
+        let losslessTask = await sharedAddonLosslessTask(videoId: videoId, preference: preference, priority: .urgent)
         let fastLossyTask = Task { [self] () -> PlaybackResult? in
             await self.resolveJioSaavnFallback(videoId: videoId)
         }
@@ -633,9 +635,10 @@ actor PlaybackManager {
         videoId: String,
         preference: AddonQualityPreference,
         priority: EclipseStreamGate.Priority = .normal
-    ) -> Task<PlaybackResult?, Never> {
+    ) async -> Task<PlaybackResult?, Never> {
+        let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         if let existing = inflightLosslessTasks[videoId] {
-            if !existing.isCancelled, inflightLosslessPreferences[videoId] == preference {
+            if inflightLosslessRevisions[videoId] == revision, !existing.isCancelled, inflightLosslessPreferences[videoId] == preference {
                 if priority == .urgent { inflightLosslessPriority[videoId]?.promote() }
                 return existing
             }
@@ -643,6 +646,7 @@ actor PlaybackManager {
             clearInflightLossless(videoId: videoId)
         }
         inflightLosslessPreferences[videoId] = preference
+        inflightLosslessRevisions[videoId] = revision
         let context = EclipseStreamGate.LookupPriority()
         if priority == .urgent { context.promote() }
         inflightLosslessPriority[videoId] = context
@@ -650,17 +654,19 @@ actor PlaybackManager {
             let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
                 await self.resolveAddonLossless(videoId: videoId, preference: preference, priority: priority)
             }
+            let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
             let stillRegistered = self.inflightLosslessPriority[videoId] === context
             if stillRegistered {
                 self.clearInflightLossless(videoId: videoId)
             }
-            return stillRegistered && !Task.isCancelled ? result : nil
+            return stillRegistered && revision == currentRevision && !Task.isCancelled ? result : nil
         }
         inflightLosslessTasks[videoId] = task
         return task
     }
 
     private func clearInflightLossless(videoId: String) {
+        inflightLosslessRevisions.removeValue(forKey: videoId)
         inflightLosslessTasks.removeValue(forKey: videoId)
         inflightLosslessPreferences.removeValue(forKey: videoId)
         inflightLosslessPriority.removeValue(forKey: videoId)
@@ -670,14 +676,17 @@ actor PlaybackManager {
         videoId: String,
         song: SongItem? = nil,
         priority: EclipseStreamGate.Priority = .normal
-    ) -> Task<PlaybackResult?, Never> {
+    ) async -> Task<PlaybackResult?, Never> {
+        let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         if let existing = inflightLossyTasks[videoId] {
-            if !existing.isCancelled {
+            if inflightLossyRevisions[videoId] == revision, !existing.isCancelled {
                 if priority == .urgent { inflightLossyPriority[videoId]?.promote() }
                 return existing
             }
+            existing.cancel()
             clearInflightLossy(videoId: videoId)
         }
+        inflightLossyRevisions[videoId] = revision
         let context = EclipseStreamGate.LookupPriority()
         if priority == .urgent { context.promote() }
         inflightLossyPriority[videoId] = context
@@ -685,17 +694,19 @@ actor PlaybackManager {
             let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
                 await self.resolveLossyBest(videoId: videoId, song: song, priority: priority)
             }
+            let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
             let stillRegistered = self.inflightLossyPriority[videoId] === context
             if stillRegistered {
                 self.clearInflightLossy(videoId: videoId)
             }
-            return stillRegistered && !Task.isCancelled ? result : nil
+            return stillRegistered && revision == currentRevision && !Task.isCancelled ? result : nil
         }
         inflightLossyTasks[videoId] = task
         return task
     }
 
     private func clearInflightLossy(videoId: String) {
+        inflightLossyRevisions.removeValue(forKey: videoId)
         inflightLossyTasks.removeValue(forKey: videoId)
         inflightLossyPriority.removeValue(forKey: videoId)
     }
@@ -804,7 +815,7 @@ actor PlaybackManager {
         seconds: Double,
         priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
-        let task = sharedLossyTask(videoId: videoId, priority: priority)
+        let task = await sharedLossyTask(videoId: videoId, priority: priority)
         return await awaitWithBudget(task, seconds: seconds)
     }
 
