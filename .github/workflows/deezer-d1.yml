@@ -36,6 +36,7 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift'
       - 'Apollo/Catalog/Deezer/DeezerLibraryIdentity.swift'
       - 'Apollo/Catalog/Deezer/DeezerLibraryReferences.swift'
+      - 'Apollo/Catalog/Deezer/DeezerLibrarySnapshot.swift'
       - 'scripts/deezer-d4-library/**'
       - 'scripts/deezer-d3-routing/**'
       - 'Apollo/Audio/PlaybackManager.swift'
@@ -226,3 +227,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerLibraryIdentity.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/SongEntityDeclaration.swift" Apollo/Catalog/Deezer/DeezerLibraryReferences.swift Apollo/Services/LocalAudioFilePolicy.swift "$RUNNER_TEMP/LibraryReferenceDeclarations.swift" scripts/deezer-d4-library/LibraryReferencesLab.swift -o "$RUNNER_TEMP/deezer-library-references"
       - name: Run offline canonical playlist and download reference fixtures
         run: '"$RUNNER_TEMP/deezer-library-references"'
+      - name: Compile canonical metadata snapshot preview lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerLibraryIdentity.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/SongEntityDeclaration.swift" Apollo/Catalog/Deezer/DeezerLibraryReferences.swift Apollo/Services/LocalAudioFilePolicy.swift "$RUNNER_TEMP/LibraryReferenceDeclarations.swift" Apollo/Catalog/Deezer/DeezerLibrarySnapshot.swift scripts/deezer-d4-library/LibrarySnapshotLab.swift -o "$RUNNER_TEMP/deezer-library-snapshot"
+      - name: Run offline canonical metadata snapshot fixtures
+        run: '"$RUNNER_TEMP/deezer-library-snapshot"'
