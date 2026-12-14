@@ -1364,6 +1364,7 @@ final class NowPlaying {
     }
 
     private var lastLoadedVideoId: String?
+    @ObservationIgnored private var artworkCDNRequestID = UUID()
     private var resolvedArtworkVideoId: String?
     /// Video id the current artist/artists belong to, so a metadata update for a
     /// *different* track never keeps the previous artist.
@@ -1533,6 +1534,7 @@ final class NowPlaying {
         let song = queueSongs.first { $0.videoId == videoId }
         let kind = song?.contentKind
         guard !title.isEmpty else { return }
+        let artworkGeneration = playbackGeneration
         enrichTask?.cancel()
         enrichTask = Task {
             guard !Task.isCancelled else { return }
@@ -1543,7 +1545,7 @@ final class NowPlaying {
                 resolved = await MetadataResolver.enrich(title: title, artist: artist, album: song?.album, duration: song?.duration)
             }
             guard let resolved else { return }
-            guard !Task.isCancelled, lastLoadedVideoId == videoId else { return }
+            guard !Task.isCancelled, playbackGeneration == artworkGeneration, lastLoadedVideoId == videoId else { return }
 
             if kind != .episode && kind != .podcast {
                 let query = TextMatch.recordingQuery(title: title, artist: artist)
@@ -1557,10 +1559,11 @@ final class NowPlaying {
             guard let artworkString = ArtworkURLs.highRes(resolved.artworkURL?.absoluteString),
                   let artworkURL = URL(string: artworkString),
                   let image = try? await ArtworkLoader.image(for: artworkURL) else {
+                guard !Task.isCancelled, playbackGeneration == artworkGeneration, lastLoadedVideoId == videoId else { return }
                 PlayerController.shared.setNowPlayingMetadata()
                 return
             }
-            guard lastLoadedVideoId == videoId else { return }
+            guard !Task.isCancelled, playbackGeneration == artworkGeneration, lastLoadedVideoId == videoId else { return }
             resolvedArtworkVideoId = videoId
             publishedArtwork = (videoId, artworkURL.absoluteString)
             publishArtwork(image)
@@ -1570,6 +1573,7 @@ final class NowPlaying {
 
 
     private func loadArtworkFromLocalFile(_ fileURL: URL, videoId: String) {
+        let artworkGeneration = playbackGeneration
         Task {
             let asset = AVURLAsset(url: fileURL)
             let metadata = try? await asset.load(.metadata)
@@ -1584,7 +1588,7 @@ final class NowPlaying {
                 }
             }
 
-            guard !Task.isCancelled, lastLoadedVideoId == videoId,
+            guard !Task.isCancelled, playbackGeneration == artworkGeneration, lastLoadedVideoId == videoId,
                   resolvedArtworkVideoId != videoId else { return }
             if let artworkImage { publishArtwork(artworkImage) }
             // Embedded artwork is often a small thumbnail. Keep it available
@@ -1595,7 +1599,7 @@ final class NowPlaying {
                     videoId: videoId,
                     minimumArtworkSide: artworkImage.map(Self.artworkSide) ?? 0
                 ) : false
-            guard !Task.isCancelled, lastLoadedVideoId == videoId else { return }
+            guard !Task.isCancelled, playbackGeneration == artworkGeneration, lastLoadedVideoId == videoId else { return }
             if !resolved {
                 loadThumbnailFromCDN(
                     videoId: videoId,
@@ -1657,6 +1661,8 @@ final class NowPlaying {
         preferSourceArtwork: Bool = false
     ) {
         guard mayPublishLoadedThumbnail(for: videoId) else { return }
+        let requestID = UUID()
+        artworkCDNRequestID = requestID
         // Best source first: the track's own artwork upgraded to full
         // resolution, then ytimg step-downs, then the guaranteed hqdefault.
         var candidates: [String] = []
@@ -1722,13 +1728,15 @@ final class NowPlaying {
         }
         Task {
             for url in urls.prefix(fetchCount) {
-                guard playbackGeneration == artworkGeneration, mayPublishLoadedThumbnail(for: videoId) else { return }
+                guard playbackGeneration == artworkGeneration, artworkCDNRequestID == requestID,
+                      mayPublishLoadedThumbnail(for: videoId) else { return }
                 do {
                     let platformImage = try await ArtworkLoader.image(for: url)
                     guard Self.isUsableArtwork(platformImage, for: url),
                           fallbackImage.map({ Self.artworkSide(platformImage) > Self.artworkSide($0) }) ?? true else { continue }
                     await MainActor.run {
                         guard self.playbackGeneration == artworkGeneration,
+                              self.artworkCDNRequestID == requestID,
                               self.mayPublishLoadedThumbnail(for: videoId) else { return }
                         self.publishArtwork(platformImage)
                         self.publishedArtwork = (videoId, url.absoluteString)
@@ -1744,6 +1752,7 @@ final class NowPlaying {
             if paintedIndex == nil {
                 await MainActor.run {
                     guard self.playbackGeneration == artworkGeneration,
+                              self.artworkCDNRequestID == requestID,
                               self.mayPublishLoadedThumbnail(for: videoId) else { return }
                     Log.perf.info(
                         "PERF_ARTWORK videoId=\(videoId) source=fallback ms=\(PlaybackPerf.elapsedMs(since: artStart))"
