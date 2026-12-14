@@ -234,4 +234,7 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/EclipseMatchCacheChecks.swift" \
   -o "$work/EclipseMatchCacheChecks"
 "$work/EclipseMatchCacheChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1'
+# Reuse the historical independent Hi-Res / Dolby policy suite.
+bash "$root/scripts/test-addon-quality-policy.sh"
+echo 'ECLIPSE_HISTORICAL_QUALITY_PASS suites=1'
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1'
