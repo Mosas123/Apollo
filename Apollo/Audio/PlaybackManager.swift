@@ -815,6 +815,7 @@ actor PlaybackManager {
         priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
         guard SettingsStore.shared.hasMusicAddons, allowsFastLossyStart, prefers320FastStart else { return nil }
+        let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !MusicPlaybackIdentity.isExternal(videoId),
               !MusicPlaybackIdentity.isLegacyPencari(videoId) else { return nil }
         guard let song = await enrichedLookupSong(for: videoId, provided: providedSong) else {
@@ -847,6 +848,9 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
+        let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
+        guard !Task.isCancelled, revision == currentRevision,
+              SettingsStore.shared.hasMusicAddons, allowsFastLossyStart, prefers320FastStart else { return nil }
         cacheUpgradeResult(result, for: videoId)
         if MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
             url: finalURL,
