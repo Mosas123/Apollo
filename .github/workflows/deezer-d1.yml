@@ -1,4 +1,4 @@
-name: Deezer D1 Swift parser and HTTP
+name: Deezer D1 Swift parser HTTP and cache
 on:
   push:
     branches: [deezer-new-way]
@@ -6,6 +6,7 @@ on:
       - '.github/workflows/deezer-d1.yml'
       - 'scripts/deezer-d1/**'
       - 'scripts/deezer-d1-http/**'
+      - 'scripts/deezer-d1-cache/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,3 +30,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-http/DeezerTrackHTTPClient.swift scripts/deezer-d1-http/TransportLab.swift -o "$RUNNER_TEMP/deezer-http"
       - name: Run offline HTTP fixtures
         run: '"$RUNNER_TEMP/deezer-http"'
+      - name: Compile standalone cache lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-http/DeezerTrackHTTPClient.swift scripts/deezer-d1-cache/DeezerCachedSearch.swift scripts/deezer-d1-cache/CacheLab.swift -o "$RUNNER_TEMP/deezer-cache"
+      - name: Run offline cache fixtures
+        run: '"$RUNNER_TEMP/deezer-cache"'
