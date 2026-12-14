@@ -1,0 +1,25 @@
+name: Deezer D0 catalogue probe
+on:
+  push:
+    branches:
+      - deezer-new-way
+    paths:
+      - '.github/workflows/deezer-d0.yml'
+      - 'scripts/deezer_catalog_probe.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/deezer-new-way'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline parser fixtures
+        run: python3 scripts/deezer_catalog_probe.py
+      - name: Public endpoint smoke test
+        run: python3 scripts/deezer_catalog_probe.py --live
