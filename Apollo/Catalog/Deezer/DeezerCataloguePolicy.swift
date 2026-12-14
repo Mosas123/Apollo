@@ -21,9 +21,10 @@ enum DeezerCataloguePolicy {
     static func evidence(for capability: DeezerCatalogueCapability) -> DeezerCapabilityEvidence {
         switch capability {
         case .searchTracks, .searchAlbums, .searchArtists, .searchPlaylists,
-             .trackDetail, .albumDetail, .artistDetail, .playlistDetail:
+             .trackDetail, .albumDetail, .artistDetail, .playlistDetail,
+             .advancedSearch, .isrcLookup, .upcLookup:
             return .fixtureTested
-        case .advancedSearch, .isrcLookup, .upcLookup, .charts, .editorial,
+        case .charts, .editorial,
              .genres, .artistTop, .discography, .relatedArtists, .artistPlaylists,
              .albumTracks, .playlistTracks, .radio, .advancedMetadata, .podcasts:
             return .planned

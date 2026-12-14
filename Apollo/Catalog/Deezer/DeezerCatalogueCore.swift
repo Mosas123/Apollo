@@ -194,6 +194,7 @@ protocol DeezerCatalogEntity: Decodable, Sendable {
     var displayName: String { get }
     static var kind: String { get }
     var validMetadata: Bool { get }
+    var validIdentity: Bool { get }
 }
 
 extension DeezerCatalogEntity {
@@ -657,6 +658,8 @@ enum DeezerUnifiedResult: Sendable {
     case album(DeezerAlbumDetail)
     case artist(DeezerArtistDetail)
     case playlist(DeezerPlaylistDetail)
+    case editorials(DeezerRoutedPage<DeezerEditorialItem>)
+    case editorialChart(DeezerEditorialChart)
 
     var isEmpty: Bool {
         switch self {
@@ -664,6 +667,8 @@ enum DeezerUnifiedResult: Sendable {
         case .albums(let p): return p.items.isEmpty
         case .artists(let p): return p.items.isEmpty
         case .playlists(let p): return p.items.isEmpty
+        case .editorials(let p): return p.items.isEmpty
+        case .editorialChart(let chart): return chart.isEmpty
         default: return false
         }
     }
@@ -718,6 +723,7 @@ struct DeezerUnifiedCache {
 actor DeezerUnifiedCatalogue {
     private let searches: DeezerCatalogueSearch
     private let details: DeezerCatalogueDetails
+    private let discovery: DeezerCatalogueDiscovery
     private var cache: DeezerUnifiedCache
     private var inFlight: Set<String> = []
     private let maxConcurrent: Int
@@ -728,6 +734,7 @@ actor DeezerUnifiedCatalogue {
          emptyTTL: Duration = .seconds(15), maxConcurrent: Int = 2) {
         self.searches = DeezerCatalogueSearch(exchange: exchange)
         self.details = DeezerCatalogueDetails(exchange: exchange)
+        self.discovery = DeezerCatalogueDiscovery(exchange: exchange)
         self.cache = DeezerUnifiedCache(capacity: capacity, ttl: ttl, emptyTTL: emptyTTL)
         self.maxConcurrent = max(1, min(maxConcurrent, 4))
     }
@@ -757,6 +764,14 @@ actor DeezerUnifiedCatalogue {
             case .artist: return .artists(try await client.artists(query: query, window: window))
             case .playlist: return .playlists(try await client.playlists(query: query, window: window))
             }
+        }
+    }
+
+    func discover(_ route: DeezerDiscoveryRoute, window: DeezerPageWindow) async throws -> DeezerUnifiedResult {
+        let request = try route.request(window: window)
+        let client = discovery
+        return try await resolve(request) {
+            try await client.load(route, window: window)
         }
     }
 

@@ -52,6 +52,7 @@ def main():
         "Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueCore.swift",
         "Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift",
+        "Apollo/Catalog/Deezer/DeezerDiscovery.swift",
         "Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
         "Apollo/Catalog/CatalogModels.swift",

@@ -17,9 +17,9 @@ func test(_ name: String, _ run: () throws -> Void) throws {
             try test("complete capability inventory") {
                 try require(DeezerCatalogueCapability.allCases.count == 23, "missing capabilities")
             }
-            try test("only eight proven fixture capabilities") {
+            try test("only eleven proven fixture capabilities") {
                 let supported = DeezerCatalogueCapability.allCases.filter { DeezerCataloguePolicy.allowsFixtureAccess(to: $0) }
-                try require(Set(supported) == Set([.searchTracks, .searchAlbums, .searchArtists, .searchPlaylists, .trackDetail, .albumDetail, .artistDetail, .playlistDetail]), "fixture scope")
+                try require(Set(supported) == Set([.searchTracks, .searchAlbums, .searchArtists, .searchPlaylists, .trackDetail, .albumDetail, .artistDetail, .playlistDetail, .advancedSearch, .isrcLookup, .upcLookup]), "fixture scope")
             }
             try test("all live access denied") {
                 try require(DeezerCatalogueCapability.allCases.allSatisfy { !DeezerCataloguePolicy.allowsLiveAccess(to: $0) }, "live access")
