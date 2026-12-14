@@ -131,5 +131,49 @@ struct EclipseResolverFlowChecks {
             }
         }
         print("ECLIPSE_RESOLVER_CANCELLATION_PASS cases=\(cancellationCount)")
+        var rankingCount = 0
+        for lossy in [true, false] {
+            let q = lossy ? "high" : "lossless"
+            let a = track("a"), positive = track("b", isrc: code)
+            let good = stream(lossy)
+            for tracks in [[a, positive], [positive, a], [a, track("a", isrc: code), positive]] {
+                let expected = tracks.count == 3 ? "a" : "b"
+                let fixture = ProviderFixture(direct: nil, tracks: tracks, lookup: "unknown", streams: ["a": good, "b": good])
+                let result = await ResolverFlowExtract.run(installation: .init(fixture: fixture), lossy: lossy, isrc: code)
+                let calls = await fixture.snapshot()
+                precondition(result?.track.id == expected)
+                precondition(result?.track.isrc == code)
+                precondition(calls == ["resolve","search","stream:" + expected + ":" + q])
+                rankingCount += 1
+            }
+        }
+        print("ECLIPSE_POSITIVE_ISRC_RANK_PASS cases=\(rankingCount)")
+        let key = ResolverFlowExtract.testCacheKey(isrc: code, requireCD: false, preferAtmos: false, preferHiRes: false)
+        let variants: [(String?, Bool, Bool, Bool, Bool)] = [
+            ("us-abc-24-00001", false, false, false, true),
+            ("USABC2400002", false, false, false, false),
+            (nil, false, false, false, false),
+            ("invalid", false, false, false, false),
+            (code, true, false, false, false),
+            (code, false, true, false, false),
+            (code, false, false, true, false)
+        ]
+        for (isrc, cd, atmos, hires, equal) in variants {
+            precondition((ResolverFlowExtract.testCacheKey(isrc: isrc, requireCD: cd, preferAtmos: atmos, preferHiRes: hires) == key) == equal)
+        }
+        print("ECLIPSE_RESOLVER_CACHE_KEY_PASS cases=\(variants.count)")
+        var budgetCount = 0
+        for lossy in [true, false] {
+            let q = lossy ? "high" : "lossless"
+            var b = track("b"), c = track("c")
+            b.durationSeconds = 182; c.durationSeconds = 184
+            let fixture = ProviderFixture(direct: track("direct"), tracks: [track("a"),b,c], lookup: "b", streams: [:])
+            let result = await ResolverFlowExtract.run(installation: .init(fixture: fixture), lossy: lossy, isrc: code)
+            let calls = await fixture.snapshot()
+            precondition(result == nil)
+            precondition(calls == ["resolve","stream:direct:" + q,"search","isrc","stream:b:" + q,"stream:a:" + q])
+            budgetCount += 1
+        }
+        print("ECLIPSE_RESOLVER_BUDGET_PASS cases=\(budgetCount)")
     }
 }
