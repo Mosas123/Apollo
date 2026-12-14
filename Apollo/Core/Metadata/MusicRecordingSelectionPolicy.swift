@@ -202,6 +202,14 @@ enum MusicRecordingSelectionPolicy {
 /// music-release artwork. Audio quality and artwork quality are independent:
 /// a lossless stream may be paired with a 120px YouTube frame.
 enum MusicArtworkSelectionPolicy {
+    /// Preserve a selected episode image; only missing art or a video frame
+    /// may be replaced by the general podcast cover.
+    static func needsPodcastShowArtwork(_ thumbnailURL: String?) -> Bool {
+        guard let value = thumbnailURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else { return true }
+        return isVideoThumbnail(value)
+    }
+
     static func isVideoThumbnail(_ thumbnailURL: String?) -> Bool {
         guard let thumbnailURL, let url = URL(string: thumbnailURL),
               let host = url.host?.lowercased() else { return false }
