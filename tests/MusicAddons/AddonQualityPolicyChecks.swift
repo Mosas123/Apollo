@@ -19,6 +19,7 @@ struct AddonStream: Sendable {
     var isHiRes = false
     var bitDepth: Int? = nil
     var sampleRateHz: Int? = nil
+    var isEncrypted: Bool = false
 }
 
 @main
