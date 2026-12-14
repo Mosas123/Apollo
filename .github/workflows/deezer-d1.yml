@@ -17,6 +17,8 @@ on:
       - 'scripts/deezer-d2-capabilities/**'
       - 'Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift'
       - 'Apollo/Catalog/Deezer/DeezerCatalogueCore.swift'
+      - 'Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift'
+      - 'scripts/deezer-d2-search/**'
       - 'Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift'
       - 'Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift'
       - 'Apollo/Networking/Models/YTItem.swift'
@@ -41,12 +43,12 @@ jobs:
       - name: Compile standalone Swift 6 lab
         run: |
           swiftc --version
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift scripts/deezer-d1/main.swift -o "$RUNNER_TEMP/deezer-parser"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift scripts/deezer-d1/main.swift -o "$RUNNER_TEMP/deezer-parser"
       - name: Run offline fixtures
         run: '"$RUNNER_TEMP/deezer-parser"'
       - name: Compile standalone HTTP lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift scripts/deezer-d1-http/TransportLab.swift -o "$RUNNER_TEMP/deezer-http"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift scripts/deezer-d1-http/TransportLab.swift -o "$RUNNER_TEMP/deezer-http"
       - name: Run offline HTTP fixtures
         run: '"$RUNNER_TEMP/deezer-http"'
       - name: Compile standalone cache lab
@@ -56,27 +58,27 @@ jobs:
         run: '"$RUNNER_TEMP/deezer-cache"'
       - name: Compile standalone catalogue lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift scripts/deezer-d1-catalog/CatalogLab.swift -o "$RUNNER_TEMP/deezer-catalog"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift scripts/deezer-d1-catalog/CatalogLab.swift -o "$RUNNER_TEMP/deezer-catalog"
       - name: Run offline catalogue fixtures
         run: '"$RUNNER_TEMP/deezer-catalog"'
       - name: Compile standalone route lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift scripts/deezer-d1-routes/RouteLab.swift -o "$RUNNER_TEMP/deezer-routes"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift scripts/deezer-d1-routes/RouteLab.swift -o "$RUNNER_TEMP/deezer-routes"
       - name: Run offline route fixtures
         run: '"$RUNNER_TEMP/deezer-routes"'
       - name: Compile standalone detail lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift scripts/deezer-d1-details/DetailLab.swift -o "$RUNNER_TEMP/deezer-details"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift scripts/deezer-d1-details/DetailLab.swift -o "$RUNNER_TEMP/deezer-details"
       - name: Run offline detail fixtures
         run: '"$RUNNER_TEMP/deezer-details"'
       - name: Compile standalone unified catalogue lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift scripts/deezer-d1-unified/UnifiedLab.swift -o "$RUNNER_TEMP/deezer-unified"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift scripts/deezer-d1-unified/UnifiedLab.swift -o "$RUNNER_TEMP/deezer-unified"
       - name: Run offline unified catalogue fixtures
         run: '"$RUNNER_TEMP/deezer-unified"'
       - name: Compile standalone Apollo adapter lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift scripts/deezer-d1-adapter/AdapterLab.swift -o "$RUNNER_TEMP/deezer-adapter"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift scripts/deezer-d1-adapter/AdapterLab.swift -o "$RUNNER_TEMP/deezer-adapter"
       - name: Run offline Apollo adapter fixtures
         run: '"$RUNNER_TEMP/deezer-adapter"'
       - name: Audit working branch integration and S5 isolation
@@ -95,6 +97,11 @@ jobs:
         run: python3 scripts/deezer-d2-ui/extract_models.py
       - name: Compile Deezer UI projection lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d2-ui/ProjectionLab.swift -o "$RUNNER_TEMP/deezer-ui"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d2-ui/ProjectionLab.swift -o "$RUNNER_TEMP/deezer-ui"
       - name: Run offline UI projection fixtures
         run: '"$RUNNER_TEMP/deezer-ui"'
+      - name: Compile advanced search and exact code lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift scripts/deezer-d2-search/AdvancedLab.swift -o "$RUNNER_TEMP/deezer-advanced"
+      - name: Run offline advanced search fixtures
+        run: '"$RUNNER_TEMP/deezer-advanced"'
