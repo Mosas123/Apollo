@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       playback_event_lab_only:
-        description: 'Run S9.3.1 event laboratory only (no IPA)'
+        description: 'Run S9.3.8 regression and integration compile (no IPA)'
         type: boolean
         default: true
         required: true
@@ -36,8 +36,47 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1.7.0
         with:
           xcode-version: latest-stable
-      - name: Run isolated playback event laboratory
+      - name: Run S9.3 regression laboratory
         run: bash tests/run-playback-event-lab.sh
+      - name: Run historical consolidation regressions
+        run: bash tests/run-consolidation-regressions.sh
+      - name: Run existing release policy suites
+        run: |
+          set -euo pipefail
+          for suite in station-policy playback-events playlist-import sponsorblock-source-scope download-policy addon-manifest podcast-rss migration-v12 apollo-log-session eclipse-addon-url; do
+            echo "=== $suite ==="
+            bash "scripts/test-$suite.sh"
+          done
+          echo 'APOLLO_RELEASE_POLICIES_PASS suites=10'
+
+  integration-compile:
+    name: S9.3.8 Integration compile (no IPA)
+    needs: playback-event-lab
+    if: github.event_name == 'workflow_dispatch' && inputs.playback_event_lab_only && github.ref == 'refs/heads/fix/apollo-playback-stability-20261212'
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Restore existing FFmpegKit build cache
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-${{ env.FFMPEG_KIT_TAG }}-arm64+sim-openssl-${{ runner.os }}
+      - name: Compile and link without packaging
+        env:
+          APOLLO_COMPILE_ONLY: '1'
+          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          bash build_ipa.sh
+          test ! -e build/Apollo.ipa
 
   build-ios:
     name: Build iOS IPA
