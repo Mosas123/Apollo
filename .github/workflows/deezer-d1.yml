@@ -42,6 +42,7 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerNavigation.swift'
       - 'Apollo/Catalog/Deezer/DeezerNativeTransport.swift'
       - 'Apollo/Catalog/Deezer/DeezerRecommendations.swift'
+      - 'Apollo/Catalog/Deezer/DeezerProgressiveDiscovery.swift'
       - 'scripts/deezer-d5-transport/**'
       - 'Apollo/Detail/AlbumDetailView.swift'
       - 'Apollo/Detail/ArtistDetailView.swift'
@@ -273,6 +274,11 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecommendations.swift scripts/deezer-d5-screens/RecommendationsLab.swift -o "$RUNNER_TEMP/deezer-recommendations"
       - name: Run offline native ID recommendation fixtures
         run: '"$RUNNER_TEMP/deezer-recommendations"'
+      - name: Compile progressive discovery composition
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerScreenComposition.swift Apollo/Networking/Models/HomePage.swift Apollo/Catalog/Deezer/DeezerProgressiveDiscovery.swift scripts/deezer-d5-screens/ProgressiveDiscoveryLab.swift -o "$RUNNER_TEMP/deezer-progressive"
+      - name: Run offline progressive discovery fixtures
+        run: '"$RUNNER_TEMP/deezer-progressive"'
   integration-compile:
     name: D5.0 Full iOS compile and link (no IPA)
     needs: parser

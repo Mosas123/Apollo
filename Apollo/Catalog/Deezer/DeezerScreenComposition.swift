@@ -60,28 +60,33 @@ struct DeezerScreenComposition {
             try Task.checkCancellation()
             let result = try await client.discover(.chart(genreID: genreID, kind: kind), window: window)
             try Task.checkCancellation()
-            let title: String
-            let items: [YTItem]
-            switch (kind, result) {
-            case (.track, .tracks(let p)):
-                title = "Top tracks"
-                items = try p.items.map { .song(try DeezerCatalogueUIMapper.song(from: DeezerApolloMapper.track($0))) }
-            case (.album, .albums(let p)):
-                title = "Top albums"
-                items = try p.items.map { .album(try DeezerCatalogueUIMapper.album(from: DeezerApolloMapper.album($0))) }
-            case (.artist, .artists(let p)):
-                title = "Top artists"
-                items = try p.items.map { .artist(try DeezerCatalogueUIMapper.artist(from: DeezerApolloMapper.artist($0))) }
-            case (.playlist, .playlists(let p)):
-                title = "Top playlists"
-                items = try p.items.filter { $0.isPublic != false }.map {
-                    .playlist(try DeezerCatalogueUIMapper.playlist(from: DeezerApolloMapper.playlist($0)))
-                }
-            default: throw CatalogError.invalidResponse
-            }
-            if !items.isEmpty { shelves.append(HomePage.Section(title: title, items: items)) }
+            let shelf = try Self.chartShelf(kind: kind, result: result)
+            if !shelf.items.isEmpty { shelves.append(shelf) }
         }
         return shelves
+    }
+
+    static func chartShelf(kind: DeezerSearchKind, result: DeezerUnifiedResult) throws -> HomePage.Section {
+        let title: String
+        let items: [YTItem]
+        switch (kind, result) {
+        case (.track, .tracks(let p)):
+            title = "Top tracks"
+            items = try p.items.map { .song(try DeezerCatalogueUIMapper.song(from: DeezerApolloMapper.track($0))) }
+        case (.album, .albums(let p)):
+            title = "Top albums"
+            items = try p.items.map { .album(try DeezerCatalogueUIMapper.album(from: DeezerApolloMapper.album($0))) }
+        case (.artist, .artists(let p)):
+            title = "Top artists"
+            items = try p.items.map { .artist(try DeezerCatalogueUIMapper.artist(from: DeezerApolloMapper.artist($0))) }
+        case (.playlist, .playlists(let p)):
+            title = "Top playlists"
+            items = try p.items.filter { $0.isPublic != false }.map {
+                .playlist(try DeezerCatalogueUIMapper.playlist(from: DeezerApolloMapper.playlist($0)))
+            }
+        default: throw CatalogError.invalidResponse
+        }
+        return HomePage.Section(title: title, items: items)
     }
 
     private static func exploreSections(_ shelves: [HomePage.Section]) -> [ExploreSection] {
