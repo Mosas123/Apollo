@@ -16,7 +16,10 @@ enum LibraryLabError: Error { case assertion }
         return try DeezerRecordingEvidence(detail:detail,expectedID:id)
     }
     static func check(_ ok:Bool) throws { guard ok else { throw LibraryLabError.assertion } }
-    static func test(_ name:String,_ body:() throws -> Void) throws { try body(); print("PASS \(name)") }
+    static func test(_ name:String,_ body:() throws -> Void) throws {
+        do { try body(); print("PASS \(name)") }
+        catch { print("FAIL \(name): \(error)"); throw error }
+    }
     static func rejects(_ error:DeezerLibraryIdentityError,_ body:() throws -> Void) throws {
         do { try body(); throw LibraryLabError.assertion }
         catch let e as DeezerLibraryIdentityError { try check(e == error) }
@@ -66,6 +69,14 @@ enum LibraryLabError: Error { case assertion }
                 let row = try DeezerLibraryIdentity.songRow(from:e,existing:old,now:now)
                 try check(e.explicit == nil && e.durationSeconds == nil && !row.isExplicit && row.duration == old.duration)
             }
+            try test("unknown explicit preserves true and defaults conservatively for new rows") {
+                let e = try evidence(explicit:nil,duration:nil)
+                let old = try DeezerLibraryIdentity.songRow(from:evidence(),now:now)
+                let refreshed = try DeezerLibraryIdentity.songRow(from:e,existing:old,now:now)
+                let fresh = try DeezerLibraryIdentity.songRow(from:e,now:now)
+                try check(e.explicit == nil && refreshed.isExplicit && fresh.isExplicit)
+                try check(refreshed.duration == old.duration && fresh.duration == 0)
+            }
             try test("legacy or different canonical rows cannot be merged") {
                 let e = try evidence()
                 var old = try DeezerLibraryIdentity.songRow(from:e,now:now)
@@ -101,7 +112,7 @@ enum LibraryLabError: Error { case assertion }
                 row.id = "deezer:track:9"; row.duration = -1
                 try rejects(.invalidIdentity) { _ = try DeezerLibraryIdentity.seed(from:row) }
             }
-            print("D4.1 PASS: 10/10 cases")
+            print("D4.1 PASS: 11/11 cases")
         } catch { print("D4.1 FAIL \(error)"); exit(1) }
     }
 }

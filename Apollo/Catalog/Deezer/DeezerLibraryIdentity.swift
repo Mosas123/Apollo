@@ -46,7 +46,9 @@ enum DeezerLibraryIdentity {
         // Deezer details are canonical; update known fields, preserve unknowns.
         if !track.artists.isEmpty { row.artistName = track.artists.map(\.name).joined(separator: ", ") }
         if let album = track.album { row.albumName = album.title }
-        if let explicit = evidence.explicit { row.isExplicit = explicit }
+        // The UI projection defaults an unknown explicit flag to true.
+        // Do not let that conservative display default overwrite saved state.
+        row.isExplicit = evidence.explicit ?? existing?.isExplicit ?? track.isExplicit
         row.createDate = existing?.createDate ?? now
         row.modifyDate = now
         return row
