@@ -9,6 +9,7 @@ on:
       - 'scripts/deezer-d1-cache/**'
       - 'scripts/deezer-d1-catalog/**'
       - 'scripts/deezer-d1-routes/**'
+      - 'scripts/deezer-d1-details/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,3 +48,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-http/DeezerTrackHTTPClient.swift scripts/deezer-d1-catalog/DeezerCatalogPageParser.swift scripts/deezer-d1-routes/DeezerPublicRoutes.swift scripts/deezer-d1-routes/RouteLab.swift -o "$RUNNER_TEMP/deezer-routes"
       - name: Run offline route fixtures
         run: '"$RUNNER_TEMP/deezer-routes"'
+      - name: Compile standalone detail lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-http/DeezerTrackHTTPClient.swift scripts/deezer-d1-catalog/DeezerCatalogPageParser.swift scripts/deezer-d1-routes/DeezerPublicRoutes.swift scripts/deezer-d1-details/DeezerCatalogueDetails.swift scripts/deezer-d1-details/DetailLab.swift -o "$RUNNER_TEMP/deezer-details"
+      - name: Run offline detail fixtures
+        run: '"$RUNNER_TEMP/deezer-details"'
