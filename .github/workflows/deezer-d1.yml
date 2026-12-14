@@ -12,6 +12,7 @@ on:
       - 'scripts/deezer-d1-details/**'
       - 'scripts/deezer-d1-unified/**'
       - 'scripts/deezer-d1-adapter/**'
+      - 'scripts/deezer-d1-audit/**'
       - 'Apollo/Catalog/CatalogModels.swift'
       - 'Apollo/Catalog/CatalogProvider.swift'
   workflow_dispatch:
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Compile standalone Swift 6 lab
         run: |
           swiftc --version
@@ -78,3 +80,5 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors "$RUNNER_TEMP/CatalogModels.swift" Apollo/Catalog/CatalogProvider.swift scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-http/DeezerTrackHTTPClient.swift scripts/deezer-d1-cache/DeezerCachedSearch.swift scripts/deezer-d1-catalog/DeezerCatalogPageParser.swift scripts/deezer-d1-routes/DeezerPublicRoutes.swift scripts/deezer-d1-details/DeezerCatalogueDetails.swift scripts/deezer-d1-unified/DeezerUnifiedCatalogue.swift scripts/deezer-d1-adapter/DeezerApolloSearchAdapter.swift scripts/deezer-d1-adapter/AdapterLab.swift -o "$RUNNER_TEMP/deezer-adapter"
       - name: Run offline Apollo adapter fixtures
         run: '"$RUNNER_TEMP/deezer-adapter"'
+      - name: Audit working branch integration and S5 isolation
+        run: python3 scripts/deezer-d1-audit/inventory.py
