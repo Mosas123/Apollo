@@ -41,6 +41,7 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerDetailComposition.swift'
       - 'Apollo/Catalog/Deezer/DeezerNavigation.swift'
       - 'Apollo/Catalog/Deezer/DeezerNativeTransport.swift'
+      - 'Apollo/Catalog/Deezer/DeezerRecommendations.swift'
       - 'scripts/deezer-d5-transport/**'
       - 'Apollo/Detail/AlbumDetailView.swift'
       - 'Apollo/Detail/ArtistDetailView.swift'
@@ -267,6 +268,11 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift Apollo/Catalog/Deezer/DeezerNativeTransport.swift scripts/deezer-d5-transport/NativeTransportLab.swift -o "$RUNNER_TEMP/deezer-native-transport"
       - name: Run offline native admission and response fixtures (no live requests)
         run: '"$RUNNER_TEMP/deezer-native-transport"'
+      - name: Compile canonical ID recommendation composition
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecommendations.swift scripts/deezer-d5-screens/RecommendationsLab.swift -o "$RUNNER_TEMP/deezer-recommendations"
+      - name: Run offline native ID recommendation fixtures
+        run: '"$RUNNER_TEMP/deezer-recommendations"'
   integration-compile:
     name: D5.0 Full iOS compile and link (no IPA)
     needs: parser
