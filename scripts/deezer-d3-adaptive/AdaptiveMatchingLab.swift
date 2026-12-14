@@ -124,6 +124,24 @@ struct Counts {
             .init(name:"empty retrieval",wanted:wanted(),candidates:[],correct:[],expected:[nil,nil,nil]),
             .init(name:"promotional title",wanted:wanted(title:"Say It Ain't So",performers:["Weezer"],album:"Weezer",duration:258,isrc:nil),candidates:[candidate(c,title:"Say It Ain't So (Official Audio)",performers:["Weezer"],album:"Weezer",duration:258)],correct:[c],expected:[c,c,c])
         ]
+        run(cases, label: "D3.2B")
+        // D3.2C deliberately exposes limitations instead of tuning A2 to pass
+        // only favorable examples. Correct labels remain independent of the
+        // decision; a PASS means expected behavior, not perfect accuracy.
+        let adversarial: [Scenario] = [
+            .init(name:"two legitimate carriers tie",wanted:wanted(),candidates:[candidate(a),candidate(b)],correct:[a,b],expected:[a,a,nil]),
+            .init(name:"duplicate rows for one carrier are not ambiguity",wanted:wanted(),candidates:[exact,exact],correct:[b],expected:[b,b,b]),
+            .init(name:"legitimate secondary credit missing release",wanted:wanted(),candidates:[candidate(a,performers:["Sheck Wes"],album:nil)],correct:[a],expected:[nil,a,nil]),
+            .init(name:"legitimate artist spelling difference with exact ISRC",wanted:wanted(performers:["Weezer"]),candidates:[candidate(a,performers:["Wezer"],isrc:"USSM12503074")],correct:[a],expected:[nil,a,nil]),
+            .init(name:"wrong release even with matching ISRC",wanted:wanted(),candidates:[candidate(a,album:"Other Album",isrc:"USSM12503074")],correct:[],expected:[nil,a,nil]),
+            .init(name:"legitimate declared addon audio",wanted:wanted(),candidates:[candidate("addon:track:9",kind:.declaredAudio)],correct:["addon:track:9"],expected:["addon:track:9","addon:track:9","addon:track:9"]),
+            .init(name:"single deceptive carrier indistinguishable by metadata",wanted:wanted(),candidates:[exact],correct:[],expected:[b,b,b]),
+            .init(name:"deceptive exact code outranks legitimate missing code",wanted:wanted(),candidates:[candidate(a),exact],correct:[a],expected:[a,b,b])
+        ]
+        run(adversarial, label: "D3.2C")
+    }
+
+    static func run(_ cases: [Scenario], label: String) {
         var totals = Array(repeating: Counts(), count: AdaptiveExperiment.Model.allCases.count)
         var nanos = Array(repeating: Double(0), count: totals.count)
         let clock = ContinuousClock()
@@ -134,7 +152,7 @@ struct Counts {
                 let elapsed = start.duration(to:clock.now).components
                 nanos[i] += Double(elapsed.seconds)*1e9 + Double(elapsed.attoseconds)/1e9
                 guard result == scenario.expected[i] else {
-                    print("D3.2B FAIL \(scenario.name) \(model.rawValue) got=\(result ?? "nil") expected=\(scenario.expected[i] ?? "nil")")
+                    print("\(label) FAIL \(scenario.name) \(model.rawValue) got=\(result ?? "nil") expected=\(scenario.expected[i] ?? "nil")")
                     exit(1)
                 }
                 totals[i].record(result,truth:scenario.correct)
@@ -143,20 +161,20 @@ struct Counts {
                         guard candidate.playbackID == result else { return false }
                         if case .success = CatalogueCarrierMatching.evaluate(scenario.wanted,candidate) { return true }
                         return false
-                    }) else { print("D3.2B FAIL strict gate"); exit(1) }
+                    }) else { print("\(label) FAIL strict gate"); exit(1) }
                 }
                 // The hybrid must be independent of candidate order.
                 if model == .A2 {
                     let reversed = AdaptiveExperiment.choose(model,scenario.wanted,Array(scenario.candidates.reversed()))
-                    guard reversed == result else { print("D3.2B FAIL order dependence"); exit(1) }
+                    guard reversed == result else { print("\(label) FAIL order dependence"); exit(1) }
                 }
             }
             print("PASS \(scenario.name)")
         }
         for (i,model) in AdaptiveExperiment.Model.allCases.enumerated() {
             let s = totals[i]
-            print("ADAPTIVE_METRICS model=\(model.rawValue) correct=\(s.correct) wrong=\(s.wrong) missed=\(s.missed) safeAbstain=\(s.safeAbstain) localMeanUs=\(nanos[i]/Double(cases.count)/1000) networkRequests=0")
+            print("ADAPTIVE_METRICS cohort=\(label) model=\(model.rawValue) correct=\(s.correct) wrong=\(s.wrong) missed=\(s.missed) safeAbstain=\(s.safeAbstain) localMeanUs=\(nanos[i]/Double(cases.count)/1000) networkRequests=0")
         }
-        print("D3.2B PASS: \(cases.count)/\(cases.count) scenarios")
+        print("\(label) PASS: \(cases.count)/\(cases.count) scenarios")
     }
 }
