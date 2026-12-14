@@ -112,7 +112,7 @@ struct Counts {
             .init(name:"later exact ISRC",wanted:wanted(),candidates:[candidate(a),exact],correct:[b],expected:[a,b,b]),
             .init(name:"wrong artist with same ISRC",wanted:wanted(),candidates:[candidate(a,performers:["Other"],isrc:"USSM12503074"),exact],correct:[b],expected:[b,a,b]),
             .init(name:"live versus studio",wanted:wanted(),candidates:[candidate(a,title:"GANG GANG (Live)",isrc:"USSM12503074")],correct:[],expected:[nil,a,nil]),
-            .init(name:"clean versus explicit",wanted:wanted(),candidates:[candidate(a,explicit:false,isrc:"USSM12503074")],correct:[],expected:[nil,a,nil]),
+            .init(name:"clean versus explicit",wanted:wanted(),candidates:[candidate(a,isrc:"USSM12503074",explicit:false)],correct:[],expected:[nil,a,nil]),
             .init(name:"collaboration",wanted:wanted(),candidates:[candidate(a,performers:["Sheck Wes - Topic"])],correct:[a],expected:[a,a,a]),
             .init(name:"atomic band",wanted:wanted(performers:["Earth, Wind & Fire"]),candidates:[candidate(a,performers:["Earth"],isrc:"USSM12503074")],correct:[],expected:[nil,a,nil]),
             .init(name:"long duration",wanted:wanted(),candidates:[candidate(a,duration:300)],correct:[],expected:[nil,a,nil]),
