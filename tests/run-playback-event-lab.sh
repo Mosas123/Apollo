@@ -278,4 +278,9 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/EclipseUpperCacheChecks.swift" \
   -o "$work/EclipseUpperCacheChecks"
 "$work/EclipseUpperCacheChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1'
+# Final dispatch must recheck addon ownership after buffering.
+grep -Fq 'guard await isCurrentAddonResult(audioResult) else { throw CancellationError() }' "$root/Apollo/Audio/PlaybackManager.swift"
+grep -Fq 'guard await isCurrentAddonResult(result), await isCurrentIntent(intentGeneration) else { return false }' "$root/Apollo/Audio/PlaybackManager.swift"
+test "$(grep -Fc 'addonConfigurationRevision: installation.runtimeConfigurationRevision' "$root/Apollo/Audio/PlaybackManager.swift")" -eq 2
+echo 'ECLIPSE_FINAL_DISPATCH_STATIC_PASS'
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1 finalDispatch=1'
