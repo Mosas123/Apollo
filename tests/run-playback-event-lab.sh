@@ -192,4 +192,29 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/EclipseAACQualityChecks.swift" \
   -o "$work/EclipseAACQualityChecks"
 "$work/EclipseAACQualityChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1'
+# Exercise real per-installation resolver methods with deterministic provider fixtures.
+{
+  printf 'import Foundation\nenum ResolverFlowExtract {\n'
+  sed -n '/^    struct Match: Sendable {/,/^    }$/p; /^    private struct Criteria: Sendable {/,/^    }$/p; /^    private static func verified(/,/^    }$/p; /^    private static func bestLossyMatch(/,/^    }$/p; /^    private static func resolveLossy(/,/^    }$/p; /^    private static func bestMatch(/,/^    }$/p; /^    private static func corroboratedLookupCandidate(/,/^    }$/p; /^    private static func candidates(/,/^    }$/p; /^    private static func filterAlbumTracks(/,/^    }$/p; /^    private static func albumKey(/,/^    }$/p; /^    private static func resolveBest</,/^    }$/p; /^    private static func dedupe(/,/^    }$/p; /^    private static func recordingKey(/,/^    }$/p; /^    private static func editionPriority(/,/^    }$/p; /^    private static func score(/,/^    }$/p' "$root/Apollo/Core/MusicAddons/AddonSourceResolver.swift"
+  cat <<'SWIFT'
+    private static func albumCandidates(in client: MusicAddonClient, installationKey: String, criteria: Criteria, preferAtmos: Bool, preferHiRes: Bool) async -> [AddonTrack] { [] }
+    static func run(installation: MusicAddonInstallation, lossy: Bool, isrc: String?) async -> Match? {
+        let criteria = Criteria(title: "Example Song", artist: "Example Artist", album: nil, duration: 180, isExplicit: false, isrc: isrc, queries: ["Example Artist Example Song"])
+        if lossy { return await bestLossyMatch(in: installation, criteria: criteria, priority: .normal) }
+        return await bestMatch(in: installation, criteria: criteria, requireCD: false, preferAtmos: false, preferHiRes: false, priority: .normal)?.0
+    }
+}
+SWIFT
+  sed -n '/^struct AddonTrack: Sendable, Equatable {/,/^}$/p' "$root/Apollo/Core/MusicAddons/MusicAddonClient.swift"
+} > "$work/ResolverFlowExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$work/ResolverFlowExtract.swift" \
+  "$work/EclipseRecordingIdentity.swift" \
+  "$work/EclipseAACStreamExtract.swift" \
+  "$root/Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift" \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/Apollo/Core/Metadata/MusicVersionPolicy.swift" \
+  "$root/tests/Playback/EclipseResolverFlowChecks.swift" \
+  -o "$work/EclipseResolverFlowChecks"
+"$work/EclipseResolverFlowChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1'
