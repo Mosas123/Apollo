@@ -26,6 +26,8 @@ on:
       - 'scripts/deezer-d2-metadata/**'
       - 'scripts/deezer-d2-podcasts/**'
       - 'scripts/deezer-d3-evidence/**'
+      - 'scripts/deezer-d3-matching/**'
+      - 'Apollo/Catalog/CatalogueCarrierMatching.swift'
       - 'Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift'
       - 'Apollo/Core/Metadata/TextMatch.swift'
       - 'Apollo/Core/Metadata/MusicVersionPolicy.swift'
@@ -152,7 +154,7 @@ jobs:
         run: '"$RUNNER_TEMP/deezer-podcasts"'
       - name: Compile selected recording evidence lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-evidence/RecordingEvidenceLab.swift -o "$RUNNER_TEMP/deezer-evidence"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-evidence/RecordingEvidenceLab.swift -o "$RUNNER_TEMP/deezer-evidence"
       - name: Run offline selected recording evidence fixtures
         run: '"$RUNNER_TEMP/deezer-evidence"'
       - name: Run existing S5 carrier matching checks
@@ -163,3 +165,8 @@ jobs:
         run: |
           swiftc Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift tests/Playback/StudioAudioMatchChecks.swift -o "$RUNNER_TEMP/studio-audio-match-checks"
           "$RUNNER_TEMP/studio-audio-match-checks"
+      - name: Compile provider-neutral carrier matching lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-matching/CarrierMatchingLab.swift -o "$RUNNER_TEMP/deezer-carrier"
+      - name: Run offline carrier matching fixtures
+        run: '"$RUNNER_TEMP/deezer-carrier"'

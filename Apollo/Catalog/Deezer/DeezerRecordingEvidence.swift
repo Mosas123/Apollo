@@ -83,3 +83,12 @@ struct DeezerRecordingEvidenceLoader: Sendable {
         return try DeezerRecordingEvidence(detail: detail, expectedID: trackID)
     }
 }
+
+
+extension DeezerRecordingEvidence {
+    var carrierRequest: CatalogueRecordingRequest {
+        CatalogueRecordingRequest(catalogueID: catalogueID, title: matchingTitle,
+                                  performers: performers.map(\.name), album: album?.title,
+                                  durationSeconds: durationSeconds, isrc: isrc, explicit: explicit)
+    }
+}
