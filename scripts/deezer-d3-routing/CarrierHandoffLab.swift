@@ -133,7 +133,173 @@ final class HandoffRig {
                 try check(DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:roundTrip.videoId,catalogueID:roundTrip.catalogID))
                 try check(DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:p.carrierID.playbackID,catalogueID:roundTrip.catalogID))
             }
-            print("D3.4B PASS: 10/10 cases")
+            try await test("independent ApolloTube candidate uses canonical metadata") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                r.selected.title = "Stale title"
+                let p = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                    expected:r.context,current:{r.context},search:{ q, limit in
+                        try check(q.title == "GANG GANG" && q.isrc == "USSM12503074" && limit == 50)
+                        return [candidate()]
+                    })
+                try check(p.catalogueSong.title == "GANG GANG" && p.catalogueSong.videoId == "deezer:track:9")
+                try check(p.carrier.carrierID.playbackID == "AAAAAAAAAAA")
+                try check(DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:p.carrier.carrierID.playbackID,catalogueID:p.catalogueSong.catalogID))
+            }
+            try await test("JioSaavn candidate must belong to selected source") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.high)
+                let p = try await f.preparation.prepare(selected:r.selected,source:.jioSaavn,
+                    expected:r.context,current:{r.context},search:{ _, _ in
+                        [candidate(),candidate(id:"jiosaavn:track9",kind:.declaredAudio)]
+                    })
+                try check(p.carrier.carrierID.playbackID == "jiosaavn:track9")
+            }
+            try await test("lossless and CD never admit unverified lossy carriers") {
+                for mode in [MusicQualityMode.lossless,.cd] {
+                    let r = try HandoffRig(), f = PreparationFixture()
+                    r.change(mode:mode)
+                    try await preparationRejected(.ineligibleQuality) {
+                        _ = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                            expected:r.context,current:{r.context},search:{ _, _ in throw HandoffLabError.assertion })
+                    }
+                    let calls = await f.calls
+                    try check(calls == 0)
+                }
+            }
+            try await test("off permits base ApolloTube but blocks Jio upgrade") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.off)
+                try await preparationRejected(.ineligibleQuality) {
+                    _ = try await f.preparation.prepare(selected:r.selected,source:.jioSaavn,
+                        expected:r.context,current:{r.context},search:{ _, _ in throw HandoffLabError.assertion })
+                }
+                let p = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                    expected:r.context,current:{r.context},search:{ _, _ in [candidate()] })
+                try check(p.carrier.carrierID.playbackID == "AAAAAAAAAAA")
+            }
+            try await test("ambiguity and contradictory duplicate IDs fail closed") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                for (rows,error) in [
+                    ([candidate(),candidate(id:"BBBBBBBBBBB")],DeezerIndependentPreparationError.ambiguousMatch),
+                    ([candidate(),candidate(title:"Wrong song")],.noMatch),
+                    ([candidate(title:"Wrong song")],.noMatch)
+                ] {
+                    try await preparationRejected(error) {
+                        _ = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                            expected:r.context,current:{r.context},search:{ _, _ in rows })
+                    }
+                }
+            }
+            try await test("candidate admission bounded and selection rechecked after await") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                try await preparationRejected(.tooManyCandidates) {
+                    _ = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                        expected:r.context,current:{r.context},search:{ _, _ in Array(repeating:candidate(),count:51) })
+                }
+                try await preparationRejected(.staleContext) {
+                    _ = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                        expected:r.context,current:{r.context},search:{ _, _ in
+                            r.change(generation:true)
+                            return [candidate()]
+                        })
+                }
+            }
+            try await test("invalid or cancelled selection never loads metadata") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                var wrong = r.selected
+                wrong.videoId = "deezer:track:10"
+                let invalid = wrong
+                try await preparationRejected(.invalidSelection) {
+                    _ = try await f.preparation.prepare(selected:invalid,source:.apolloTube,
+                        expected:r.context,current:{r.context},search:{ _, _ in throw HandoffLabError.assertion })
+                }
+                let task = Task { @MainActor in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    do {
+                        _ = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                            expected:r.context,current:{r.context},search:{ _, _ in throw HandoffLabError.assertion })
+                        throw HandoffLabError.assertion
+                    } catch is CancellationError {}
+                }
+                try await task.value
+                let calls = await f.calls
+                try check(calls == 0)
+            }
+            try await test("canonical metadata denial stops independent source") {
+                let r = try HandoffRig(), f = PreparationFixture(deny:true)
+                r.change(mode:.auto)
+                do {
+                    _ = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                        expected:r.context,current:{r.context},search:{ _, _ in throw HandoffLabError.assertion })
+                    throw HandoffLabError.assertion
+                } catch DeezerHTTPError.http(403) {}
+            }
+            try await test("addon path uses canonical evidence and CD quality without HiRes") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.cd)
+                let t = AddonTrack(installationKey:"a",type:"track",id:"provider:track:9",title:"GANG GANG",poster:nil,
+                    detail:nil,artist:"JACKBOYS",album:"JACKBOYS",durationSeconds:242,isrc:"USSM12503074")
+                let p = try await f.preparation.prepareAddon(selected:r.selected,track:t,expected:r.context,
+                    current:{r.context},now:{r.now},exchange:{ ticket in
+                        try check(ticket.requireLossless && !ticket.allowHiRes)
+                        return .init(attemptID:ticket.attemptID,ref:ticket.ref,
+                            stream:AddonStream(kind:.url(URL(string:"https://example.invalid/audio")!),
+                                mimeType:"audio/flac",bitrate:900,qualityTier:"Lossless",sampleRateHz:44100,bitDepth:16,
+                                expiresAt:r.now.addingTimeInterval(5)))
+                    })
+                try check(p.catalogueID == "deezer:track:9" && AddonPlaybackID.decode(p.carrierID.playbackID)?.k == "a")
+            }
+            try await test("disabled addon does not load metadata") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.off)
+                let t = AddonTrack(installationKey:"a",type:"track",id:"provider:track:9",title:"GANG GANG",poster:nil,
+                    detail:nil,artist:"JACKBOYS",album:"JACKBOYS",durationSeconds:242,isrc:"USSM12503074")
+                do {
+                    _ = try await f.preparation.prepareAddon(selected:r.selected,track:t,expected:r.context,
+                        current:{r.context},now:{r.now},exchange:{ _ in throw HandoffLabError.assertion })
+                    throw HandoffLabError.assertion
+                } catch CatalogueAddonResolutionError.ineligibleTrack {}
+                let calls = await f.calls
+                try check(calls == 0)
+            }
+            print("D3.4B + D5.3C.3B.1 PASS: 20/20 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
+    }
+}
+
+
+private actor PreparationFixture {
+    private(set) var calls = 0
+    let deny: Bool
+    init(deny: Bool = false) { self.deny = deny }
+
+    @MainActor var preparation: DeezerIndependentAudioPreparation {
+        .init(loader: .init(catalogue: DeezerUnifiedCatalogue { try await self.exchange($0) }))
+    }
+
+    func exchange(_ request: URLRequest) throws -> DeezerHTTPPayload {
+        calls += 1
+        guard request.url?.path == "/track/9" else { throw HandoffLabError.assertion }
+        if deny { return .init(status:403,mimeType:"application/json",body:Data("{}".utf8)) }
+        let json = #"{"id":9,"title":"GANG GANG","duration":240,"explicit_lyrics":true,"isrc":"USSM12503074","artist":{"id":2,"name":"JACKBOYS"},"album":{"id":7,"title":"JACKBOYS"},"contributors":[{"id":3,"name":"Sheck Wes","role":"Featured"}]}"#
+        return .init(status:200,mimeType:"application/json",body:Data(json.utf8))
+    }
+}
+
+private extension CarrierHandoffLab {
+    @MainActor static func candidate(id: String = "AAAAAAAAAAA", title: String = "GANG GANG",
+                                     kind: CatalogueCarrierKind = .studioAudio) -> CatalogueCarrierCandidate {
+        .init(playbackID:id,title:title,performers:["JACKBOYS"],album:"JACKBOYS",
+              durationSeconds:240,isrc:"USSM12503074",explicit:true,kind:kind)
+    }
+
+    @MainActor static func preparationRejected(_ expected: DeezerIndependentPreparationError,
+                                                _ body: @MainActor () async throws -> Void) async throws {
+        do { try await body(); throw HandoffLabError.assertion }
+        catch let error as DeezerIndependentPreparationError { try check(error == expected) }
     }
 }
