@@ -23,10 +23,8 @@ enum DeezerCataloguePolicy {
         case .searchTracks, .searchAlbums, .searchArtists, .searchPlaylists,
              .trackDetail, .albumDetail, .artistDetail, .playlistDetail,
              .advancedSearch, .isrcLookup, .upcLookup, .charts, .editorial, .genres,
-             .artistTop, .discography, .relatedArtists, .artistPlaylists, .albumTracks, .playlistTracks, .radio, .advancedMetadata:
+             .artistTop, .discography, .relatedArtists, .artistPlaylists, .albumTracks, .playlistTracks, .radio, .advancedMetadata, .podcasts:
             return .fixtureTested
-        case .podcasts:
-            return .planned
         }
     }
 

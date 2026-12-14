@@ -17,18 +17,17 @@ func test(_ name: String, _ run: () throws -> Void) throws {
             try test("complete capability inventory") {
                 try require(DeezerCatalogueCapability.allCases.count == 23, "missing capabilities")
             }
-            try test("only twenty-two proven fixture capabilities") {
+            try test("all twenty-three proven fixture capabilities") {
                 let supported = DeezerCatalogueCapability.allCases.filter { DeezerCataloguePolicy.allowsFixtureAccess(to: $0) }
-                try require(Set(supported) == Set([.searchTracks, .searchAlbums, .searchArtists, .searchPlaylists, .trackDetail, .albumDetail, .artistDetail, .playlistDetail, .advancedSearch, .isrcLookup, .upcLookup, .charts, .editorial, .genres, .artistTop, .discography, .relatedArtists, .artistPlaylists, .albumTracks, .playlistTracks, .radio, .advancedMetadata]), "fixture scope")
+                try require(Set(supported) == Set([.searchTracks, .searchAlbums, .searchArtists, .searchPlaylists, .trackDetail, .albumDetail, .artistDetail, .playlistDetail, .advancedSearch, .isrcLookup, .upcLookup, .charts, .editorial, .genres, .artistTop, .discography, .relatedArtists, .artistPlaylists, .albumTracks, .playlistTracks, .radio, .advancedMetadata, .podcasts]), "fixture scope")
             }
             try test("all live access denied") {
                 try require(DeezerCatalogueCapability.allCases.allSatisfy { !DeezerCataloguePolicy.allowsLiveAccess(to: $0) }, "live access")
             }
-            try test("discovery and metadata remain planned") {
-                let planned: [DeezerCatalogueCapability] = [.podcasts]
-                for capability in planned {
-                    try require(DeezerCataloguePolicy.evidence(for: capability) == .planned, "premature support")
-                    try require(!DeezerCataloguePolicy.allowsFixtureAccess(to: capability), "premature fixture support")
+            try test("fixture evidence does not grant live access") {
+                for capability in DeezerCatalogueCapability.allCases {
+                    try require(DeezerCataloguePolicy.evidence(for: capability) == .fixtureTested, "missing fixture evidence")
+                    try require(!DeezerCataloguePolicy.allowsLiveAccess(to: capability), "premature live support")
                 }
             }
             try test("live composition unavailable with no fallback") {
