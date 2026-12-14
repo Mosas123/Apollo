@@ -25,7 +25,8 @@ func test(_ name: String, _ run: () throws -> Void) throws {
                 try require(DeezerCatalogueCapability.allCases.allSatisfy { !DeezerCataloguePolicy.allowsLiveAccess(to: $0) }, "live access")
             }
             try test("discovery and metadata remain planned") {
-                for capability: DeezerCatalogueCapability in [.charts,.editorial,.genres,.artistTop,.discography,.relatedArtists,.radio,.advancedMetadata,.podcasts] {
+                let planned: [DeezerCatalogueCapability] = [.charts,.editorial,.genres,.artistTop,.discography,.relatedArtists,.radio,.advancedMetadata,.podcasts]
+                for capability in planned {
                     try require(DeezerCataloguePolicy.evidence(for: capability) == .planned, "premature support")
                     try require(!DeezerCataloguePolicy.allowsFixtureAccess(to: capability), "premature fixture support")
                 }
