@@ -3,11 +3,13 @@ Base: e86ea446f801f5a1e7ab4af5fabf1676a127fd81 (fix/apollo-playback-stability-20
 Branch: deezer-new-way. Scope: Apollo iOS only.
 Goal: remove Spotify as a runtime music catalogue dependency, not merely hide it behind another forced session. Keep legacy Spotify identifiers/imports readable during migration; no Spotify network fallback in the final music path.
 
-## D0 — inventory and evidence (started)
+## D0 — inventory and evidence (offline PASS; live access BLOCKED)
 - [x] Isolate from S5 fixes; no changes to main, ApoloEngine, ApoloFF or gapless.
 - [x] Inspect CatalogModels, SpotifyCatalogProvider, SpotifyAnonymousSession/TOTP/Pathfinder search references, Home/Explore, identity and radio dependencies.
 - [x] Existing DeezerRadioClient already uses public artist search, related, radio, ISRC track lookup and album genres; MetadataResolver and AlbumCoverStore already use Deezer. Reuse proven matching and cache patterns, not the current silent-error behavior or first-result artist fallback.
-- [ ] Run opt-in public endpoint probe (scripts/deezer_catalog_probe.py) and record availability, latency, response shape and API errors. No claim of live success yet.
+- [x] Run initial public endpoint probe (scripts/deezer_catalog_probe.py). 2026-12-14: [run 49239835352](https://github.com/Mosas123/Apollo/actions/runs/49239835352), job 151483417772, commit 1598b7b05e9daf227b54b79c12f67b0416897e50. Checkout PASS; offline fixtures 7/7 PASS; first live request `/search/track` HTTP 403 Forbidden in 81 ms. Probe stopped as designed; remaining five endpoints NOT TESTED. No successful live access established.
+- [ ] Determine documented access requirements with Deezer; validate normal authorized iOS access without bypassing any restriction. Do not retry denied access, alter identity, use proxy or private API to evade it. Existing in-app Deezer use is code evidence only, not proof of current availability.
+- [ ] Keep provider-independent architecture as the next safe work item; do not enable Deezer as primary or remove Spotify from production until authorized live access and migration gates pass. Evaluate MusicBrainz, Apple/iTunes and ListenBrainz as documented alternatives if access is unavailable.
 - [ ] Review current Deezer developer terms and permission for distribution; public accessibility is not a license. New application registration remains closed as of late November 2026. No private APIs, credentials, impersonation or attempts to bypass access limits.
 
 ## D1 — provider contract
