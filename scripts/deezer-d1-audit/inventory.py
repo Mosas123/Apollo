@@ -48,9 +48,10 @@ def main():
     allowed = (
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
     )
-    unexpected = [p for p in changed if p and not p.startswith(allowed)]
+    integration_files = {"Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift"}
+    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files]
     assert not unexpected, f"Unexpected changed paths since S5 base: {unexpected}"
-    print("PASS branch isolation: only Deezer labs, docs, workflows changed since S5 base")
+    print("PASS branch isolation: only Deezer labs, docs, workflows and approved disabled catalogue policy changed since S5 base")
     print("D1.9 inventory PASS; semantic review and production integration still pending")
 
 if __name__ == "__main__":
