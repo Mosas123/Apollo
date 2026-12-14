@@ -16,14 +16,37 @@ actor ProviderFixture {
     let lookup: String?
     let streams: [String: AddonStream]
     var calls: [String] = []
-    init(direct: AddonTrack?, tracks: [AddonTrack], lookup: String?, streams: [String: AddonStream]) {
+    let pauseAt: String?
+    private var paused = false
+    private var releaseGate: CheckedContinuation<Void, Never>?
+    private var arrivalGate: CheckedContinuation<Void, Never>?
+    init(direct: AddonTrack?, tracks: [AddonTrack], lookup: String?, streams: [String: AddonStream], pauseAt: String? = nil) {
         self.direct = direct; self.tracks = tracks; self.lookup = lookup; self.streams = streams
+        self.pauseAt = pauseAt
     }
-    func identity() -> AddonTrack? { calls.append("resolve"); return direct }
-    func search() -> [AddonTrack] { calls.append("search"); return tracks }
-    func isrc() -> String? { calls.append("isrc"); return lookup }
-    func stream(_ id: String, quality: AddonStreamQuality) throws -> AddonStream {
-        calls.append("stream:" + id + ":" + quality.rawValue)
+    private func record(_ call: String) async {
+        calls.append(call)
+        guard call == pauseAt, !paused else { return }
+        await withCheckedContinuation { continuation in
+            releaseGate = continuation
+            paused = true
+            arrivalGate?.resume()
+            arrivalGate = nil
+        }
+    }
+    func waitForPause() async {
+        if paused { return }
+        await withCheckedContinuation { arrivalGate = $0 }
+    }
+    func release() {
+        releaseGate?.resume()
+        releaseGate = nil
+    }
+    func identity() async -> AddonTrack? { await record("resolve"); return direct }
+    func search() async -> [AddonTrack] { await record("search"); return tracks }
+    func isrc() async -> String? { await record("isrc"); return lookup }
+    func stream(_ id: String, quality: AddonStreamQuality) async throws -> AddonStream {
+        await record("stream:" + id + ":" + quality.rawValue)
         guard let stream = streams[id] else { throw FixtureError.miss }
         return stream
     }
@@ -79,5 +102,34 @@ struct EclipseResolverFlowChecks {
             }
         }
         print("ECLIPSE_RESOLVER_FLOW_PASS cases=\(count)")
+        var cancellationCount = 0
+        for lossy in [true, false] {
+            let q = lossy ? "high" : "lossless"
+            let a = track("a"), b = track("b")
+            let good = stream(lossy)
+            let cases: [(AddonTrack?, String, [String])] = [
+                (nil, "resolve", ["resolve"]),
+                (nil, "search", ["resolve","search"]),
+                (nil, "isrc", ["resolve","search","isrc"]),
+                (a, "stream:a:" + q, ["resolve","stream:a:" + q]),
+                (nil, "stream:b:" + q, ["resolve","search","isrc","stream:b:" + q])
+            ]
+            for (direct, pauseAt, expectedCalls) in cases {
+                let fixture = ProviderFixture(direct: direct, tracks: [a,b], lookup: "b",
+                                              streams: ["a": good,"b": good], pauseAt: pauseAt)
+                let task = Task {
+                    await ResolverFlowExtract.run(installation: .init(fixture: fixture), lossy: lossy, isrc: code)
+                }
+                await fixture.waitForPause()
+                task.cancel()
+                await fixture.release()
+                let result = await task.value
+                let actual = await fixture.snapshot()
+                precondition(result == nil, "Cancelled resolver published a match")
+                precondition(actual == expectedCalls, "Post-cancellation request: " + actual.joined(separator: ","))
+                cancellationCount += 1
+            }
+        }
+        print("ECLIPSE_RESOLVER_CANCELLATION_PASS cases=\(cancellationCount)")
     }
 }
