@@ -20,6 +20,10 @@ enum DeezerDiscoveryRoute: Sendable {
     case genreRadios(id: Int64)
     case station(id: Int64)
     case stationTracks(id: Int64)
+    case podcastChart(genreID: Int64)
+    case podcast(id: Int64)
+    case podcastEpisodes(id: Int64)
+    case episode(id: Int64)
 
     func request(window: DeezerPageWindow) throws -> URLRequest {
         let path: String
@@ -76,6 +80,18 @@ enum DeezerDiscoveryRoute: Sendable {
         case .stationTracks(let id):
             guard id > 0 else { throw DeezerRouteError.invalidID }
             path = "/radio/\(id)/tracks"
+        case .podcastChart(let id):
+            guard id >= 0 else { throw DeezerRouteError.invalidID }
+            path = "/chart/\(id)/podcasts"
+        case .podcast(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/podcast/\(id)"
+        case .podcastEpisodes(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/podcast/\(id)/episodes"
+        case .episode(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/episode/\(id)"
         }
         var parts = URLComponents()
         parts.scheme = "https"
@@ -84,7 +100,7 @@ enum DeezerDiscoveryRoute: Sendable {
         switch self {
         // The documented genre directory/artist lists are not paginated.
         // Do not silently pretend that the caller's page size is enforced.
-        case .genres, .genre, .genreArtists, .editorialChart, .genreRadios, .station, .stationTracks:
+        case .genres, .genre, .genreArtists, .editorialChart, .genreRadios, .station, .stationTracks, .podcast, .episode:
             guard window.offset == 0 else { throw DeezerRouteError.invalidOffset }
         case .artistRadio:
             guard window.offset == 0 else { throw DeezerRouteError.invalidOffset }
@@ -267,6 +283,58 @@ enum DeezerRadioArtistResolution {
     }
 }
 
+struct DeezerPodcastItem: DeezerCatalogEntity {
+    static let kind = "podcast"
+    let id: Int64
+    let title: String
+    let description: String?
+    let available: Bool?
+    let fans: Int?
+    let pictureXL: String?
+    var displayName: String { title }
+    var validIdentity: Bool {
+        id > 0 && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (fans.map { $0 >= 0 } ?? true)
+    }
+    enum CodingKeys: String, CodingKey {
+        case id, title, description, available, fans
+        case pictureXL = "picture_xl"
+    }
+}
+
+struct DeezerEpisodeItem: DeezerCatalogEntity {
+    static let kind = "episode"
+    struct PodcastReference: Decodable, Sendable {
+        let id: Int64
+        let title: String?
+    }
+    let id: Int64
+    let title: String
+    let description: String?
+    let available: Bool?
+    let duration: Int?
+    let releaseDate: String?
+    let pictureXL: String?
+    let podcast: PodcastReference?
+    var displayName: String { title }
+    var validIdentity: Bool {
+        id > 0 && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (duration.map { $0 >= 0 && $0 <= Int.max / 1000 } ?? true) &&
+        (podcast.map { $0.id > 0 } ?? true)
+    }
+    enum CodingKeys: String, CodingKey {
+        case id, title, description, available, duration, podcast
+        case releaseDate = "release_date", pictureXL = "picture_xl"
+    }
+}
+
+// Nonmusic metadata only. No media URLs, bookmarks, authentication or
+// automatic equivalence with music entities or existing audiobook records.
+struct DeezerPodcastEpisodePage: Sendable {
+    let podcastID: Int64
+    let page: DeezerRoutedPage<DeezerEpisodeItem>
+}
+
 struct DeezerCatalogueDiscovery: Sendable {
     private let exchange: DeezerTrackHTTPClient.Exchange
     init(exchange: @escaping DeezerTrackHTTPClient.Exchange) { self.exchange = exchange }
@@ -335,6 +403,22 @@ struct DeezerCatalogueDiscovery: Sendable {
         guard station.validIdentity else { throw DeezerDetailError.invalidEntity }
         guard station.id == expectedID else { throw DeezerDetailError.identityMismatch }
         return station
+    }
+
+    private func nonmusicDetail<T: DeezerCatalogEntity>(_ type: T.Type, data: Data, expectedID: Int64) throws -> T {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw DeezerDetailError.malformed
+        }
+        if root.keys.contains("error") {
+            _ = try DeezerCatalogPageParser.parse(type, data: data)
+            throw DeezerDetailError.malformed
+        }
+        guard let value = try? JSONDecoder().decode(type, from: data) else {
+            throw DeezerDetailError.malformed
+        }
+        guard value.validIdentity else { throw DeezerDetailError.invalidEntity }
+        guard value.id == expectedID else { throw DeezerDetailError.identityMismatch }
+        return value
     }
 
     private func editorialChart(data: Data) throws -> DeezerEditorialChart {
@@ -414,6 +498,18 @@ struct DeezerCatalogueDiscovery: Sendable {
             return .station(try stationDetail(data: payload.body, expectedID: id))
         case .stationTracks(let id):
             return .radioTracks(try radioTracks(data: payload.body, seed: .station(id), maximum: 40))
+        case .podcastChart:
+            return .podcasts(try entities(DeezerPodcastItem.self, data: payload.body, window: window))
+        case .podcast(let id):
+            return .podcast(try nonmusicDetail(DeezerPodcastItem.self, data: payload.body, expectedID: id))
+        case .podcastEpisodes(let id):
+            let page = try entities(DeezerEpisodeItem.self, data: payload.body, window: window)
+            guard page.items.allSatisfy({ $0.podcast.map { $0.id == id } ?? true }) else {
+                throw DeezerDetailError.identityMismatch
+            }
+            return .podcastEpisodes(DeezerPodcastEpisodePage(podcastID: id, page: page))
+        case .episode(let id):
+            return .episode(try nonmusicDetail(DeezerEpisodeItem.self, data: payload.body, expectedID: id))
         }
     }
 }

@@ -745,6 +745,10 @@ enum DeezerUnifiedResult: Sendable {
     case stations(DeezerRoutedPage<DeezerStationItem>)
     case station(DeezerStationItem)
     case radioTracks(DeezerRadioPage)
+    case podcasts(DeezerRoutedPage<DeezerPodcastItem>)
+    case podcast(DeezerPodcastItem)
+    case podcastEpisodes(DeezerPodcastEpisodePage)
+    case episode(DeezerEpisodeItem)
 
     var isEmpty: Bool {
         switch self {
@@ -758,6 +762,8 @@ enum DeezerUnifiedResult: Sendable {
         case .relationTracks(let p): return p.items.isEmpty
         case .stations(let p): return p.items.isEmpty
         case .radioTracks(let p): return p.items.isEmpty
+        case .podcasts(let p): return p.items.isEmpty
+        case .podcastEpisodes(let p): return p.page.items.isEmpty
         default: return false
         }
     }

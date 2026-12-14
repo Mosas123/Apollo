@@ -24,6 +24,7 @@ on:
       - 'scripts/deezer-d2-relations/**'
       - 'scripts/deezer-d2-radio/**'
       - 'scripts/deezer-d2-metadata/**'
+      - 'scripts/deezer-d2-podcasts/**'
       - 'scripts/deezer-d2-search/**'
       - 'Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift'
       - 'Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift'
@@ -136,3 +137,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift scripts/deezer-d2-metadata/MetadataLab.swift -o "$RUNNER_TEMP/deezer-metadata"
       - name: Run offline advanced metadata fixtures
         run: '"$RUNNER_TEMP/deezer-metadata"'
+      - name: Compile nonmusic catalogue lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift scripts/deezer-d2-podcasts/PodcastLab.swift -o "$RUNNER_TEMP/deezer-podcasts"
+      - name: Run offline nonmusic catalogue fixtures
+        run: '"$RUNNER_TEMP/deezer-podcasts"'
