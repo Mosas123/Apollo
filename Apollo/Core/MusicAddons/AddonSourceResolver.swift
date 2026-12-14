@@ -415,7 +415,9 @@ enum AddonSourceResolver {
         if let resolved, Self.verified(resolved, for: criteria) {
             collected.removeAll { $0.id == resolved.id }
         }
+        var remainingStreamAttempts = 2
         if let preferred = await corroboratedLookupCandidate(collected, in: client, criteria: criteria) {
+            remainingStreamAttempts -= 1
             if let match = await resolveBest(
                 [preferred], in: client, requireCD: requireCD,
                 preferAtmos: preferAtmos, preferHiRes: preferHiRes, priority: priority
@@ -430,7 +432,7 @@ enum AddonSourceResolver {
                 score($0, criteria: criteria, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
                     > score($1, criteria: criteria, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
             }
-            .prefix(2)
+            .prefix(remainingStreamAttempts)
         return await resolveBest(
             ranked,
             in: client,
