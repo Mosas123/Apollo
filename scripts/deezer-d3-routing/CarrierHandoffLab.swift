@@ -579,7 +579,68 @@ final class HandoffRig {
                     })
                 }
             }
-            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5 PASS: 50/50 cases")
+            try await test("native CAF Opus inspector decodes stereo and mono fixtures") {
+                for (data,channels) in [(stereoOpusCAF,2),(monoOpusCAF,1)] {
+                    try withAACFixture(data,ext:"caf") { url in
+                        let a = try DeezerLocalOpusInspector.observe(url)
+                        try check(a.codec == .opus && a.sampleRateHz == 48000 && a.channels == channels &&
+                            a.bitDepth == nil && !a.hasVerifiedAtmos && (0.23...0.29).contains(a.durationSeconds))
+                    }
+                }
+            }
+            try await test("Ogg Opus remains outside native CAF inspector scope") {
+                try withAACFixture(monoOpusOgg,ext:"opus") { url in
+                    do {
+                        _ = try DeezerLocalOpusInspector.observe(url)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.unsupportedContainer {}
+                }
+            }
+            try await test("Opus container selection is based on bytes not extension") {
+                try withAACFixture(m4aAAC,ext:"caf") { url in
+                    do {
+                        _ = try DeezerLocalOpusInspector.observe(url)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.unsupportedContainer {}
+                }
+            }
+            try await test("truncated and empty CAF fail observation") {
+                for bytes in [Data(stereoOpusCAF.prefix(40)),Data()] {
+                    try withAACFixture(bytes,ext:"caf") { url in
+                        var rejected = false
+                        do { _ = try DeezerLocalOpusInspector.observe(url) }
+                        catch { rejected = true }
+                        try check(rejected)
+                    }
+                }
+            }
+            try await test("Opus inspector refuses remote and symlink input") {
+                do {
+                    _ = try DeezerLocalOpusInspector.observe(URL(string:"https://example.invalid/audio.caf")!)
+                    throw HandoffLabError.assertion
+                } catch DeezerLocalMediaInspectionError.notLocalRegularFile {}
+                try withAACFixture(stereoOpusCAF,ext:"caf") { url in
+                    let link = url.deletingLastPathComponent().appendingPathComponent("link.caf")
+                    try FileManager.default.createSymbolicLink(at:link,withDestinationURL:url)
+                    do {
+                        _ = try DeezerLocalOpusInspector.observe(link)
+                        throw HandoffLabError.assertion
+                    } catch DeezerLocalMediaInspectionError.notLocalRegularFile {}
+                }
+            }
+            try await test("actual Opus duration cannot substitute a full recording") {
+                let r = try HandoffRig(), f = PreparationFixture()
+                r.change(mode:.auto)
+                let p = try await f.preparation.prepare(selected:r.selected,source:.apolloTube,
+                    expected:r.context,current:{r.context},search:{ _, _ in [candidate()] })
+                let observed = try withAACFixture(stereoOpusCAF,ext:"caf") { try DeezerLocalOpusInspector.observe($0) }
+                try await mediaRejected(.durationMismatch) {
+                    _ = try await DeezerMediaAdmission.inspect(p,current:{r.context},now:{r.now},probe:{
+                        receipt($0,observed:observed,expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6 PASS: 56/56 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -673,5 +734,20 @@ private extension CarrierHandoffLab {
         let url = directory.appendingPathComponent("fixture").appendingPathExtension(ext)
         try data.write(to:url)
         return try body(url)
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    // Original 250 ms silence generated with FFmpeg/libopus and independently
+    // checked with ffprobe. Native Apple CAF decode must still pass this lab.
+    @MainActor static var stereoOpusCAF: Data {
+        Data(base64Encoded:"Y2FmZgABAABkZXNjAAAAAAAAACBA53AAAAAAAG9wdXMAAAAAAAAAAAAAA8AAAAACAAAAAGNoYW4AAAAAAAAADABlAAIAAAAAAAAAAGluZm8AAAAAAAAAGQAAAAFlbmNvZGVyAExhdmY2MS43LjEwMwBkYXRhAAAAAAAAACsAAAAA/P/+/P/+/P/+/P/+/P/+/P/+/P/+/P/+/P/+/P/+/P/+/P/+/P/+cGFrdAAAAAAAAAAlAAAAAAAAAA0AAAAAAAAwwAAAAAAAAAAAAwMDAwMDAwMDAwMDAw==")!
+    }
+    @MainActor static var monoOpusCAF: Data {
+        Data(base64Encoded:"Y2FmZgABAABkZXNjAAAAAAAAACBA53AAAAAAAG9wdXMAAAAAAAAAAAAAA8AAAAABAAAAAGNoYW4AAAAAAAAADABkAAEAAAAAAAAAAGluZm8AAAAAAAAAGQAAAAFlbmNvZGVyAExhdmY2MS43LjEwMwBkYXRhAAAAAAAAACsAAAAA+P/++P/++P/++P/++P/++P/++P/++P/++P/++P/++P/++P/++P/+cGFrdAAAAAAAAAAlAAAAAAAAAA0AAAAAAAAwwAAAAAAAAAAAAwMDAwMDAwMDAwMDAw==")!
+    }
+    @MainActor static var monoOpusOgg: Data {
+        Data(base64Encoded:"T2dnUwACAAAAAAAAAACFo9fRAAAAAGKvCG4BE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAIWj19EBAAAAiNaySQE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAzAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABBgwAAAAAAAAhaPX0QIAAABcHbtGDQMDAwMDAwMDAwMDAwP4//74//74//74//74//74//74//74//74//74//74//74//74//4=")!
     }
 }

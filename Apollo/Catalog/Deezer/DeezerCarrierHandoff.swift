@@ -474,7 +474,7 @@ enum DeezerMediaAdmission {
 /// not certify the whole file, recording identity or mastering provenance.
 enum DeezerLocalMediaInspectionError: Error, Equatable {
     case notLocalRegularFile, sizeOutOfBounds, invalidFLACHeader, inconsistentFormat
-    case noDecodedAudio, unsupportedCodec
+    case noDecodedAudio, unsupportedCodec, unsupportedContainer
 }
 
 enum DeezerLocalFLACInspector {
@@ -577,6 +577,55 @@ enum DeezerLocalAACInspector {
         guard buffer.frameLength == frames else { throw DeezerLocalMediaInspectionError.noDecodedAudio }
         try Task.checkCancellation()
         return .init(codec:.aac,sampleRateHz:Int(rate),bitDepth:nil,channels:Int(channels),
+                     durationSeconds:Double(length) / rate,hasVerifiedAtmos:false)
+    }
+}
+
+
+/// D5.3C.3B.6: native local CAF/Opus observation. This is deliberately
+/// not a claim that AVAudioFile supports Ogg or WebM on every Apple OS.
+/// Do not remux, transcode, infer quality from a URL, or invoke the player.
+enum DeezerLocalOpusInspector {
+    static func observe(_ url: URL) throws -> DeezerObservedAudio {
+        try Task.checkCancellation()
+        guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        guard let size = info.fileSize, (32...(256 * 1024 * 1024)).contains(size) else {
+            throw DeezerLocalMediaInspectionError.sizeOutOfBounds
+        }
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        let signature = try handle.read(upToCount:8) ?? Data()
+        guard signature == Data([0x63,0x61,0x66,0x66,0,1,0,0]) else {
+            throw DeezerLocalMediaInspectionError.unsupportedContainer
+        }
+        let file = try AVAudioFile(forReading:url)
+        let encoded = file.fileFormat
+        let processing = file.processingFormat
+        guard encoded.streamDescription.pointee.mFormatID == kAudioFormatOpus else {
+            throw DeezerLocalMediaInspectionError.unsupportedCodec
+        }
+        let rate = encoded.sampleRate
+        let channels = encoded.channelCount
+        let length = file.length
+        guard rate.isFinite, rate == 48000,
+              (1...8).contains(channels), processing.sampleRate == rate,
+              processing.channelCount == channels, length > 0 else {
+            throw DeezerLocalMediaInspectionError.inconsistentFormat
+        }
+        let frames = AVAudioFrameCount(min(length,4096))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat:processing,frameCapacity:frames) else {
+            throw DeezerLocalMediaInspectionError.noDecodedAudio
+        }
+        try file.read(into:buffer,frameCount:frames)
+        guard buffer.frameLength == frames else { throw DeezerLocalMediaInspectionError.noDecodedAudio }
+        try Task.checkCancellation()
+        return .init(codec:.opus,sampleRateHz:Int(rate),bitDepth:nil,channels:Int(channels),
                      durationSeconds:Double(length) / rate,hasVerifiedAtmos:false)
     }
 }
