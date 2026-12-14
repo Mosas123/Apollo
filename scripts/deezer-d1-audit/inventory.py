@@ -58,6 +58,7 @@ def main():
         "Apollo/Catalog/CatalogueCarrierMatching.swift",
         "Apollo/Catalog/CatalogueAddonShortlist.swift",
         "Apollo/Catalog/CatalogueAddonResolution.swift",
+        "Apollo/Catalog/CatalogueAddonCorroboration.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
         "Apollo/Catalog/CatalogModels.swift",
     }

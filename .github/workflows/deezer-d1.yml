@@ -31,6 +31,7 @@ on:
       - 'scripts/deezer-d3-addons/**'
       - 'Apollo/Catalog/CatalogueAddonShortlist.swift'
       - 'Apollo/Catalog/CatalogueAddonResolution.swift'
+      - 'Apollo/Catalog/CatalogueAddonCorroboration.swift'
       - 'Apollo/Catalog/CatalogueCarrierMatching.swift'
       - 'Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift'
       - 'Apollo/Core/Metadata/TextMatch.swift'
@@ -190,3 +191,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" scripts/deezer-d3-addons/AddonResolutionLab.swift -o "$RUNNER_TEMP/deezer-addon-resolution"
       - name: Run offline addon resolution correlation and lifecycle fixtures
         run: '"$RUNNER_TEMP/deezer-addon-resolution"'
+      - name: Compile bounded addon metadata corroboration lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Catalog/CatalogueAddonCorroboration.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" scripts/deezer-d3-addons/AddonCorroborationLab.swift -o "$RUNNER_TEMP/deezer-addon-corroboration"
+      - name: Run offline bounded metadata corroboration fixtures
+        run: '"$RUNNER_TEMP/deezer-addon-corroboration"'

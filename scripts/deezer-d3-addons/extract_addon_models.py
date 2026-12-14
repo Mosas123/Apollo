@@ -12,6 +12,7 @@ parts = [
     "import Foundation",
     "protocol SettingsOption {}",
     between("struct AddonPlaybackRef:", "enum MusicAddonClientError:"),
+    between("enum EclipseRecordingIdentity", "struct AddonTrack:"),
     between("struct AddonTrack:", "struct AddonAlbum:"),
     between("enum AddonStreamQuality:", "/// Search-tier hint"),
     between("struct AddonStream:", "/// Short-lived cache for addon search"),
