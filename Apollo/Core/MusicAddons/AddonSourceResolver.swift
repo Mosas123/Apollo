@@ -296,7 +296,7 @@ enum AddonSourceResolver {
             fallback.removeAll { $0.id == preferred.id }
         }
         guard !Task.isCancelled else { return nil }
-        let unique = dedupe(fallback, preferAtmos: false, preferHiRes: false)
+        let unique = dedupe(fallback, preferAtmos: false, preferHiRes: false, wantedISRC: criteria.isrc)
         guard let top = unique.max(by: {
             score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
                 < score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
@@ -425,7 +425,7 @@ enum AddonSourceResolver {
             collected.removeAll { $0.id == preferred.id }
         }
         guard !Task.isCancelled else { return nil }
-        let unique = dedupe(collected, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
+        let unique = dedupe(collected, preferAtmos: preferAtmos, preferHiRes: preferHiRes, wantedISRC: criteria.isrc)
         guard !unique.isEmpty else { return nil }
         let ranked = unique
             .sorted {
@@ -449,10 +449,10 @@ enum AddonSourceResolver {
         _ tracks: [AddonTrack], in client: MusicAddonClient, criteria: Criteria
     ) async -> AddonTrack? {
         guard !Task.isCancelled else { return nil }
+        let eligible = tracks.filter { Self.verified($0, for: criteria) }
+        guard !eligible.contains(where: { positiveISRC($0, wanted: criteria.isrc) }) else { return nil }
         var seen = Set<String>()
-        let verified = tracks.filter {
-            Self.verified($0, for: criteria) && seen.insert($0.id).inserted
-        }
+        let verified = eligible.filter { seen.insert($0.id).inserted }
         guard EclipseRecordingIdentity.shouldLookupRecordingID(
             wanted: criteria.isrc, candidateCodes: verified.map(\.isrc)
         ), let id = await client.lookupRecordingID(isrc: criteria.isrc),
@@ -592,17 +592,25 @@ enum AddonSourceResolver {
     private static func dedupe(
         _ tracks: [AddonTrack],
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        wantedISRC: String?
     ) -> [AddonTrack] {
+        // Positive ISRC evidence must survive both ID and recording dedup.
+        let ordered = tracks.filter { positiveISRC($0, wanted: wantedISRC) }
+            + tracks.filter { !positiveISRC($0, wanted: wantedISRC) }
         var seenIDs = Set<String>()
         var byRecording: [String: AddonTrack] = [:]
         var order: [String] = []
-        for track in tracks {
+        for track in ordered {
             guard seenIDs.insert(track.id).inserted else { continue }
             let key = recordingKey(track)
             if let existing = byRecording[key] {
-                if editionPriority(track, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
-                    > editionPriority(existing, preferAtmos: preferAtmos, preferHiRes: preferHiRes) {
+                let positive = positiveISRC(track, wanted: wantedISRC)
+                let existingPositive = positiveISRC(existing, wanted: wantedISRC)
+                if (positive && !existingPositive) ||
+                    (positive == existingPositive &&
+                     editionPriority(track, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
+                        > editionPriority(existing, preferAtmos: preferAtmos, preferHiRes: preferHiRes)) {
                     byRecording[key] = track
                 }
             } else {
@@ -611,6 +619,11 @@ enum AddonSourceResolver {
             }
         }
         return order.compactMap { byRecording[$0] }
+    }
+
+    private static func positiveISRC(_ track: AddonTrack, wanted: String?) -> Bool {
+        guard let wanted = EclipseRecordingIdentity.normalizedISRC(wanted) else { return false }
+        return EclipseRecordingIdentity.normalizedISRC(track.isrc) == wanted
     }
 
     private static func recordingKey(_ track: AddonTrack) -> String {
@@ -641,7 +654,9 @@ enum AddonSourceResolver {
         preferAtmos: Bool,
         preferHiRes: Bool
     ) -> Int {
-        var score = 0
+        // Larger than the sum of all other scoring terms; hard metadata
+        // and actual stream quality gates still apply.
+        var score = positiveISRC(track, wanted: criteria.isrc) ? 200 : 0
         if preferAtmos, track.isAtmos { score += 10 }
         if preferHiRes, track.isHiRes { score += 8 }
         let wanted = TextMatch.normalizeTitle(criteria.title)
