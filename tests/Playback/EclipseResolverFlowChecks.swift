@@ -5,6 +5,7 @@ enum EclipseStreamGate { enum Priority: Sendable { case normal } }
 struct MusicAddonInstallation: Sendable {
     let fixture: ProviderFixture
     var key: String { "fixture" }
+    var cacheNamespace: String { "0|7:fixture" }
 }
 actor AddonAlbumCache {
     static let shared = AddonAlbumCache()
