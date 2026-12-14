@@ -12,6 +12,9 @@ Goal: remove Spotify as a runtime music catalogue dependency, not merely hide it
 - [ ] Keep provider-independent architecture as the next safe work item; do not enable Deezer as primary or remove Spotify from production until authorized live access and migration gates pass. Evaluate MusicBrainz, Apple/iTunes and ListenBrainz as documented alternatives if access is unavailable.
 - [ ] Review current Deezer developer terms and permission for distribution; public accessibility is not a license. New application registration remains closed as of late November 2026. No private APIs, credentials, impersonation or attempts to bypass access limits.
 
+- [x] User-reported iPhone browser smoke test (2026-12-14): `https://api.deezer.com/search?q=travis%20scott` returned JSON containing songs. This differs from the CI `/search/track` request. No raw payload, headers, authentication state or native URLSession trace inspected. This establishes reported browser availability only, not native app permission or a general CI/IP restriction.
+- [ ] Compare the exact public `/search/track?q=Travis%20Scott%20JACKBOYS&limit=5` request in the ordinary iPhone browser; stop if denied. Keep D0 partially blocked pending native client validation and terms review; use offline fixtures for CI, not workarounds to the 403.
+
 ## D1 — provider contract
 Add typed Deezer catalogue adapter behind a development-only selection, stable provider-qualified IDs (deezer:track/album/artist/playlist or equivalent after auditing existing conventions), bounded URLSession transport, cancellation, cache/TTL, distinguish empty results from errors, explicit filtering, region availability, track detail ISRC/contributors when available. No Spotify fallback in Deezer mode. Test fixtures and exhaustive CatalogSource switches before enabling.
 ## D2 — UI catalogue
