@@ -1447,32 +1447,21 @@ final class NowPlaying {
                     loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: nil)
                 }
             } else if isPodcast {
-                // Podcast art is always the official show cover. Paint the
-                // current source immediately, then replace it with the RSS
-                // cover when available (YouTube carriers often only carry a
-                // video frame or no usable artwork).
+                // Keep a genuine episode/show image selected by the catalogue.
+                // Only missing artwork or a YouTube video frame needs RSS fallback.
+                guard MusicArtworkSelectionPolicy.needsPodcastShowArtwork(thumb) else { return }
                 let show = selectedSong?.artists.first?.name ?? selectedSong?.title
-                if thumb?.isEmpty != false {
-                    // Clear the previous episode's artwork immediately. Its
-                    // replacement can take an iTunes/RSS round-trip.
-                    loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: nil)
+                if thumb?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                    loadThumbnailFromCDN(videoId: videoId, preferSourceArtwork: true)
                 }
-                if let show, !show.isEmpty {
-                    Task {
-                        let artwork = await PodcastAudioResolver.shared.artwork(for: show)
-                        guard !Task.isCancelled, lastLoadedVideoId == videoId else { return }
-                        if let artwork {
-                            loadThumbnailFromCDN(
-                                videoId: videoId,
-                                thumbnailUrl: artwork.absoluteString,
-                                preferSourceArtwork: true
-                            )
-                        } else if thumb?.isEmpty != false {
-                            loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: nil)
-                        }
-                    }
-                } else if thumb?.isEmpty != false {
-                    loadThumbnailFromCDN(videoId: videoId, thumbnailUrl: nil)
+                if let show, !show.isEmpty,
+                   let artwork = await PodcastAudioResolver.shared.artwork(for: show) {
+                    guard !Task.isCancelled, lastLoadedVideoId == videoId else { return }
+                    loadThumbnailFromCDN(
+                        videoId: videoId,
+                        thumbnailUrl: artwork.absoluteString,
+                        preferSourceArtwork: true
+                    )
                 }
             } else {
                 enrichArtwork(videoId: videoId, replaceArtwork: true)
@@ -1706,6 +1695,7 @@ final class NowPlaying {
 
         // Phase 1: instant paint from the best cached candidate. A lesser
         // cached variant must not shadow a better one — Phase 2 upgrades.
+        let artworkGeneration = playbackGeneration
         let artStart = PlaybackPerf.now()
         var paintedIndex: Int?
         for (index, url) in urls.enumerated() {
@@ -1732,13 +1722,14 @@ final class NowPlaying {
         }
         Task {
             for url in urls.prefix(fetchCount) {
-                guard mayPublishLoadedThumbnail(for: videoId) else { return }
+                guard playbackGeneration == artworkGeneration, mayPublishLoadedThumbnail(for: videoId) else { return }
                 do {
                     let platformImage = try await ArtworkLoader.image(for: url)
                     guard Self.isUsableArtwork(platformImage, for: url),
                           fallbackImage.map({ Self.artworkSide(platformImage) > Self.artworkSide($0) }) ?? true else { continue }
                     await MainActor.run {
-                        guard self.mayPublishLoadedThumbnail(for: videoId) else { return }
+                        guard self.playbackGeneration == artworkGeneration,
+                              self.mayPublishLoadedThumbnail(for: videoId) else { return }
                         self.publishArtwork(platformImage)
                         self.publishedArtwork = (videoId, url.absoluteString)
                         Log.perf.info(
@@ -1752,7 +1743,8 @@ final class NowPlaying {
             }
             if paintedIndex == nil {
                 await MainActor.run {
-                    guard self.mayPublishLoadedThumbnail(for: videoId) else { return }
+                    guard self.playbackGeneration == artworkGeneration,
+                              self.mayPublishLoadedThumbnail(for: videoId) else { return }
                     Log.perf.info(
                         "PERF_ARTWORK videoId=\(videoId) source=fallback ms=\(PlaybackPerf.elapsedMs(since: artStart))"
                     )
