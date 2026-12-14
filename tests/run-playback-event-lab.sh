@@ -257,9 +257,25 @@ grep -Fq 'guard revision == configurationRevision,' "$store"
 grep -Fq 'registry.installations.first(where: { $0.key == key }) == previous' "$store"
 echo 'ECLIPSE_CONFIGURATION_OWNERSHIP_STATIC_PASS'
 # Upper playback cache must not retain addon URLs without immutable provenance.
-grep -Fq 'guard result.clientName != "addon" else { return }' "$root/Apollo/Audio/PlaybackManager.swift"
+grep -Fq 'guard result.clientName != "addon" || result.addonConfigurationRevision != nil else { return }' "$root/Apollo/Audio/PlaybackManager.swift"
 grep -Fq 'inflightLosslessRevisions[videoId] == revision' "$root/Apollo/Audio/PlaybackManager.swift"
 grep -Fq 'inflightLossyRevisions[videoId] == revision' "$root/Apollo/Audio/PlaybackManager.swift"
 test "$(grep -Fc 'return stillRegistered && revision == currentRevision && !Task.isCancelled ? result : nil' "$root/Apollo/Audio/PlaybackManager.swift")" -eq 2
 echo 'ECLIPSE_UPPER_CACHE_OWNERSHIP_STATIC_PASS'
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1'
+{
+  printf 'import Foundation\nactor UpperCacheExtract {\n'
+  printf '    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]\n'
+  sed -n '/^    private func currentUpgradeEntry(/,/^    }$/p; /^    private func cacheUpgradeResult(/,/^    }$/p' "$root/Apollo/Audio/PlaybackManager.swift"
+  cat <<'SWIFT'
+    func put(_ result: PlaybackResult, id: String) { cacheUpgradeResult(result, for: id) }
+    func read(id: String) async -> PlaybackResult? { await currentUpgradeEntry(videoId: id)?.result }
+}
+SWIFT
+} > "$work/UpperCacheExtract.swift"
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$work/UpperCacheExtract.swift" \
+  "$root/ApolloTube/ApolloTube/Streaming/PlaybackResult.swift" \
+  "$root/tests/Playback/EclipseUpperCacheChecks.swift" \
+  -o "$work/EclipseUpperCacheChecks"
+"$work/EclipseUpperCacheChecks"
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1'
