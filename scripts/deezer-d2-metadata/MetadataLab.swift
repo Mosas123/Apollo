@@ -7,8 +7,8 @@ func check(_ condition: Bool, _ message: String) throws {
 func parseTrack(_ json: String) throws -> DeezerTrackDetail {
     try DeezerDetailParser.parse(DeezerTrackDetail.self, data: Data(json.utf8), expectedID: 9)
 }
-func parseAlbum(_ json: String) throws -> DeezerAlbumDetail {
-    try DeezerDetailParser.parse(DeezerAlbumDetail.self, data: Data(json.utf8), expectedID: 7)
+func parseAlbum(_ json: String) throws -> DeezerCatalogueAlbumDetail {
+    try DeezerDetailParser.parse(DeezerCatalogueAlbumDetail.self, data: Data(json.utf8), expectedID: 7)
 }
 let track = #"{"id":9,"title":"Song (Live)","title_short":"Song","title_version":"Live","isrc":"USSM12503074","duration":240,"readable":false,"rank":45,"release_date":"2025-01-01","bpm":123.5,"gain":-8.25,"available_countries":["US","CO"],"alternative":{"id":10,"title":"Song","isrc":"USSM12503075","readable":true},"explicit_lyrics":true,"explicit_content_lyrics":1,"explicit_content_cover":2,"md5_image":"imagehash","unseen":false,"artist":{"id":2,"name":"Artist"},"contributors":[{"id":2,"name":"Artist","role":"Main"}],"preview":"https://example.invalid/preview.mp3"}"#
 let album = #"{"id":7,"title":"Album","upc":"0602445790098","label":"Label","release_date":"2025-01-01","record_type":"album","genre_id":132,"nb_tracks":12,"duration":2500,"fans":100,"available":false,"alternative":{"id":8,"title":"Other edition"},"explicit_lyrics":false,"explicit_content_lyrics":0,"explicit_content_cover":2,"cover":"https://example.invalid/c.jpg","cover_small":"https://example.invalid/s.jpg","cover_medium":"https://example.invalid/m.jpg","cover_big":"https://example.invalid/b.jpg","cover_xl":"https://example.invalid/x.jpg","md5_image":"imagehash","contributors":[{"id":2,"name":"Artist","role":"Main"}]}"#

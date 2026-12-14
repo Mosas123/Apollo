@@ -29,7 +29,7 @@ func expect<T: DeezerDetailEntity>(_ type: T.Type, _ json: String, _ expected: D
                 try verify(t.durationMS == 238000 && t.isrc == "USSM12503074" && t.contributors?.count == 2 && t.contributors?.last?.role == "Featured" && t.trackPosition == 2 && t.diskNumber == 1 && t.album?.id == 787248701 && t.explicitLyrics == true && t.readable == true, "track")
             }
             try await test("album detail and sparse track rows") {
-                let a = try parse(DeezerAlbumDetail.self, #"{"id":42,"title":"Album","upc":"001234567890","release_date":"2025-01-01","label":"Label","artist":{"id":1,"name":"Artist"},"genres":{"data":[{"id":0,"name":"All"},{"id":152,"name":"Rock"}]},"tracks":{"data":[{"id":9,"title":"One","duration":120},{"id":10,"title":"Two","track_position":2,"disk_number":1}],"total":12}}"#)
+                let a = try parse(DeezerCatalogueAlbumDetail.self, #"{"id":42,"title":"Album","upc":"001234567890","release_date":"2025-01-01","label":"Label","artist":{"id":1,"name":"Artist"},"genres":{"data":[{"id":0,"name":"All"},{"id":152,"name":"Rock"}]},"tracks":{"data":[{"id":9,"title":"One","duration":120},{"id":10,"title":"Two","track_position":2,"disk_number":1}],"total":12}}"#)
                 try verify(a.upc == "001234567890" && a.label == "Label" && a.genres?.data.count == 2 && a.tracks?.total == 12 && a.tracks?.data.map(\.id) == [9,10] && a.tracks?.data.first?.album == nil && a.tracks?.data.first?.artist == nil, "album")
             }
             try await test("artist detail") {
@@ -41,8 +41,8 @@ func expect<T: DeezerDetailEntity>(_ type: T.Type, _ json: String, _ expected: D
                 try verify(p.isPublic == true && p.trackCount == 3 && p.tracks?.data.map(\.id) == [9,10,9], "playlist")
             }
             try await test("missing and empty relation lists stay distinct") {
-                let a = try parse(DeezerAlbumDetail.self, #"{"id":42,"title":"Album"}"#)
-                let b = try parse(DeezerAlbumDetail.self, #"{"id":42,"title":"Album","tracks":{"data":[]},"contributors":[]}"#)
+                let a = try parse(DeezerCatalogueAlbumDetail.self, #"{"id":42,"title":"Album"}"#)
+                let b = try parse(DeezerCatalogueAlbumDetail.self, #"{"id":42,"title":"Album","tracks":{"data":[]},"contributors":[]}"#)
                 try verify(a.tracks == nil && a.contributors == nil && b.tracks?.data.isEmpty == true && b.contributors?.isEmpty == true, "optional")
             }
             try await test("identity mismatch rejected") {
@@ -54,7 +54,7 @@ func expect<T: DeezerDetailEntity>(_ type: T.Type, _ json: String, _ expected: D
             }
             try await test("invalid contributor and nested row rejected") {
                 try expect(DeezerTrackDetail.self, #"{"id":42,"title":"T","artist":{"id":1,"name":"A"},"contributors":[{"id":0,"name":"B"}]}"#, .invalidEntity)
-                try expect(DeezerAlbumDetail.self, #"{"id":42,"title":"A","tracks":{"data":[{"id":9,"title":"T","duration":-1}]}}"#, .invalidEntity)
+                try expect(DeezerCatalogueAlbumDetail.self, #"{"id":42,"title":"A","tracks":{"data":[{"id":9,"title":"T","duration":-1}]}}"#, .invalidEntity)
             }
             try await test("duration overflow and position rejected") {
                 try expect(DeezerTrackDetail.self, "{\"id\":42,\"title\":\"T\",\"artist\":{\"id\":1,\"name\":\"A\"},\"duration\":\(Int.max)}", .invalidEntity)
@@ -69,8 +69,8 @@ func expect<T: DeezerDetailEntity>(_ type: T.Type, _ json: String, _ expected: D
                 try expect(DeezerArtistDetail.self, #"{"error":{"message":"unavailable"}}"#, .api(code: nil))
             }
             try await test("malformed JSON and types rejected") {
-                try expect(DeezerAlbumDetail.self, "<html>", .malformed)
-                try expect(DeezerAlbumDetail.self, #"{"error":null,"id":42,"title":"A"}"#, .malformed)
+                try expect(DeezerCatalogueAlbumDetail.self, "<html>", .malformed)
+                try expect(DeezerCatalogueAlbumDetail.self, #"{"error":null,"id":42,"title":"A"}"#, .malformed)
                 try expect(DeezerPlaylistDetail.self, #"{"id":"42","title":"A"}"#, .malformed)
             }
             try await test("oversized payload rejected") {
@@ -92,7 +92,7 @@ func expect<T: DeezerDetailEntity>(_ type: T.Type, _ json: String, _ expected: D
                     return DeezerHTTPPayload(status: 200, mimeType: "application/json", body: Data(body.utf8))
                 }
                 let t = try await client.detail(DeezerTrackDetail.self, id: 42)
-                let a = try await client.detail(DeezerAlbumDetail.self, id: 42)
+                let a = try await client.detail(DeezerCatalogueAlbumDetail.self, id: 42)
                 let r = try await client.detail(DeezerArtistDetail.self, id: 42)
                 let p = try await client.detail(DeezerPlaylistDetail.self, id: 42)
                 try verify(t.title == "T" && a.title == "A" && r.name == "R" && p.title == "P", "dispatch")

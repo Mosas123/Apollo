@@ -570,7 +570,7 @@ struct DeezerTrackDetail: DeezerDetailEntity {
     }
 }
 
-struct DeezerAlbumDetail: DeezerDetailEntity {
+struct DeezerCatalogueAlbumDetail: DeezerDetailEntity {
     static let kind = DeezerSearchKind.album
     struct Genre: Decodable, Sendable {
         let id: Int64
@@ -720,7 +720,7 @@ struct DeezerCatalogueDetails: Sendable {
             guard code.matches(track.isrc) else { throw DeezerDetailError.identityMismatch }
             return .track(track)
         case .upc:
-            let album = try DeezerDetailParser.decode(DeezerAlbumDetail.self, data: payload.body)
+            let album = try DeezerDetailParser.decode(DeezerCatalogueAlbumDetail.self, data: payload.body)
             guard code.matches(album.upc) else { throw DeezerDetailError.identityMismatch }
             return .album(album)
         }
@@ -734,7 +734,7 @@ enum DeezerUnifiedResult: Sendable {
     case artists(DeezerRoutedPage<DeezerArtistSearchItem>)
     case playlists(DeezerRoutedPage<DeezerPlaylistSearchItem>)
     case track(DeezerTrackDetail)
-    case album(DeezerAlbumDetail)
+    case album(DeezerCatalogueAlbumDetail)
     case artist(DeezerArtistDetail)
     case playlist(DeezerPlaylistDetail)
     case genres(DeezerRoutedPage<DeezerGenreItem>)
@@ -900,7 +900,7 @@ actor DeezerUnifiedCatalogue {
         return try await resolve(request) {
             switch kind {
             case .track: return .track(try await client.detail(DeezerTrackDetail.self, id: id))
-            case .album: return .album(try await client.detail(DeezerAlbumDetail.self, id: id))
+            case .album: return .album(try await client.detail(DeezerCatalogueAlbumDetail.self, id: id))
             case .artist: return .artist(try await client.detail(DeezerArtistDetail.self, id: id))
             case .playlist: return .playlist(try await client.detail(DeezerPlaylistDetail.self, id: id))
             }
