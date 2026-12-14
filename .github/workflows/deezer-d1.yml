@@ -1,4 +1,4 @@
-name: Deezer D1 Swift parser HTTP and cache
+name: Deezer D1 Swift catalogue laboratories
 on:
   push:
     branches: [deezer-new-way]
@@ -7,6 +7,7 @@ on:
       - 'scripts/deezer-d1/**'
       - 'scripts/deezer-d1-http/**'
       - 'scripts/deezer-d1-cache/**'
+      - 'scripts/deezer-d1-catalog/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,3 +36,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-http/DeezerTrackHTTPClient.swift scripts/deezer-d1-cache/DeezerCachedSearch.swift scripts/deezer-d1-cache/CacheLab.swift -o "$RUNNER_TEMP/deezer-cache"
       - name: Run offline cache fixtures
         run: '"$RUNNER_TEMP/deezer-cache"'
+      - name: Compile standalone catalogue lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors scripts/deezer-d1/DeezerTrackParser.swift scripts/deezer-d1-catalog/DeezerCatalogPageParser.swift scripts/deezer-d1-catalog/CatalogLab.swift -o "$RUNNER_TEMP/deezer-catalog"
+      - name: Run offline catalogue fixtures
+        run: '"$RUNNER_TEMP/deezer-catalog"'
