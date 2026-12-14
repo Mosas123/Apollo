@@ -149,6 +149,8 @@ final class MusicAddonsStore {
     }
 
     private var registry = MusicAddonRegistry()
+    // Process-local namespace: caches are in memory, so no persistence needed.
+    private(set) var configurationRevision: UInt64 = 0
     private let storageKey = "apollo.musicAddons.declarative.v1"
 
     var installations: [MusicAddonInstallation] { registry.installations }
@@ -233,6 +235,7 @@ final class MusicAddonsStore {
     }
 
     private func save() {
+        configurationRevision &+= 1
         guard let encoded = try? JSONEncoder().encode(registry.installations) else { return }
         UserDefaults.standard.set(encoded, forKey: storageKey)
         syncAddonAvailability()
