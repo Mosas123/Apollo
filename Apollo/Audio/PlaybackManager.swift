@@ -361,6 +361,7 @@ actor PlaybackManager {
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var upgradePrefetchInFlight: Set<String> = []
     private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
+    private var inflightLosslessPreferences: [String: AddonQualityPreference] = [:]
     private var inflightLosslessPriority: [String: EclipseStreamGate.LookupPriority] = [:]
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var inflightLossyPriority: [String: EclipseStreamGate.LookupPriority] = [:]
@@ -426,7 +427,7 @@ actor PlaybackManager {
         return quality == .auto || quality == .high
     }
 
-    private struct AddonQualityPreference: Sendable {
+    private struct AddonQualityPreference: Sendable, Equatable {
         let requireCD: Bool
         let preferHiRes: Bool
         let preferAtmos: Bool
@@ -634,12 +635,14 @@ actor PlaybackManager {
         priority: EclipseStreamGate.Priority = .normal
     ) -> Task<PlaybackResult?, Never> {
         if let existing = inflightLosslessTasks[videoId] {
-            if !existing.isCancelled {
+            if !existing.isCancelled, inflightLosslessPreferences[videoId] == preference {
                 if priority == .urgent { inflightLosslessPriority[videoId]?.promote() }
                 return existing
             }
+            existing.cancel()
             clearInflightLossless(videoId: videoId)
         }
+        inflightLosslessPreferences[videoId] = preference
         let context = EclipseStreamGate.LookupPriority()
         if priority == .urgent { context.promote() }
         inflightLosslessPriority[videoId] = context
@@ -659,6 +662,7 @@ actor PlaybackManager {
 
     private func clearInflightLossless(videoId: String) {
         inflightLosslessTasks.removeValue(forKey: videoId)
+        inflightLosslessPreferences.removeValue(forKey: videoId)
         inflightLosslessPriority.removeValue(forKey: videoId)
     }
 
@@ -870,7 +874,8 @@ actor PlaybackManager {
         preference: AddonQualityPreference,
         priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
-        guard addonPreference != nil else { return nil }
+        guard addonPreference == preference else { return nil }
+        let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
         recoverableLosslessMisses.remove(videoId)
         guard let song = await enrichedLookupSong(for: videoId) else {
@@ -927,6 +932,8 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
+        let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
+        guard !Task.isCancelled, revision == currentRevision, addonPreference == preference else { return nil }
         cacheUpgradeResult(result, for: videoId)
         return result
     }
