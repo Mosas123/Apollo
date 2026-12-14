@@ -256,4 +256,10 @@ grep -Fq 'guard current == installation else { throw CancellationError() }' "$re
 grep -Fq 'guard revision == configurationRevision,' "$store"
 grep -Fq 'registry.installations.first(where: { $0.key == key }) == previous' "$store"
 echo 'ECLIPSE_CONFIGURATION_OWNERSHIP_STATIC_PASS'
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1'
+# Upper playback cache must not retain addon URLs without immutable provenance.
+grep -Fq 'guard result.clientName != "addon" else { return }' "$root/Apollo/Audio/PlaybackManager.swift"
+grep -Fq 'inflightLosslessRevisions[videoId] == revision' "$root/Apollo/Audio/PlaybackManager.swift"
+grep -Fq 'inflightLossyRevisions[videoId] == revision' "$root/Apollo/Audio/PlaybackManager.swift"
+test "$(grep -Fc 'return stillRegistered && revision == currentRevision && !Task.isCancelled ? result : nil' "$root/Apollo/Audio/PlaybackManager.swift")" -eq 2
+echo 'ECLIPSE_UPPER_CACHE_OWNERSHIP_STATIC_PASS'
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1'
