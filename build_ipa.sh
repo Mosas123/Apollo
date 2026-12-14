@@ -223,6 +223,12 @@ if [ ! -d "$DD_APP_PATH" ]; then
     exit 1
 fi
 
+# S9.3.8 integration validation: compile/link the app, never package it.
+if [ "${APOLLO_COMPILE_ONLY:-0}" = "1" ]; then
+    echo "APOLLO_INTEGRATION_COMPILE_PASS"
+    exit 0
+fi
+
 rm -rf "$OUTPUT_APP_PATH"
 cp -r "$DD_APP_PATH" "$OUTPUT_APP_PATH"
 
