@@ -228,10 +228,16 @@ final class MusicAddonsStore {
             throw MusicAddonError.notInstalled
         }
         guard !Self.isSample(previous) else { return }
+        let revision = configurationRevision
         let (data, url) = try await MusicAddonManifestDownloader().download(
             from: previous.manifestURL,
             allowsLocalNetwork: previous.permitsLocalNetwork
         )
+        try Task.checkCancellation()
+        guard revision == configurationRevision,
+              registry.installations.first(where: { $0.key == key }) == previous else {
+            throw CancellationError()
+        }
         try registry.update(
             data: data,
             from: url,
