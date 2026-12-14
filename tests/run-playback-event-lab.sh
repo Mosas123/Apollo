@@ -248,4 +248,12 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Playback/EclipseConfigurationCacheChecks.swift" \
   -o "$work/EclipseConfigurationCacheChecks"
 "$work/EclipseConfigurationCacheChecks"
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1'
+# Guard the production ownership checks at both direct resolution boundaries.
+resolver="$root/Apollo/Audio/PlaybackManager.swift"
+store="$root/Apollo/Core/MusicAddons/MusicAddonsStore.swift"
+test "$(grep -Fc 'try await validateAddonConfiguration(installation)' "$resolver")" -eq 2
+grep -Fq 'guard current == installation else { throw CancellationError() }' "$resolver"
+grep -Fq 'guard revision == configurationRevision,' "$store"
+grep -Fq 'registry.installations.first(where: { $0.key == key }) == previous' "$store"
+echo 'ECLIPSE_CONFIGURATION_OWNERSHIP_STATIC_PASS'
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1'
