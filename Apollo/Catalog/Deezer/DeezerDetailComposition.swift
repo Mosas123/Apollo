@@ -133,3 +133,57 @@ struct DeezerDetailComposition {
         }
     }
 }
+
+ 
+/// A validated read-only detail destination. Tracks and unsupported kinds
+/// deliberately cannot enter this screen or the independent audio resolver.
+struct DeezerDetailTarget: Hashable, Sendable {
+    let key: String
+    let kind: DeezerSearchKind
+
+    init?(key: String, kind: DeezerSearchKind) {
+        guard kind != .track else { return nil }
+        let prefix = "deezer:\(kind.rawValue):"
+        guard key.hasPrefix(prefix) else { return nil }
+        let raw = String(key.dropFirst(prefix.count))
+        guard !raw.isEmpty, raw.utf8.allSatisfy({ (48...57).contains($0) }),
+              let id = Int64(raw), id > 0, String(id) == raw else { return nil }
+        self.key = key
+        self.kind = kind
+    }
+}
+
+enum DeezerDetailPage {
+    case album(DeezerCollectionProjection<AlbumDetailInfo>)
+    case artist(DeezerArtistProjection)
+    case playlist(DeezerCollectionProjection<PlaylistDetailInfo>)
+
+    var title: String {
+        switch self {
+        case .album(let p): return p.value.title
+        case .artist(let p): return p.value.name
+        case .playlist(let p): return p.value.title
+        }
+    }
+
+    var isPartial: Bool {
+        switch self {
+        case .album(let p): return p.nextOffset != nil || p.reachedOffsetBound
+        case .playlist(let p): return p.nextOffset != nil || p.reachedOffsetBound
+        case .artist(let p):
+            return [p.topNextOffset, p.albumsNextOffset, p.relatedNextOffset, p.playlistsNextOffset].contains { $0 != nil }
+        }
+    }
+}
+
+extension DeezerDetailComposition {
+    func load(_ target: DeezerDetailTarget) async throws -> DeezerDetailPage {
+        try Task.checkCancellation()
+        switch target.kind {
+        case .album: return .album(try await album(target.key))
+        case .artist: return .artist(try await artist(target.key))
+        case .playlist: return .playlist(try await playlist(target.key))
+        case .track: throw CatalogError.unsupported
+        }
+    }
+}

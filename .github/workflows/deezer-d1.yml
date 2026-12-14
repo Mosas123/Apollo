@@ -1,7 +1,7 @@
 name: Deezer Swift catalogue laboratories
 on:
   push:
-    branches: [deezer-new-way]
+    branches: [deezer-new-way, deezer-d53c3-isolated]
     paths:
       - '.github/workflows/deezer-d1.yml'
       - 'scripts/deezer-d1/**'
@@ -95,7 +95,7 @@ permissions:
   contents: read
 jobs:
   parser:
-    if: github.ref == 'refs/heads/deezer-new-way'
+    if: (github.ref == 'refs/heads/deezer-new-way' || github.ref == 'refs/heads/deezer-d53c3-isolated')
     runs-on: macos-15
     timeout-minutes: 5
     steps:
@@ -302,7 +302,7 @@ jobs:
         run: '"$RUNNER_TEMP/deezer-explore-dispatch"'
   library-grdb:
     name: D5.3A/B Real GRDB persistence and export (isolated memory)
-    if: github.ref == 'refs/heads/deezer-new-way'
+    if: (github.ref == 'refs/heads/deezer-new-way' || github.ref == 'refs/heads/deezer-d53c3-isolated')
     runs-on: macos-26
     timeout-minutes: 25
     permissions:
@@ -317,7 +317,7 @@ jobs:
   integration-compile:
     name: D5.0 Full iOS compile and link (no IPA)
     needs: [parser, library-grdb]
-    if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]'))
+    if: (github.ref == 'refs/heads/deezer-new-way' || github.ref == 'refs/heads/deezer-d53c3-isolated') && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]'))
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
