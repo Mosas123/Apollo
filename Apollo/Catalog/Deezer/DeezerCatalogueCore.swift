@@ -668,6 +668,9 @@ enum DeezerUnifiedResult: Sendable {
     case editorials(DeezerRoutedPage<DeezerEditorialItem>)
     case editorialChart(DeezerEditorialChart)
     case relationTracks(DeezerRelationTrackPage)
+    case stations(DeezerRoutedPage<DeezerStationItem>)
+    case station(DeezerStationItem)
+    case radioTracks(DeezerRadioPage)
 
     var isEmpty: Bool {
         switch self {
@@ -679,6 +682,8 @@ enum DeezerUnifiedResult: Sendable {
         case .editorials(let p): return p.items.isEmpty
         case .editorialChart(let chart): return chart.isEmpty
         case .relationTracks(let p): return p.items.isEmpty
+        case .stations(let p): return p.items.isEmpty
+        case .radioTracks(let p): return p.items.isEmpty
         default: return false
         }
     }
@@ -783,6 +788,18 @@ actor DeezerUnifiedCatalogue {
         return try await resolve(request) {
             try await client.load(route, window: window)
         }
+    }
+
+    func resolveRadioArtist(name: String, window: DeezerPageWindow) async throws -> Int64? {
+        // Name-only resolution is deliberately incomplete: no second page or
+        // alternate query is fetched implicitly. Use a selected catalogue ID
+        // for ambiguous results. A truncated page cannot prove uniqueness.
+        guard window.offset == 0 else { throw DeezerRouteError.invalidOffset }
+        guard case .artists(let page) = try await search(.artist, query: name, window: window) else {
+            throw DeezerHTTPError.invalidResponse
+        }
+        guard let total = page.total, total == page.items.count, page.nextOffset == nil else { return nil }
+        return DeezerRadioArtistResolution.uniqueID(name: name, candidates: page.items)
     }
 
     func advancedSearch(_ query: DeezerAdvancedQuery, window: DeezerPageWindow) async throws -> DeezerUnifiedResult {

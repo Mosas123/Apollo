@@ -16,6 +16,10 @@ enum DeezerDiscoveryRoute: Sendable {
     case artistPlaylists(id: Int64)
     case albumTracks(id: Int64)
     case playlistTracks(id: Int64)
+    case artistRadio(id: Int64)
+    case genreRadios(id: Int64)
+    case station(id: Int64)
+    case stationTracks(id: Int64)
 
     func request(window: DeezerPageWindow) throws -> URLRequest {
         let path: String
@@ -60,6 +64,18 @@ enum DeezerDiscoveryRoute: Sendable {
         case .playlistTracks(let id):
             guard id > 0 else { throw DeezerRouteError.invalidID }
             path = "/playlist/\(id)/tracks"
+        case .artistRadio(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/artist/\(id)/radio"
+        case .genreRadios(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/genre/\(id)/radios"
+        case .station(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/radio/\(id)"
+        case .stationTracks(let id):
+            guard id > 0 else { throw DeezerRouteError.invalidID }
+            path = "/radio/\(id)/tracks"
         }
         var parts = URLComponents()
         parts.scheme = "https"
@@ -68,8 +84,11 @@ enum DeezerDiscoveryRoute: Sendable {
         switch self {
         // The documented genre directory/artist lists are not paginated.
         // Do not silently pretend that the caller's page size is enforced.
-        case .genres, .genre, .genreArtists, .editorialChart:
+        case .genres, .genre, .genreArtists, .editorialChart, .genreRadios, .station, .stationTracks:
             guard window.offset == 0 else { throw DeezerRouteError.invalidOffset }
+        case .artistRadio:
+            guard window.offset == 0 else { throw DeezerRouteError.invalidOffset }
+            parts.queryItems = [URLQueryItem(name: "limit", value: String(window.limit))]
         default:
             parts.queryItems = [URLQueryItem(name: "limit", value: String(window.limit))]
             if window.offset > 0 {
@@ -207,6 +226,47 @@ enum DeezerRelationParser {
     }
 }
 
+struct DeezerStationItem: DeezerCatalogEntity {
+    static let kind = "radio"
+    let id: Int64
+    let title: String
+    let description: String?
+    let pictureXL: String?
+    let pictureBig: String?
+    var displayName: String { title }
+    enum CodingKeys: String, CodingKey {
+        case id, title, description
+        case pictureXL = "picture_xl", pictureBig = "picture_big"
+    }
+}
+
+enum DeezerRadioSeed: Hashable, Sendable {
+    case artist(Int64)
+    case station(Int64)
+}
+
+struct DeezerRadioPage: Sendable {
+    let seed: DeezerRadioSeed
+    let items: [DeezerDetailTrackRow]
+    // Radio is a candidate list, not a full-audio stream or paginated playlist.
+}
+
+enum DeezerRadioArtistResolution {
+    // Conservative exact name matching. Distinct IDs with the same name
+    // require a verified seed ID, not a popularity/first-result tie-break.
+    static func uniqueID(name: String, candidates: [DeezerArtistSearchItem]) -> Int64? {
+        func key(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines)
+                .precomposedStringWithCanonicalMapping
+                .lowercased(with: Locale(identifier: "en_US_POSIX"))
+        }
+        let wanted = key(name)
+        guard !wanted.isEmpty else { return nil }
+        let ids = Set(candidates.filter { $0.validIdentity && key($0.name) == wanted }.map(\.id))
+        return ids.count == 1 ? ids.first : nil
+    }
+}
+
 struct DeezerCatalogueDiscovery: Sendable {
     private let exchange: DeezerTrackHTTPClient.Exchange
     init(exchange: @escaping DeezerTrackHTTPClient.Exchange) { self.exchange = exchange }
@@ -243,6 +303,38 @@ struct DeezerCatalogueDiscovery: Sendable {
             throw DeezerRouteError.invalidPageCount
         }
         return DeezerRoutedPage(items: page.items, total: page.total, nextOffset: nil)
+    }
+
+    private func radioTracks(data: Data, seed: DeezerRadioSeed, maximum: Int) throws -> DeezerRadioPage {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw DeezerDetailError.malformed
+        }
+        if root.keys.contains("error") {
+            _ = try DeezerCatalogPageParser.parse(DeezerStationItem.self, data: data)
+            throw DeezerDetailError.malformed
+        }
+        guard let list = try? JSONDecoder().decode(DeezerDetailTrackList.self, from: data) else {
+            throw DeezerDetailError.malformed
+        }
+        guard list.valid else { throw DeezerDetailError.invalidEntity }
+        guard list.data.count <= maximum else { throw DeezerRouteError.invalidPageCount }
+        return DeezerRadioPage(seed: seed, items: list.data)
+    }
+
+    private func stationDetail(data: Data, expectedID: Int64) throws -> DeezerStationItem {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw DeezerDetailError.malformed
+        }
+        if root.keys.contains("error") {
+            _ = try DeezerCatalogPageParser.parse(DeezerStationItem.self, data: data)
+            throw DeezerDetailError.malformed
+        }
+        guard let station = try? JSONDecoder().decode(DeezerStationItem.self, from: data) else {
+            throw DeezerDetailError.malformed
+        }
+        guard station.validIdentity else { throw DeezerDetailError.invalidEntity }
+        guard station.id == expectedID else { throw DeezerDetailError.identityMismatch }
+        return station
     }
 
     private func editorialChart(data: Data) throws -> DeezerEditorialChart {
@@ -314,6 +406,14 @@ struct DeezerCatalogueDiscovery: Sendable {
             return .relationTracks(try DeezerRelationParser.tracks(data: payload.body, parent: .album(id), window: window))
         case .playlistTracks(let id):
             return .relationTracks(try DeezerRelationParser.tracks(data: payload.body, parent: .playlist(id), window: window))
+        case .artistRadio(let id):
+            return .radioTracks(try radioTracks(data: payload.body, seed: .artist(id), maximum: window.limit))
+        case .genreRadios:
+            return .stations(try nonPaginated(DeezerStationItem.self, data: payload.body))
+        case .station(let id):
+            return .station(try stationDetail(data: payload.body, expectedID: id))
+        case .stationTracks(let id):
+            return .radioTracks(try radioTracks(data: payload.body, seed: .station(id), maximum: 40))
         }
     }
 }
