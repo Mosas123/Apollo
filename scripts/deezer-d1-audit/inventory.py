@@ -62,6 +62,7 @@ def main():
         "Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift",
         "Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift",
         "Apollo/Catalog/Deezer/DeezerLibraryIdentity.swift",
+        "Apollo/Catalog/Deezer/DeezerLibraryReferences.swift",
         "Apollo/Audio/PlaybackManager.swift",
         "Apollo/Services/DownloadManager.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
