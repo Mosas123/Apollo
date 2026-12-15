@@ -816,7 +816,7 @@ final class DeezerAppAudioSelection {
             !MusicAddonsStore.isSample($0) && $0.manifest.capabilities.contains(.stream)
         }.map(\.key))
         return state.snapshot(revision:store.configurationRevision,enabledKeys:keys,
-            mode:settings.activeStreamingMode,preferHiRes:settings.preferHiRes,
+            mode:settings.activeStreamingMode,preferHiRes:settings.activeStreamingPreferHiRes,
             preferAtmos:settings.preferAtmos)
     }
 
@@ -1245,6 +1245,126 @@ extension DeezerOwnedAudioHandoff {
 struct DeezerAuthorizedSourceBytes {
     let bytes: Data
     let format: DeezerOwnedAudioFormat
+}
+
+/// Full-object acquisition for explicitly authorized finite audio only.
+/// The caller must provide the documented, trusted provider host scope,
+/// not derive it from an untrusted stream URL. No default approved hosts,
+/// redirects, authentication, partial ranges, manifests or decryption.
+enum DeezerAuthorizedMediaTransportError: Error, Equatable {
+    case outsideScope, unsupportedFormat, invalidResponse, oversized, incomplete
+}
+
+struct DeezerAuthorizedMediaRequest {
+    let request: URLRequest
+    let format: DeezerOwnedAudioFormat
+}
+
+enum DeezerAuthorizedMediaTransport {
+    static let maximumBytes = 32 * 1024 * 1024
+
+    static func format(for mime: String) throws -> DeezerOwnedAudioFormat {
+        switch mime.split(separator:";",maxSplits:1).first?
+            .trimmingCharacters(in:.whitespacesAndNewlines).lowercased() {
+        case "audio/flac", "audio/x-flac": return .flac
+        case "audio/mp4", "audio/x-m4a": return .m4a
+        case "audio/aac", "audio/aacp": return .aac
+        case "audio/x-caf": return .caf
+        default: throw DeezerAuthorizedMediaTransportError.unsupportedFormat
+        }
+    }
+
+    static func prepare(_ descriptor: DeezerPlaybackDescriptor,
+                        approvedHosts: Set<String>) throws -> DeezerAuthorizedMediaRequest {
+        let url: URL
+        let mime: String
+        switch descriptor {
+        case .independent(let result):
+            guard let source = URL(string:result.streamUrl) else {
+                throw DeezerAuthorizedMediaTransportError.outsideScope
+            }
+            url = source
+            mime = result.mimeType
+        case .addon(let stream):
+            guard case .url(let source) = stream.kind, !stream.isEncrypted else {
+                throw DeezerAuthorizedMediaTransportError.outsideScope
+            }
+            url = source
+            mime = stream.mimeType
+        }
+        guard let parts = URLComponents(url:url,resolvingAgainstBaseURL:false),
+              parts.scheme == "https", let host = parts.host?.lowercased(),
+              approvedHosts.contains(host), parts.port == nil,
+              parts.user == nil, parts.password == nil, parts.fragment == nil else {
+            throw DeezerAuthorizedMediaTransportError.outsideScope
+        }
+        let mediaFormat = try format(for:mime)
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15)
+        request.httpMethod = "GET"
+        request.httpShouldHandleCookies = false
+        request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        return .init(request:request,format:mediaFormat)
+    }
+
+    static func validate(_ response: URLResponse, for media: DeezerAuthorizedMediaRequest) throws -> Int64 {
+        guard let http = response as? HTTPURLResponse, http.url == media.request.url,
+              http.statusCode == 200,
+              http.value(forHTTPHeaderField:"Content-Range") == nil,
+              http.value(forHTTPHeaderField:"Content-Encoding").map({ $0.lowercased() == "identity" }) ?? true,
+              let mime = http.mimeType, try format(for:mime) == media.format else {
+            throw DeezerAuthorizedMediaTransportError.invalidResponse
+        }
+        let length = http.expectedContentLength
+        guard length <= Int64(maximumBytes) else { throw DeezerAuthorizedMediaTransportError.oversized }
+        return length
+    }
+
+    static func checkAppend(count: Int) throws {
+        guard count >= 0, count < maximumBytes else { throw DeezerAuthorizedMediaTransportError.oversized }
+    }
+
+    static func finish(count: Int, expected: Int64) throws {
+        guard count <= maximumBytes else { throw DeezerAuthorizedMediaTransportError.oversized }
+        guard count >= 32, expected < 0 || Int64(count) == expected else {
+            throw DeezerAuthorizedMediaTransportError.incomplete
+        }
+    }
+
+    /// Invoked only by an explicitly permitted adapter. No live caller or
+    /// provider host approval is installed by this implementation.
+    static func acquire(_ descriptor: DeezerPlaybackDescriptor,
+                        approvedHosts: Set<String>) async throws -> DeezerAuthorizedSourceBytes {
+        try Task.checkCancellation()
+        let media = try prepare(descriptor,approvedHosts:approvedHosts)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 60
+        let session = URLSession(configuration:config,delegate:DeezerMediaNoRedirectDelegate(),delegateQueue:nil)
+        defer { session.invalidateAndCancel() }
+        let (bytes,response) = try await session.bytes(for:media.request)
+        let expected = try validate(response,for:media)
+        var data = Data()
+        for try await byte in bytes {
+            try checkAppend(count:data.count)
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        try finish(count:data.count,expected:expected)
+        return .init(bytes:data,format:media.format)
+    }
+}
+
+private final class DeezerMediaNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
 }
 
 @MainActor

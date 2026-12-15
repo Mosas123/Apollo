@@ -1082,7 +1082,49 @@ final class HandoffRig {
                         })
                 }
             }
-            print("D3.4B + owned provider composition PASS: 90/90 cases")
+            try await test("authorized transport requires an exact approved HTTPS host and supported format") {
+                let descriptor = DeezerPlaybackDescriptor.independent(jioResult())
+                let media = try DeezerAuthorizedMediaTransport.prepare(descriptor,approvedHosts:["example.invalid"])
+                try check(media.request.url?.absoluteString == "https://example.invalid/audio" &&
+                    media.request.httpMethod == "GET" && media.format == .m4a &&
+                    !media.request.httpShouldHandleCookies)
+                for url in ["http://example.invalid/audio","https://other.example.invalid/audio",
+                            "https://user@example.invalid/audio","https://example.invalid:444/audio"] {
+                    do {
+                        _ = try DeezerAuthorizedMediaTransport.prepare(.independent(jioResult(url:url)),approvedHosts:["example.invalid"])
+                        throw HandoffLabError.assertion
+                    } catch DeezerAuthorizedMediaTransportError.outsideScope {}
+                }
+                do {
+                    _ = try DeezerAuthorizedMediaTransport.prepare(.independent(tubeResult()),approvedHosts:["example.invalid"])
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.unsupportedFormat {}
+            }
+            try await test("authorized transport rejects partial or redirected responses and enforces complete bounded body") {
+                let media = try DeezerAuthorizedMediaTransport.prepare(.independent(jioResult()),approvedHosts:["example.invalid"])
+                let url = media.request.url!
+                let ok = HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:[
+                    "Content-Type":"audio/mp4","Content-Length":"64"])!
+                let count = try DeezerAuthorizedMediaTransport.validate(ok,for:media)
+                try check(count == 64)
+                try DeezerAuthorizedMediaTransport.finish(count:64,expected:count)
+                for status in [206,302,403] {
+                    let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:nil,headerFields:["Content-Type":"audio/mp4"])!
+                    do {
+                        _ = try DeezerAuthorizedMediaTransport.validate(response,for:media)
+                        throw HandoffLabError.assertion
+                    } catch DeezerAuthorizedMediaTransportError.invalidResponse {}
+                }
+                do {
+                    try DeezerAuthorizedMediaTransport.finish(count:63,expected:64)
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.incomplete {}
+                do {
+                    try DeezerAuthorizedMediaTransport.checkAppend(count:DeezerAuthorizedMediaTransport.maximumBytes)
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.oversized {}
+            }
+            print("D3.4B + owned provider composition PASS: 92/92 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
