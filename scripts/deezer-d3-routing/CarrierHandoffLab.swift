@@ -1194,6 +1194,29 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerAutomaticSourceError.noEligibleSource {}
             }
+            try await test("streaming preparation selects canonical source without media acquisition") {
+                let r = try HandoffRig()
+                r.change(mode:.auto)
+                let fixture = PreparationFixture()
+                var attempted: [DeezerAutomaticSource] = []
+                let prepared = try await fixture.preparation.selectPrepared(selected:r.selected,
+                    expected:r.context,current:{r.context},now:{r.now},
+                    allowedSources:[.apolloTube],
+                    searchIndependent:{ source,_,_ in
+                        try check(source == .apolloTube)
+                        attempted.append(.apolloTube)
+                        return [candidate()]
+                    },searchAddon:{_,_,_ in throw HandoffLabError.assertion},
+                    resolveAddon:{_ in throw HandoffLabError.assertion})
+                guard case .independent(let source,let match) = prepared else {
+                    throw HandoffLabError.assertion
+                }
+                let evidenceRequests = await fixture.calls
+                try check(source == .apolloTube && attempted == [.apolloTube] &&
+                    match.catalogueSong.videoId == r.selected.videoId &&
+                    match.carrier.carrierID.playbackID == "AAAAAAAAAAA" &&
+                    match.context == r.context && evidenceRequests == 1)
+            }
             try await test("automatic selection stops on provider failure and stale selection") {
                 let r = try HandoffRig()
                 r.change(mode:.auto)
@@ -1382,7 +1405,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 103/103 cases")
+            print("D3.4B + owned provider composition PASS: 104/104 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
