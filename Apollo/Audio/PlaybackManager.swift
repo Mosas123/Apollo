@@ -516,9 +516,6 @@ actor PlaybackManager {
         expectedCurrent: String,
         next: SongItem
     ) async -> (result: PlaybackResult, cached: Bool)? {
-        // A cached carrier is not proof of a Deezer recording. Until the
-        // dedicated path is enabled, never prepare it through legacy gapless.
-        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:next.videoId,catalogueID:next.catalogID) else { return nil }
         func stillCurrent() async -> Bool {
             await MainActor.run {
                 NowPlaying.shared.videoId == expectedCurrent
@@ -527,6 +524,14 @@ actor PlaybackManager {
                         NowPlaying.shared.queueIndex + 1
                     ].videoId == next.videoId
             }
+        }
+        switch DeezerPlaybackBoundary.route(playbackID:next.videoId,catalogueID:next.catalogID) {
+        case .catalogueTrack:
+            guard await stillCurrent(), let result = try? await resolve(videoId:next.videoId,song:next),
+                  await stillCurrent(), !Task.isCancelled else { return nil }
+            return (result, false)
+        case .other: break
+        default: return nil
         }
         let deadline = Date().addingTimeInterval(2)
         while Date() < deadline {
@@ -926,7 +931,8 @@ actor PlaybackManager {
         let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
             itag: 0,
-            mimeType: "audio/mp4",
+            mimeType: finalURL.pathExtension.lowercased() == "mp3" ? "audio/mpeg" :
+                (finalURL.pathExtension.lowercased() == "aac" ? "audio/aac" : "audio/mp4"),
             bitrate: 320_000,
             audioQuality: "jiosaavn-320",
             videoId: videoId,
@@ -1038,7 +1044,8 @@ actor PlaybackManager {
         guard !Task.isCancelled, revision == currentRevision,
               SettingsStore.shared.hasMusicAddons, allowsFastLossyStart, prefers320FastStart else { return nil }
         cacheUpgradeResult(result, for: videoId)
-        if MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+        if DeezerPlaybackBoundary.trackID(videoId) == nil,
+           MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
             url: finalURL,
             mimeType: result.mimeType,
             clientName: result.clientName
@@ -1400,7 +1407,9 @@ actor PlaybackManager {
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
         request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
-        guard let (_, response) = try? await URLSession.shared.data(for: request),
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        guard let (_, response) = try? await session.bytes(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         guard http.statusCode == 200 || http.statusCode == 206 else { return nil }
         if let type = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
@@ -1804,6 +1813,10 @@ actor PlaybackManager {
         var firstUpcomingId: String?
         for (offsetIndex, song) in upcomingSongs.enumerated() {
             guard !Task.isCancelled else { return }
+            if case .catalogueTrack = DeezerPlaybackBoundary.route(playbackID:song.videoId,catalogueID:song.catalogID) {
+                _ = try? await resolve(videoId: song.videoId, song: song)
+                continue
+            }
             guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { continue }
             let resolvedId = song.videoId
             let stillOwned = await MainActor.run {
@@ -1962,6 +1975,7 @@ actor PlaybackManager {
         guard await isCurrentIntent(intentGeneration) else { return nil }
         guard let localPath = await DownloadManager.shared.localURL(for: videoId) else { return nil }
         let isFLAC = localPath.pathExtension.lowercased() == "flac"
+        let mime = LocalAudioFilePolicy.mimeHint(for: localPath) ?? "audio/mp4"
         let song = await MainActor.run { NowPlaying.shared.queueSongs.first { $0.videoId == videoId } }
         await PlayerController.shared.play(
             url: localPath.absoluteString,
@@ -1974,7 +1988,7 @@ actor PlaybackManager {
             losslessLabel: isFLAC ? "FLAC" : nil,
             qualityLabel: isFLAC ? "Lossless" : "Standard",
             intentGeneration: intentGeneration,
-            sourceMIMEType: isFLAC ? "audio/flac" : "audio/mp4"
+            sourceMIMEType: mime
         )
         if await isCurrentIntent(intentGeneration) {
             await MainActor.run {
@@ -1987,7 +2001,7 @@ actor PlaybackManager {
         let localResult = PlaybackResult(
             streamUrl: localPath.absoluteString,
             itag: 0,
-            mimeType: isFLAC ? "audio/flac" : "audio/mp4",
+            mimeType: mime,
             bitrate: 0,
             audioQuality: "local",
             videoId: videoId,
@@ -2063,50 +2077,27 @@ actor PlaybackManager {
                 throw CancellationError()
             }
         }
-        // Dispatch the exact selected row before local files, cache or any
-        // legacy provider. A catalogue identity is not a playback carrier.
-        let catalogueRoute = await MainActor.run {
+        // A Deezer ID identifies the recording, not a provider URL. Resolve
+        // the exact queue row then use the ordinary player and audio session.
+        let selected = await MainActor.run { () -> SongItem? in
             let now = NowPlaying.shared
-            let selected = now.queueSongs.indices.contains(now.queueIndex)
-                ? now.queueSongs[now.queueIndex] : nil
-            return DeezerPlaybackBoundary.primaryRoute(requestedID:videoId,
-                activeID:now.videoId, selectedID:selected?.videoId,
-                selectedCatalogueID:selected?.catalogID)
+            guard now.videoId == videoId, now.queueSongs.indices.contains(now.queueIndex) else { return nil }
+            let song = now.queueSongs[now.queueIndex]
+            return song.videoId == videoId ? song : nil
         }
-        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
-        if catalogueRoute != .other {
-            // Only the explicit synthetic simulator fixture has an admitted
-            // source today. Distinguish a valid canonical selection without
-            // an admitted source from malformed or unbound provenance.
-            if case .catalogueTrack = catalogueRoute, addonRecoveryTicket == nil,
-               addonRecoveryQuality == nil, await DeezerOwnedEngineSmoke.isQueueRequested {
-                return try await DeezerOwnedEngineSmoke.playQueueFixture(
-                    requestedID:videoId,intentGeneration:intentGeneration)
+        switch DeezerPlaybackBoundary.route(playbackID:videoId,catalogueID:selected?.catalogID) {
+        case .catalogueTrack:
+            guard let selected, selected.catalogID == videoId,
+                  await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+            if addonRecoveryTicket == nil, let local = await playLocalFile(videoId: videoId, intentGeneration: intentGeneration) {
+                return local
             }
-            guard case .catalogueTrack = catalogueRoute,
-                  addonRecoveryTicket == nil, addonRecoveryQuality == nil else {
-                Log.player.error("DEEZER_AUDIO rejected reason=invalid_or_unbound_identity gen=\(intentGeneration)")
-                throw MusicCatalogError.unavailableTrack
-            }
-            if let local = await DownloadManager.shared.canonicalLocalURL(for:videoId) {
-                guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
-                return try await DeezerAppAudioSelection.playDownloaded(requestedID:videoId,url:local,
-                    intentGeneration:intentGeneration)
-            }
-            // The selected queue context owns exact addon/quality approval.
-            // A global empty-addon check must not reject an approved addon.
-            return try await DeezerAppAudioSelection.playSelected(requestedID:videoId,intentGeneration:intentGeneration) { carrier,song in
-                switch carrier {
-                case .youtube(let id):
-                    var request = StreamResolveRequest.playback(videoId:id)
-                    request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
-                    return try await StreamFallback.resolveFirstValid(request,using:InnerTubeClient.apolloShared,providers:.apolloLive)
-                case .external(let identifier) where identifier.source == .jiosaavn:
-                    return try await self.resolveJioSaavn(videoId:identifier.storageKey,song:song)
-                default:
-                    throw MusicCatalogError.unavailableTrack
-                }
-            }
+            await pauseOutgoingTrack(for: videoId, intentGeneration: intentGeneration)
+            let result = try await resolve(videoId: videoId, song: selected)
+            guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+            return try await playNetworkResult(result, videoId: videoId, intentGeneration: intentGeneration)
+        case .other: break
+        default: throw MusicCatalogError.unavailableTrack
         }
         // Instant local downloads replace outgoing playback directly in `play()`.
         let localStart = PlaybackPerf.now()
@@ -2773,6 +2764,9 @@ actor PlaybackManager {
             guard !Task.isCancelled, np.playbackGeneration == intentGeneration else {
                 return (false, nil)
             }
+            if np.queueSongs.indices.contains(np.queueIndex), np.queueSongs[np.queueIndex].videoId == videoId {
+                return (true, np.queueSongs[np.queueIndex])
+            }
             return (true, np.queueSongs.first { $0.videoId == videoId })
         }
         guard snapshot.isCurrent else {
@@ -2828,12 +2822,13 @@ actor PlaybackManager {
         let usableResultTitle = (!resultTitle.isEmpty && resultTitle != videoId)
             ? result.title : nil
         let rawTitle = usableQueueTitle ?? usableResultTitle ?? queueSong?.title ?? result.title ?? ""
-        let localCheck = await localM4AURLIfRequired(
-            for: videoId,
-            result: audioResult,
-            timeoutSeconds: 5.0,
-            generation: intentGeneration
-        )
+        let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil
+        let localCheck: (url: URL?, required: Bool)
+        if canonical { localCheck = (nil, false) }
+        else {
+            localCheck = await localM4AURLIfRequired(for: videoId, result: audioResult,
+                timeoutSeconds: 5.0, generation: intentGeneration)
+        }
         let prebufferedURL = localCheck.url
         let needsLocalM4A = localCheck.required
         if prebufferedURL == nil, needsLocalM4A {
@@ -2842,7 +2837,7 @@ actor PlaybackManager {
             }
         }
         var proxyInfo: (url: URL, warmedChunk0: Bool)?
-        if prebufferedURL == nil,
+        if !canonical, prebufferedURL == nil,
            let remoteURL = URL(string: audioResult.streamUrl),
            LocalAudioProxy.shouldProxyChunks(mimeType: audioResult.mimeType, remoteURL: remoteURL) {
             proxyInfo = await LocalAudioProxy.shared.playbackURL(
@@ -2889,7 +2884,7 @@ actor PlaybackManager {
             intentGeneration: intentGeneration,
             sourceMIMEType: audioResult.mimeType,
             isAtmos: audioResult.audioQuality.lowercased().contains("atmos"),
-            bypassSponsorBlock: externalSource
+            bypassSponsorBlock: canonical || externalSource
                 || !SponsorBlockSkipPolicy.allowsSource(clientName: audioResult.clientName)
                 || audioResult.videoId != videoId
                 || queueSong?.contentKind == .episode
@@ -2970,8 +2965,12 @@ actor PlaybackManager {
         await withTaskGroup(of: (Int, (String, PlaybackResult)?).self) { group in
             for (index, song) in songs.enumerated() {
                 group.addTask {
-                    guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:song.videoId,catalogueID:song.catalogID),
-                          !Task.isCancelled, allowLossyWarm else { return (index,nil) }
+                    guard !Task.isCancelled, allowLossyWarm else { return (index,nil) }
+                    if DeezerPlaybackBoundary.trackID(song.videoId) != nil {
+                        _ = try? await self.resolve(videoId:song.videoId,song:song)
+                        return (index,nil)
+                    }
+                    guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:song.videoId,catalogueID:song.catalogID) else { return (index,nil) }
                     let resolved = song
                     guard let lossy = await self.warmHeadStreams(
                         for: resolved,
@@ -3021,7 +3020,8 @@ actor PlaybackManager {
     /// Pre-buffers a resolved upcoming track into local temp cache when
     /// higher-tier upgrades aren't active (Standard / Low mode).
     func warmPrebufferIfPrimary(videoId: String, result: PlaybackResult) async {
-        guard addonPreference == nil && !prefers320Lossy,
+        guard DeezerPlaybackBoundary.trackID(videoId) == nil,
+              addonPreference == nil && !prefers320Lossy,
               upgradeResultCache[videoId] == nil else { return }
         await StreamPrebuffer.shared.warm(videoId: videoId, result: result)
     }
@@ -3090,21 +3090,6 @@ actor PlaybackManager {
         return song
     }
 
-    /// Resolve only the already matched carrier of an explicitly authorized
-    /// canonical offline request. Do not resolve the Deezer ID itself.
-    func resolveCanonicalDownloadCarrier(_ carrier: CatalogueCarrierID,
-                                         song: SongItem) async throws -> PlaybackResult {
-        switch carrier {
-        case .youtube(let id):
-            var request = StreamResolveRequest.playback(videoId:id)
-            request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
-            return try await StreamFallback.resolveFirstValid(request,using:InnerTubeClient.apolloShared,providers:.apolloLive)
-        case .external(let identifier) where identifier.source == .jiosaavn:
-            return try await resolveJioSaavn(videoId:identifier.storageKey,song:song)
-        default: throw MusicCatalogError.unavailableTrack
-        }
-    }
-
     /// Stable per-launch session id for PoToken minting.
     static let sessionId: String = UUID().uuidString
     /// Resolve a video without playing. Useful for previews / testing.
@@ -3115,8 +3100,17 @@ actor PlaybackManager {
         downloadQuality: DownloadQuality? = nil,
         song: SongItem? = nil
     ) async throws -> PlaybackResult {
-        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId, catalogueID: song?.catalogID),
-              !DeezerPlaybackBoundary.reserves(song?.videoId) else { throw MusicCatalogError.unavailableTrack }
+        switch DeezerPlaybackBoundary.route(playbackID:videoId,catalogueID:song?.catalogID) {
+        case .catalogueTrack:
+            guard let selected = await songForResolve(videoId, fallback:song),
+                  selected.videoId == videoId, selected.catalogID == videoId else {
+                throw MusicCatalogError.unavailableTrack
+            }
+            return try await resolveCatalogueSong(selected,forDownload:forDownload,downloadQuality:downloadQuality)
+        case .other:
+            guard !DeezerPlaybackBoundary.reserves(song?.videoId) else { throw MusicCatalogError.unavailableTrack }
+        default: throw MusicCatalogError.unavailableTrack
+        }
         // Downloads/previews resolve through this entry point too. Without
         // this branch a podcast RSS enclosure was sent to the YouTube resolver.
         if MusicPlaybackIdentity.isPodcast(videoId) {
@@ -3173,6 +3167,87 @@ actor PlaybackManager {
         }
         try Task.checkCancellation()
         return sharedResult
+    }
+
+    private func resolveCatalogueSong(_ song: SongItem, forDownload: Bool,
+                                      downloadQuality: DownloadQuality?) async throws -> PlaybackResult {
+        try Task.checkCancellation()
+        let mode = SettingsStore.shared.activeStreamingMode
+        let hiRes = SettingsStore.shared.activeStreamingPreferHiRes
+        let atmos = SettingsStore.shared.preferAtmos
+        let audioQuality = SettingsStore.shared.effectiveAudioQuality
+        let scope = await InnerTubeClient.apolloShared.streamSessionSnapshot().scope
+        let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
+        let context = StreamCache.Context(audioQuality:audioQuality,sessionScope:scope)
+        let key = resolutionKey(videoId:song.videoId,forDownload:forDownload)
+            + ":\(mode.rawValue):\(hiRes):\(atmos):\(audioQuality):\(revision):\(scope.clientID):\(scope.revision)"
+            + ":\((downloadQuality ?? SettingsStore.shared.downloadQuality).rawValue)"
+        let result = try await sharedResolution(key:key) { manager in
+            if !forDownload {
+                if let cached = await manager.cachedUpgrade(videoId:song.videoId)?.result,
+                   cached.videoId == song.videoId,
+                   (!mode.prefersLossless || Self.isLosslessResult(cached) || (atmos && cached.audioQuality.contains("atmos"))),
+                   DeezerCarrierHandoff.audioURL(cached) != nil {
+                    return cached
+                }
+                if (mode.prefersLossless || mode == .auto), let preference = manager.addonPreference {
+                    let task = await manager.sharedAddonLosslessTask(videoId:song.videoId,preference:preference,priority:.urgent)
+                    if let lossless = await manager.awaitWithBudget(task,seconds:mode.prefersLossless ? 12 : 3),
+                       (Self.isLosslessResult(lossless) || (atmos && lossless.audioQuality.contains("atmos"))),
+                       DeezerCarrierHandoff.audioURL(lossless) != nil {
+                        return lossless
+                    }
+                }
+                if mode.prefersLossless { throw DeezerPlaybackUnavailableError.noSourceForSelectedQuality }
+                if mode != .off,
+                   let lossy = await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:.urgent),
+                   DeezerCarrierHandoff.audioURL(lossy) != nil {
+                    return lossy
+                }
+                if let cached = await StreamCache.shared.get(videoId:song.videoId,context:context),
+                   cached.videoId == song.videoId, DeezerCarrierHandoff.audioURL(cached) != nil {
+                    return cached
+                }
+            }
+            // ApolloTube is the fallback; search the existing music catalogue
+            // and pass the matched provider ID, never the qualified Deezer ID.
+            let query = [song.artists.first?.name ?? "", TextMatch.queryTitle(song.title)]
+                .filter { !$0.isEmpty }.joined(separator:" ")
+            guard !query.isEmpty else { throw MusicCatalogError.unavailableTrack }
+            let response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
+            try Task.checkCancellation()
+            let rows = SearchParser.parseSearchResults(from:response.value).flatMap(\.items).compactMap { item -> SongItem? in
+                if case .song(let track) = item { return track }
+                return nil
+            }
+            for carrier in DeezerCarrierHandoff.candidates(for:song,rows:rows).prefix(5) {
+                try Task.checkCancellation()
+                do {
+                    let resolved = try await manager.resolveFromNetwork(videoId:carrier.videoId,
+                        preferredFormat:nil,forDownload:forDownload,
+                        downloadQuality:downloadQuality ?? SettingsStore.shared.downloadQuality,audioQuality:audioQuality)
+                    if let bound = DeezerCarrierHandoff.bindYouTube(resolved,carrier:carrier,selected:song) {
+                        if !forDownload {
+                            await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
+                        }
+                        return bound
+                    }
+                } catch is CancellationError { throw CancellationError() }
+                catch { continue }
+            }
+            throw MusicCatalogError.unavailableTrack
+        }
+        try Task.checkCancellation()
+        guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope,
+              await MainActor.run(body:{ MusicAddonsStore.shared.configurationRevision }) == revision,
+              forDownload || (mode == SettingsStore.shared.activeStreamingMode &&
+                hiRes == SettingsStore.shared.activeStreamingPreferHiRes &&
+                atmos == SettingsStore.shared.preferAtmos &&
+                audioQuality == SettingsStore.shared.effectiveAudioQuality) else { throw CancellationError() }
+        guard result.videoId == song.videoId, DeezerCarrierHandoff.audioURL(result) != nil else {
+            throw MusicCatalogError.unavailableTrack
+        }
+        return result
     }
 
     private func resolveFromNetwork(videoId: String, preferredFormat: Format?, forDownload: Bool, downloadQuality: DownloadQuality, audioQuality: AudioQuality) async throws -> PlaybackResult {

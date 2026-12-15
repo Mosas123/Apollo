@@ -20,18 +20,6 @@ final class ApoloAudioBackend {
         prefetchRemoteRanges: true,
         expandedRemotePrefetch: true
     )
-    // Dedicated catalogue backend retains its admitted file through load,
-    // playback, stop and any pending operations. Never reuse this slot for
-    // a second asset; the controller must retire this backend as a unit.
-    private var ownedCatalogueAsset: DeezerOwnedPlaybackAsset?
-    private var streamingCatalogueCandidate: DeezerScopedStreamCandidate?
-    var ownsCatalogueAsset: Bool { ownedCatalogueAsset != nil || streamingCatalogueCandidate != nil }
-    func ownsStreamingCatalogue(_ candidate: DeezerScopedStreamCandidate) -> Bool {
-        streamingCatalogueCandidate === candidate
-    }
-    func ownsCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset) -> Bool {
-        ownedCatalogueAsset === asset
-    }
     private let seekSignal = OSAllocatedUnfairLock(initialState: SeekSignalState())
     private let rendererPCMRevision = OSAllocatedUnfairLock(initialState: UInt64(0))
 
@@ -146,52 +134,6 @@ final class ApoloAudioBackend {
             isAtmos: isAtmos,
             externalID: externalID
         )
-    }
-
-    /// Actual application adapter for an already authorized, inspected
-    /// local asset. The normal controller must provide a dedicated fresh
-    /// backend and own selection generation, audio session and failure.
-    /// This method never chooses another source.
-    func loadOwnedCatalogue(_ handoff: DeezerOwnedAudioHandoff,
-                            current: CatalogueAddonResolutionContext, now: Date) async throws {
-        let asset = try handoff.consumePlaybackAsset(current:current,now:now)
-        try await loadOwnedCatalogueAsset(asset,current:current,now:now)
-    }
-
-    func loadOwnedCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset,
-                                 current: CatalogueAddonResolutionContext, now: Date) async throws {
-        guard !ownsCatalogueAsset, currentExternalID == nil else {
-            throw DeezerOwnedAudioError.alreadyConsumed
-        }
-        try asset.claimForRenderer(current:current,now:now)
-        ownedCatalogueAsset = asset
-        try await load(audioURL:asset.url,title:asset.song.title,
-                       artist:asset.song.artistNamesDisplay,album:asset.song.album,
-                       sourceMIMEType:asset.mimeType,externalID:asset.song.videoId)
-        try Task.checkCancellation()
-        guard currentExternalID == asset.song.videoId else {
-            throw DeezerMediaAdmissionError.staleContext
-        }
-    }
-
-    /// Standard streaming route: retain exact canonical identity and let
-    /// the existing engine open the authorized provider URL itself.
-    func loadStreamingCatalogue(_ candidate: DeezerScopedStreamCandidate,
-                                current: CatalogueAddonResolutionContext, now: Date) async throws {
-        guard !ownsCatalogueAsset, currentExternalID == nil else {
-            throw DeezerOwnedAudioError.alreadyConsumed
-        }
-        try candidate.claimStandardRenderer(
-            scope:DeezerSourceTransportScope.configuredDirectProduction(enabledKeys:current.enabledKeys),
-            current:current,now:now)
-        streamingCatalogueCandidate = candidate
-        try await load(audioURL:candidate.url,title:candidate.song.title,
-                       artist:candidate.song.artistNamesDisplay,album:candidate.song.album,
-                       sourceMIMEType:candidate.mimeType,externalID:candidate.song.videoId)
-        try Task.checkCancellation()
-        guard currentExternalID == candidate.song.videoId else {
-            throw DeezerMediaAdmissionError.staleContext
-        }
     }
 
     /// Continuous internet radio: do not use the finite-file `load` path.

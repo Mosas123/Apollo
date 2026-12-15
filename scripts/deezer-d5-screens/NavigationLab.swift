@@ -86,40 +86,19 @@ import Foundation
             DeezerPlaybackBoundary.primaryRoute(requestedID:"AAAAAAAAAAA",activeID:"AAAAAAAAAAA",
                 selectedID:"AAAAAAAAAAA",selectedCatalogueID:nil) == .other
         }
-        check("canonical queue intent rejects stale generation and repeated position") {
-            guard let intent = DeezerQueuePlaybackIntent(requestedID:"deezer:track:9",
-                activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
-                generation:7,index:0) else { return false }
-            return intent.owns(activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
-                generation:7,index:0) &&
-                !intent.owns(activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
-                generation:8,index:0) &&
-                !intent.owns(activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
-                generation:7,index:1)
-        }
-        check("queue intent rejects carrier and missing or conflicting canonical selection") {
-            DeezerQueuePlaybackIntent(requestedID:"AAAAAAAAAAA",activeID:"AAAAAAAAAAA",selectedID:"AAAAAAAAAAA",
-                selectedCatalogueID:"deezer:track:9",generation:7,index:0) == nil &&
-            DeezerQueuePlaybackIntent(requestedID:"deezer:track:9",activeID:"deezer:track:9",selectedID:nil,
-                selectedCatalogueID:nil,generation:7,index:0) == nil &&
-            DeezerQueuePlaybackIntent(requestedID:"deezer:track:9",activeID:"deezer:track:9",selectedID:"deezer:track:9",
-                selectedCatalogueID:"deezer:track:10",generation:7,index:0) == nil
-        }
-        check("configuration failure holds only canonical selections") {
+        check("unavailable quality holds only canonical selections") {
             let id = "deezer:track:9"
-            return DeezerPlaybackConfigurationError.holdsSelection(
-                DeezerPlaybackConfigurationError.metadataScopeUnavailable,playbackID:id) &&
-                DeezerPlaybackConfigurationError.holdsSelection(
-                    DeezerPlaybackConfigurationError.noSourceForSelectedQuality,playbackID:id) &&
-                !DeezerPlaybackConfigurationError.holdsSelection(
-                    DeezerPlaybackConfigurationError.metadataScopeUnavailable,playbackID:"AAAAAAAAAAA") &&
-                !DeezerPlaybackConfigurationError.holdsSelection(
-                    DeezerPlaybackConfigurationError.noSourceForSelectedQuality,playbackID:"deezer:track:09") &&
-                !DeezerPlaybackConfigurationError.holdsSelection(
+            return DeezerPlaybackUnavailableError.holdsSelection(
+                    DeezerPlaybackUnavailableError.noSourceForSelectedQuality,playbackID:id) &&
+                !DeezerPlaybackUnavailableError.holdsSelection(
+                    DeezerPlaybackUnavailableError.noSourceForSelectedQuality,playbackID:"AAAAAAAAAAA") &&
+                !DeezerPlaybackUnavailableError.holdsSelection(
+                    DeezerPlaybackUnavailableError.noSourceForSelectedQuality,playbackID:"deezer:track:09") &&
+                !DeezerPlaybackUnavailableError.holdsSelection(
                     CancellationError(),playbackID:id) &&
-                !DeezerPlaybackConfigurationError.holdsSelection(
+                !DeezerPlaybackUnavailableError.holdsSelection(
                     CatalogError.unsupported,playbackID:id)
         }
-        print("D5.1C + main entry + queue intent PASS: 16/16 cases")
+        print("Navigation and canonical routing PASS")
     }
 }

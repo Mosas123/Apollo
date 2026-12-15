@@ -320,88 +320,6 @@ extension PlayerController {
         return shouldSuppress
     }
     @MainActor
-    /// Dedicated caller for an already admitted local asset. The live
-    /// catalogue remains disabled; no default provider or source is added.
-    /// Simulator diagnostic only: sample the actual dedicated renderer.
-    func ownedQueueSmokeSample() -> (id: String, position: Double, duration: Double, playing: Bool, paused: Bool)? {
-        guard DeezerOwnedEngineSmoke.isQueueRequested, apoloIsActive,
-              let backend = apoloBackend, backend.ownsCatalogueAsset,
-              let id = backend.currentExternalID else { return nil }
-        let playing: Bool
-        let paused: Bool
-        if case .playing = backend.state { playing = true } else { playing = false }
-        if case .paused = backend.state { paused = true } else { paused = false }
-        return (id,backend.currentTime,backend.duration,playing,paused)
-    }
-
-    func playOwnedCatalogue(_ handoff: DeezerOwnedAudioHandoff,
-                            current: CatalogueAddonResolutionContext,
-                            intentGeneration: Int) async throws {
-        try Task.checkCancellation()
-        let id = handoff.admission.catalogueSong.videoId
-        guard NowPlaying.shared.playbackGeneration == intentGeneration,
-              NowPlaying.shared.videoId == id,
-              NowPlaying.shared.playbackKind == .music,
-              current.catalogueID == id,
-              canAllocateApoloBackend(replacingActive:true) else {
-            throw DeezerMediaAdmissionError.staleContext
-        }
-        let asset = try handoff.consumePlaybackAsset(current:current,now:Date())
-        try await playCatalogueAsset(asset,current:current,intentGeneration:intentGeneration)
-    }
-
-    func playCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset,
-                            current: CatalogueAddonResolutionContext,
-                            intentGeneration: Int) async throws {
-        try asset.verifyForLoad(current:current,now:Date())
-        let id = asset.song.videoId
-        guard NowPlaying.shared.playbackGeneration == intentGeneration,
-              NowPlaying.shared.videoId == id, NowPlaying.shared.playbackKind == .music,
-              current.catalogueID == id, canAllocateApoloBackend(replacingActive:true) else {
-            throw DeezerMediaAdmissionError.staleContext
-        }
-        let song = asset.song
-        await play(url:asset.url.absoluteString,title:song.title,artist:song.artistNamesDisplay,
-                   videoId:id,duration:asset.observed.durationSeconds,artists:song.artists,
-                   thumbnailUrl:song.thumbnailUrl,losslessLabel:asset.observed.verifiedLosslessLabel,
-                   qualityLabel:asset.observed.verifiedQualityLabel,intentGeneration:intentGeneration,
-                   sourceMIMEType:asset.mimeType,bypassSponsorBlock:true,
-                   ownedCatalogue:(asset,current))
-        try Task.checkCancellation()
-        guard NowPlaying.shared.playbackGeneration == intentGeneration,
-              NowPlaying.shared.videoId == id,
-              apoloIsActive, apoloBackend?.ownsCatalogueAsset(asset) == true,
-              apoloBackend?.currentExternalID == id else {
-            throw DeezerMediaAdmissionError.staleContext
-        }
-    }
-
-    func playStreamingCatalogue(_ candidate: DeezerScopedStreamCandidate,
-                                current: CatalogueAddonResolutionContext,
-                                intentGeneration: Int) async throws {
-        try candidate.revalidate(current:current,now:Date())
-        let song = candidate.song
-        guard NowPlaying.shared.playbackGeneration == intentGeneration,
-              NowPlaying.shared.videoId == song.videoId,
-              NowPlaying.shared.playbackKind == .music,
-              current.catalogueID == song.videoId,
-              canAllocateApoloBackend(replacingActive:true) else {
-            throw DeezerMediaAdmissionError.staleContext
-        }
-        await play(url:candidate.url.absoluteString,title:song.title,artist:song.artistNamesDisplay,
-                   videoId:song.videoId,duration:Double(song.duration),artists:song.artists,
-                   thumbnailUrl:song.thumbnailUrl,intentGeneration:intentGeneration,
-                   sourceMIMEType:candidate.mimeType,bypassSponsorBlock:true,
-                   streamingCatalogue:(candidate,current))
-        try Task.checkCancellation()
-        guard NowPlaying.shared.playbackGeneration == intentGeneration,
-              NowPlaying.shared.videoId == song.videoId, apoloIsActive,
-              apoloBackend?.ownsStreamingCatalogue(candidate) == true,
-              apoloBackend?.currentExternalID == song.videoId else {
-            throw DeezerMediaAdmissionError.staleContext
-        }
-    }
-
     func play(
         url: String,
         title: String? = nil,
@@ -419,31 +337,9 @@ extension PlayerController {
         isAtmos: Bool = false,
         bypassSponsorBlock: Bool = false,
         addonRecoveryTicket: AddonRecoveryTicket? = nil,
-        expectedScope: StreamCache.SessionScope? = nil,
-        ownedCatalogue: (DeezerOwnedPlaybackAsset, CatalogueAddonResolutionContext)? = nil,
-        streamingCatalogue: (DeezerScopedStreamCandidate, CatalogueAddonResolutionContext)? = nil
+        expectedScope: StreamCache.SessionScope? = nil
     ) async {
         guard !Task.isCancelled else { return }
-        guard ownedCatalogue == nil || streamingCatalogue == nil else { return }
-        if let streamingCatalogue {
-            guard expectedScope == nil, addonRecoveryTicket == nil,
-                  intentGeneration == NowPlaying.shared.playbackGeneration,
-                  NowPlaying.shared.playbackKind == .music,
-                  videoId == streamingCatalogue.0.song.videoId,
-                  NowPlaying.shared.videoId == videoId,
-                  url == streamingCatalogue.0.url.absoluteString,
-                  canAllocateApoloBackend(replacingActive:true) else { return }
-        } else if let ownedCatalogue {
-            guard expectedScope == nil, addonRecoveryTicket == nil,
-                  intentGeneration == NowPlaying.shared.playbackGeneration,
-                  NowPlaying.shared.playbackKind == .music,
-                  videoId == ownedCatalogue.0.song.videoId,
-                  NowPlaying.shared.videoId == videoId,
-                  url == ownedCatalogue.0.url.absoluteString,
-                  canAllocateApoloBackend(replacingActive:true) else { return }
-        } else if DeezerPlaybackBoundary.reserves(videoId) {
-            return
-        }
         if let expectedScope {
             guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == expectedScope,
                   !Task.isCancelled else { return }
@@ -617,13 +513,11 @@ extension PlayerController {
                 sourceMIMEType: sourceMIMEType,
                 isAtmos: isAtmos,
                 isLiveRadio: isLiveRadio,
-                selectionGeneration: traceGeneration,
-                ownedCatalogue:ownedCatalogue,streamingCatalogue:streamingCatalogue
+                selectionGeneration: traceGeneration
             )
             return
         }
         // No alternate renderer. Report only a current selection failure.
-        if ownedCatalogue != nil || streamingCatalogue != nil { return }
         finishAudioFailure(videoId: videoId)
     }
 
@@ -1033,9 +927,7 @@ extension PlayerController {
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false
     ) async {
-        guard apoloIsActive, let backend = apoloBackend,
-              !backend.ownsCatalogueAsset,
-              !DeezerPlaybackBoundary.reserves(videoId) else { return }
+        guard apoloIsActive, let backend = apoloBackend else { return }
         await backend.enqueueNext(
             audioURL: url,
             title: title,
@@ -1768,9 +1660,7 @@ extension PlayerController {
                 }
             }
             apoloBackend = nil
-        } else if apoloBackend?.ownsCatalogueAsset == true {
-            // Dedicated assets never survive into a reusable legacy backend.
-            apoloBackend = nil
+
         }
     }
 
@@ -1896,8 +1786,6 @@ extension PlayerController {
         intentGeneration: Int
     ) async -> Bool {
         guard apoloIsActive,
-              apoloBackend?.ownsCatalogueAsset != true,
-              !DeezerPlaybackBoundary.reserves(videoId),
               NowPlaying.shared.playbackKind == .music,
               !apoloAudioInterruptionActive,
               let url = URL(string: urlString),
@@ -2117,9 +2005,7 @@ extension PlayerController {
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false,
         isLiveRadio: Bool = false,
-        selectionGeneration: Int? = nil,
-        ownedCatalogue: (DeezerOwnedPlaybackAsset, CatalogueAddonResolutionContext)? = nil,
-        streamingCatalogue: (DeezerScopedStreamCandidate, CatalogueAddonResolutionContext)? = nil
+        selectionGeneration: Int? = nil
     ) async {
         let oldId = sharedState.withLock { $0.currentVideoId }
         let isNewSong = oldId != nil && oldId != videoId
@@ -2179,7 +2065,7 @@ extension PlayerController {
         }
 
         let backend: ApoloAudioBackend
-        if ownedCatalogue == nil, streamingCatalogue == nil, let existing = apoloBackend {
+        if let existing = apoloBackend {
             backend = existing
         } else {
             backend = ApoloAudioBackend()
@@ -2208,10 +2094,6 @@ extension PlayerController {
                 )
             }
         }
-        // This dedicated renderer has no prepared successor. Only the app
-        // queue may change its selection; never publish engine-advance
-        // callbacks from the isolated owned-asset route.
-        if ownedCatalogue != nil || streamingCatalogue != nil { backend.onTrackChange = nil }
         applyEqualizer(to: backend)
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
         let apoloBegan = Date()
@@ -2245,10 +2127,6 @@ extension PlayerController {
                     artist: artist ?? NowPlaying.shared.displayArtist,
                     sourceMIMEType: sourceMIMEType
                 )
-            } else if let (asset, context) = ownedCatalogue {
-                try await backend.loadOwnedCatalogueAsset(asset,current:context,now:Date())
-            } else if let (candidate, context) = streamingCatalogue {
-                try await backend.loadStreamingCatalogue(candidate,current:context,now:Date())
             } else {
                 try await backend.load(
                     audioURL: url,
@@ -2258,14 +2136,6 @@ extension PlayerController {
                     isAtmos: isAtmos,
                     externalID: videoId
                 )
-            }
-            if ownedCatalogue != nil || streamingCatalogue != nil,
-               (Task.isCancelled || NowPlaying.shared.videoId != videoId ||
-                selectionGeneration != NowPlaying.shared.playbackGeneration) {
-                if apoloIsActive, apoloGeneration == generation, apoloBackend === backend {
-                    deactivateApoloPlayback()
-                }
-                return
             }
             guard apoloIsActive, apoloGeneration == generation,
                   apoloBackend === backend,
@@ -2371,14 +2241,6 @@ extension PlayerController {
                 "APOLO_BETA active kind=\(isLiveRadio ? "radio" : "audio") videoId=\(videoId ?? "nil")"
             )
         } catch {
-            if ownedCatalogue != nil || streamingCatalogue != nil,
-               (Task.isCancelled || NowPlaying.shared.videoId != videoId ||
-                selectionGeneration != NowPlaying.shared.playbackGeneration) {
-                if apoloIsActive, apoloGeneration == generation, apoloBackend === backend {
-                    deactivateApoloPlayback()
-                }
-                return
-            }
             guard apoloIsActive, apoloGeneration == generation else { return }
             Log.player.error("APOLO_BETA load failed \(EclipseResolutionDiagnostic.classify(error).message)")
             reportAudioFailure(url: url, videoId: videoId, generation: generation)
@@ -2780,21 +2642,6 @@ extension PlayerController {
     private func reportAudioFailure(url: URL, videoId: String?, generation: UInt64, confirmedPosition: TimeInterval? = nil) {
         guard apoloIsActive, apoloGeneration == generation,
               NowPlaying.shared.videoId == videoId else { return }
-        if apoloBackend?.ownsCatalogueAsset == true || DeezerPlaybackBoundary.reserves(videoId) {
-            // Preserve canonical admission: never send an admitted asset into a legacy resolver.
-            Log.player.error("DEEZER_OWNED_RENDERER_FAILED")
-            deactivateApoloPlayback()
-            sharedState.withLock {
-                $0.pendingVideoId = nil
-                $0.currentVideoId = nil
-                $0.desiredPlaying = false
-            }
-            NowPlaying.shared.currentStreamURL = nil
-            NowPlaying.shared.isPlaying = false
-            playState.send(.paused)
-            updateNowPlayingProgress()
-            return
-        }
         if NowPlaying.shared.playbackKind != .radio, isBackendAlignedWithSelection, pendingSeek == nil,
            let observed = confirmedPosition ?? apoloBackend?.currentTime {
             NowPlaying.shared.rememberInterruptedPlayback(observed, for: videoId)

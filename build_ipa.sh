@@ -192,20 +192,6 @@ if [ -n "${MARKETING_VERSION:-}" ]; then
     XCODE_VERSION_ARGS+=("MARKETING_VERSION=$MARKETING_VERSION")
 fi
 
-# Explicit experimental metadata IPA only; ordinary Release stays unchanged.
-if [ "${APOLLO_DEEZER_METADATA_BETA:-0}" = "1" ]; then
-    XCODE_VERSION_ARGS+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEEZER_PUBLIC_METADATA_DEVELOPMENT')
-    echo 'APOLLO_DEEZER_METADATA_BETA: opt-in read-only metadata; no live audio grant'
-fi
-
-# Only a supplied, reviewed configuration file may enable source scopes.
-# No credentials, signed URLs or private manifest strings belong in this file.
-SCOPE_ARGS=()
-if [ -n "${APOLLO_APPROVED_SCOPE_PLIST:-}" ]; then
-    SCOPE_ARGS+=(--scope "$APOLLO_APPROVED_SCOPE_PLIST")
-fi
-python3 "$WORKING_LOCATION/scripts/deezer-d1-audit/configure_scope.py" ${SCOPE_ARGS[@]+"${SCOPE_ARGS[@]}"}
-
 # shellcheck disable=SC2086
 # Empty arrays + `set -u` explode on macOS bash 3.2; expand only when populated.
 xcodebuild -project "$WORKING_LOCATION/$PROJECT_NAME.xcodeproj" \
@@ -224,11 +210,6 @@ if [ ! -d "$DD_APP_PATH" ]; then
     echo "Error: built app not found at $DD_APP_PATH"
     exit 1
 fi
-
-# Apply to the unsigned build product before binary audit or packaging.
-# No-input builds remove stale scope keys left by previous incremental builds.
-python3 "$WORKING_LOCATION/scripts/deezer-d1-audit/configure_scope.py" \
-    --app-plist "$DD_APP_PATH/Info.plist" ${SCOPE_ARGS[@]+"${SCOPE_ARGS[@]}"}
 
 # S9.3.8 integration validation: compile/link the app, never package it.
 # Inspect the actual linked app before signing/packaging or compile-only exit.

@@ -28,10 +28,6 @@ on:
       - 'scripts/deezer-d3-evidence/**'
       - 'scripts/deezer-d3-matching/**'
       - 'scripts/deezer-d3-adaptive/**'
-      - 'scripts/deezer-d3-addons/**'
-      - 'Apollo/Catalog/CatalogueAddonShortlist.swift'
-      - 'Apollo/Catalog/CatalogueAddonResolution.swift'
-      - 'Apollo/Catalog/CatalogueAddonCorroboration.swift'
       - 'Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift'
       - 'Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift'
       - 'Apollo/Catalog/Deezer/DeezerLibraryIdentity.swift'
@@ -232,30 +228,14 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-adaptive/AdaptiveMatchingLab.swift -o "$RUNNER_TEMP/deezer-adaptive"
       - name: Compare B0 A1 A2 on identical offline candidates
         run: '"$RUNNER_TEMP/deezer-adaptive"'
-      - name: Compile provisional addon shortlist against actual policies and declarations
-        run: |
-          python3 scripts/deezer-d3-addons/extract_addon_models.py "$RUNNER_TEMP/AddonModelDeclarations.swift"
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" scripts/deezer-d3-addons/AddonShortlistLab.swift -o "$RUNNER_TEMP/deezer-addon-shortlist"
-      - name: Run offline provisional addon shortlist fixtures
-        run: '"$RUNNER_TEMP/deezer-addon-shortlist"'
-      - name: Compile single-attempt addon resolution lifecycle lab
-        run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" scripts/deezer-d3-addons/AddonResolutionLab.swift -o "$RUNNER_TEMP/deezer-addon-resolution"
-      - name: Run offline addon resolution correlation and lifecycle fixtures
-        run: '"$RUNNER_TEMP/deezer-addon-resolution"'
-      - name: Compile bounded addon metadata corroboration lab
-        run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Catalog/CatalogueAddonCorroboration.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" scripts/deezer-d3-addons/AddonCorroborationLab.swift -o "$RUNNER_TEMP/deezer-addon-corroboration"
-      - name: Run offline bounded metadata corroboration fixtures
-        run: '"$RUNNER_TEMP/deezer-addon-corroboration"'
-      - name: Compile disabled Deezer playback boundary fixtures
+      - name: Compile Deezer identity routing fixtures
         run: |
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-routing/PlaybackBoundaryLab.swift -o "$RUNNER_TEMP/deezer-playback-boundary"
       - name: Run offline Deezer playback boundary fixtures
         run: '"$RUNNER_TEMP/deezer-playback-boundary"'
       - name: Compile transient carrier handoff and canonical identity lab
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-routing/CarrierHandoffLab.swift -o "$RUNNER_TEMP/deezer-carrier-handoff"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-routing/CarrierHandoffLab.swift -o "$RUNNER_TEMP/deezer-carrier-handoff"
       - name: Run offline canonical identity and transient carrier fixtures
         run: '"$RUNNER_TEMP/deezer-carrier-handoff"'
       - name: Compile canonical library identity against actual song entity
@@ -287,10 +267,10 @@ jobs:
         run: '"$RUNNER_TEMP/deezer-detail-screens"'
       - name: Compile canonical navigation and share policy
         run: |
-          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/CatalogueAddonShortlist.swift Apollo/Catalog/CatalogueAddonResolution.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/AddonModelDeclarations.swift" "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerNavigation.swift scripts/deezer-d5-screens/NavigationLab.swift -o "$RUNNER_TEMP/deezer-navigation"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Settings/MusicQualityMode.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerNavigation.swift scripts/deezer-d5-screens/NavigationLab.swift -o "$RUNNER_TEMP/deezer-navigation"
       - name: Run offline navigation and share fixtures
         run: '"$RUNNER_TEMP/deezer-navigation"'
-      - name: Compile disabled native catalogue transport
+      - name: Compile native catalogue transport
         run: |
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift Apollo/Catalog/Deezer/DeezerNativeTransport.swift scripts/deezer-d5-transport/NativeTransportLab.swift -o "$RUNNER_TEMP/deezer-native-transport"
       - name: Run offline native admission and response fixtures (no live requests)
@@ -311,9 +291,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerScreenComposition.swift Apollo/Networking/Models/HomePage.swift Apollo/Catalog/Deezer/DeezerProgressiveDiscovery.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift "$RUNNER_TEMP/ExploreViewModelActual.swift" scripts/deezer-d5-screens/ExploreLegacyStubs.swift scripts/deezer-d5-screens/ExploreDispatchLab.swift -o "$RUNNER_TEMP/deezer-explore-dispatch"
       - name: Run actual Explore dispatch fixtures
         run: '"$RUNNER_TEMP/deezer-explore-dispatch"'
-      - name: Verify explicit provider scope configuration and build script
+      - name: Verify existing build script
         run: |
-          python3 scripts/deezer-d1-audit/configure_scope.py --self-test
           bash -n build_ipa.sh
       - name: Verify RSS identity and parser
         run: |
@@ -342,9 +321,9 @@ jobs:
       - name: Execute actual migrations and canonical transactions
         run: bash scripts/deezer-d5-library/run_grdb.sh
   integration-compile:
-    name: D5.0 iOS compile, simulator smoke or explicit metadata beta IPA
+    name: iOS compile (no IPA)
     needs: [parser, library-grdb]
-    if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]') || contains(github.event.head_commit.message, '[deezer-simulator-smoke]') || contains(github.event.head_commit.message, '[deezer-metadata-ipa]'))
+    if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]'))
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
@@ -377,7 +356,6 @@ jobs:
           test "$APOLLO_COMPILE_ONLY" = 1
           test ! -e build/Apollo.ipa
       - name: Compile and link using existing Apollo build path
-        if: "!contains(github.event.head_commit.message, '[deezer-simulator-smoke]') && !contains(github.event.head_commit.message, '[deezer-metadata-ipa]')"
         env:
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
         run: |
@@ -386,31 +364,3 @@ jobs:
           grep -F 'APOLLO_INTEGRATION_COMPILE_PASS' "$RUNNER_TEMP/deezer-full-compile.log"
           test ! -e build/Apollo.ipa
           echo 'DEEZER_D5_FULL_COMPILE_PASS no IPA'
-      - name: Build simulator app and execute engine and main-queue smoke
-        if: contains(github.event.head_commit.message, '[deezer-simulator-smoke]')
-        env:
-          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
-          bash scripts/deezer-d5-engine/run_simulator_smoke.sh
-          test ! -e build/Apollo.ipa
-      - name: Build explicit experimental metadata IPA
-        if: github.event_name == 'push' && github.ref == 'refs/heads/deezer-new-way' && contains(github.event.head_commit.message, '[deezer-metadata-ipa]')
-        env:
-          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
-          APOLLO_COMPILE_ONLY: '0'
-          APOLLO_DEEZER_METADATA_BETA: '1'
-        run: |
-          set -euo pipefail
-          bash build_ipa.sh 2>&1 | tee "$RUNNER_TEMP/deezer-metadata-ipa.log"
-          grep -F 'APOLLO_DEEZER_METADATA_BETA: opt-in read-only metadata; no live audio grant' "$RUNNER_TEMP/deezer-metadata-ipa.log"
-          test -s build/Apollo.ipa
-          unzip -tq build/Apollo.ipa
-      - name: Upload experimental metadata IPA only
-        if: github.event_name == 'push' && github.ref == 'refs/heads/deezer-new-way' && contains(github.event.head_commit.message, '[deezer-metadata-ipa]')
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: Apollo-Deezer-Metadata-Experimental
-          path: build/Apollo.ipa
-          if-no-files-found: error
-          retention-days: 3

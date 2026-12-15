@@ -1,9 +1,8 @@
 import Foundation
 
-/// Session/configuration failures do not describe a bad recording. Retain
+/// An unavailable selected quality does not describe a bad recording. Retain
 /// the selected row for explicit retry instead of walking the whole queue.
-enum DeezerPlaybackConfigurationError: Error, Equatable, Sendable {
-    case metadataScopeUnavailable
+enum DeezerPlaybackUnavailableError: Error, Equatable, Sendable {
     case noSourceForSelectedQuality
 
     static func holdsSelection(_ error: any Error, playbackID: String) -> Bool {
@@ -11,9 +10,8 @@ enum DeezerPlaybackConfigurationError: Error, Equatable, Sendable {
     }
 }
 
-/// A catalogue row is not a carrier. During the disabled catalogue rollout,
-/// even a row with an apparent carrier and Deezer provenance must not enter
-/// an old resolver. This guard does not authorize or resolve playback.
+/// A catalogue row is not a carrier. Keep qualified IDs out of provider
+/// APIs that accept only their own IDs.
 enum DeezerPlaybackBoundary {
     enum Route: Equatable, Sendable {
         case other
@@ -62,37 +60,10 @@ enum DeezerPlaybackBoundary {
         return route(playbackID:requestedID,catalogueID:selectedCatalogueID)
     }
 
-    /// All Deezer-provenance routes are blocked until the authorized
-    /// composition, actual audio verification and full-target QA are ready.
+    /// Deezer IDs must enter through the catalogue adapter, not a raw
+    /// provider lookup.
     /// Existing non-Deezer paths deliberately retain their current behavior.
     static func blocksLegacyPlayback(playbackID: String, catalogueID: String? = nil) -> Bool {
         route(playbackID: playbackID, catalogueID: catalogueID) != .other
-    }
-}
-
-
-/// Snapshot of one canonical queue selection. Repeated recordings are
-/// independent positions. A repeated ID in a newer generation cannot take
-/// ownership of the earlier load.
-struct DeezerQueuePlaybackIntent: Equatable, Sendable {
-    let catalogueID: String
-    let generation: Int
-    let index: Int
-
-    init?(requestedID: String, activeID: String?, selectedID: String?,
-          selectedCatalogueID: String?, generation: Int, index: Int) {
-        guard index >= 0, activeID == requestedID, selectedID == requestedID,
-              case .catalogueTrack = DeezerPlaybackBoundary.primaryRoute(
-                requestedID:requestedID,activeID:activeID,selectedID:selectedID,
-                selectedCatalogueID:selectedCatalogueID) else { return nil }
-        catalogueID = requestedID
-        self.generation = generation
-        self.index = index
-    }
-
-    func owns(activeID: String?, selectedID: String?, selectedCatalogueID: String?,
-              generation: Int, index: Int) -> Bool {
-        self == Self(requestedID:catalogueID,activeID:activeID,selectedID:selectedID,
-                     selectedCatalogueID:selectedCatalogueID,generation:generation,index:index)
     }
 }

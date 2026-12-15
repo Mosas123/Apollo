@@ -52,28 +52,6 @@ enum DeezerNativeEndpoint: String, CaseIterable, Hashable, Sendable {
 }
 
 enum DeezerNativeTransportPolicy {
-    // Public catalogue requests need no extra app-specific route setup.
-    // Optional build restrictions may narrow the existing fixed read-only
-    // set. A malformed restriction must not broaden it.
-    static let approvedEndpoints = effectiveEndpoints(
-        Bundle.main.object(forInfoDictionaryKey:"ApolloApprovedDeezerMetadataRoutes"))
-
-    static func effectiveEndpoints(_ restriction: Any?) -> Set<DeezerNativeEndpoint> {
-        guard let restriction else { return publicDevelopmentEndpoints }
-        guard let names = restriction as? [String] else { return [] }
-        return configuredEndpoints(names)
-    }
-
-    static func configuredEndpoints(_ names: [String]?) -> Set<DeezerNativeEndpoint> {
-        guard let names, !names.isEmpty, names.count <= publicDevelopmentEndpoints.count,
-              Set(names).count == names.count else { return [] }
-        let routes = names.compactMap { name in
-            publicDevelopmentEndpoints.first { String(describing:$0) == name }
-        }
-        guard routes.count == names.count else { return [] }
-        return Set(routes)
-    }
-
     // The existing fixed public read-only music routes, previously exercised
     // in the development build. This list itself is not a grant of access.
     static let publicDevelopmentEndpoints: Set<DeezerNativeEndpoint> = [
@@ -177,9 +155,9 @@ enum DeezerNativeTransport {
     }()
 
     /// The same fixed public catalogue contract is used by normal and
-    /// development builds. Neither changes the independent audio gates.
+    /// development builds. Audio is resolved by the existing audio providers.
     static var activeEndpoints: Set<DeezerNativeEndpoint> {
-        DeezerNativeTransportPolicy.approvedEndpoints
+        DeezerNativeTransportPolicy.publicDevelopmentEndpoints
     }
 
     static func liveExchange() throws -> DeezerTrackHTTPClient.Exchange {

@@ -47,7 +47,6 @@ final class DownloadManager: ObservableObject {
 
     @Published var largeDownloadRequest: LargeDownloadRequest?
     private var pendingLargeDownload: (song: SongItem, source: DownloadSource)?
-    private var pendingCanonicalLarge: (song: SongItem, allowLossless: Bool)?
 
     private struct AddonQualityPreference {
         let requireCD: Bool
@@ -82,7 +81,6 @@ final class DownloadManager: ObservableObject {
     private var currentPath: NWPath?
     private var isReloading = false
     private var cancelledDownloadIds: Set<String> = []
-    private var activeCanonicalDownloads: Set<String> = []
     private var lastReportedProgress: [String: Double] = [:]
     private var lastProgressTime: [String: CFTimeInterval] = [:]
     private var progressBoxes: [String: DownloadProgressBox] = [:]
@@ -255,7 +253,7 @@ final class DownloadManager: ObservableObject {
 
     private func resolvedURL(for track: DownloadedTrackEntity) -> URL? {
         let stored = track.localPath
-        if LocalAudioFilePolicy.isHashedPodcastFilename((stored as NSString).lastPathComponent) {
+        if DeezerPlaybackBoundary.trackID(track.id) != nil || LocalAudioFilePolicy.isHashedPodcastFilename((stored as NSString).lastPathComponent) {
             let name = (stored as NSString).lastPathComponent
             guard LocalAudioFilePolicy.matchesStoredFilename(name,videoId:track.id) else { return nil }
             let local = downloadsDir.appendingPathComponent(name)
@@ -428,85 +426,6 @@ final class DownloadManager: ObservableObject {
 
 extension DownloadManager {
 
-    /// The canonical path uses the existing finite admission/inspection
-    /// instead of sending a Deezer ID through legacy carrier resolution.
-    private func downloadCanonical(_ song: SongItem, allowLossless: Bool, confirmedLarge: Bool) async {
-        let id = song.videoId
-        guard !activeCanonicalDownloads.contains(id) else { return }
-        activeCanonicalDownloads.insert(id)
-        cancelledDownloadIds.remove(id)
-        downloads[id] = .preparing
-        defer { activeCanonicalDownloads.remove(id); clearProgress(for:id) }
-        if let _ = await canonicalLocalURL(for:id), !cancelledDownloadIds.contains(id) {
-            downloads[id] = .completed
-            return
-        }
-        guard !SettingsStore.shared.wifiOnlyDownloads || isOnWiFi else {
-            downloads[id] = .failed("Wi-Fi Only is enabled and you are not on Wi-Fi.")
-            return
-        }
-        var written: URL?
-        do {
-            let url = try await DeezerAppAudioSelection.downloadSelected(song,allowLossless:allowLossless,confirmedLarge:confirmedLarge,
-                owns:{ !Task.isCancelled && !self.cancelledDownloadIds.contains(id) &&
-                    (!SettingsStore.shared.wifiOnlyDownloads || self.isOnWiFi) },
-                destination:{ ext in
-                    guard self.ensureDirectories() else { throw DownloadError.invalidStreamURL }
-                    return await self.fileURL(for:song,fileExtension:ext)
-                },resolveIndependent:{ carrier,track in
-                    try await PlaybackManager.shared.resolveCanonicalDownloadCarrier(carrier,song:track)
-                })
-            written = url
-            try Task.checkCancellation()
-            guard !cancelledDownloadIds.contains(id) else { throw CancellationError() }
-            let entity = DownloadedTrackEntity(id:id,title:song.title,artist:song.artistNamesDisplay,
-                duration:song.duration,thumbnailUrl:song.thumbnailUrl,localPath:storedPath(for:url),
-                downloadedAt:Date())
-            try await DatabaseService.shared.insertOrReplace(entity)
-            if Task.isCancelled || cancelledDownloadIds.contains(id) {
-                _ = try? await DatabaseService.shared.delete(entity)
-                throw CancellationError()
-            }
-            tracksById[id] = entity
-            apply(tracksById)
-            downloads[id] = .completed
-        } catch DeezerOwnedAudioError.confirmationRequired(let bytes) {
-            guard !Task.isCancelled, !cancelledDownloadIds.contains(id) else {
-                downloads[id] = .notStarted
-                return
-            }
-            // Never replace a different track's visible confirmation.
-            guard largeDownloadRequest == nil else {
-                downloads[id] = .failed("Confirm the other large download first, then retry.")
-                return
-            }
-            pendingCanonicalLarge = (song,allowLossless)
-            downloads[id] = .notStarted
-            largeDownloadRequest = LargeDownloadRequest(id:id,title:song.title,
-                artist:song.artistNamesDisplay,megabytes:Int((bytes + 1_048_575) / 1_048_576),
-                quality:"Lossless")
-        } catch {
-            if let written { try? fileManager.removeItem(at:written) }
-            downloads[id] = (Task.isCancelled || cancelledDownloadIds.contains(id) || error is CancellationError)
-                ? .notStarted : .failed(userFacingDownloadError(error))
-        }
-    }
-
-    /// Only a persisted exact canonical download may enter local playback.
-    /// No orphan adoption, path escape or symlink is accepted here.
-    func canonicalLocalURL(for id: String) async -> URL? {
-        guard DeezerPlaybackBoundary.trackID(id) != nil,
-              let entity = try? await DatabaseService.shared.fetchOne(DownloadedTrackEntity.self,key:id),
-              entity.id == id, let url = resolvedURL(for:entity),
-              url.deletingLastPathComponent().standardizedFileURL == downloadsDir.standardizedFileURL,
-              Self.videoId(from:url.lastPathComponent) == id,
-              DeezerOwnedAudioFormat(rawValue:url.pathExtension.lowercased()) != nil,
-              let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
-              info.isRegularFile == true, info.isSymbolicLink != true,
-              (info.fileSize ?? 0) >= Self.minimumAudioBytes else { return nil }
-        return url
-    }
-
     /// Downloads a whole list with bounded concurrency (default 3) instead of
     /// spawning one unbounded task per track.
     func downloadAll(_ songs: [SongItem], maxConcurrent: Int = 3) async {
@@ -544,16 +463,14 @@ extension DownloadManager {
         preResolved: DownloadSource? = nil,
         retried: Bool = false
     ) async {
-        switch DeezerPlaybackBoundary.route(playbackID:inputSong.videoId,catalogueID:inputSong.catalogID) {
+        let song = inputSong
+        switch DeezerPlaybackBoundary.route(playbackID:song.videoId,catalogueID:song.catalogID) {
         case .catalogueTrack:
-            guard inputSong.catalogID == inputSong.videoId else { return }
-            await downloadCanonical(inputSong,allowLossless:allowLosslessSource,confirmedLarge:confirmedLarge)
-            return
-        case .other: break
+            guard song.catalogID == song.videoId else { return }
+        case .other:
+            guard MusicPlaybackIdentity.isYouTube(song.videoId) || MusicPlaybackIdentity.isExternal(song.videoId) || MusicPlaybackIdentity.isLegacyPencari(song.videoId) else { return }
         default: return
         }
-        let song = inputSong
-        guard MusicPlaybackIdentity.isYouTube(song.videoId) || MusicPlaybackIdentity.isExternal(song.videoId) || MusicPlaybackIdentity.isLegacyPencari(song.videoId) else { return }
         let videoId = song.videoId
         if case .downloading = downloads[videoId] {
             Log.downloadManager.debug("Download already in progress for \(videoId)")
@@ -599,7 +516,7 @@ extension DownloadManager {
             && !MusicPlaybackIdentity.isExternal(videoId)
             && SettingsStore.shared.losslessDownloads
             && SettingsStore.shared.hasMusicAddons
-        if willTryLossless {
+        if willTryLossless || DeezerPlaybackBoundary.trackID(videoId) != nil {
             downloads[videoId] = .preparing
         }
         setProgress(0.02, for: videoId)
@@ -626,6 +543,8 @@ extension DownloadManager {
             } else {
                 knownBytes = await contentLength(of: source.url)
             }
+            try Task.checkCancellation()
+            if cancelledDownloadIds.contains(videoId) { throw CancellationError() }
             if !confirmedLarge, source.format == .flac,
                let bytes = knownBytes,
                bytes > Self.largeDownloadBytes {
@@ -687,6 +606,7 @@ extension DownloadManager {
             let dlElapsed = CFAbsoluteTimeGetCurrent() - dlStart
             let dlSize = (try? tempDownload.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             Log.downloadManager.debug("DOWNLOAD \(String(format: "%.1f", dlElapsed))s \(dlSize / 1024)KB")
+            guard dlSize >= Self.minimumAudioBytes else { throw DownloadError.incompleteTransfer }
             // Some origins close the connection early; a truncated FLAC still
             // starts with the right magic bytes, so compare the byte count.
             if source.format != .other, let expected = knownBytes, expected > 0,
@@ -765,9 +685,10 @@ extension DownloadManager {
                     videoId: videoId
                 )
                 try fileManager.moveItem(at: tempDownload, to: fileURL)
+            case .webm, .ogg, .opus, .caf:
+                try fileManager.moveItem(at: tempDownload, to: fileURL)
             case .other:
-                // WebM/Opus is not readable by AVFoundation — transcode first,
-                // then validate the generated .m4a.
+                // Unknown container: transcode, then validate the generated .m4a.
                 Log.downloadManager.debug("FFMPEG transcode (Opus -> AAC)...")
                 try await processAudio(
                     TranscodeRequest(
@@ -859,6 +780,7 @@ extension DownloadManager {
     // MARK: - Source selection
 
     enum DownloadFormat {
+        case webm, ogg, opus, caf
         case flac
         case mp3
         case aac
@@ -866,6 +788,10 @@ extension DownloadManager {
 
         var fileExtension: String {
             switch self {
+            case .webm: return "webm"
+            case .ogg: return "ogg"
+            case .opus: return "opus"
+            case .caf: return "caf"
             case .flac: return "flac"
             case .mp3: return "mp3"
             case .aac: return "m4a"
@@ -875,6 +801,10 @@ extension DownloadManager {
 
         var tempExtension: String {
             switch self {
+            case .webm: return "webm"
+            case .ogg: return "ogg"
+            case .opus: return "opus"
+            case .caf: return "caf"
             case .flac: return "flac"
             case .mp3: return "mp3"
             case .aac: return "m4a"
@@ -1003,14 +933,6 @@ extension DownloadManager {
     /// Called from the confirmation alert; resumes with the already-resolved
     /// source so nothing is looked up twice.
     func confirmLargeDownload() {
-        if let pending = pendingCanonicalLarge {
-            pendingCanonicalLarge = nil
-            largeDownloadRequest = nil
-            // Resolve a fresh signed URL and revalidate current provider/quality
-            // approval; do not retain a stale admission while the alert is open.
-            Task { await download(song:pending.song,allowLosslessSource:pending.allowLossless,confirmedLarge:true) }
-            return
-        }
         guard let pending = pendingLargeDownload else { return }
         pendingLargeDownload = nil
         largeDownloadRequest = nil
@@ -1018,7 +940,6 @@ extension DownloadManager {
     }
 
     func cancelLargeDownload() {
-        pendingCanonicalLarge = nil
         pendingLargeDownload = nil
         largeDownloadRequest = nil
     }
@@ -1034,7 +955,11 @@ extension DownloadManager {
         let ext = url.pathExtension.lowercased()
         if type.contains("flac") || ext == "flac" { return .flac }
         if type.contains("mpeg") || ext == "mp3" { return .mp3 }
-        if type.contains("mp4a") || type.contains("aac") || ext == "m4a" || ext == "mp4" {
+        if type.contains("webm") || ["webm","weba"].contains(ext) { return .webm }
+        if type.contains("ogg") || ["ogg","oga"].contains(ext) { return .ogg }
+        if type.contains("opus") || ext == "opus" { return .opus }
+        if type.contains("caf") || ext == "caf" { return .caf }
+        if type.contains("audio/mp4") || type.contains("mp4a") || type.contains("aac") || ext == "m4a" || ext == "mp4" {
             return .aac
         }
         return .other
@@ -1263,10 +1188,10 @@ extension DownloadManager {
     }
 
     private func cancelAllActiveDownloads() {
-        cancelledDownloadIds.formUnion(activeCanonicalDownloads)
         for (videoId, state) in downloads {
-            if case .downloading = state {
-                cancelledDownloadIds.insert(videoId)
+            switch state {
+            case .downloading, .preparing: cancelledDownloadIds.insert(videoId)
+            default: break
             }
         }
         for (videoId, session) in activeFFmpegSessions {
@@ -1359,6 +1284,7 @@ extension DownloadManager {
             "-cafile", caPath,
             "-headers", "User-Agent: Mozilla/5.0\r\n",
             "-i", url.absoluteString,
+            "-map", "0:a:0",
             "-c", "copy",
             destination.path
         ]
@@ -1369,35 +1295,6 @@ extension DownloadManager {
             let fraction = 0.05 + 0.80 * (1 - exp(-Double(size) / 5_000_000))
             self?.setProgress(fraction, for: videoId)
         }
-    }
-
-    /// A bounded, local-only Opus prefix decode for canonical offline
-    /// admission. Reuse the existing cancellable FFmpeg bridge; the original
-    /// WebM/Ogg remains the playback asset and no network protocol is enabled.
-    func verifyLocalOpusPrefix(url: URL, webm: Bool) async throws -> Int {
-        guard url.isFileURL, url.pathExtension.lowercased() == (webm ? "webm" : "ogg") else {
-            throw DeezerLocalMediaInspectionError.unsupportedContainer
-        }
-        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
-        guard info.isRegularFile == true, info.isSymbolicLink != true else {
-            throw DeezerLocalMediaInspectionError.notLocalRegularFile
-        }
-        let directory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
-        try fileManager.createDirectory(at:directory,withIntermediateDirectories:false,
-            attributes:[.posixPermissions:0o700])
-        defer { try? fileManager.removeItem(at:directory) }
-        let output = directory.appendingPathComponent("prefix.f32")
-        let args = ["-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe",
-            "-f",webm ? "matroska" : "ogg","-i",url.path,
-            "-map","0:a:0","-vn","-sn","-dn","-t","0.12",
-            "-c:a","pcm_f32le","-f","f32le","-fs","1048576",output.path]
-        try await runFFmpeg(arguments:args)
-        try Task.checkCancellation()
-        guard let bytes = try output.resourceValues(forKeys:[.fileSizeKey]).fileSize,
-              (1...1_048_576).contains(bytes) else {
-            throw DeezerLocalMediaInspectionError.noDecodedAudio
-        }
-        return bytes
     }
 
     /// Runs FFmpeg off the main actor via the async API; optionally reports size

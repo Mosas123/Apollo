@@ -22,10 +22,6 @@ struct ApolloApp: App {
         FileLog.shared.beginNewLaunch()
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         Log.player.info("APP_LOG_SESSION_START build=\(build)")
-        if DeezerOwnedEngineSmoke.isRequested {
-            deezerSession = nil
-            return
-        }
         // The cutover branch never falls back to the previous music catalogue.
         // When the native factory is disabled this exchange sends no requests.
         let client = DeezerNativeTransport.sharedCatalogue ?? DeezerUnifiedCatalogue(exchange: { _ in
@@ -76,15 +72,11 @@ struct ApolloApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if DeezerOwnedEngineSmoke.isRequested {
-                DeezerOwnedEngineSmokeView()
-            } else {
-                ContentView(deezerSession:deezerSession)
-                    .preferredColorScheme(settings.preferredColorScheme)
-                    .tint(settings.accentColor)
-                    .environment(settings)
-                    .environment(\.downloadManager, DownloadManager.shared)
-            }
+            ContentView(deezerSession:deezerSession)
+                .preferredColorScheme(settings.preferredColorScheme)
+                .tint(settings.accentColor)
+                .environment(settings)
+                .environment(\.downloadManager, DownloadManager.shared)
         }
     }
 
