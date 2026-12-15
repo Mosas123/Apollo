@@ -159,6 +159,43 @@ struct MusicBrainzClient: @unchecked Sendable {
         return best
     }
 
+    /// Exact recording identity for an existing catalogue ISRC. Never pick
+    /// a first result when MusicBrainz associates more than one recording.
+    func recording(isrc: String, title: String, artist: String, durationMS: Int) async throws -> MusicBrainzRecording? {
+        let code = isrc.uppercased()
+        guard code.range(of: #"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#, options:.regularExpression) != nil,
+              durationMS > 0, !artist.isEmpty else { return nil }
+        let key = "isrc|\(code)|\(TextMatch.normalize(title))|\(TextMatch.normalize(artist))|\(durationMS)"
+        if let cached = await MusicBrainzCache.shared.recording(for:key) { return cached }
+        var parts = URLComponents(string:"https://musicbrainz.org/ws/2/isrc/\(code)")
+        parts?.queryItems = [.init(name:"inc",value:"artist-credits"),.init(name:"fmt",value:"json")]
+        guard let url = parts?.url else { throw MusicBrainzError.invalidResponse }
+        await MusicBrainzGate.shared.wait()
+        try Task.checkCancellation()
+        var request = URLRequest(url:url)
+        request.timeoutInterval = 15
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        request.setValue(userAgent,forHTTPHeaderField:"User-Agent")
+        let (data,response) = try await session.data(for:request)
+        guard let http = response as? HTTPURLResponse else { throw MusicBrainzError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else { throw MusicBrainzError.http(http.statusCode) }
+        let decoded = try JSONDecoder().decode(Response.self,from:data)
+        let candidates = decoded.recordings.filter { row in
+            UUID(uuidString:row.id) != nil &&
+            TextMatch.normalize(row.title) == TextMatch.normalize(title) &&
+            row.artistCredit.first.map { TextMatch.normalize($0.name) == TextMatch.normalize(artist) } == true &&
+            row.length.map { $0 > 0 && abs(Double($0)-Double(durationMS)) <= 3000 } == true
+        }
+        let result: MusicBrainzRecording?
+        if candidates.count == 1, let row = candidates.first {
+            result = .init(id:row.id,title:row.title,artistCredit:row.artistCredit.map(\.name).joined(separator:", "),
+                           lengthMS:row.length,isrcs:[code],releaseDate:nil,score:row.score ?? 0)
+        } else { result = nil }
+        try Task.checkCancellation()
+        await MusicBrainzCache.shared.store(result,for:key)
+        return result
+    }
+
     /// Tags `artistTags` already fetched for `name` in this app run. Never
     /// asks the network, so it costs nothing to try.
     func cachedArtistTags(name: String) async -> [String]? {

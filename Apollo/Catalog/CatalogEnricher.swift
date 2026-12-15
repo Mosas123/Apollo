@@ -1,7 +1,7 @@
 import Foundation
 
 /// Fields that another catalogue can contribute without replacing the primary
-/// record. The primary (Spotify) track is only extended, never rewritten.
+/// record. The primary track is only extended, never rewritten.
 struct CatalogEnrichment: Sendable {
     var artworkURL: URL?
     var artworkSource: CatalogSource?
@@ -66,6 +66,7 @@ struct CatalogEnricher: Sendable {
     private let musicBrainz = MusicBrainzClient()
 
     func enrich(_ track: CatalogTrack) async -> CatalogEnrichment {
+        if track.source == .deezer { return await enrichDeezer(track) }
         var enrichment = CatalogEnrichment()
         let artist = track.artists.first?.name ?? ""
 
@@ -104,6 +105,40 @@ struct CatalogEnricher: Sendable {
         }
 
         return enrichment
+    }
+
+    /// Selected Deezer detail only: keep canonical fields and recording ID.
+    /// No fuzzy identity promotion or guessing an ISRC from another edition.
+    private func enrichDeezer(_ track: CatalogTrack) async -> CatalogEnrichment {
+        guard let artist = track.artists.first?.name, !artist.isEmpty,
+              track.durationMS > 0 else { return .init() }
+        async let appleRows = try? apple.search(term:"\(track.title) \(artist)",entity:.song,limit:5)
+        async let recording = deezerRecording(track,artist:artist)
+        let rows = await appleRows ?? []
+        let matches = rows.filter { row in
+            guard let name = row.artistName, let duration = row.durationMS,
+                  let album = track.album?.title, let collection = row.collectionName else { return false }
+            return TextMatch.normalize(row.title) == TextMatch.normalize(track.title) &&
+                TextMatch.normalize(name) == TextMatch.normalize(artist) &&
+                TextMatch.normalize(collection) == TextMatch.normalize(album) &&
+                duration > 0 && abs(Double(duration)-Double(track.durationMS)) <= 3000
+        }
+        var result = CatalogEnrichment()
+        if matches.count == 1, let item = matches.first {
+            result.artworkURL = item.artworkURL
+            result.artworkSource = item.artworkURL == nil ? nil : .apple
+            result.genre = item.genre
+            result.genreSource = item.genre == nil ? nil : .apple
+            result.releaseDate = item.releaseDate
+            result.releaseDateSource = item.releaseDate == nil ? nil : .apple
+        }
+        result.mbid = await recording?.id
+        return result
+    }
+
+    private func deezerRecording(_ track: CatalogTrack, artist: String) async -> MusicBrainzRecording? {
+        guard let code = track.isrc else { return nil }
+        return try? await musicBrainz.recording(isrc:code,title:track.title,artist:artist,durationMS:track.durationMS)
     }
 
     func enrich(_ album: CatalogAlbum) async -> CatalogEnrichment {

@@ -58,8 +58,12 @@ struct DetailRouteDestinationView: View {
     var body: some View {
         switch route {
         case .songDetails(let song):
-            if DeezerNavigation.blocksSong(song) { deezerUnavailable }
-            else { SongDetailsView(song: song) }
+            if DeezerNavigation.blocksSong(song) {
+                if let deezerDetails, let id = DeezerPlaybackBoundary.trackID(song.videoId),
+                   song.catalogID == song.videoId {
+                    DeezerTrackMetadataView(trackID:id,client:deezerDetails.client)
+                } else { deezerUnavailable }
+            } else { SongDetailsView(song: song) }
         case .songAlbum(let song):
             if DeezerNavigation.blocksSong(song) {
                 if let key = song.albumId, DeezerDetailTarget(key: key, kind: .album) != nil {
@@ -447,6 +451,7 @@ private struct DeezerReadOnlyDetailView: View {
                     if DeezerPlaybackBoundary.trackID(rows[i].videoId) != nil,
                        rows[i].catalogID == rows[i].videoId {
                         Menu {
+                            NavigationLink("Track metadata",value:DetailRoute.songDetails(rows[i]))
                             libraryButton("Add to favorites", action:.favorite(true), song:rows[i])
                             libraryButton("Remove from favorites", action:.favorite(false), song:rows[i])
                             libraryButton("Add to library", action:.library(true), song:rows[i])
@@ -572,6 +577,57 @@ private struct DeezerLocalPlaylistPicker: View {
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled { message = "Could not load local playlists." }
+        }
+    }
+}
+
+/// Lazy metadata hydration only for a selected canonical song. Never calls
+/// audio resolvers or writes provider identities into the legacy merger.
+private struct DeezerTrackMetadataView: View {
+    let trackID: Int64
+    let client: DeezerUnifiedCatalogue
+    @State private var track: CatalogTrack?
+    @State private var enrichment: CatalogEnrichment?
+    @State private var failed = false
+
+    var body: some View {
+        List {
+            if let track {
+                Section("Deezer") {
+                    Text(track.title)
+                    Text(track.artists.map(\.name).joined(separator:", "))
+                    if let album = track.album { LabeledContent("Album",value:album.title) }
+                    if track.durationMS > 0 { LabeledContent("Duration (s)",value:String(track.durationMS / 1000)) }
+                    if let isrc = track.isrc { LabeledContent("ISRC",value:isrc) }
+                }
+                Section("Additional metadata") {
+                    if let enrichment {
+                        if let mbid = enrichment.mbid { LabeledContent("MusicBrainz recording",value:mbid) }
+                        if let genre = enrichment.genre { LabeledContent("iTunes genre",value:genre) }
+                        if let date = enrichment.releaseDate { LabeledContent("iTunes release date",value:date) }
+                        if enrichment.mbid == nil && enrichment.genre == nil && enrichment.releaseDate == nil {
+                            Text("No verified additional metadata").foregroundStyle(.secondary)
+                        }
+                    } else { ProgressView() }
+                }
+            } else if failed {
+                ContentUnavailableView("Catalogue unavailable",systemImage:"music.note")
+            } else { ProgressView() }
+        }
+        .navigationTitle("Track metadata")
+        .task(id:trackID) {
+            track = nil
+            enrichment = nil
+            failed = false
+            do {
+                let evidence = try await DeezerRecordingEvidenceLoader(catalogue:client).load(trackID:trackID)
+                try Task.checkCancellation()
+                track = evidence.catalogueTrack
+                let extra = await CatalogEnricher().enrich(evidence.catalogueTrack)
+                try Task.checkCancellation()
+                enrichment = extra
+            } catch is CancellationError {
+            } catch { if !Task.isCancelled { failed = true } }
         }
     }
 }
