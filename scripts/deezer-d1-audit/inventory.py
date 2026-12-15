@@ -30,7 +30,7 @@ ANCHORS = {
     "Apollo/Detail/AlbumDetailView.swift": ("SpotifyDetailService",),
     "Apollo/Detail/ArtistDetailView.swift": ("SpotifyDetailService",),
     "Apollo/Detail/PlaylistDetailView.swift": ("SpotifyDetailService",),
-    "Apollo/Radio/RadioPoolBuilder.swift": ("SpotifyCatalogProvider",),
+    "Apollo/Radio/RadioPoolBuilder.swift": ("DeezerNativeTransport.sharedCatalogue", "DeezerStationSource", "DeezerCatalogueUIMapper"),
 }
 
 def git(*args):
@@ -54,6 +54,10 @@ def main():
             assert needle in source, f"anchor changed: {file}: {needle}"
     print(f"Scanned {len(files)} tracked Apollo Swift files; candidate line counts: {count}")
     print(f"PASS {len(ANCHORS)} known integration anchors")
+    radio = Path("Apollo/Radio/RadioPoolBuilder.swift").read_text(encoding="utf-8")
+    for legacy in ("SpotifyCatalogProvider", "SpotifyCatalogMapper", "SpotifyStationSource", "SpotifyStationSnapshot", "SpotifyDetailService", "SpotifyCatalogID", "DeezerRadioClient"):
+        assert legacy not in radio, f"Legacy or unscoped provider returned to radio: {legacy}"
+    print("PASS radio catalogue cutover anchors; legacy providers absent")
     changed = git("diff", "--name-only", "-z", BASE, "HEAD").decode().split("\0")
     allowed = (
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
