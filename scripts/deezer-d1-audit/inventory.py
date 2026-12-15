@@ -25,7 +25,7 @@ ANCHORS = {
     "Apollo/Home/HomeViewModel.swift": ("loadDeezer", "storeDeezerLocalSections"),
     "Apollo/Explore/ExploreViewModel.swift": ("fetchDeezer", "CatalogError.unsupported"),
     "Apollo/Audio/PlaybackManager.swift": ("DeezerPlaybackBoundary.primaryRoute", "MusicPlaybackIdentity.isYouTube"),
-    "Apollo/Services/DownloadManager.swift": ("DeezerPlaybackBoundary.route(playbackID:inputSong.videoId,catalogueID:inputSong.catalogID)", "guard inputSong.catalogID == inputSong.videoId else { return }", "await downloadCanonical(inputSong,allowLossless:allowLosslessSource)", "default: return", "MusicPlaybackIdentity.isExternal"),
+    "Apollo/Services/DownloadManager.swift": ("DeezerPlaybackBoundary.route(playbackID:inputSong.videoId,catalogueID:inputSong.catalogID)", "guard inputSong.catalogID == inputSong.videoId else { return }", "await downloadCanonical(inputSong,allowLossless:allowLosslessSource,confirmedLarge:confirmedLarge)", "default: return", "MusicPlaybackIdentity.isExternal"),
     "Apollo/Core/LibrarySync/PlaylistImportService.swift": ("DeezerNativeTransport.sharedCatalogue", "DeezerLibraryTransactions.saveRecording"),
     "Apollo/Detail/AlbumDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
     "Apollo/Detail/ArtistDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
@@ -80,8 +80,8 @@ RSS_BASE = "dffed6eba671a5acd237151e637520d7de0415e0"
 RSS_PINS = {
     "Apollo/Detail/PodcastDetailView.swift": "d1ecccb8b8ce8003efe5350b9a8c379b46b70c5a",
     "Apollo/Core/Podcast/PodcastRSSFeed.swift": "899c010ef35d52514aab0be5c4f077ed218f6b4d",
-    "Apollo/Core/Podcast/PodcastIndexClient.swift": "1bd701a1798c34b5f9e0fc2f34ee2d7dad04956b",
-    "Apollo/Core/Recommendations/LocalDiscoveryService.swift": "76435c62cb7be0e4b7684d60d67d68c1b09535ef",
+    "Apollo/Core/Podcast/PodcastIndexClient.swift": "0774e6790dd634f51cdbecb3b6327d843d4d2dc9",
+    "Apollo/Core/Recommendations/LocalDiscoveryService.swift": "41e9f50904fe16728406771ffbf7367a3b60c2b7",
     "tests/Podcast/PodcastRSSParserChecks.swift": "cce187ce30e8fa1b0aaacfe32097b40a8e68d2ed",
 }
 
@@ -106,7 +106,7 @@ def historical_source(file):
         return git("show", AUDIO_ONLY_BASE + ":" + file)
     if file in CLEANUP_PINNED:
         actual = git("hash-object", file).decode().strip()
-        offline_pins = {"Apollo/Services/DownloadManager.swift": "2929c3684655c9912baa114a4f619920c607d085"}
+        offline_pins = {"Apollo/Services/DownloadManager.swift": "66ba8e1d1749e8ac2858d764b7b9fa52ab56f476"}
         assert actual == offline_pins.get(file, CLEANUP_PINNED[file]), f"Unexpected cleanup edit: {file}"
         return git("show", CLEANUP_BASE + ":" + file)
     return Path(file).read_bytes()

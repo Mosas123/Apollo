@@ -47,6 +47,7 @@ final class DownloadManager: ObservableObject {
 
     @Published var largeDownloadRequest: LargeDownloadRequest?
     private var pendingLargeDownload: (song: SongItem, source: DownloadSource)?
+    private var pendingCanonicalLarge: (song: SongItem, allowLossless: Bool)?
 
     private struct AddonQualityPreference {
         let requireCD: Bool
@@ -393,7 +394,7 @@ extension DownloadManager {
 
     /// The canonical path uses the existing finite admission/inspection
     /// instead of sending a Deezer ID through legacy carrier resolution.
-    private func downloadCanonical(_ song: SongItem, allowLossless: Bool) async {
+    private func downloadCanonical(_ song: SongItem, allowLossless: Bool, confirmedLarge: Bool) async {
         let id = song.videoId
         guard !activeCanonicalDownloads.contains(id) else { return }
         activeCanonicalDownloads.insert(id)
@@ -410,7 +411,7 @@ extension DownloadManager {
         }
         var written: URL?
         do {
-            let url = try await DeezerAppAudioSelection.downloadSelected(song,allowLossless:allowLossless,
+            let url = try await DeezerAppAudioSelection.downloadSelected(song,allowLossless:allowLossless,confirmedLarge:confirmedLarge,
                 owns:{ !Task.isCancelled && !self.cancelledDownloadIds.contains(id) &&
                     (!SettingsStore.shared.wifiOnlyDownloads || self.isOnWiFi) },
                 destination:{ ext in
@@ -433,6 +434,21 @@ extension DownloadManager {
             tracksById[id] = entity
             apply(tracksById)
             downloads[id] = .completed
+        } catch DeezerOwnedAudioError.confirmationRequired(let bytes) {
+            guard !Task.isCancelled, !cancelledDownloadIds.contains(id) else {
+                downloads[id] = .notStarted
+                return
+            }
+            // Never replace a different track's visible confirmation.
+            guard largeDownloadRequest == nil else {
+                downloads[id] = .failed("Confirm the other large download first, then retry.")
+                return
+            }
+            pendingCanonicalLarge = (song,allowLossless)
+            downloads[id] = .notStarted
+            largeDownloadRequest = LargeDownloadRequest(id:id,title:song.title,
+                artist:song.artistNamesDisplay,megabytes:Int((bytes + 1_048_575) / 1_048_576),
+                quality:"Lossless")
         } catch {
             if let written { try? fileManager.removeItem(at:written) }
             downloads[id] = (Task.isCancelled || cancelledDownloadIds.contains(id) || error is CancellationError)
@@ -495,7 +511,7 @@ extension DownloadManager {
         switch DeezerPlaybackBoundary.route(playbackID:inputSong.videoId,catalogueID:inputSong.catalogID) {
         case .catalogueTrack:
             guard inputSong.catalogID == inputSong.videoId else { return }
-            await downloadCanonical(inputSong,allowLossless:allowLosslessSource)
+            await downloadCanonical(inputSong,allowLossless:allowLosslessSource,confirmedLarge:confirmedLarge)
             return
         case .other: break
         default: return
@@ -577,6 +593,10 @@ extension DownloadManager {
             if !confirmedLarge, source.format == .flac,
                let bytes = knownBytes,
                bytes > Self.largeDownloadBytes {
+                guard largeDownloadRequest == nil else {
+                    downloads[videoId] = .failed("Confirm the other large download first, then retry.")
+                    return
+                }
                 pendingLargeDownload = (song, source)
                 downloads[videoId] = .notStarted
                 largeDownloadRequest = LargeDownloadRequest(
@@ -947,6 +967,14 @@ extension DownloadManager {
     /// Called from the confirmation alert; resumes with the already-resolved
     /// source so nothing is looked up twice.
     func confirmLargeDownload() {
+        if let pending = pendingCanonicalLarge {
+            pendingCanonicalLarge = nil
+            largeDownloadRequest = nil
+            // Resolve a fresh signed URL and revalidate current provider/quality
+            // approval; do not retain a stale admission while the alert is open.
+            Task { await download(song:pending.song,allowLosslessSource:pending.allowLossless,confirmedLarge:true) }
+            return
+        }
         guard let pending = pendingLargeDownload else { return }
         pendingLargeDownload = nil
         largeDownloadRequest = nil
@@ -954,6 +982,7 @@ extension DownloadManager {
     }
 
     func cancelLargeDownload() {
+        pendingCanonicalLarge = nil
         pendingLargeDownload = nil
         largeDownloadRequest = nil
     }
@@ -1410,6 +1439,7 @@ extension DownloadManager {
 
 extension DownloadManager {
     func delete(videoId: String) async {
+        if largeDownloadRequest?.id == videoId { cancelLargeDownload() }
         cancelledDownloadIds.insert(videoId)
         if let session = activeFFmpegSessions.removeValue(forKey: videoId) {
             session.cancel()
@@ -1435,6 +1465,7 @@ extension DownloadManager {
     }
 
     func deleteAll() async {
+        cancelLargeDownload()
         cancelAllActiveDownloads()
 
         // Remove files directly (off-main) so orphaned downloads are cleaned too.

@@ -66,3 +66,6 @@ All real music listening, live provider playback and audible quality checks are 
 
 ## Next exact action
 R3 consolidated implementation: #137 SUCCESS; canonical offline acquisition/persistence and local renderer path, RSS native show/trending and stable episode identity wired,  #138 failed stale inventory anchor; audit reconciliation published, 112-case and RSS regression CI pending. R3 remains open: strict advanced streaming needs viable engine API, offline MP3/WebM/Ogg and large-file confirmation remain, podcast full search/category/pagination and long-ID offline naming remain, physical EQ and all runtime validation R6. No source grants configured. Consolidated linked compile still required. Do not claim closure or start destructive R4 reset until the remaining gates are resolved or explicitly accepted. No engine/FFmpeg/gapless edits.
+
+### Follow-up after #139 parser PASS
+Large-file confirmation connected (finite transport ceilings unchanged); native iTunes RSS fallback and shared Podcast Index/iTunes search entry point implemented, UI wiring still pending. 113-case lab CI pending. Remaining R3: strict advanced streaming with engine capability, additional offline formats and long RSS episode filename persistence, podcast search/category/paging UI; full linked build and physical QA pending. No R4 reset yet.

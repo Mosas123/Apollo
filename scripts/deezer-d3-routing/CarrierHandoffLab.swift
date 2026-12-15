@@ -1587,7 +1587,19 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 112/112 cases")
+            try await test("large download consent is distinct from transport size validation") {
+                let limit: Int64 = 60 * 1024 * 1024
+                try DeezerAuthorizedMediaTransport.requireConsent(bytes:limit,unconfirmedLimit:limit)
+                try DeezerAuthorizedMediaTransport.requireConsent(bytes:-1,unconfirmedLimit:limit)
+                do {
+                    try DeezerAuthorizedMediaTransport.requireConsent(bytes:limit+1,unconfirmedLimit:limit)
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.confirmationRequired(let bytes) {
+                    try check(bytes == limit+1)
+                }
+                try DeezerAuthorizedMediaTransport.requireConsent(bytes:limit+1,unconfirmedLimit:nil)
+            }
+            print("D3.4B + owned provider composition PASS: 113/113 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

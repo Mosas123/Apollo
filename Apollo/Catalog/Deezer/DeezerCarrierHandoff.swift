@@ -986,7 +986,7 @@ final class DeezerAppAudioSelection {
 
     /// Explicit offline request, independent of the current playback queue.
     /// The separate offline scope is a permission to retain bytes, not just stream.
-    static func downloadSelected(_ song: SongItem, allowLossless: Bool,
+    static func downloadSelected(_ song: SongItem, allowLossless: Bool, confirmedLarge: Bool,
         owns: @MainActor () -> Bool,
         destination: @MainActor (String) async throws -> URL,
         resolveIndependent: @MainActor (CatalogueCarrierID, SongItem) async throws -> PlaybackResult
@@ -1013,13 +1013,14 @@ final class DeezerAppAudioSelection {
             expected:context,current:activeContext,now:{ Date() },
             resolveIndependent:{ try await resolveIndependent($0,song) },
             acquire:{ source,descriptor in
-                try await scope.acquire(source:source,descriptor:descriptor)
+                try await scope.acquire(source:source,descriptor:descriptor,
+                    unconfirmedLimit:confirmedLarge ? nil : 60 * 1024 * 1024)
             })
         guard owns(), activeContext() == context,
               let ext = handoff.stagedFileExtension else { throw CancellationError() }
         let url = try await destination(ext)
         guard owns(), activeContext() == context else { throw CancellationError() }
-        try handoff.persistOffline(to:url,current:context,now:Date())
+        try handoff.persistOffline(to:url,current:context,now:Date(),confirmedLarge:confirmedLarge)
         return url
     }
 
@@ -1481,6 +1482,7 @@ enum DeezerOwnedAudioFormat: String, Sendable {
 
 enum DeezerOwnedAudioError: Error, Equatable {
     case invalidSize, modifiedAsset, alreadyConsumed
+    case confirmationRequired(bytes: Int64)
 }
 
 // All stored fields are immutable; the file is read-only after construction.
@@ -1546,17 +1548,15 @@ final class DeezerOwnedAudioLease: @unchecked Sendable {
 
     /// Copy the already-inspected bytes without transcoding or another HTTP
     /// request. Refuse overwriting another download; verify the exact digest.
-    func persistOffline(to destination: URL) throws {
+    func persistOffline(to destination: URL, confirmedLarge: Bool = false) throws {
         guard destination.isFileURL, destination.pathExtension.lowercased() == format.rawValue,
               !FileManager.default.fileExists(atPath:destination.path) else {
             throw DeezerOwnedAudioError.modifiedAsset
         }
         try verify()
-        // Existing UI's large-file confirmation is not wired to canonical
-        // downloads yet; do not save an unconfirmed >60 MiB object.
-        guard size >= 8192, size <= 60 * 1024 * 1024 else {
-            throw DeezerOwnedAudioError.invalidSize
-        }
+        guard size >= 8192 else { throw DeezerOwnedAudioError.invalidSize }
+        try DeezerAuthorizedMediaTransport.requireConsent(bytes:Int64(size),
+            unconfirmedLimit:confirmedLarge ? nil : 60 * 1024 * 1024)
         try FileManager.default.copyItem(at:url,to:destination)
         do {
             try verifyFile(at:destination)
@@ -1682,8 +1682,11 @@ final class DeezerOwnedPlaybackAsset {
 }
 
 extension DeezerOwnedAudioHandoff {
-    func persistOffline(to url: URL,current: CatalogueAddonResolutionContext,now: Date) throws {
-        try consume(current:current,now:now) { _,lease,_ in try lease.persistOffline(to:url) }
+    func persistOffline(to url: URL,current: CatalogueAddonResolutionContext,now: Date,
+                        confirmedLarge: Bool = false) throws {
+        try consume(current:current,now:now) { _,lease,_ in
+            try lease.persistOffline(to:url,confirmedLarge:confirmedLarge)
+        }
     }
 
     func consumePlaybackAsset(current: CatalogueAddonResolutionContext, now: Date) throws -> DeezerOwnedPlaybackAsset {
@@ -1877,8 +1880,15 @@ enum DeezerAuthorizedMediaTransport {
 
     /// Invoked only by an explicitly permitted adapter. No live caller or
     /// provider host approval is installed by this implementation.
+    /// Apply explicit download consent without changing online transport bounds.
+    static func requireConsent(bytes: Int64, unconfirmedLimit: Int64?) throws {
+        if let limit = unconfirmedLimit, bytes > limit {
+            throw DeezerOwnedAudioError.confirmationRequired(bytes:bytes)
+        }
+    }
+
     static func acquire(_ descriptor: DeezerPlaybackDescriptor,
-                        approvedHosts: Set<String>) async throws -> DeezerAuthorizedSourceBytes {
+                        approvedHosts: Set<String>, unconfirmedLimit: Int64? = nil) async throws -> DeezerAuthorizedSourceBytes {
         try Task.checkCancellation()
         let media = try prepare(descriptor,approvedHosts:approvedHosts)
         let config = URLSessionConfiguration.ephemeral
@@ -1892,10 +1902,14 @@ enum DeezerAuthorizedMediaTransport {
         defer { session.invalidateAndCancel() }
         let (bytes,response) = try await session.bytes(for:media.request)
         let expected = try validate(response,for:media)
+        // Known lengths are checked before copying the response body.
+        try requireConsent(bytes:expected,unconfirmedLimit:unconfirmedLimit)
         let writer = try DeezerFiniteAudioWriter(format:media.format)
         var chunk = Data()
+        var received: Int64 = 0
         chunk.reserveCapacity(64 * 1024)
         for try await byte in bytes {
+            received += 1
             chunk.append(byte)
             if chunk.count == 64 * 1024 {
                 try writer.append(chunk)
@@ -1904,6 +1918,9 @@ enum DeezerAuthorizedMediaTransport {
         }
         if !chunk.isEmpty { try writer.append(chunk) }
         try Task.checkCancellation()
+        // Unknown-length bodies remain bounded by the writer. Prompt with
+        // the actual length before persisting, rather than a guessed size.
+        try requireConsent(bytes:received,unconfirmedLimit:unconfirmedLimit)
         return .init(staged:try writer.finish(expected:expected))
     }
 }
@@ -2016,9 +2033,11 @@ struct DeezerSourceTransportScope: Sendable {
         try DeezerAuthorizedMediaTransport.prepare(descriptor,approvedHosts:hosts(source:source,descriptor:descriptor))
     }
 
-    func acquire(source: DeezerAutomaticSource, descriptor: DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes {
+    func acquire(source: DeezerAutomaticSource, descriptor: DeezerPlaybackDescriptor,
+                 unconfirmedLimit: Int64? = nil) async throws -> DeezerAuthorizedSourceBytes {
         try Task.checkCancellation()
-        return try await DeezerAuthorizedMediaTransport.acquire(descriptor,approvedHosts:hosts(source:source,descriptor:descriptor))
+        return try await DeezerAuthorizedMediaTransport.acquire(descriptor,
+            approvedHosts:hosts(source:source,descriptor:descriptor),unconfirmedLimit:unconfirmedLimit)
     }
 }
 

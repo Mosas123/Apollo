@@ -24,6 +24,13 @@ struct PodcastIndexFeed: Decodable, Sendable {
     let artwork: String?
     let itunesId: Int?
     let feedUrl: String?
+    // Podcast Index exposes the RSS address as "url"; accept feedUrl for
+    // compatibility with older responses and other directory projections.
+    let url: String?
+
+    var rssURL: URL? {
+        (url ?? feedUrl).flatMap(URL.init(string:))
+    }
 
     var artworkURL: URL? {
         (artwork ?? image).flatMap(URL.init(string:))

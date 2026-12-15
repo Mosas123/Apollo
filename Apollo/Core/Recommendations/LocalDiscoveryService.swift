@@ -2,8 +2,7 @@ import Foundation
 
 /// Local recommendations from the learned taste profile — used when the AI is
 /// off (or returns nothing). Artists come from YouTube Music's "related
-/// artists"; podcasts from Podcast Index trending / iTunes, validated against
-/// real YouTube Music episodes.
+/// artists"; podcasts from Podcast Index trending / iTunes and publisher RSS feeds.
 @MainActor
 enum LocalDiscoveryService {
     // MARK: - Artists
@@ -60,81 +59,88 @@ enum LocalDiscoveryService {
 
     // MARK: - Podcasts
 
+    /// Native RSS directory results. Neither provider requires matching a
+    /// podcast to a YouTube Music episode, and no credentials are embedded.
     static func podcasts(limit: Int = 8) async -> [YTItem] {
+        guard limit > 0 else { return [] }
         if let client = PodcastIndexClient.fromSettings(),
-           let feeds = try? await client.trending(max:limit + 4) {
-            var seen = Set<String>()
-            let shows: [YTItem] = feeds.compactMap { feed in
-                guard let title = feed.title, !title.isEmpty,
-                      let raw = feed.feedUrl, let url = URL(string:raw),
-                      let id = PodcastRSSIdentity.showID(url), seen.insert(id).inserted else { return nil }
-                return .podcast(PodcastItem(browseId:id,title:title,author:feed.displayAuthor,
-                                            thumbnailUrl:feed.artworkURL?.absoluteString))
-            }
+           let feeds = try? await client.trending(max:min(limit + 4,60)) {
+            let shows = podcastItems(feeds:feeds)
             if !shows.isEmpty { return Array(shows.prefix(limit)) }
         }
-        let names = await podcastNames(limit: limit + 4)
+        var terms = TasteProfileStore.shared.topArtists(limit:2)
+        terms += TasteProfileStore.shared.topGenres(limit:3)
+        terms += ["music","culture","comedy","news"]
         var items: [YTItem] = []
         var seen = Set<String>()
-
-        for name in names {
-            guard let raw = try? await SearchService.shared.search(query: name) else { continue }
-            let episode = SearchParser.parseSearchResults(from: raw)
-                .flatMap(\.items)
-                .compactMap { item -> EpisodeItem? in
-                    if case .episode(let episode) = item { return episode }
-                    return nil
-                }
-                .first
-            if let episode, seen.insert(episode.videoId).inserted {
-                items.append(.episode(episode))
+        for term in terms {
+            guard !Task.isCancelled else { return [] }
+            let rows = await iTunesPodcasts(term:term,limit:6)
+            for row in rows where seen.insert(row.browseId).inserted {
+                items.append(.podcast(row))
+                if items.count >= limit { return items }
             }
-            if items.count >= limit { break }
         }
         return items
     }
 
-    private static func podcastNames(limit: Int) async -> [String] {
+    /// Shared directory entry point for the native podcast search screen.
+    /// Music search and matching remain independent of these results.
+    static func searchPodcasts(_ query: String, limit: Int = 20) async -> [YTItem] {
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !term.isEmpty, limit > 0 else { return [] }
+        let bounded = min(limit,60)
         if let client = PodcastIndexClient.fromSettings(),
-           let feeds = try? await client.trending(max: 20) {
-            let names = Array(feeds.compactMap(\.title).prefix(limit))
-            if !names.isEmpty { return names }
+           let feeds = try? await client.search(term,max:bounded) {
+            let shows = podcastItems(feeds:feeds)
+            if !shows.isEmpty { return Array(shows.prefix(bounded)) }
         }
+        guard !Task.isCancelled else { return [] }
+        return await iTunesPodcasts(term:term,limit:bounded).map(YTItem.podcast)
+    }
 
-        // iTunes fallback, seeded by the taste profile plus broad topics.
-        var terms = TasteProfileStore.shared.topArtists(limit: 2)
-        terms += TasteProfileStore.shared.topGenres(limit: 3)
-        terms += ["music", "culture", "comedy", "news"]
-
-        var names: [String] = []
+    private static func podcastItems(feeds: [PodcastIndexFeed]) -> [YTItem] {
         var seen = Set<String>()
-        for term in terms {
-            let results = await iTunesPodcastNames(term: term, limit: 6)
-            for name in results where seen.insert(name.lowercased()).inserted {
-                names.append(name)
-            }
-            if names.count >= limit { break }
+        return feeds.compactMap { feed in
+            guard let title = feed.title, !title.isEmpty,
+                  let url = feed.rssURL, let id = PodcastRSSIdentity.showID(url),
+                  seen.insert(id).inserted else { return nil }
+            return .podcast(PodcastItem(browseId:id,title:title,author:feed.displayAuthor,
+                                       thumbnailUrl:feed.artworkURL?.absoluteString))
         }
-        return names
     }
 
     private struct ITunesPodcastResponse: Decodable {
-        struct Result: Decodable { let collectionName: String? }
+        struct Result: Decodable {
+            let collectionName: String?
+            let artistName: String?
+            let feedUrl: String?
+            let artworkUrl600: String?
+        }
         let results: [Result]?
     }
 
-    private static func iTunesPodcastNames(term: String, limit: Int) async -> [String] {
-        var components = URLComponents(string: "https://itunes.apple.com/search")
+    private static func iTunesPodcasts(term: String, limit: Int) async -> [PodcastItem] {
+        var components = URLComponents(string:"https://itunes.apple.com/search")
         components?.queryItems = [
-            URLQueryItem(name: "term", value: term),
-            URLQueryItem(name: "media", value: "podcast"),
-            URLQueryItem(name: "limit", value: "\(limit)")
+            URLQueryItem(name:"term",value:term),
+            URLQueryItem(name:"entity",value:"podcast"),
+            URLQueryItem(name:"limit",value:"\(min(60,max(1,limit)))"),
+            URLQueryItem(name:"country",value:Locale.current.region?.identifier.lowercased() ?? "us")
         ]
-        guard let url = components?.url,
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let decoded = try? JSONDecoder().decode(ITunesPodcastResponse.self, from: data) else {
-            return []
+        guard let url = components?.url else { return [] }
+        var request = URLRequest(url:url)
+        request.timeoutInterval = 8
+        guard let (data,response) = try? await URLSession.shared.data(for:request),
+              !Task.isCancelled, let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(ITunesPodcastResponse.self,from:data) else { return [] }
+        var seen = Set<String>()
+        return (decoded.results ?? []).compactMap { result in
+            guard let title = result.collectionName, !title.isEmpty,
+                  let raw = result.feedUrl, let feed = URL(string:raw),
+                  let id = PodcastRSSIdentity.showID(feed), seen.insert(id).inserted else { return nil }
+            return PodcastItem(browseId:id,title:title,author:result.artistName,thumbnailUrl:result.artworkUrl600)
         }
-        return (decoded.results ?? []).compactMap(\.collectionName).filter { !$0.isEmpty }
     }
 }
