@@ -717,7 +717,7 @@ final class HandoffRig {
             }
             try await test("same-song reselection generates a distinct lifetime") {
                 let r = try HandoffRig(), state = DeezerPlaybackSelectionState()
-                func snapshot() -> CatalogueAddonResolutionContext {
+                @MainActor func snapshot() -> CatalogueAddonResolutionContext {
                     state.snapshot(revision:1,enabledKeys:["a"],mode:.auto,preferHiRes:false,preferAtmos:false)
                 }
                 try state.begin(r.selected)
