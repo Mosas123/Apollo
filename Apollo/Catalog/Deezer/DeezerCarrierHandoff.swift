@@ -1139,7 +1139,8 @@ enum DeezerOwnedAudioError: Error, Equatable {
     case invalidSize, modifiedAsset, alreadyConsumed
 }
 
-final class DeezerOwnedAudioLease {
+// All stored fields are immutable; the file is read-only after construction.
+final class DeezerOwnedAudioLease: @unchecked Sendable {
     let url: URL
     private let directory: URL
     private let digest: SHA256.Digest
@@ -1147,7 +1148,7 @@ final class DeezerOwnedAudioLease {
     fileprivate let format: DeezerOwnedAudioFormat
 
     fileprivate init(bytes: Data, format: DeezerOwnedAudioFormat) throws {
-        guard (32...(32 * 1024 * 1024)).contains(bytes.count) else { throw DeezerOwnedAudioError.invalidSize }
+        guard (32...DeezerAuthorizedMediaTransport.maximumBytes(for:format)).contains(bytes.count) else { throw DeezerOwnedAudioError.invalidSize }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,
             attributes:[.posixPermissions:0o700])
@@ -1166,6 +1167,14 @@ final class DeezerOwnedAudioLease {
         self.format = format
     }
 
+    fileprivate init(directory: URL, url: URL, size: Int, digest: SHA256.Digest, format: DeezerOwnedAudioFormat) {
+        self.directory = directory
+        self.url = url
+        self.size = size
+        self.digest = digest
+        self.format = format
+    }
+
     deinit { try? FileManager.default.removeItem(at:directory) }
 
     fileprivate func verify() throws {
@@ -1174,8 +1183,17 @@ final class DeezerOwnedAudioLease {
         guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == size else {
             throw DeezerOwnedAudioError.modifiedAsset
         }
-        let bytes = try Data(contentsOf:url)
-        guard bytes.count == size, SHA256.hash(data:bytes) == digest else {
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        var count = 0
+        while let chunk = try handle.read(upToCount:64 * 1024), !chunk.isEmpty {
+            try Task.checkCancellation()
+            count += chunk.count
+            guard count <= size else { throw DeezerOwnedAudioError.modifiedAsset }
+            hash.update(data:chunk)
+        }
+        guard count == size, hash.finalize() == digest else {
             throw DeezerOwnedAudioError.modifiedAsset
         }
     }
@@ -1266,9 +1284,86 @@ extension DeezerOwnedAudioHandoff {
 /// URL rewriting, decryption, disk cache or fallback is installed here.
 /// The source adapter must enforce its own transport/provenance and size
 /// bounds before returning. Staging verifies the same bytes used by playback.
-struct DeezerAuthorizedSourceBytes {
-    let bytes: Data
+struct DeezerAuthorizedSourceBytes: Sendable {
+    private let bytes: Data?
+    private let staged: DeezerOwnedAudioLease?
     let format: DeezerOwnedAudioFormat
+
+    init(bytes: Data, format: DeezerOwnedAudioFormat) {
+        self.bytes = bytes
+        self.staged = nil
+        self.format = format
+    }
+
+    fileprivate init(staged: DeezerOwnedAudioLease) {
+        self.bytes = nil
+        self.staged = staged
+        self.format = staged.format
+    }
+
+    fileprivate func makeLease() throws -> DeezerOwnedAudioLease {
+        if let staged { return staged }
+        guard let bytes else { throw DeezerOwnedAudioError.modifiedAsset }
+        return try DeezerOwnedAudioLease(bytes:bytes,format:format)
+    }
+}
+
+/// Single-owner temporary file writer. Only a successfully finished object
+/// transfers directory ownership to the read-only lease. No persistent cache.
+final class DeezerFiniteAudioWriter {
+    private let directory: URL
+    private let url: URL
+    private let format: DeezerOwnedAudioFormat
+    private let handle: FileHandle
+    private var hash = SHA256()
+    private var count = 0
+    private var finished = false
+    private var transferred = false
+
+    init(format: DeezerOwnedAudioFormat) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false,
+            attributes:[.posixPermissions:0o700])
+        let url = directory.appendingPathComponent("owned").appendingPathExtension(format.rawValue)
+        do {
+            try Data().write(to:url,options:.withoutOverwriting)
+            self.handle = try FileHandle(forWritingTo:url)
+        } catch {
+            try? FileManager.default.removeItem(at:directory)
+            throw error
+        }
+        self.directory = directory
+        self.url = url
+        self.format = format
+    }
+
+    deinit {
+        try? handle.close()
+        if !transferred { try? FileManager.default.removeItem(at:directory) }
+    }
+
+    func append(_ chunk: Data) throws {
+        try Task.checkCancellation()
+        guard !finished else { throw DeezerOwnedAudioError.alreadyConsumed }
+        guard chunk.count <= DeezerAuthorizedMediaTransport.maximumBytes(for:format) - count else {
+            throw DeezerAuthorizedMediaTransportError.oversized
+        }
+        try handle.write(contentsOf:chunk)
+        hash.update(data:chunk)
+        count += chunk.count
+    }
+
+    func finish(expected: Int64) throws -> DeezerOwnedAudioLease {
+        try Task.checkCancellation()
+        guard !finished else { throw DeezerOwnedAudioError.alreadyConsumed }
+        finished = true
+        try DeezerAuthorizedMediaTransport.finish(count:count,expected:expected,format:format)
+        try handle.close()
+        try FileManager.default.setAttributes([.posixPermissions:0o400],ofItemAtPath:url.path)
+        let lease = DeezerOwnedAudioLease(directory:directory,url:url,size:count,digest:hash.finalize(),format:format)
+        transferred = true
+        return lease
+    }
 }
 
 /// Full-object acquisition for explicitly authorized finite audio only.
@@ -1286,6 +1381,10 @@ struct DeezerAuthorizedMediaRequest {
 
 enum DeezerAuthorizedMediaTransport {
     static let maximumBytes = 32 * 1024 * 1024
+
+    static func maximumBytes(for format: DeezerOwnedAudioFormat) -> Int {
+        format == .flac ? 128 * 1024 * 1024 : maximumBytes
+    }
 
     static func format(for mime: String) throws -> DeezerOwnedAudioFormat {
         switch mime.split(separator:";",maxSplits:1).first?
@@ -1339,7 +1438,7 @@ enum DeezerAuthorizedMediaTransport {
             throw DeezerAuthorizedMediaTransportError.invalidResponse
         }
         let length = http.expectedContentLength
-        guard length <= Int64(maximumBytes) else { throw DeezerAuthorizedMediaTransportError.oversized }
+        guard length <= Int64(maximumBytes(for:media.format)) else { throw DeezerAuthorizedMediaTransportError.oversized }
         return length
     }
 
@@ -1347,8 +1446,8 @@ enum DeezerAuthorizedMediaTransport {
         guard count >= 0, count < maximumBytes else { throw DeezerAuthorizedMediaTransportError.oversized }
     }
 
-    static func finish(count: Int, expected: Int64) throws {
-        guard count <= maximumBytes else { throw DeezerAuthorizedMediaTransportError.oversized }
+    static func finish(count: Int, expected: Int64, format: DeezerOwnedAudioFormat = .m4a) throws {
+        guard count <= maximumBytes(for:format) else { throw DeezerAuthorizedMediaTransportError.oversized }
         guard count >= 32, expected < 0 || Int64(count) == expected else {
             throw DeezerAuthorizedMediaTransportError.incomplete
         }
@@ -1371,14 +1470,19 @@ enum DeezerAuthorizedMediaTransport {
         defer { session.invalidateAndCancel() }
         let (bytes,response) = try await session.bytes(for:media.request)
         let expected = try validate(response,for:media)
-        var data = Data()
+        let writer = try DeezerFiniteAudioWriter(format:media.format)
+        var chunk = Data()
+        chunk.reserveCapacity(64 * 1024)
         for try await byte in bytes {
-            try checkAppend(count:data.count)
-            data.append(byte)
+            chunk.append(byte)
+            if chunk.count == 64 * 1024 {
+                try writer.append(chunk)
+                chunk.removeAll(keepingCapacity:true)
+            }
         }
+        if !chunk.isEmpty { try writer.append(chunk) }
         try Task.checkCancellation()
-        try finish(count:data.count,expected:expected)
-        return .init(bytes:data,format:media.format)
+        return .init(staged:try writer.finish(expected:expected))
     }
 }
 
@@ -1437,7 +1541,7 @@ private final class DeezerOwnedSourceStaging {
         guard lease == nil else { throw DeezerOwnedAudioError.alreadyConsumed }
         let payload = try await acquire(descriptor)
         try Task.checkCancellation()
-        let asset = try DeezerOwnedAudioLease(bytes:payload.bytes,format:payload.format)
+        let asset = try payload.makeLease()
         let observed = try asset.observe()
         lease = asset
         return .init(probeID:ticket.probeID,attemptID:ticket.attemptID,carrierID:ticket.carrierID,

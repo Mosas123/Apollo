@@ -1272,7 +1272,42 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerAuthorizedMediaTransportError.outsideScope {}
             }
-            print("D3.4B + owned provider composition PASS: 99/99 cases")
+            try await test("disk writer retains exact bytes and rejects repeated finish") {
+                let bytes = m4aAAC
+                let writer = try DeezerFiniteAudioWriter(format:.m4a)
+                try writer.append(Data(bytes.prefix(40)))
+                try writer.append(Data(bytes.dropFirst(40)))
+                let lease = try writer.finish(expected:Int64(bytes.count))
+                try check(try Data(contentsOf:lease.url) == bytes)
+                do {
+                    _ = try writer.finish(expected:Int64(bytes.count))
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.alreadyConsumed {}
+                do {
+                    try writer.append(Data([1]))
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.alreadyConsumed {}
+            }
+            try await test("finite FLAC length cap expands without widening AAC or accepting incomplete files") {
+                let flac = 128 * 1024 * 1024
+                let aac = 32 * 1024 * 1024
+                try check(DeezerAuthorizedMediaTransport.maximumBytes(for:.flac) == flac &&
+                          DeezerAuthorizedMediaTransport.maximumBytes(for:.m4a) == aac)
+                try DeezerAuthorizedMediaTransport.finish(count:flac,expected:Int64(flac),format:.flac)
+                for (format,count) in [(DeezerOwnedAudioFormat.flac,flac+1),(.m4a,aac+1)] {
+                    do {
+                        try DeezerAuthorizedMediaTransport.finish(count:count,expected:Int64(count),format:format)
+                        throw HandoffLabError.assertion
+                    } catch DeezerAuthorizedMediaTransportError.oversized {}
+                }
+                let writer = try DeezerFiniteAudioWriter(format:.flac)
+                try writer.append(Data(repeating:0,count:64))
+                do {
+                    _ = try writer.finish(expected:65)
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.incomplete {}
+            }
+            print("D3.4B + owned provider composition PASS: 101/101 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
