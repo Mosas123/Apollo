@@ -111,6 +111,7 @@ def main():
     )
     integration_files = {
         "build_ipa.sh",
+        ".github/workflows/portable-library-csv-checks.yml",
         ".github/workflows/station-policy-checks.yml",
         "Apollo/Audio/Equalizer.swift",
         "Apollo/Audio/QueueView.swift",
