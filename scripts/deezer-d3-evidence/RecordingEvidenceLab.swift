@@ -32,14 +32,33 @@ actor Recorder {
                 let s = try DeezerCatalogueUIMapper.song(from: e.catalogueTrack)
                 try check(s.catalogID == e.catalogueID && s.videoId == e.catalogueID && s.isrc == e.isrc && s.duration == 240, "projection")
                 try check(s.artists.map(\.name) == ["JACKBOYS","Sheck Wes","Travis Scott"] && s.albumId == "deezer:album:7" && s.recordingPreference == .albumAudio, "projection credits")
-                try check(TextMatch.spotifySharesPerformer(s.artists.map(\.name), ["Sheck Wes - Topic"]), "existing strict carrier rule")
-                try check(!TextMatch.spotifySharesPerformer(s.artists.map(\.name), ["Producer"]), "nonperformer")
+                let request = e.carrierRequest
+                let featured = CatalogueCarrierCandidate(playbackID:"abcdefghijk",
+                    title:request.title, performers:["Sheck Wes - Topic"], album:request.album,
+                    durationSeconds:request.durationSeconds, isrc:request.isrc,
+                    explicit:request.explicit, kind:.studioAudio)
+                guard case .success(let accepted) = CatalogueCarrierMatching.evaluate(request, featured) else {
+                    throw EvidenceLabError.assertion("verified featured performer")
+                }
+                try check(!accepted.matchedPrimary && accepted.catalogueID == e.catalogueID, "secondary credit retains identity")
+                let producer = CatalogueCarrierCandidate(playbackID:"abcdefghijk",
+                    title:request.title, performers:["Producer"], album:request.album,
+                    durationSeconds:request.durationSeconds, isrc:request.isrc,
+                    explicit:request.explicit, kind:.studioAudio)
+                guard case .failure(.performerMismatch) = CatalogueCarrierMatching.evaluate(request, producer) else {
+                    throw EvidenceLabError.assertion("nonperformer must be rejected")
+                }
             }
             try await test("atomic band names are not split into performers") {
                 let t = try parse(#"{"id":9,"title":"Song","artist":{"id":2,"name":"Earth, Wind & Fire"},"contributors":[{"id":3,"name":"Guest","role":"Featured"},{"id":3,"name":"Guest","role":"Main"}]}"#)
                 let e = try DeezerRecordingEvidence(detail: t, expectedID: 9)
                 try check(e.performers.map(\.name) == ["Earth, Wind & Fire","Guest"], "atomic credits")
-                try check(!TextMatch.spotifySharesPerformer(e.performers.map(\.name), ["Earth"]), "not split")
+                let partialName = CatalogueCarrierCandidate(playbackID:"abcdefghijk",
+                    title:e.matchingTitle, performers:["Earth"], album:nil,
+                    durationSeconds:nil, isrc:nil, explicit:nil, kind:.studioAudio)
+                guard case .failure(.performerMismatch) = CatalogueCarrierMatching.evaluate(e.carrierRequest, partialName) else {
+                    throw EvidenceLabError.assertion("atomic band credit must not be split")
+                }
             }
             try await test("version metadata enters existing recording checks") {
                 let t = try parse(#"{"id":9,"title":"Song","title_version":"Live","artist":{"id":2,"name":"Artist"}}"#)
