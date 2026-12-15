@@ -3167,6 +3167,10 @@ extension PlayerController {
                 )
             }
         }
+        // This dedicated renderer has no prepared successor. Only the app
+        // queue may change its selection; never publish engine-advance
+        // callbacks from the isolated owned-asset route.
+        if ownedCatalogue != nil { backend.onTrackChange = nil }
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
         let apoloBegan = Date()
         // The watchdog must cover the load itself: a slow asset track lookup
@@ -3210,6 +3214,14 @@ extension PlayerController {
                     isAtmos: isAtmos,
                     externalID: videoId
                 )
+            }
+            if ownedCatalogue != nil,
+               (Task.isCancelled || NowPlaying.shared.videoId != videoId ||
+                selectionGeneration != NowPlaying.shared.playbackGeneration) {
+                if apoloIsActive, apoloGeneration == generation, apoloBackend === backend {
+                    deactivateApoloPlayback()
+                }
+                return
             }
             guard apoloIsActive, apoloGeneration == generation,
                   apoloBackend === backend,
@@ -3315,6 +3327,14 @@ extension PlayerController {
                 "APOLO_BETA active kind=\(isLiveRadio ? "radio" : "audio") videoId=\(videoId ?? "nil")"
             )
         } catch {
+            if ownedCatalogue != nil,
+               (Task.isCancelled || NowPlaying.shared.videoId != videoId ||
+                selectionGeneration != NowPlaying.shared.playbackGeneration) {
+                if apoloIsActive, apoloGeneration == generation, apoloBackend === backend {
+                    deactivateApoloPlayback()
+                }
+                return
+            }
             guard apoloIsActive, apoloGeneration == generation else { return }
             Log.player.error("APOLO_BETA load failed \(EclipseResolutionDiagnostic.classify(error).message)")
             fallbackFromApolo(url: url, videoId: videoId, generation: generation)

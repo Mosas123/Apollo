@@ -142,6 +142,13 @@ def main():
             raw = "    /// Simulator diagnostic only: sample the actual dedicated renderer.\n    func ownedQueueSmokeSample() -> (id: String, position: Double, duration: Double, playing: Bool, paused: Bool)? {\n        guard DeezerOwnedEngineSmoke.isQueueRequested, apoloIsActive,\n              let backend = apoloBackend, backend.ownsCatalogueAsset,\n              let id = backend.currentExternalID else { return nil }\n        let playing: Bool\n        let paused: Bool\n        if case .playing = backend.state { playing = true } else { playing = false }\n        if case .paused = backend.state { paused = true } else { paused = false }\n        return (id,backend.currentTime,backend.duration,playing,paused)\n    }\n\n".encode()
             assert current.count(raw) == 1, "Unexpected simulator renderer diagnostic change"
             current = current.replace(raw, b"")
+            for addition, count in [
+                ("        // This dedicated renderer has no prepared successor. Only the app\n        // queue may change its selection; never publish engine-advance\n        // callbacks from the isolated owned-asset route.\n        if ownedCatalogue != nil { backend.onTrackChange = nil }\n", 1),
+                ("            if ownedCatalogue != nil,\n               (Task.isCancelled || NowPlaying.shared.videoId != videoId ||\n                selectionGeneration != NowPlaying.shared.playbackGeneration) {\n                if apoloIsActive, apoloGeneration == generation, apoloBackend === backend {\n                    deactivateApoloPlayback()\n                }\n                return\n            }\n", 2),
+            ]:
+                raw = addition.encode()
+                assert current.count(raw) == count, "Unexpected Deezer owned-renderer lifecycle change"
+                current = current.replace(raw, b"")
             for after, before in controller_owned_replacements:
                 assert current.count(after.encode()) == 1, "Unexpected Deezer controller change"
                 current = current.replace(after.encode(), before.encode())

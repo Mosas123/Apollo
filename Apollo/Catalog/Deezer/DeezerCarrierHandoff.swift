@@ -1310,7 +1310,7 @@ enum DeezerOwnedEngineSmoke {
         guard let intent = DeezerQueuePlaybackIntent(requestedID:requestedID,
             activeID:now.videoId,selectedID:selected.videoId,selectedCatalogueID:selected.catalogID,
             generation:intentGeneration,index:now.queueIndex) else { throw Failure.identityChanged }
-        func owns() -> Bool {
+        @MainActor func owns() -> Bool {
             guard !Task.isCancelled, now.queueSongs.indices.contains(now.queueIndex) else { return false }
             let row = now.queueSongs[now.queueIndex]
             return intent.owns(activeID:now.videoId,selectedID:row.videoId,selectedCatalogueID:row.catalogID,
@@ -1363,7 +1363,7 @@ enum DeezerOwnedEngineSmoke {
         }
         let rows = try [queueFixtureSong(id:9),queueFixtureSong(id:10),queueFixtureSong(id:9)]
         let keys = rows.map(\.videoId)
-        func waitForPlaying(index: Int, generation: Int, after: Double = 0) async throws -> Double {
+        @MainActor func waitForPlaying(index: Int, generation: Int, after: Double = 0) async throws -> Double {
             let clock = ContinuousClock()
             let deadline = clock.now.advanced(by:.seconds(8))
             while clock.now < deadline {
