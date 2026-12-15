@@ -1271,8 +1271,74 @@ enum DeezerOwnedEngineSmoke {
         #endif
     }
 
+    /// Both launch flags are needed. The ordinary app and physical device
+    /// cannot obtain synthetic playback through the production queue.
+    static var isQueueRequested: Bool {
+        #if targetEnvironment(simulator)
+        return isRequested && ProcessInfo.processInfo.arguments.contains("--deezer-main-queue-smoke")
+        #else
+        return false
+        #endif
+    }
+
     enum Failure: Error {
         case notEnabled, noPCMBuffer, identityChanged, clockDidNotAdvance
+    }
+
+    static func queueFixtureSong(id: Int64) throws -> SongItem {
+        try DeezerCatalogueUIMapper.song(from:queueFixtureEvidence(id:id).catalogueTrack)
+    }
+
+    private static func queueFixtureEvidence(id: Int64) throws -> DeezerRecordingEvidence {
+        guard id == 9 || id == 10 else { throw Failure.identityChanged }
+        let json = """
+        {"id":\(id),"title":"Apollo Local Test Tone \(id)","duration":12,"explicit_lyrics":false,"artist":{"id":2,"name":"Apollo Lab"},"album":{"id":7,"title":"Synthetic Fixtures"}}
+        """
+        let detail = try DeezerDetailParser.parse(DeezerTrackDetail.self,data:Data(json.utf8),expectedID:id)
+        return try DeezerRecordingEvidence(detail:detail,expectedID:id)
+    }
+
+    /// Main queue -> PlaybackManager -> typed controller -> dedicated
+    /// renderer. Synthetic data only. Not a provider or download fallback.
+    static func playQueueFixture(requestedID: String, intentGeneration: Int) async throws -> PlaybackResult {
+        guard isQueueRequested else { throw Failure.notEnabled }
+        let now = NowPlaying.shared
+        guard now.queueSongs.indices.contains(now.queueIndex),
+              let rawID = DeezerPlaybackBoundary.trackID(requestedID),
+              now.playbackGeneration == intentGeneration else { throw CancellationError() }
+        let selected = now.queueSongs[now.queueIndex]
+        guard let intent = DeezerQueuePlaybackIntent(requestedID:requestedID,
+            activeID:now.videoId,selectedID:selected.videoId,selectedCatalogueID:selected.catalogID,
+            generation:intentGeneration,index:now.queueIndex) else { throw Failure.identityChanged }
+        func owns() -> Bool {
+            guard !Task.isCancelled, now.queueSongs.indices.contains(now.queueIndex) else { return false }
+            let row = now.queueSongs[now.queueIndex]
+            return intent.owns(activeID:now.videoId,selectedID:row.videoId,selectedCatalogueID:row.catalogID,
+                               generation:now.playbackGeneration,index:now.queueIndex)
+        }
+        let evidence = try queueFixtureEvidence(id:rawID)
+        let song = try DeezerCatalogueUIMapper.song(from:evidence.catalogueTrack)
+        guard selected.title == song.title, selected.duration == song.duration, owns() else { throw Failure.identityChanged }
+        let context = CatalogueAddonResolutionContext(catalogueID:song.videoId,selectionGeneration:UUID(),
+            configurationRevision:0,enabledKeys:[],mode:.auto,preferHiRes:false,preferAtmos:false)
+        let carrier = CatalogueCarrierCandidate(playbackID:"AAAAAAAAAAA",title:song.title,
+            performers:["Apollo Lab"],album:"Synthetic Fixtures",durationSeconds:12,
+            isrc:nil,explicit:false,kind:.studioAudio)
+        let match = try CatalogueCarrierMatching.evaluate(evidence.carrierRequest,carrier).get()
+        let prepared = DeezerIndependentCandidateHandoff(catalogueSong:song,carrier:match,
+            context:context,attemptID:UUID())
+        let bytes = try makeOwnedTone()
+        let handoff = try await DeezerMediaAdmission.inspectOwnedIndependent(prepared,bytes:bytes,format:.m4a,
+            current:{ context },now:{ Date() })
+        guard owns() else { throw CancellationError() }
+        try await PlayerController.shared.playOwnedCatalogue(handoff,current:context,intentGeneration:intentGeneration)
+        guard owns(), let url = now.currentStreamURL else { throw CancellationError() }
+        // Return a transient result only; no upgrade cache, remote token or
+        // queue row replacement with the synthetic carrier.
+        return PlaybackResult(streamUrl:url,itag:0,mimeType:"audio/mp4",bitrate:0,
+            audioQuality:"local",videoId:song.videoId,title:song.title,author:song.artistNamesDisplay,
+            duration:song.duration,expiresInSeconds:0,clientName:"deezer-simulator-fixture",
+            musicVideoType:nil,hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
     }
 
     static func run() async throws -> String {

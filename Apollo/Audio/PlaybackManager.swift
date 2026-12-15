@@ -2075,8 +2075,13 @@ actor PlaybackManager {
         }
         guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
         if catalogueRoute != .other {
-            // Dedicated Deezer entry remains fail-closed until authorized
-            // source and same-media admission can drive the main player.
+            // Only the explicit synthetic simulator fixture has a source.
+            // Production remains fail-closed; never enter a legacy resolver.
+            if case .catalogueTrack = catalogueRoute, addonRecoveryTicket == nil,
+               addonRecoveryQuality == nil, await DeezerOwnedEngineSmoke.isQueueRequested {
+                return try await DeezerOwnedEngineSmoke.playQueueFixture(
+                    requestedID:videoId,intentGeneration:intentGeneration)
+            }
             throw MusicCatalogError.unavailableTrack
         }
         // Instant local downloads replace outgoing playback directly in `play()`.

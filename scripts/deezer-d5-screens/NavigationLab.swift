@@ -80,6 +80,25 @@ import Foundation
             DeezerPlaybackBoundary.primaryRoute(requestedID:"AAAAAAAAAAA",activeID:"AAAAAAAAAAA",
                 selectedID:"AAAAAAAAAAA",selectedCatalogueID:nil) == .other
         }
-        print("D5.1C + main entry PASS: 13/13 cases")
+        check("canonical queue intent rejects stale generation and repeated position") {
+            guard let intent = DeezerQueuePlaybackIntent(requestedID:"deezer:track:9",
+                activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
+                generation:7,index:0) else { return false }
+            return intent.owns(activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
+                generation:7,index:0) &&
+                !intent.owns(activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
+                generation:8,index:0) &&
+                !intent.owns(activeID:"deezer:track:9",selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:9",
+                generation:7,index:1)
+        }
+        check("queue intent rejects carrier and missing or conflicting canonical selection") {
+            DeezerQueuePlaybackIntent(requestedID:"AAAAAAAAAAA",activeID:"AAAAAAAAAAA",selectedID:"AAAAAAAAAAA",
+                selectedCatalogueID:"deezer:track:9",generation:7,index:0) == nil &&
+            DeezerQueuePlaybackIntent(requestedID:"deezer:track:9",activeID:"deezer:track:9",selectedID:nil,
+                selectedCatalogueID:nil,generation:7,index:0) == nil &&
+            DeezerQueuePlaybackIntent(requestedID:"deezer:track:9",activeID:"deezer:track:9",selectedID:"deezer:track:9",
+                selectedCatalogueID:"deezer:track:10",generation:7,index:0) == nil
+        }
+        print("D5.1C + main entry + queue intent PASS: 15/15 cases")
     }
 }

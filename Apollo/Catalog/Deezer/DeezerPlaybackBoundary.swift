@@ -58,3 +58,30 @@ enum DeezerPlaybackBoundary {
         route(playbackID: playbackID, catalogueID: catalogueID) != .other
     }
 }
+
+
+/// Snapshot of one canonical queue selection. Repeated recordings are
+/// independent positions. A repeated ID in a newer generation cannot take
+/// ownership of the earlier load.
+struct DeezerQueuePlaybackIntent: Equatable, Sendable {
+    let catalogueID: String
+    let generation: Int
+    let index: Int
+
+    init?(requestedID: String, activeID: String?, selectedID: String?,
+          selectedCatalogueID: String?, generation: Int, index: Int) {
+        guard index >= 0, activeID == requestedID, selectedID == requestedID,
+              case .catalogueTrack = DeezerPlaybackBoundary.primaryRoute(
+                requestedID:requestedID,activeID:activeID,selectedID:selectedID,
+                selectedCatalogueID:selectedCatalogueID) else { return nil }
+        catalogueID = requestedID
+        self.generation = generation
+        self.index = index
+    }
+
+    func owns(activeID: String?, selectedID: String?, selectedCatalogueID: String?,
+              generation: Int, index: Int) -> Bool {
+        self == Self(requestedID:catalogueID,activeID:activeID,selectedID:selectedID,
+                     selectedCatalogueID:selectedCatalogueID,generation:generation,index:index)
+    }
+}
