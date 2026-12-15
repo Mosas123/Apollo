@@ -106,7 +106,7 @@ enum NativeLabError: Error { case assertion(String) }
                     (.podcastDetail,"/podcast/9"),
                     (.episodeDetail,"/episode/9"),
                     (.isrcLookup,"/track/isrc:USSM12503074"),
-                    (.upcLookup,"/album/upc:036000291452"),
+                    (.upcLookup,"/album/upc:0036000291452"),
                     (.chartTracks,"/chart/0/tracks"),
                     (.chartAlbums,"/chart/0/albums"),
                     (.chartArtists,"/chart/0/artists"),
@@ -131,8 +131,12 @@ enum NativeLabError: Error { case assertion(String) }
                 ]
                 try check(Set(examples.map { $0.0 }) == Set(DeezerNativeEndpoint.allCases),"all families")
                 for (endpoint,path) in examples {
-                    try check(DeezerNativeEndpoint.classify(path) == endpoint,"route classification")
+                    try check(DeezerNativeEndpoint.classify(path) == endpoint,"route classification: \(endpoint) \(path)")
                 }
+                let normalized = try DeezerExactCode.upc("036000291452").request()
+                try check(normalized.url?.path == "/album/upc:0036000291452","canonical UPC path")
+                try DeezerNativeTransportPolicy.validateScope(normalized,allowed:[.upcLookup])
+                try check(DeezerNativeEndpoint.classify("/album/upc:036000291452") == nil,"raw UPC is not a canonical route")
                 var invalid = request
                 invalid.setValue("fixture",forHTTPHeaderField:"Authorization")
                 do { try DeezerNativeTransportPolicy.validateScope(invalid,allowed:[.searchTracks]); throw NativeLabError.assertion("invalid request") }
