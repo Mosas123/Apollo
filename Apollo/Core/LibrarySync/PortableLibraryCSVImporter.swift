@@ -231,12 +231,8 @@ struct PortableLibraryCSVImporter: Sendable {
                 row.append(field)
                 field = ""
                 closedQuote = false
-            } else if ch == "\n" {
+            } else if Self.isRecordBreak(ch) {
                 try appendRow()
-            } else if ch == "\r" {
-                if index + 1 >= chars.count || chars[index + 1] != "\n" {
-                    try appendRow()
-                }
             } else if ch == "\"" && field.isEmpty && !closedQuote {
                 quoted = true
             } else if closedQuote && ch != " " && ch != "\t" {
@@ -252,8 +248,14 @@ struct PortableLibraryCSVImporter: Sendable {
         return records
     }
 
+    // Swift Character groups CRLF into one extended grapheme cluster.
+    // Only treat it as a row break outside quoted fields; preserve field bytes.
+    private static func isRecordBreak(_ ch: Character) -> Bool {
+        ch == "\n" || ch == "\r" || ch == "\r\n"
+    }
+
     private static func detectDelimiter(_ text: String) -> Character {
-        let header = String(text.prefix(4_096).split(separator: "\n", maxSplits: 1).first ?? "")
+        let header = String(text.prefix(4_096).prefix { !Self.isRecordBreak($0) })
         let candidates: [Character] = [",", ";", "\t"]
         let counts = candidates.map { delimiter in
             var quoted = false

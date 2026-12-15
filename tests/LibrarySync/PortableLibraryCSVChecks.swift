@@ -89,6 +89,17 @@ struct PortableLibraryCSVChecks {
             destinationAccountID: "profile-A"
         )
         precondition(fourth.rows.map { $0.item.title } == ["Café", "Héroes"])
+        precondition(fourth.rows.map(\.artist) == ["Beyoncé", "David Bowie"])
+
+        // Header-only delimiter detection, quoted CRLF preserved, and mixed
+        // record endings accepted without modifying the original file hash.
+        let mixed = "title;artist\r\n\"Song, with, commas\";\"Artist\r\nGuest\"\rNext;Other\nFinal;Last"
+        let mixedRows = try parser.parse(data: Data(mixed.utf8),
+            fileName: "Mixed.csv", destinationAccountID: "profile-A", importAsPlaylist: false)
+        precondition(mixedRows.rows.map { $0.item.title } == ["Song, with, commas", "Next", "Final"])
+        precondition(mixedRows.rows.map(\.artist) == ["Artist\r\nGuest", "Other", "Last"])
+        precondition(mixedRows.rows.map(\.position) == [0, 1, 2])
+        print("PASS: BOM, CRLF, CR, LF and quoted CRLF")
 
         func rejected(_ expected: PortableLibraryFileError, _ data: Data) {
             do {
