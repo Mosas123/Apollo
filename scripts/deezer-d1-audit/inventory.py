@@ -111,15 +111,24 @@ def main():
         "        // Dispatch the exact selected row before local files, cache or any\n        // legacy provider. A catalogue identity is not a playback carrier.\n        let catalogueRoute = await MainActor.run {\n            let now = NowPlaying.shared\n            let selected = now.queueSongs.indices.contains(now.queueIndex)\n                ? now.queueSongs[now.queueIndex] : nil\n            return DeezerPlaybackBoundary.primaryRoute(requestedID:videoId,\n                activeID:now.videoId, selectedID:selected?.videoId,\n                selectedCatalogueID:selected?.catalogID)\n        }\n        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }\n        if catalogueRoute != .other {\n            // Dedicated Deezer entry remains fail-closed until authorized\n            // source and same-media admission can drive the main player.\n            throw MusicCatalogError.unavailableTrack\n        }\n",
         "        // A cached carrier is not proof of a Deezer recording. Until the\n        // dedicated path is enabled, never prepare it through legacy gapless.\n        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:next.videoId,catalogueID:next.catalogID) else { return nil }\n",
     ]
+    backend_asset_additions = [
+        "    // Dedicated catalogue backend retains its admitted file through load,\n    // playback, stop and any pending operations. Never reuse this slot for\n    // a second asset; the controller must retire this backend as a unit.\n    private var ownedCatalogueAsset: DeezerOwnedPlaybackAsset?\n",
+        "    /// Actual application adapter for an already authorized, inspected\n    /// local asset. The normal controller must provide a dedicated fresh\n    /// backend and own selection generation, audio session and failure.\n    /// This method never chooses another source or falls back to MPV.\n    func loadOwnedCatalogue(_ handoff: DeezerOwnedAudioHandoff,\n                            current: CatalogueAddonResolutionContext, now: Date) async throws {\n        guard ownedCatalogueAsset == nil, currentExternalID == nil else {\n            throw DeezerOwnedAudioError.alreadyConsumed\n        }\n        let asset = try handoff.consumePlaybackAsset(current:current,now:now)\n        try asset.verifyForLoad(current:current,now:now)\n        ownedCatalogueAsset = asset\n        try await load(audioURL:asset.url,title:asset.song.title,\n                       artist:asset.song.artistNamesDisplay,album:asset.song.album,\n                       sourceMIMEType:asset.mimeType,externalID:asset.song.videoId)\n        try Task.checkCancellation()\n        guard currentExternalID == asset.song.videoId else {\n            throw DeezerMediaAdmissionError.staleContext\n        }\n    }\n\n",
+    ]
     for file in sorted(GAPLESS_PATHS):
         current = Path(file).read_bytes()
+        if file == "Apollo/Audio/Apolo/ApoloAudioBackend.swift":
+            for addition in backend_asset_additions:
+                raw = addition.encode()
+                assert current.count(raw) == 1, "Unexpected Deezer backend asset change"
+                current = current.replace(raw, b"")
         if file == "Apollo/Audio/PlaybackManager.swift":
             for addition in playback_entry_additions:
                 raw = addition.encode()
                 assert current.count(raw) == 1, "Unexpected Deezer playback entry change"
                 current = current.replace(raw, b"")
         assert current == git("show", GAPLESS_BASE + ":" + file), f"Gapless file changed after reconciliation: {file}"
-    print("PASS pinned gapless reconstructed exactly; only two Deezer entry guards")
+    print("PASS pinned gapless reconstructed exactly; Deezer entry guards and dedicated backend asset additions only")
     unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS]
     assert not unexpected, f"Unexpected changed paths since S5 base: {unexpected}"
     guard_only = {

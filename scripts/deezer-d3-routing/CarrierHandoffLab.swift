@@ -998,7 +998,28 @@ final class HandoffRig {
                         current:{r.context},now:{r.now})
                 }
             }
-            print("D3.4B + D5.3C.3B.1-B.12 PASS: 85/85 cases")
+            try await test("player asset retains verified local bytes and canonical metadata") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                let bytes = try generatedOwnedAAC()
+                let bound = try await DeezerMediaAdmission.inspectOwnedIndependent(p,bytes:bytes,format:.m4a,
+                    current:{r.context},now:{r.now})
+                let asset = try bound.consumePlaybackAsset(current:r.context,now:r.now)
+                try asset.verifyForLoad(current:r.context,now:r.now)
+                try check(asset.song.videoId == "deezer:track:9" && asset.mimeType == "audio/mp4" &&
+                    asset.observed.codec == .aac)
+                let actual = try Data(contentsOf:asset.url)
+                try check(actual == bytes)
+                do {
+                    _ = try bound.consumePlaybackAsset(current:r.context,now:r.now)
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.alreadyConsumed {}
+                r.change(generation:true)
+                do {
+                    try asset.verifyForLoad(current:r.context,now:r.now)
+                    throw HandoffLabError.assertion
+                } catch DeezerMediaAdmissionError.staleContext {}
+            }
+            print("D3.4B + D5.3C.3B + player asset PASS: 86/86 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

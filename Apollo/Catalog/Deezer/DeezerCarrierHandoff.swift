@@ -1189,6 +1189,47 @@ final class DeezerOwnedAudioHandoff {
     }
 }
 
+/// A consumed local asset carries the same admitted bytes, canonical
+/// metadata and observed format. Retain it for the renderer lifetime,
+/// including any retired asynchronous renderer operation.
+@MainActor
+final class DeezerOwnedPlaybackAsset {
+    let song: SongItem
+    let observed: DeezerObservedAudio
+    let mimeType: String
+    private let admission: DeezerAdmittedMedia
+    private let lease: DeezerOwnedAudioLease
+
+    var url: URL { lease.url }
+
+    fileprivate init(song: SongItem, lease: DeezerOwnedAudioLease,
+                     observed: DeezerObservedAudio, admission: DeezerAdmittedMedia) {
+        self.song = song
+        self.lease = lease
+        self.observed = observed
+        self.admission = admission
+        switch lease.format {
+        case .flac: mimeType = "audio/flac"
+        case .m4a: mimeType = "audio/mp4"
+        case .aac: mimeType = "audio/aac"
+        case .caf: mimeType = "audio/x-caf"
+        }
+    }
+
+    func verifyForLoad(current: CatalogueAddonResolutionContext, now: Date) throws {
+        try admission.revalidate(current:current,now:now)
+        try lease.verify()
+    }
+}
+
+extension DeezerOwnedAudioHandoff {
+    func consumePlaybackAsset(current: CatalogueAddonResolutionContext, now: Date) throws -> DeezerOwnedPlaybackAsset {
+        try consume(current:current,now:now) { song,lease,observed in
+            .init(song:song,lease:lease,observed:observed,admission:admission)
+        }
+    }
+}
+
 extension DeezerMediaAdmission {
     /// Explicit trusted offline caller only. These local bytes are not
     /// evidence that any provider served the recording.

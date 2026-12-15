@@ -19,6 +19,10 @@ final class ApoloAudioBackend {
         managesSystemMediaControls: false,
         managesAudioSession: false
     )
+    // Dedicated catalogue backend retains its admitted file through load,
+    // playback, stop and any pending operations. Never reuse this slot for
+    // a second asset; the controller must retire this backend as a unit.
+    private var ownedCatalogueAsset: DeezerOwnedPlaybackAsset?
     private let seekSignal = OSAllocatedUnfairLock(initialState: SeekSignalState())
     private let rendererPCMRevision = OSAllocatedUnfairLock(initialState: UInt64(0))
 
@@ -125,6 +129,27 @@ final class ApoloAudioBackend {
             isAtmos: isAtmos,
             externalID: externalID
         )
+    }
+
+    /// Actual application adapter for an already authorized, inspected
+    /// local asset. The normal controller must provide a dedicated fresh
+    /// backend and own selection generation, audio session and failure.
+    /// This method never chooses another source or falls back to MPV.
+    func loadOwnedCatalogue(_ handoff: DeezerOwnedAudioHandoff,
+                            current: CatalogueAddonResolutionContext, now: Date) async throws {
+        guard ownedCatalogueAsset == nil, currentExternalID == nil else {
+            throw DeezerOwnedAudioError.alreadyConsumed
+        }
+        let asset = try handoff.consumePlaybackAsset(current:current,now:now)
+        try asset.verifyForLoad(current:current,now:now)
+        ownedCatalogueAsset = asset
+        try await load(audioURL:asset.url,title:asset.song.title,
+                       artist:asset.song.artistNamesDisplay,album:asset.song.album,
+                       sourceMIMEType:asset.mimeType,externalID:asset.song.videoId)
+        try Task.checkCancellation()
+        guard currentExternalID == asset.song.videoId else {
+            throw DeezerMediaAdmissionError.staleContext
+        }
     }
 
     /// Continuous internet radio: do not use the finite-file `load` path.
