@@ -10,8 +10,7 @@ struct PodcastAudioMatch: Sendable {
     let artworkURL: URL?
 }
 
-/// Resolves a Spotify podcast episode to the publisher's public RSS enclosure.
-/// Spotify never provides the audio; the RSS does.
+/// Resolves a podcast episode to the publisher's public RSS audio enclosure.
 actor PodcastAudioResolver {
     static let shared = PodcastAudioResolver()
 

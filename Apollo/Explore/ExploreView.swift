@@ -274,7 +274,7 @@ private struct MoodDetailView: View {
                     if !Task.isCancelled { deezerFailed = true }
                 }
             } else if deezerDetails != nil {
-                // No Spotify/legacy fallback from an injected catalogue.
+                // No alternate catalogue fallback from an injected catalogue.
                 deezerFailed = true
             } else {
                 sections = await ExploreViewModel.loadMoodDetail(mood)

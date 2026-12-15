@@ -395,6 +395,12 @@ def main():
     }
     def before_detail_dispatch(file):
         source = historical_source(file).decode("utf-8")
+        if file == "Apollo/Explore/ExploreView.swift":
+            assert source.count("// No alternate catalogue fallback from an injected catalogue.") == 1, f"Unexpected comment cleanup: {file}"
+            source = source.replace("// No alternate catalogue fallback from an injected catalogue.", "// No Spotify/legacy fallback from an injected catalogue.")
+        if file == "Apollo/Networking/Models/YTItem.swift":
+            assert source.count("/// Original catalogue identity, distinct from any playable carrier ID.") == 1, f"Unexpected comment cleanup: {file}"
+            source = source.replace("/// Original catalogue identity, distinct from any playable carrier ID.", "/// Original catalogue identity when the item came from Spotify. The\n    /// playable `videoId` may later be replaced by an audio carrier.")
         if file == "Apollo/Detail/AlbumDetailView.swift":
             for after, before, count in [
                 ("        let url = DeezerNavigation.shareURL(album.browseId,kind:.album) {\n            guard !album.browseId.contains(\":\") else { return nil }\n            return URL(string:\"https://music.youtube.com/browse/\\(album.browseId)\")\n        }", "        let url = SpotifyCatalogID.shareURL(for: album.browseId)\n            ?? URL(string: \"https://music.youtube.com/browse/\\(album.browseId)\")", 1),

@@ -55,7 +55,7 @@ enum DeezerApolloMapper {
     }
 }
 
-// Music search only. No Spotify fallback, no app activation, no native default.
+// Music search only. No alternate catalogue fallback or native default.
 // Serial requests obey the unified client's shared admission policy. Failure of
 // any requested section is explicit; no silently empty section on error.
 struct DeezerApolloSearchAdapter: CatalogSearching {

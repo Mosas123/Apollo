@@ -304,8 +304,7 @@ struct SongItem: Codable, Hashable {
     /// persisted queue snapshots keep decoding; nil means `.music`.
     var contentKind: ContentKind?
 
-    /// Original catalogue identity when the item came from Spotify. The
-    /// playable `videoId` may later be replaced by an audio carrier.
+    /// Original catalogue identity, distinct from any playable carrier ID.
     var catalogID: String?
 
     /// Recording ISRC when the catalog or an enricher knows it.
