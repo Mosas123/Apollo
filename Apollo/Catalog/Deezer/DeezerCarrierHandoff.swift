@@ -2035,7 +2035,26 @@ extension DeezerIndependentAudioPreparation {
         resolveAddon: @MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt,
         acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
     ) async throws -> DeezerOwnedAudioHandoff {
-        try await selectOwned(selected:selected,expected:expected,current:current,now:now,
+        let prepared = try await selectPreparedFromProviders(selected:selected,expected:expected,
+            current:current,now:now,allowedSources:allowedSources,
+            searchApolloTube:searchApolloTube,searchJioSaavn:searchJioSaavn,searchAddon:searchAddon,
+            resolveAddon:resolveAddon)
+        return try await consumePreparedOwned(prepared,selected:selected,expected:expected,current:current,now:now,
+            resolveIndependent:resolveIndependent,acquire:acquire)
+    }
+
+    /// One typed provider adapter path for both streaming and finite acquisition.
+    func selectPreparedFromProviders(
+        selected: SongItem, expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        allowedSources: Set<DeezerAutomaticSource>? = nil,
+        searchApolloTube: @MainActor (String, Int) async throws -> [SearchSection],
+        searchJioSaavn: @MainActor (String, Int) async throws -> [MusicCatalogTrack],
+        searchAddon: @MainActor (String, String, Int) async throws -> [AddonTrack],
+        resolveAddon: @MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt
+    ) async throws -> DeezerPreparedAudioSelection {
+        try await selectPrepared(selected:selected,expected:expected,current:current,now:now,
             allowedSources:allowedSources,searchIndependent:{ source,request,limit in
                 let query = try DeezerIndependentSourceAdapter.query(request)
                 switch source {
@@ -2052,7 +2071,29 @@ extension DeezerIndependentAudioPreparation {
                 let rows = try await searchAddon(key,DeezerIndependentSourceAdapter.query(request),limit)
                 try Task.checkCancellation()
                 return rows
-            },resolveIndependent:resolveIndependent,resolveAddon:resolveAddon,acquire:acquire)
+            },resolveAddon:resolveAddon)
+    }
+
+    /// Resolve a scoped candidate without downloading or decoding any media.
+    func selectStreamingFromProviders(
+        selected: SongItem, expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        scope: DeezerSourceTransportScope,
+        searchApolloTube: @MainActor (String, Int) async throws -> [SearchSection],
+        searchJioSaavn: @MainActor (String, Int) async throws -> [MusicCatalogTrack],
+        searchAddon: @MainActor (String, String, Int) async throws -> [AddonTrack],
+        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
+        resolveAddon: @MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt
+    ) async throws -> DeezerScopedStreamCandidate {
+        let allowed = Set(scope.approvedHostsBySource.filter { !$0.value.isEmpty }.keys)
+        let prepared = try await selectPreparedFromProviders(selected:selected,expected:expected,
+            current:current,now:now,allowedSources:allowed,
+            searchApolloTube:searchApolloTube,searchJioSaavn:searchJioSaavn,searchAddon:searchAddon,
+            resolveAddon:resolveAddon)
+        _ = try validate(selected,expected:expected,current:current)
+        return try await prepared.prepareStreamingCandidate(scope:scope,current:current,now:now,
+            resolveIndependent:resolveIndependent)
     }
 
     /// Resolve metadata and actual bytes for one source at a time. An
@@ -2073,6 +2114,18 @@ extension DeezerIndependentAudioPreparation {
         let prepared = try await selectPrepared(selected:selected,expected:expected,current:current,
             now:now,allowedSources:allowedSources,searchIndependent:searchIndependent,
             searchAddon:searchAddon,resolveAddon:resolveAddon)
+        return try await consumePreparedOwned(prepared,selected:selected,expected:expected,current:current,now:now,
+            resolveIndependent:resolveIndependent,acquire:acquire)
+    }
+
+    private func consumePreparedOwned(
+        _ prepared: DeezerPreparedAudioSelection,
+        selected: SongItem, expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
+        acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
+    ) async throws -> DeezerOwnedAudioHandoff {
         _ = try validate(selected,expected:expected,current:current)
         switch prepared {
         case .addon(let source, let p):

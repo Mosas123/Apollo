@@ -1338,6 +1338,44 @@ final class HandoffRig {
                 let asset = try handoff.consumePlaybackAsset(current:r.context,now:r.now)
                 try check(attempted == [.addon("a"),.jioSaavn,.apolloTube] && asset.song.videoId == r.selected.videoId)
             }
+            try await test("typed streaming selection reuses provider matching without owned acquisition") {
+                let r = try HandoffRig()
+                r.change(mode:.auto)
+                let fixture = PreparationFixture()
+                var row = r.selected
+                row.videoId = "AAAAAAAAAAA"
+                row.catalogID = nil
+                row.musicVideoType = "MUSIC_VIDEO_TYPE_ATV"
+                let carrier = row
+                let scope = DeezerSourceTransportScope(approvedHostsBySource:[.apolloTube:["example.invalid"]])
+                let stream = try await fixture.preparation.selectStreamingFromProviders(selected:r.selected,
+                    expected:r.context,current:{r.context},now:{r.now},scope:scope,
+                    searchApolloTube:{ query,limit in
+                        try check(query.contains("JACKBOYS") && limit == 50)
+                        return [.init(title:"Songs",items:[.song(carrier)])]
+                    },searchJioSaavn:{_,_ in throw HandoffLabError.assertion},
+                    searchAddon:{_,_,_ in throw HandoffLabError.assertion},
+                    resolveIndependent:{ id in
+                        try check(id.playbackID == "AAAAAAAAAAA")
+                        return tubeResult()
+                    },resolveAddon:{_ in throw HandoffLabError.assertion})
+                let evidenceRequests = await fixture.calls
+                try check(stream.song.videoId == r.selected.videoId &&
+                    stream.source == .apolloTube && stream.expectedCodec == .opus && evidenceRequests == 1)
+                do {
+                    _ = try await fixture.preparation.selectStreamingFromProviders(selected:r.selected,
+                        expected:r.context,current:{r.context},now:{r.now},
+                        scope:.init(approvedHostsBySource:[:]),
+                        searchApolloTube:{_,_ in throw HandoffLabError.assertion},
+                        searchJioSaavn:{_,_ in throw HandoffLabError.assertion},
+                        searchAddon:{_,_,_ in throw HandoffLabError.assertion},
+                        resolveIndependent:{_ in throw HandoffLabError.assertion},
+                        resolveAddon:{_ in throw HandoffLabError.assertion})
+                    throw HandoffLabError.assertion
+                } catch DeezerAutomaticSourceError.noEligibleSource {}
+                let finalRequests = await fixture.calls
+                try check(finalRequests == 1)
+            }
             try await test("typed provider boundary rejects oversized rows without fallback or media retrieval") {
                 let r = try HandoffRig()
                 r.change(mode:.off)
@@ -1465,7 +1503,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 107/107 cases")
+            print("D3.4B + owned provider composition PASS: 108/108 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
