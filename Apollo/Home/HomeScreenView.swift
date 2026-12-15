@@ -180,7 +180,7 @@ struct HomeScreenView: View {
                             .padding(.horizontal)
                     }
 
-                    Text(viewModel.usesDeezerCatalogue ? "Music metadata from Deezer · Independent audio sources" : "Catalogue data from Spotify · Audio by YouTube")
+                    Text("Music metadata from Deezer · Independent audio sources")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity)

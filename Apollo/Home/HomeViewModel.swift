@@ -175,39 +175,7 @@ final class HomeViewModel {
         mergeSections()
     }
 
-    private func ensureQuickPicksAvailable(generation: Int) async {
-        guard SettingsStore.shared.showQuickPicks else { return }
-        var attempts = 0
-        while attempts < 3,
-              generation == loadGeneration,
-              !hasQuickPicksServerSection(),
-              !isLoadingMore,
-              let continuation = homePage?.continuation {
-            attempts += 1
-            isLoadingMore = true
-            do {
-                let json = try await InnerTubeClient.apolloShared.browse(continuation: continuation).value
-                guard let (newSections, next) = HomePageParser.parseContinuationSections(from: json) else {
-                    isLoadingMore = false
-                    break
-                }
-                homePage?.sections.append(contentsOf: newSections)
-                homePage?.continuation = next
-                mergeSections()
-                isLoadingMore = false
-            } catch {
-                isLoadingMore = false
-                break
-            }
-        }
-    }
-
-    private func hasQuickPicksServerSection() -> Bool {
-        homePage?.sections.contains { section in
-            if case .quickPicks = mapServerSection(section, index: 0) { return true }
-            return false
-        } ?? false
-    }
+    // Legacy quick-pick pagination removed; canonical shelves already provide their own results.
 
     // Remote home and enrichment are handled by the canonical composition.
 
@@ -220,7 +188,7 @@ final class HomeViewModel {
     func loadCategoryFeed(_ category: ContentCategory) async {
         guard category == .podcast || category == .audiobook else { return }
         guard categoryFeeds[category] == nil else { return }
-        // Nonmusic discovery needs its own provider. Never use Spotify here.
+        // Nonmusic discovery needs its own provider.
         categoryFeeds[category] = (homePage?.sections ?? []).filter { $0.category == category }
     }
 

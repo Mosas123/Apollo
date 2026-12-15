@@ -69,6 +69,13 @@ def main():
         for legacy in ("SpotifyCatalogProvider", "SpotifyCatalogMapper", "SpotifyHomeService"):
             assert legacy not in source, f"Legacy screen provider returned: {path}: {legacy}"
     print("PASS clean screen catalogue anchors; legacy Spotify providers absent")
+    for path in ("Apollo/Catalog/Spotify/SpotifyHomeService.swift", "Apollo/Radio/SpotifyStationSource.swift"):
+        assert not Path(path).exists(), f"Deleted provider returned: {path}"
+    for file in files:
+        source = Path(file).read_text(encoding="utf-8")
+        for legacy in ("SpotifyHomeService", "SpotifyStationSource", "SpotifyStationSnapshot"):
+            assert not re.search(r"\b" + legacy + r"\b", source), f"Removed provider referenced: {file}: {legacy}"
+    print("PASS obsolete home and station providers removed")
     changed = git("diff", "--name-only", "-z", BASE, "HEAD").decode().split("\0")
     allowed = (
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
@@ -120,6 +127,9 @@ def main():
         "Apollo/Catalog/CatalogEnricher.swift",
         "Apollo/Catalog/CatalogIdentity.swift",
         "Apollo/Radio/RadioPoolBuilder.swift",
+        "Apollo/Core/Metadata/ArtistImageResolver.swift",
+        "Apollo/Catalog/Spotify/SpotifyHomeService.swift",
+        "Apollo/Radio/SpotifyStationSource.swift",
         "Apollo/Core/Recommendations/SurpriseMeService.swift",
         "Apollo/Core/Recommendations/ForYouService.swift",
         "Apollo/Catalog/CombinedDiscoveryService.swift",
@@ -289,6 +299,25 @@ def main():
     }
     def before_detail_dispatch(file):
         source = Path(file).read_text(encoding="utf-8")
+        if file == "Apollo/Home/HomeViewModel.swift":
+            for after, before in [
+                ("// Nonmusic discovery needs its own provider.", "// Nonmusic discovery needs its own provider. Never use Spotify here."),
+                ("    // Legacy quick-pick pagination removed; canonical shelves already provide their own results.\n\n", "    private func ensureQuickPicksAvailable(generation: Int) async {\n        guard SettingsStore.shared.showQuickPicks else { return }\n        var attempts = 0\n        while attempts < 3,\n              generation == loadGeneration,\n              !hasQuickPicksServerSection(),\n              !isLoadingMore,\n              let continuation = homePage?.continuation {\n            attempts += 1\n            isLoadingMore = true\n            do {\n                let json = try await InnerTubeClient.apolloShared.browse(continuation: continuation).value\n                guard let (newSections, next) = HomePageParser.parseContinuationSections(from: json) else {\n                    isLoadingMore = false\n                    break\n                }\n                homePage?.sections.append(contentsOf: newSections)\n                homePage?.continuation = next\n                mergeSections()\n                isLoadingMore = false\n            } catch {\n                isLoadingMore = false\n                break\n            }\n        }\n    }\n\n    private func hasQuickPicksServerSection() -> Bool {\n        homePage?.sections.contains { section in\n            if case .quickPicks = mapServerSection(section, index: 0) { return true }\n            return false\n        } ?? false\n    }\n\n"),
+            ]:
+                assert source.count(after) == 1, f"Unexpected obsolete screen cleanup: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Home/HomeScreenView.swift":
+            for after, before in [
+                ("Text(\"Music metadata from Deezer · Independent audio sources\")", "Text(viewModel.usesDeezerCatalogue ? \"Music metadata from Deezer · Independent audio sources\" : \"Catalogue data from Spotify · Audio by YouTube\")"),
+            ]:
+                assert source.count(after) == 1, f"Unexpected obsolete screen cleanup: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Search/SearchView.swift":
+            for after, before in [
+                ("                // No alternate remote music catalogue.\n", "                if viewModel.isFallbackMode {\n                    Text(\"Spotify is unavailable · showing fallback sources\")\n                        .font(.caption)\n                        .foregroundStyle(.secondary)\n                        .padding(.horizontal, 20)\n                        .padding(.bottom, 8)\n                }\n"),
+            ]:
+                assert source.count(after) == 1, f"Unexpected obsolete screen cleanup: {file}"
+                source = source.replace(after, before)
         if file == "Apollo/Home/HomeViewModel.swift":
             for after, before in [
                 ("    // No legacy remote personalization dependency.\n", "    private let personalization = PersonalizationService.shared\n"),

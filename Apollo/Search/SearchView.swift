@@ -303,13 +303,7 @@ struct SearchView: View {
                         .padding(.horizontal, 20)
                         .padding(.bottom, 8)
                 }
-                if viewModel.isFallbackMode {
-                    Text("Spotify is unavailable · showing fallback sources")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 8)
-                }
+                // No alternate remote music catalogue.
                 if !viewModel.availableFilters.isEmpty {
                     filterChips
                 }
