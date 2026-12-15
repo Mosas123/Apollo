@@ -1124,7 +1124,70 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerAuthorizedMediaTransportError.oversized {}
             }
-            print("D3.4B + owned provider composition PASS: 92/92 cases")
+            try await test("automatic source order respects off, CD and lossless preferences") {
+                let r = try HandoffRig()
+                for mode in [MusicQualityMode.cd,.lossless] {
+                    r.change(mode:mode)
+                    let sources = try DeezerIndependentAudioPreparation.orderedSources(r.context)
+                    try check(sources == [.addon("a")])
+                }
+                r.change(mode:.off)
+                let off = try DeezerIndependentAudioPreparation.orderedSources(r.context)
+                try check(off == [.apolloTube])
+                r.change(mode:.auto)
+                let auto = try DeezerIndependentAudioPreparation.orderedSources(r.context)
+                try check(auto == [.addon("a"),.jioSaavn,.apolloTube])
+            }
+            try await test("automatic selection advances only past no match and returns canonical owned audio") {
+                let r = try HandoffRig()
+                r.change(mode:.auto)
+                let fixture = PreparationFixture()
+                let bytes = try generatedOwnedAAC()
+                var attempted: [DeezerAutomaticSource] = []
+                let handoff = try await fixture.preparation.selectOwned(selected:r.selected,
+                    expected:r.context,current:{r.context},now:{r.now},
+                    searchIndependent:{ source,_,_ in
+                        switch source {
+                        case .jioSaavn: attempted.append(.jioSaavn); return []
+                        case .apolloTube: attempted.append(.apolloTube); return [candidate()]
+                        }
+                    },searchAddon:{ key,_,_ in attempted.append(.addon(key)); return [] },
+                    resolveIndependent:{_ in tubeResult(mime:"audio/mp4")},
+                    resolveAddon:{_ in throw HandoffLabError.assertion},
+                    acquire:{ source,_ in
+                        try check(source == .apolloTube)
+                        return .init(bytes:bytes,format:.m4a)
+                    })
+                let asset = try handoff.consumePlaybackAsset(current:r.context,now:r.now)
+                try check(attempted == [.addon("a"),.jioSaavn,.apolloTube] &&
+                    asset.song.videoId == r.selected.videoId)
+            }
+            try await test("automatic selection stops on provider failure and stale selection") {
+                let r = try HandoffRig()
+                r.change(mode:.auto)
+                let fixture = PreparationFixture()
+                var calls = 0
+                for stale in [false,true] {
+                    do {
+                        _ = try await fixture.preparation.selectOwned(selected:r.selected,
+                            expected:r.context,current:{r.context},now:{r.now},
+                            searchIndependent:{_,_,_ in calls += 1; throw HandoffLabError.assertion },
+                            searchAddon:{_,_,_ in
+                                if stale { r.change(generation:true); return [] }
+                                throw DeezerAuthorizedMediaTransportError.invalidResponse
+                            },resolveIndependent:{_ in throw HandoffLabError.assertion},
+                            resolveAddon:{_ in throw HandoffLabError.assertion},
+                            acquire:{_,_ in throw HandoffLabError.assertion})
+                        throw HandoffLabError.assertion
+                    } catch DeezerAuthorizedMediaTransportError.invalidResponse {
+                        try check(!stale)
+                    } catch DeezerIndependentPreparationError.staleContext {
+                        try check(stale)
+                    }
+                }
+                try check(calls == 0)
+            }
+            print("D3.4B + owned provider composition PASS: 95/95 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

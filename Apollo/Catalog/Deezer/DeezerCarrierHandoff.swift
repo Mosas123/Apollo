@@ -820,6 +820,26 @@ final class DeezerAppAudioSelection {
             preferAtmos:settings.preferAtmos)
     }
 
+    /// Actual app-side selection composition. Source adapters are supplied
+    /// by an authorized caller, never synthesized from untrusted URLs.
+    func selectOwned(
+        _ song: SongItem, loader: DeezerRecordingEvidenceLoader,
+        expected: CatalogueAddonResolutionContext,
+        searchIndependent: @MainActor (DeezerIndependentSource, CatalogueRecordingRequest, Int) async throws -> [CatalogueCarrierCandidate],
+        searchAddon: @MainActor (String, CatalogueRecordingRequest, Int) async throws -> [AddonTrack],
+        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
+        acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
+    ) async throws -> DeezerOwnedAudioHandoff {
+        try Task.checkCancellation()
+        guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail) else { throw CatalogError.unsupported }
+        guard current() == expected else { throw CatalogueAddonResolutionError.staleContext }
+        return try await DeezerIndependentAudioPreparation(loader:loader).selectOwned(
+            selected:song,expected:expected,current:{ self.current() },now:{ Date() },
+            searchIndependent:searchIndependent,searchAddon:searchAddon,
+            resolveIndependent:resolveIndependent,resolveAddon:{ try await self.resolveSelectedAddon($0) },
+            acquire:acquire)
+    }
+
     /// Actual app-side composition of the selected canonical row with one
     /// eligible addon track. Keep the existing authorization gate closed.
     /// No UI/player caller and no new provider search or transport.
@@ -1438,6 +1458,84 @@ extension DeezerMediaAdmission {
                 try await staging.stage(ticket,descriptor:.addon(stream),acquire:acquire,now:now)
             })
         return try staging.finish(.addon(offer),admission:offer.admission,current:current(),now:now())
+    }
+}
+
+/// Automatic source ordering uses existing quality preferences. This is
+/// not a provider permission or a reason to retry a denied request.
+enum DeezerAutomaticSource: Equatable, Sendable {
+    case addon(String), jioSaavn, apolloTube
+}
+
+enum DeezerAutomaticSourceError: Error, Equatable {
+    case noEligibleSource, tooManyAddons, ambiguousAddon, unexpectedSource
+}
+
+@MainActor
+extension DeezerIndependentAudioPreparation {
+    static func orderedSources(_ context: CatalogueAddonResolutionContext) throws -> [DeezerAutomaticSource] {
+        if context.mode == .off { return [.apolloTube] }
+        guard context.enabledKeys.count <= 8 else { throw DeezerAutomaticSourceError.tooManyAddons }
+        var sources = context.enabledKeys.sorted().map { DeezerAutomaticSource.addon($0) }
+        if !context.mode.prefersLossless && !context.policy.allowAtmos {
+            sources += [.jioSaavn,.apolloTube]
+        }
+        return sources
+    }
+
+    /// Resolve metadata and actual bytes for one source at a time. An
+    /// explicit no-match can advance to another allowed source. Transport,
+    /// authorization, quality, ambiguity and cancellation errors propagate.
+    /// The injected adapters must enforce permission independently.
+    func selectOwned(
+        selected: SongItem, expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        searchIndependent: @MainActor (DeezerIndependentSource, CatalogueRecordingRequest, Int) async throws -> [CatalogueCarrierCandidate],
+        searchAddon: @MainActor (String, CatalogueRecordingRequest, Int) async throws -> [AddonTrack],
+        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
+        resolveAddon: @MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt,
+        acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
+    ) async throws -> DeezerOwnedAudioHandoff {
+        _ = try validate(selected,expected:expected,current:current)
+        let sources = try Self.orderedSources(expected)
+        guard !sources.isEmpty else { throw DeezerAutomaticSourceError.noEligibleSource }
+        let recording = try await evidence(selected,expected:expected,current:current)
+        for source in sources {
+            _ = try validate(selected,expected:expected,current:current)
+            switch source {
+            case .addon(let key):
+                let rows = try await searchAddon(key,recording.carrierRequest,Self.candidateLimit)
+                _ = try validate(selected,expected:expected,current:current)
+                guard rows.count <= Self.candidateLimit else { throw DeezerIndependentPreparationError.tooManyCandidates }
+                guard rows.allSatisfy({ $0.installationKey == key }) else {
+                    throw DeezerAutomaticSourceError.unexpectedSource
+                }
+                let eligible = rows.filter {
+                    CatalogueAddonShortlist.metadataEvidence(for:recording.carrierRequest,track:$0) != nil
+                }
+                if eligible.isEmpty { continue }
+                guard eligible.count == 1, let track = eligible.first else {
+                    throw DeezerAutomaticSourceError.ambiguousAddon
+                }
+                let p = try await prepareAddon(selected:selected,track:track,expected:expected,
+                    current:current,now:now,exchange:resolveAddon)
+                return try await DeezerMediaAdmission.inspectOwnedResolvedAddon(p,current:current,now:now,
+                    acquire:{ descriptor in try await acquire(source,descriptor) })
+            case .jioSaavn, .apolloTube:
+                let independent: DeezerIndependentSource = source == .jioSaavn ? .jioSaavn : .apolloTube
+                let p: DeezerIndependentCandidateHandoff
+                do {
+                    p = try await prepare(selected:selected,source:independent,expected:expected,current:current,
+                        search:{ request,limit in try await searchIndependent(independent,request,limit) })
+                } catch DeezerIndependentPreparationError.noMatch {
+                    continue
+                }
+                return try await DeezerMediaAdmission.inspectOwnedResolvedIndependent(p,current:current,now:now,
+                    resolve:resolveIndependent,acquire:{ descriptor in try await acquire(source,descriptor) })
+            }
+        }
+        throw DeezerAutomaticSourceError.noEligibleSource
     }
 }
 
