@@ -1,8 +1,8 @@
 import Foundation
 
 /// AI recommendations: the model suggests from the listener's profile and each
-/// suggestion is validated against YouTube Music before it's shown — the same
-/// pattern Nuvio uses with TMDB, adapted to music. Two separate shelves:
+/// music suggestion is validated against the canonical Deezer catalogue before
+/// it's shown. Two separate shelves:
 /// songs ("For You") and new artists ("Artistas para ti"). Cached, built lazily.
 @MainActor
 enum ForYouService {
@@ -22,6 +22,7 @@ enum ForYouService {
     // MARK: - Songs
 
     static func musicSongs(force: Bool = false) async -> [SongItem] {
+        guard DeezerNativeTransport.sharedCatalogue != nil else { return [] }
         if !force, let cached = cachedSongs, Date().timeIntervalSince(cached.date) < ttl {
             return cached.songs
         }
@@ -49,10 +50,10 @@ enum ForYouService {
 
         var songs: [SongItem] = []
         var seen = Set<String>()
-        let batchSize = 4
+        let batchSize = 1
         var start = 0
-        while start < suggestions.count, songs.count < 15 {
-            let end = min(start + batchSize, suggestions.count)
+        while start < min(suggestions.count,20), songs.count < 15, !Task.isCancelled {
+            let end = min(start + batchSize, min(suggestions.count,20))
             let batch = suggestions[start..<end]
             let resolved = await withTaskGroup(of: SongItem?.self) { group -> [SongItem] in
                 for suggestion in batch {
@@ -84,6 +85,7 @@ enum ForYouService {
     // MARK: - Artists
 
     static func artists(force: Bool = false) async -> [ArtistItem] {
+        guard DeezerNativeTransport.sharedCatalogue != nil else { return [] }
         if !force, let cached = cachedArtists, Date().timeIntervalSince(cached.date) < ttl {
             return cached.artists
         }
@@ -111,15 +113,14 @@ enum ForYouService {
             return cachedArtists?.artists ?? []
         }
 
-        // Resolve in small concurrent batches instead of one network round-trip
-        // per name.
+        // Use the shared catalogue admission budget, without parallel bursts.
         var resolved: [ArtistItem] = []
         var seen = Set<String>()
         let pending = names.filter { !known.contains($0.lowercased()) }
-        let batchSize = 4
+        let batchSize = 1
         var start = 0
-        while start < pending.count, resolved.count < 10 {
-            let end = min(start + batchSize, pending.count)
+        while start < min(pending.count,12), resolved.count < 10, !Task.isCancelled {
+            let end = min(start + batchSize, min(pending.count,12))
             let batch = pending[start..<end]
             let results = await withTaskGroup(of: ArtistItem?.self) { group -> [ArtistItem] in
                 for name in batch {
@@ -218,13 +219,14 @@ enum ForYouService {
     }
 
     private static func resolveArtist(_ name: String) async -> ArtistItem? {
-        guard !name.isEmpty, let raw = try? await SearchService.shared.search(query: name) else { return nil }
-        for section in SearchParser.parseSearchResults(from: raw) {
-            for item in section.items {
-                if case .artist(let artist) = item { return artist }
-            }
-        }
-        return nil
+        guard !name.isEmpty, !Task.isCancelled,
+              let catalogue = DeezerNativeTransport.sharedCatalogue,
+              let window = try? DeezerPageWindow(limit:20),
+              let id = try? await catalogue.resolveRadioArtist(name:name,window:window),
+              case .artist(let artist) = try? await catalogue.detail(.artist,id:id)
+        else { return nil }
+        return try? DeezerCatalogueUIMapper.artist(from:.init(id:DeezerApolloMapper.id(.artist,id),
+            name:artist.name,artworkURL:DeezerApolloMapper.artwork(artist.pictureXL)))
     }
 
     private static func loadProfile() async -> ListenerProfile {
@@ -249,16 +251,17 @@ enum ForYouService {
 
     private static func resolveSuggestion(artist: String, title: String) async -> SongItem? {
         let query = "\(artist) \(title)".trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty,
-              let raw = try? await SearchService.shared.search(query: query) else { return nil }
-        return SearchParser.parseSearchResults(from: raw)
-            .first(where: { $0.title == "Songs" })?
-            .items
-            .compactMap { item -> SongItem? in
-                if case .song(let song) = item { return song }
-                return nil
-            }
-            .first
+        guard !query.isEmpty, !Task.isCancelled,
+              let catalogue = DeezerNativeTransport.sharedCatalogue,
+              let window = try? DeezerPageWindow(limit:10),
+              case .tracks(let page) = try? await catalogue.search(.track,query:query,window:window)
+        else { return nil }
+        let matches = page.items.map(DeezerApolloMapper.track).filter {
+            TextMatch.normalize($0.title) == TextMatch.normalize(title) &&
+            $0.artists.contains { TextMatch.normalizeArtist($0.name) == TextMatch.normalizeArtist(artist) }
+        }
+        guard matches.count == 1, let match = matches.first else { return nil }
+        return try? DeezerCatalogueUIMapper.song(from:match)
     }
 
     private static func parseSuggestions(_ text: String) -> [(artist: String, title: String)]? {

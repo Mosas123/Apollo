@@ -58,6 +58,12 @@ def main():
     for legacy in ("SpotifyCatalogProvider", "SpotifyCatalogMapper", "SpotifyStationSource", "SpotifyStationSnapshot", "SpotifyDetailService", "SpotifyCatalogID", "DeezerRadioClient"):
         assert legacy not in radio, f"Legacy or unscoped provider returned to radio: {legacy}"
     print("PASS radio catalogue cutover anchors; legacy providers absent")
+    for path in ("Apollo/Core/Recommendations/SurpriseMeService.swift", "Apollo/Core/Recommendations/ForYouService.swift", "Apollo/Catalog/CombinedDiscoveryService.swift"):
+        source = Path(path).read_text(encoding="utf-8")
+        assert "DeezerNativeTransport.sharedCatalogue" in source, f"Missing shared catalogue: {path}"
+        for legacy in ("SpotifyCatalogProvider", "SpotifyCatalogMapper", "SpotifyDetailService", "SpotifyCatalogID"):
+            assert legacy not in source, f"Legacy music catalogue returned: {path}: {legacy}"
+    print("PASS recommendation catalogue cutover anchors; legacy Spotify providers absent")
     changed = git("diff", "--name-only", "-z", BASE, "HEAD").decode().split("\0")
     allowed = (
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
@@ -109,6 +115,9 @@ def main():
         "Apollo/Catalog/CatalogEnricher.swift",
         "Apollo/Catalog/CatalogIdentity.swift",
         "Apollo/Radio/RadioPoolBuilder.swift",
+        "Apollo/Core/Recommendations/SurpriseMeService.swift",
+        "Apollo/Core/Recommendations/ForYouService.swift",
+        "Apollo/Catalog/CombinedDiscoveryService.swift",
         "Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift",
     }
     gapless_changed = set(git("diff", "--name-only", "-z", PRE_GAPLESS, GAPLESS_BASE).decode().split("\0")) - {""}

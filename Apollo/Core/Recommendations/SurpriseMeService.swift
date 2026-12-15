@@ -53,9 +53,12 @@ enum SurpriseMeService {
         let queries = TasteProfileStore.shared.topArtists(limit: 4) + TasteProfileStore.shared.topGenres(limit: 2)
         var songs: [SongItem] = []
         var seen = Set<String>()
+        guard let catalogue = DeezerNativeTransport.sharedCatalogue,
+              let window = try? DeezerPageWindow(limit:10) else { return [] }
         for query in queries {
-            guard let results = try? await SpotifyCatalogProvider().search(query, limit: 10) else { continue }
-            let found = results.tracks.map { SpotifyCatalogMapper.song(from: $0) }
+            guard !Task.isCancelled else { break }
+            guard case .tracks(let page) = try? await catalogue.search(.track,query:query,window:window) else { continue }
+            let found = page.items.compactMap { try? DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) }
             for song in found where seen.insert(song.videoId).inserted {
                 songs.append(song)
             }
