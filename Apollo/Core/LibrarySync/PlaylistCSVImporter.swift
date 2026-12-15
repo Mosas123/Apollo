@@ -7,7 +7,6 @@ struct PlaylistCSVRow: Sendable, Equatable {
     let durationSeconds: Int
     let thumbnailURL: String?
     let isExplicit: Bool
-    let spotifyTrackID: String?
     let isrc: String?
 }
 
@@ -68,9 +67,6 @@ struct PlaylistCSVImporter: Sendable {
             "albumimageurl", "imageurl", "artworkurl", "thumbnailurl", "cover"
         ])
         let explicitIndex = Self.index(keys, aliases: ["explicit", "isexplicit"])
-        let uriIndex = Self.index(keys, aliases: [
-            "trackuri", "spotifyuri", "trackid", "spotifyid", "uri", "url"
-        ])
         let isrcIndex = Self.index(keys, aliases: ["isrc", "trackisrc"])
         guard let titleIndex else { throw PlaylistCSVError.missingTitle }
 
@@ -85,8 +81,6 @@ struct PlaylistCSVImporter: Sendable {
             let thumbnail = thumbnailIndex.map { Self.cell(record, $0).trimmingCharacters(in: .whitespacesAndNewlines) }
                 .flatMap { $0.isEmpty ? nil : $0 }
             let explicit = explicitIndex.map { Self.boolean(Self.cell(record, $0)) } ?? false
-            let uri = uriIndex.map { Self.cell(record, $0) } ?? ""
-            let spotifyID = Self.spotifyTrackID(from: uri)
             let isrc = isrcIndex.map { Self.cell(record, $0).trimmingCharacters(in: .whitespacesAndNewlines) }
                 .flatMap { $0.isEmpty ? nil : $0 }
 
@@ -97,7 +91,6 @@ struct PlaylistCSVImporter: Sendable {
                 durationSeconds: duration,
                 thumbnailURL: thumbnail,
                 isExplicit: explicit,
-                spotifyTrackID: spotifyID,
                 isrc: isrc
             ))
         }
@@ -200,21 +193,5 @@ struct PlaylistCSVImporter: Sendable {
         guard let number = Double(trimmed) else { return 0 }
         if header.contains("ms") { return Int(number / 1000) }
         return Int(number > 1_000 ? number / 1000 : number)
-    }
-
-    private static func spotifyTrackID(from value: String) -> String? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasPrefix("spotify:track:") {
-            return String(trimmed.dropFirst("spotify:track:".count))
-        }
-        if let range = trimmed.range(of: "/track/") {
-            let tail = trimmed[range.upperBound...]
-            return tail.split(whereSeparator: { $0 == "?" || $0 == "/" }).first.map(String.init)
-        }
-        if trimmed.count == 22, trimmed.allSatisfy({ $0.isLetter || $0.isNumber }) {
-            return trimmed
-        }
-        return nil
     }
 }

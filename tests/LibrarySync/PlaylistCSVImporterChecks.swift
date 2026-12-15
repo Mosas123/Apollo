@@ -18,11 +18,10 @@ struct PlaylistCSVImporterChecks {
         precondition(file.rows[0].artist == "Artist A")
         precondition(file.rows[0].durationSeconds == 234)
         precondition(file.rows[0].isExplicit)
-        precondition(file.rows[0].spotifyTrackID == "abc123")
         precondition(file.rows[0].isrc == "USABC1234567")
-        precondition(file.rows[1].spotifyTrackID == "def456")
         precondition(!file.rows[1].isExplicit)
         precondition(file.rows[1].durationSeconds == 180)
+        precondition(file.rows[1].title == "Song Two" && file.rows[1].artist == "Artist B")
 
         let semicolon = """
         Track Name;Artist;Duration;Explicit
@@ -34,7 +33,6 @@ struct PlaylistCSVImporterChecks {
         )
         precondition(second.rows[0].title == "Otra canción")
         precondition(second.rows[0].durationSeconds == 225)
-        precondition(second.rows[0].spotifyTrackID == nil)
 
         do {
             _ = try PlaylistCSVImporter().parse(

@@ -9,15 +9,12 @@ struct PlaylistImportView: View {
     var body: some View {
         List {
             Section {
-                Text("Export a playlist from Spotify with Exportify, or use any CSV with song title and artist columns. Nothing is uploaded; Apollo only reads the file.")
+                Text("Choose a playlist CSV with song title and artist columns. Album, duration and ISRC help identify recordings in Deezer. The file is read on your device; track metadata is queried against the catalogue.")
                     .font(.footnote)
-                Link(destination: URL(string: "https://exportify.app")!) {
-                    Label("Open Exportify (free, open source)", systemImage: "safari")
-                }
             } header: {
                 Text("From another platform")
             } footer: {
-                Text("For Apple Music or YouTube Music, move the playlist to Spotify with a free transfer tool first, then export it as CSV.")
+                Text("Export your playlist as CSV from any service. External track IDs and audio URLs are ignored.")
             }
 
             Section {
@@ -65,7 +62,7 @@ struct PlaylistImportView: View {
         let ext = url.pathExtension.lowercased()
         guard ext == "csv" || ext == "txt" || ext == "tsv" || ext.isEmpty else {
             errorMessage = ext == "zip"
-                ? "Choose a single playlist CSV file. If Exportify downloaded a ZIP, unzip it first."
+                ? "Choose a single playlist CSV file. Unzip the archive first."
                 : "Choose a CSV playlist file (.csv or .txt)."
             return
         }

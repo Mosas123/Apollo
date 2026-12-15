@@ -26,7 +26,7 @@ ANCHORS = {
     "Apollo/Explore/ExploreViewModel.swift": ("fetchDeezer", "CatalogError.unsupported"),
     "Apollo/Audio/PlaybackManager.swift": ("SpotifyCatalogID", "SpotifyAudioResolver"),
     "Apollo/Services/DownloadManager.swift": ("SpotifyAudioResolver",),
-    "Apollo/Core/LibrarySync/PlaylistImportService.swift": ("SpotifyCatalogID",),
+    "Apollo/Core/LibrarySync/PlaylistImportService.swift": ("DeezerNativeTransport.sharedCatalogue", "DeezerLibraryTransactions.saveRecording"),
     "Apollo/Detail/AlbumDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
     "Apollo/Detail/ArtistDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
     "Apollo/Detail/PlaylistDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
@@ -80,6 +80,10 @@ def main():
     for file in files:
         assert not re.search(r"\bSpotifyDetailService\b", Path(file).read_text(encoding="utf-8")), f"Deleted detail provider referenced: {file}"
     print("PASS obsolete detail provider removed")
+    assert not Path("Apollo/Catalog/Spotify/SpotifyCatalogProvider.swift").exists(), "Deleted search provider returned"
+    for file in files:
+        assert not re.search(r"\bSpotifyCatalogProvider\b", Path(file).read_text(encoding="utf-8")), f"Deleted search provider referenced: {file}"
+    print("PASS obsolete search provider removed")
     changed = git("diff", "--name-only", "-z", BASE, "HEAD").decode().split("\0")
     allowed = (
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
@@ -131,6 +135,11 @@ def main():
         "Apollo/Catalog/CatalogEnricher.swift",
         "Apollo/Catalog/CatalogIdentity.swift",
         "Apollo/Radio/RadioPoolBuilder.swift",
+        "Apollo/Core/LibrarySync/PlaylistImportService.swift",
+        "Apollo/Core/LibrarySync/PlaylistCSVImporter.swift",
+        "Apollo/Settings/PlaylistImportView.swift",
+        "tests/LibrarySync/PlaylistCSVImporterChecks.swift",
+        "Apollo/Catalog/Spotify/SpotifyCatalogProvider.swift",
         "Apollo/Catalog/Spotify/SpotifyDetailService.swift",
         "Apollo/Core/Metadata/ArtistImageResolver.swift",
         "Apollo/Catalog/Spotify/SpotifyHomeService.swift",

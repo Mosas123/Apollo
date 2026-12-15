@@ -37,18 +37,18 @@ struct PlaylistImportService: Sendable {
             fileName: url.lastPathComponent
         )
 
-        var songs: [SongItem] = []
+        guard let catalogue = DeezerNativeTransport.sharedCatalogue else { throw CatalogError.unsupported }
+        var songs: [DeezerRecordingEvidence] = []
         var seen = Set<String>()
         var skipped = 0
         var lookups = 0
 
         for row in file.rows {
-            let song: SongItem?
-            if let id = row.spotifyTrackID {
-                song = Self.song(from: row, spotifyID: id)
-            } else if lookups < Self.maximumNetworkLookups {
+            try Task.checkCancellation()
+            let song: DeezerRecordingEvidence?
+            if lookups < Self.maximumNetworkLookups {
                 lookups += 1
-                song = await Self.lookup(row)
+                song = try await Self.lookup(row,catalogue:catalogue)
             } else {
                 song = nil
             }
@@ -57,7 +57,7 @@ struct PlaylistImportService: Sendable {
                 skipped += 1
                 continue
             }
-            guard seen.insert(song.videoId).inserted else {
+            guard seen.insert(song.catalogueID).inserted else {
                 skipped += 1
                 continue
             }
@@ -72,33 +72,22 @@ struct PlaylistImportService: Sendable {
             id: playlistID,
             browseId: nil,
             name: file.name,
-            thumbnailUrl: songs.first?.thumbnailUrl,
+            thumbnailUrl: songs.first?.album?.artworkURL?.absoluteString,
             isEditable: true,
             bookmarkedAt: Date(),
             remoteSongCount: importedSongs.count
         )
 
+        try Task.checkCancellation()
         do {
             try await DatabaseService.shared.write { db in
                 try playlist.save(db)
                 for (position, song) in importedSongs.enumerated() {
-                    let existing = try SongEntity.fetchOne(db, key: song.videoId)
-                    let entity = SongEntity.merging(
-                        existing: existing,
-                        id: song.videoId,
-                        title: song.title,
-                        artistName: song.artists.map(\.name).joined(separator: ", "),
-                        albumName: song.album,
-                        duration: song.duration,
-                        thumbnailUrl: song.thumbnailUrl,
-                        isEpisode: false,
-                        isExplicit: song.isExplicit
-                    )
-                    try entity.save(db)
+                    _ = try DeezerLibraryTransactions.saveRecording(song,in:db,now:Date())
                     try PlaylistSongMap(
                         id: nil,
                         playlistId: playlistID,
-                        songId: song.videoId,
+                        songId: song.catalogueID,
                         position: position,
                         setVideoId: nil
                     ).insert(db)
@@ -129,49 +118,40 @@ struct PlaylistImportService: Sendable {
         return coordinatedData
     }
 
-    private static func song(from row: PlaylistCSVRow, spotifyID: String) -> SongItem {
-        let catalogID = SpotifyCatalogID.track(spotifyID)
-        return SongItem(
-            videoId: catalogID,
-            title: row.title,
-            artists: row.artist.isEmpty ? [] : [YTArtist(name: row.artist, id: nil)],
-            album: row.album,
-            albumId: nil,
-            duration: max(0, row.durationSeconds),
-            thumbnailUrl: row.thumbnailURL,
-            isExplicit: row.isExplicit,
-            playlistId: nil,
-            likeStatus: nil,
-            viewCount: nil,
-            year: nil,
-            isVideo: false,
-            musicVideoType: nil,
-            recordingPreference: .albumAudio,
-            contentKind: .music,
-            catalogID: catalogID,
-            isrc: row.isrc,
-            stationReason: nil,
-            sourceAttribution: nil
-        )
+    private static func matches(_ track: CatalogTrack, row: PlaylistCSVRow) -> Bool {
+        guard !row.artist.isEmpty,
+              TextMatch.normalize(track.title) == TextMatch.normalize(row.title),
+              track.artists.contains(where: { TextMatch.normalizeArtist($0.name) == TextMatch.normalizeArtist(row.artist) }),
+              MusicVersionPolicy.isCompatible(candidateTitle:track.title,requestedExplicit:row.isExplicit)
+        else { return false }
+        if let album = row.album, TextMatch.normalize(album) != TextMatch.normalize(track.album?.title ?? "") { return false }
+        if row.durationSeconds > 0 {
+            guard track.durationMS > 0,
+                  abs(Double(track.durationMS) / 1000 - Double(row.durationSeconds)) <= 3 else { return false }
+        }
+        if row.isExplicit && !track.isExplicit { return false }
+        return true
     }
 
-    private static func lookup(_ row: PlaylistCSVRow) async -> SongItem? {
-        let query = [row.title, row.artist].filter { !$0.isEmpty }.joined(separator: " ")
-        guard !query.isEmpty,
-              let results = try? await SpotifyCatalogProvider().search(query, limit: 8) else {
-            return nil
+    private static func lookup(_ row: PlaylistCSVRow, catalogue: DeezerUnifiedCatalogue) async throws -> DeezerRecordingEvidence? {
+        guard !row.artist.isEmpty else { return nil }
+        if let code = DeezerApolloMapper.normalizedISRC(row.isrc) {
+            guard case .track(let detail) = try await catalogue.exact(.isrc(code)) else {
+                throw CatalogError.invalidResponse
+            }
+            let evidence = try DeezerRecordingEvidence(detail:detail,expectedID:detail.id)
+            guard evidence.isrc == code, matches(evidence.catalogueTrack,row:row) else { return nil }
+            return evidence
         }
-        let wantedTitle = TextMatch.normalizeTitle(row.title)
-        let wantedArtist = TextMatch.normalizeArtist(row.artist)
-        let match = results.tracks.first { track in
-            TextMatch.normalizeTitle(track.title) == wantedTitle
-                && (wantedArtist.isEmpty
-                    || track.artists.contains { TextMatch.normalizeArtist($0.name) == wantedArtist })
-                && MusicVersionPolicy.isCompatible(
-                    candidateTitle: track.title,
-                    requestedExplicit: row.isExplicit
-                )
+        let query = [row.title,row.artist].joined(separator:" ")
+        let window = try DeezerPageWindow(limit:8)
+        guard case .tracks(let page) = try await catalogue.search(.track,query:query,window:window) else {
+            throw CatalogError.invalidResponse
         }
-        return match.map(SpotifyCatalogMapper.song(from:))
+        let candidates = page.items.map(DeezerApolloMapper.track).filter { matches($0,row:row) }
+        guard candidates.count == 1, let candidate = candidates.first,
+              let id = DeezerPlaybackBoundary.trackID(candidate.id) else { return nil }
+        let evidence = try await DeezerRecordingEvidenceLoader(catalogue:catalogue).load(trackID:id)
+        return matches(evidence.catalogueTrack,row:row) ? evidence : nil
     }
 }
