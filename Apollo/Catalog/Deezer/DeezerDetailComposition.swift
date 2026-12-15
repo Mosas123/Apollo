@@ -219,3 +219,69 @@ extension DeezerDetailComposition {
                      nextOffset:page.nextOffset,reachedOffsetBound:page.reachedOffsetBound)
     }
 }
+
+
+/// Independent cursors for each artist relation. Albums and singles share
+/// one provider cursor, including rows filtered out of either display group.
+enum DeezerArtistRelation: String, CaseIterable, Hashable, Sendable {
+    case top, releases, related, playlists
+}
+
+enum DeezerArtistRelationRows {
+    case top([SongItem])
+    case releases(albums: [AlbumItem], singles: [AlbumItem])
+    case related([ArtistItem])
+    case playlists([PlaylistItem])
+}
+
+extension DeezerArtistProjection {
+    var cursors: [DeezerArtistRelation: Int] {
+        var result: [DeezerArtistRelation: Int] = [:]
+        result[.top] = topNextOffset
+        result[.releases] = albumsNextOffset
+        result[.related] = relatedNextOffset
+        result[.playlists] = playlistsNextOffset
+        return result
+    }
+}
+
+extension DeezerDetailComposition {
+    func moreArtist(_ target: DeezerDetailTarget, initial: DeezerArtistProjection,
+                    relation: DeezerArtistRelation, offset: Int, limit: Int = 20)
+                    async throws -> DeezerCollectionProjection<DeezerArtistRelationRows> {
+        try Task.checkCancellation()
+        guard target.kind == .artist, initial.value.browseId == target.key else {
+            throw CatalogError.invalidResponse
+        }
+        guard offset > 0 else { throw DeezerRouteError.invalidOffset }
+        let id = try Self.rawID(target.key,kind:.artist)
+        let window = try DeezerPageWindow(offset:offset,limit:limit)
+        let route: DeezerDiscoveryRoute
+        switch relation {
+        case .top: route = .artistTop(id:id)
+        case .releases: route = .artistAlbums(id:id)
+        case .related: route = .artistRelated(id:id)
+        case .playlists: route = .artistPlaylists(id:id)
+        }
+        let result = try await client.discover(route,window:window)
+        try Task.checkCancellation()
+        // These relation pages expose nextOffset, but not an explicit
+        // truncation flag. A nil cursor is not a completeness guarantee.
+        switch (relation,result) {
+        case (.top,.tracks(let page)):
+            return .init(value:.top(try page.items.map { try DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) }),
+                         nextOffset:page.nextOffset,reachedOffsetBound:false)
+        case (.releases,.albums(let page)):
+            let albums = try page.items.filter { $0.recordType?.lowercased() != "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
+            let singles = try page.items.filter { $0.recordType?.lowercased() == "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
+            return .init(value:.releases(albums:albums,singles:singles),nextOffset:page.nextOffset,reachedOffsetBound:false)
+        case (.related,.artists(let page)):
+            return .init(value:.related(try page.items.map { try DeezerCatalogueUIMapper.artist(from:DeezerApolloMapper.artist($0)) }),
+                         nextOffset:page.nextOffset,reachedOffsetBound:false)
+        case (.playlists,.playlists(let page)):
+            return .init(value:.playlists(try page.items.filter { $0.isPublic == true }.map { try DeezerCatalogueUIMapper.playlist(from:DeezerApolloMapper.playlist($0)) }),
+                         nextOffset:page.nextOffset,reachedOffsetBound:false)
+        default: throw CatalogError.invalidResponse
+        }
+    }
+}

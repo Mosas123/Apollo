@@ -26,7 +26,11 @@ actor DetailScreenFixture {
                 : #"{"data":[{"id":9,"title":"First"},{"id":9,"title":"First"}],"total":2}"#
         case "/artist/2": body = #"{"id":2,"name":"Artist","nb_fan":123}"#
         case "/artist/2/top": body = #"{"data":[{"id":9,"title":"First","artist":{"id":2,"name":"Artist"}}],"total":1}"#
-        case "/artist/2/albums": body = #"{"data":[{"id":7,"title":"Album","record_type":"album"},{"id":8,"title":"Single","record_type":"single"}],"total":3}"#
+        case "/artist/2/albums":
+            let offset = URLComponents(url:request.url!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name == "index"})?.value
+            body = offset == "2"
+                ? #"{"data":[{"id":12,"title":"Another single","record_type":"single"}],"total":3}"#
+                : #"{"data":[{"id":7,"title":"Album","record_type":"album"},{"id":8,"title":"Single","record_type":"single"}],"total":3}"#
         case "/artist/2/related": body = #"{"data":[{"id":3,"name":"Guest"}],"total":1}"#
         case "/artist/2/playlists": body = #"{"data":[{"id":4,"title":"Public","public":true},{"id":5,"title":"Private","public":false}],"total":2}"#
         case "/editorial/12/selection": body = #"{"data":[{"id":7,"title":"Pick"}],"total":1}"#
@@ -195,7 +199,45 @@ actor DetailScreenFixture {
                 let paths = await f.paths
                 try check(paths == ["/album/7","/album/7/tracks"],"no invalid exchange")
             }
-            print("D5.1B + D5.3C.3A + pagination PASS: 19/19 cases")
+            try await test("artist release cursor follows raw records across album and single groups") {
+                let f = DetailScreenFixture(), d = make(f)
+                let target = DeezerDetailTarget(key:"deezer:artist:2",kind:.artist)!
+                let initial = try await d.artist(target.key,limit:2)
+                try check(initial.cursors == [.releases:2],"independent cursors")
+                let next = try await d.moreArtist(target,initial:initial,relation:.releases,offset:2,limit:2)
+                guard case .releases(let albums,let singles) = next.value else { throw DetailCompositionLabError.assertion("route") }
+                try check(albums.isEmpty && singles.map(\.browseId) == ["deezer:album:12"] && next.nextOffset == nil,"raw cursor")
+                let paths = await f.paths
+                try check(paths.last == "/artist/2/albums" && paths.count == 6,"one relation")
+            }
+            try await test("artist typed continuation keeps each relation separate") {
+                let d = make(DetailScreenFixture())
+                let target = DeezerDetailTarget(key:"deezer:artist:2",kind:.artist)!
+                let initial = try await d.artist(target.key,limit:2)
+                let top = try await d.moreArtist(target,initial:initial,relation:.top,offset:2,limit:2)
+                let related = try await d.moreArtist(target,initial:initial,relation:.related,offset:2,limit:2)
+                let lists = try await d.moreArtist(target,initial:initial,relation:.playlists,offset:2,limit:2)
+                guard case .top(let songs) = top.value, case .related(let artists) = related.value,
+                      case .playlists(let playlists) = lists.value else { throw DetailCompositionLabError.assertion("relation") }
+                try check(songs.map(\.videoId) == ["deezer:track:9"] && artists.map(\.browseId) == ["deezer:artist:3"] &&
+                    playlists.map(\.id) == ["deezer:playlist:4"],"typed rows and private filtering")
+            }
+            try await test("artist continuation rejects wrong identity and invalid offset without exchange") {
+                let f = DetailScreenFixture(), d = make(f)
+                let target = DeezerDetailTarget(key:"deezer:artist:2",kind:.artist)!
+                let initial = try await d.artist(target.key)
+                for offset in [0,-1,1001] {
+                    do { _ = try await d.moreArtist(target,initial:initial,relation:.releases,offset:offset); throw DetailCompositionLabError.assertion("accepted") }
+                    catch DeezerRouteError.invalidOffset {}
+                }
+                do {
+                    _ = try await d.moreArtist(DeezerDetailTarget(key:"deezer:artist:3",kind:.artist)!,initial:initial,relation:.related,offset:2)
+                    throw DetailCompositionLabError.assertion("accepted")
+                } catch CatalogError.invalidResponse {}
+                let paths = await f.paths
+                try check(paths.count == 5,"no extra exchange")
+            }
+            print("D5.1B + D5.3C.3A + pagination PASS: 22/22 cases")
         } catch { print("D5.1B FAIL \(error)"); exit(1) }
     }
 }

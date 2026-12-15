@@ -199,6 +199,15 @@ private struct DeezerReadOnlyDetailView: View {
     @State private var reachedBound = false
     @State private var moreRequest: UUID?
     @State private var moreFailed = false
+    @State private var artistCursors: [DeezerArtistRelation: Int] = [:]
+    @State private var artistRequest: UUID?
+    @State private var artistRelation: DeezerArtistRelation?
+    @State private var artistFailure: DeezerArtistRelation?
+    @State private var extraTop: [SongItem] = []
+    @State private var extraAlbums: [AlbumItem] = []
+    @State private var extraSingles: [AlbumItem] = []
+    @State private var extraRelated: [ArtistItem] = []
+    @State private var extraPlaylists: [PlaylistItem] = []
 
     var body: some View {
         Group {
@@ -206,11 +215,7 @@ private struct DeezerReadOnlyDetailView: View {
                 List {
                     Text("Music metadata only · Playback not enabled")
                         .font(.footnote).foregroundStyle(.secondary)
-                    if case .artist = page, page.isPartial {
-                        Text("Showing the first page of artist results")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    switch page {
+                     switch page {
                     case .album(let p):
                         if let year = p.value.year { Text(String(year)) }
                         Section("Artists") {
@@ -227,21 +232,27 @@ private struct DeezerReadOnlyDetailView: View {
                         tracks(p.value.songs + additionalTracks)
                         continuation
                     case .artist(let p):
-                        tracks(p.value.songs)
-                        albums(p.value.albums, title: "Albums")
-                        albums(p.value.singles, title: "Singles")
+                        tracks(p.value.songs + extraTop)
+                        artistContinuation(.top, title: "Load more tracks")
+                        albums(p.value.albums + extraAlbums, title: "Albums")
+                        albums(p.value.singles + extraSingles, title: "Singles")
+                        artistContinuation(.releases, title: "Load more releases")
                         Section("Related artists") {
-                            ForEach(p.value.relatedArtists.indices, id: \.self) { i in
-                                let a = p.value.relatedArtists[i]
+                            let rows = p.value.relatedArtists + extraRelated
+                            ForEach(rows.indices, id: \.self) { i in
+                                let a = rows[i]
                                 NavigationLink(a.name, value: DetailRoute.artist(browseId: a.browseId))
                             }
                         }
+                        artistContinuation(.related, title: "Load more related artists")
                         Section("Playlists") {
-                            ForEach(p.value.playlists.indices, id: \.self) { i in
-                                let list = p.value.playlists[i]
+                            let rows = p.value.playlists + extraPlaylists
+                            ForEach(rows.indices, id: \.self) { i in
+                                let list = rows[i]
                                 NavigationLink(list.title, value: DetailRoute.playlist(playlistId: list.id))
                             }
                         }
+                        artistContinuation(.playlists, title: "Load more playlists")
                     }
                 }
             } else if failed {
@@ -260,6 +271,15 @@ private struct DeezerReadOnlyDetailView: View {
             reachedBound = false
             moreRequest = nil
             moreFailed = false
+            artistCursors = [:]
+            artistRequest = nil
+            artistRelation = nil
+            artistFailure = nil
+            extraTop = []
+            extraAlbums = []
+            extraSingles = []
+            extraRelated = []
+            extraPlaylists = []
             do {
                 let loaded = try await composition.load(target)
                 try Task.checkCancellation()
@@ -267,7 +287,7 @@ private struct DeezerReadOnlyDetailView: View {
                 switch loaded {
                 case .album(let p): nextOffset = p.nextOffset; reachedBound = p.reachedOffsetBound
                 case .playlist(let p): nextOffset = p.nextOffset; reachedBound = p.reachedOffsetBound
-                case .artist: break
+                case .artist(let p): artistCursors = p.cursors
                 }
             } catch is CancellationError {
                 // A disappearing or replaced view must not publish stale data.
@@ -289,6 +309,49 @@ private struct DeezerReadOnlyDetailView: View {
                 // Keep the previous pages; a replaced view cannot append.
             } catch {
                 if !Task.isCancelled && moreRequest == request { moreFailed = true }
+            }
+        }
+        .task(id: artistRequest) {
+            guard let request = artistRequest, let relation = artistRelation,
+                  let offset = artistCursors[relation], case .artist(let initial)? = page else { return }
+            defer { if artistRequest == request { artistRequest = nil; artistRelation = nil } }
+            do {
+                let result = try await composition.moreArtist(target,initial:initial,relation:relation,offset:offset)
+                try Task.checkCancellation()
+                guard artistRequest == request, artistCursors[relation] == offset else { return }
+                switch result.value {
+                case .top(let rows): extraTop.append(contentsOf:rows)
+                case .releases(let albums,let singles):
+                    extraAlbums.append(contentsOf:albums)
+                    extraSingles.append(contentsOf:singles)
+                case .related(let rows): extraRelated.append(contentsOf:rows)
+                case .playlists(let rows): extraPlaylists.append(contentsOf:rows)
+                }
+                artistCursors[relation] = result.nextOffset
+            } catch is CancellationError {
+                // Retain earlier pages.
+            } catch {
+                if !Task.isCancelled && artistRequest == request { artistFailure = relation }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func artistContinuation(_ relation: DeezerArtistRelation, title: String) -> some View {
+        if artistCursors[relation] != nil {
+            if artistFailure == relation {
+                Text("Could not load more results. Previous results are preserved.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if artistRequest != nil && artistRelation == relation {
+                ProgressView()
+            } else {
+                Button(artistFailure == relation ? "Retry" : title) {
+                    artistFailure = nil
+                    artistRelation = relation
+                    artistRequest = UUID()
+                }
+                .disabled(artistRequest != nil)
             }
         }
     }
