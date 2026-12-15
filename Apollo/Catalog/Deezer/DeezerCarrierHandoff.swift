@@ -1129,6 +1129,13 @@ enum DeezerApolloTubeOfferError: Error, Equatable {
     case wrongCarrier, invalidResult, inconsistentCodec
 }
 
+/// Validated provider declaration, not decoded media evidence.
+fileprivate struct DeezerResolvedIndependentDescriptor {
+    let result: PlaybackResult
+    let expectedCodec: DeezerObservedCodec
+    let expiresAt: Date?
+}
+
 @MainActor
 final class DeezerInspectedIndependentOffer {
     let admission: DeezerAdmittedMedia
@@ -1152,13 +1159,12 @@ extension DeezerMediaAdmission {
     /// An injected, authorized resolver must return a fresh result for the
     /// matched carrier. Its lifetime is conservatively measured from before
     /// the resolver await. No cache publication or automatic fallback.
-    static func inspectResolvedApolloTube(
+    fileprivate static func resolveApolloTubeDescriptor(
         _ prepared: DeezerIndependentCandidateHandoff,
         current: @MainActor () -> CatalogueAddonResolutionContext,
         now: @MainActor () -> Date,
-        resolve: @MainActor (String) async throws -> PlaybackResult,
-        probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
-    ) async throws -> DeezerInspectedIndependentOffer {
+        resolve: @MainActor (String) async throws -> PlaybackResult
+    ) async throws -> DeezerResolvedIndependentDescriptor {
         try Task.checkCancellation()
         guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
         guard case .youtube(let id) = prepared.carrier.carrierID,
@@ -1197,6 +1203,20 @@ extension DeezerMediaAdmission {
         guard end.timeIntervalSinceReferenceDate.isFinite, end >= started, end < expiry else {
             throw DeezerMediaAdmissionError.expired
         }
+        return .init(result:result,expectedCodec:expectedCodec,expiresAt:expiry)
+    }
+
+    static func inspectResolvedApolloTube(
+        _ prepared: DeezerIndependentCandidateHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        resolve: @MainActor (String) async throws -> PlaybackResult,
+        probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerInspectedIndependentOffer {
+        let resolved = try await resolveApolloTubeDescriptor(prepared,current:current,now:now,resolve:resolve)
+        let result = resolved.result
+        let expiry = resolved.expiresAt
+        let expectedCodec = resolved.expectedCodec
         let admission = try await inspect(song:prepared.catalogueSong,carrier:prepared.carrier.carrierID,
             attempt:prepared.attemptID,expected:prepared.context,declaredRank:nil,
             sourceExpiry:expiry,current:current,now:now) { ticket in
@@ -1220,13 +1240,12 @@ enum DeezerJioSaavnOfferError: Error, Equatable {
 }
 
 extension DeezerMediaAdmission {
-    static func inspectResolvedJioSaavn(
+    fileprivate static func resolveJioSaavnDescriptor(
         _ prepared: DeezerIndependentCandidateHandoff,
         current: @MainActor () -> CatalogueAddonResolutionContext,
         now: @MainActor () -> Date,
-        resolve: @MainActor (MusicCatalogID) async throws -> PlaybackResult,
-        probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
-    ) async throws -> DeezerInspectedIndependentOffer {
+        resolve: @MainActor (MusicCatalogID) async throws -> PlaybackResult
+    ) async throws -> DeezerResolvedIndependentDescriptor {
         try Task.checkCancellation()
         guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
         guard case .external(let id) = prepared.carrier.carrierID, id.source == .jiosaavn,
@@ -1261,6 +1280,19 @@ extension DeezerMediaAdmission {
               expiry.map({ end < $0 }) ?? true else { throw DeezerMediaAdmissionError.expired }
         // Existing JioSaavn results declare 320 kbps, but neither the
         // declaration nor an AAC observation verifies actual bitrate.
+        return .init(result:result,expectedCodec:.aac,expiresAt:expiry)
+    }
+
+    static func inspectResolvedJioSaavn(
+        _ prepared: DeezerIndependentCandidateHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        resolve: @MainActor (MusicCatalogID) async throws -> PlaybackResult,
+        probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerInspectedIndependentOffer {
+        let resolved = try await resolveJioSaavnDescriptor(prepared,current:current,now:now,resolve:resolve)
+        let result = resolved.result
+        let expiry = resolved.expiresAt
         let admission = try await inspect(song:prepared.catalogueSong,carrier:prepared.carrier.carrierID,
             attempt:prepared.attemptID,expected:prepared.context,declaredRank:nil,
             sourceExpiry:expiry,current:current,now:now) { ticket in
@@ -1572,8 +1604,10 @@ enum DeezerAuthorizedMediaTransport {
         }
     }
 
-    static func prepare(_ descriptor: DeezerPlaybackDescriptor,
-                        approvedHosts: Set<String>) throws -> DeezerAuthorizedMediaRequest {
+    /// Validate the initial URL independently of finite-file MIME support.
+    /// This does not approve redirects or authorize the renderer to open it.
+    fileprivate static func scopedURL(_ descriptor: DeezerPlaybackDescriptor,
+                                      approvedHosts: Set<String>) throws -> (URL, String) {
         let url: URL
         let mime: String
         switch descriptor {
@@ -1596,6 +1630,12 @@ enum DeezerAuthorizedMediaTransport {
               parts.user == nil, parts.password == nil, parts.fragment == nil else {
             throw DeezerAuthorizedMediaTransportError.outsideScope
         }
+        return (url,mime)
+    }
+
+    static func prepare(_ descriptor: DeezerPlaybackDescriptor,
+                        approvedHosts: Set<String>) throws -> DeezerAuthorizedMediaRequest {
+        let (url,mime) = try scopedURL(descriptor,approvedHosts:approvedHosts)
         let mediaFormat = try format(for:mime)
         var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15)
         request.httpMethod = "GET"
@@ -1847,6 +1887,125 @@ enum DeezerAutomaticSourceError: Error, Equatable {
 enum DeezerPreparedAudioSelection {
     case addon(DeezerAutomaticSource, DeezerPreparedCarrierHandoff)
     case independent(DeezerAutomaticSource, DeezerIndependentCandidateHandoff)
+}
+
+/// Provisional streaming handoff. Deliberately not a media admission receipt:
+/// declared MIME/rank and initial host cannot prove actual codec, strict
+/// quality or the renderer's subsequent redirect/range targets.
+@MainActor
+final class DeezerScopedStreamCandidate {
+    let song: SongItem
+    let carrierID: CatalogueCarrierID
+    let source: DeezerAutomaticSource
+    let context: CatalogueAddonResolutionContext
+    let attemptID: UUID
+    let url: URL
+    let mimeType: String
+    let declaredRank: Int?
+    let expectedCodec: DeezerObservedCodec?
+    let expiresAt: Date
+
+    fileprivate init(song: SongItem, carrierID: CatalogueCarrierID, source: DeezerAutomaticSource,
+                     context: CatalogueAddonResolutionContext, attemptID: UUID,
+                     url: URL, mimeType: String, declaredRank: Int?,
+                     expectedCodec: DeezerObservedCodec?, expiresAt: Date) {
+        self.song = song
+        self.carrierID = carrierID
+        self.source = source
+        self.context = context
+        self.attemptID = attemptID
+        self.url = url
+        self.mimeType = mimeType
+        self.declaredRank = declaredRank
+        self.expectedCodec = expectedCodec
+        self.expiresAt = expiresAt
+    }
+
+    func revalidate(current: CatalogueAddonResolutionContext, now: Date) throws {
+        try Task.checkCancellation()
+        guard current == context else { throw DeezerMediaAdmissionError.staleContext }
+        guard now.timeIntervalSinceReferenceDate.isFinite, now < expiresAt else {
+            throw DeezerMediaAdmissionError.expired
+        }
+    }
+}
+
+@MainActor
+extension DeezerPreparedAudioSelection {
+    /// Bind the existing resolver's result to a canonical selection and
+    /// approved initial host, without acquiring bytes. No player invocation,
+    /// permission expansion or guarantee of actual format/quality.
+    func prepareStreamingCandidate(
+        scope: DeezerSourceTransportScope,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult
+    ) async throws -> DeezerScopedStreamCandidate {
+        try Task.checkCancellation()
+        let song: SongItem
+        let carrier: CatalogueCarrierID
+        let source: DeezerAutomaticSource
+        let context: CatalogueAddonResolutionContext
+        let attempt: UUID
+        let descriptor: DeezerPlaybackDescriptor
+        let declaredRank: Int?
+        let expectedCodec: DeezerObservedCodec?
+        let providerExpiry: Date?
+        switch self {
+        case .addon(let selectedSource,let p):
+            guard current() == p.context else { throw DeezerMediaAdmissionError.staleContext }
+            guard case .addon(let key) = selectedSource,
+                  let ref = AddonPlaybackID.decode(p.carrierID.playbackID), ref.k == key,
+                  p.context.enabledKeys.contains(key), p.context.mode != .off,
+                  p.context.policy.rank(p.resolvedStream) == p.qualityRank,
+                  p.qualityRank > 0,
+                  p.resolvedStream.isFresh(at:now()), !p.resolvedStream.isEncrypted else {
+                throw DeezerBoundStreamError.invalidStream
+            }
+            song = p.catalogueSong; carrier = p.carrierID; source = selectedSource
+            context = p.context; attempt = p.attemptID
+            descriptor = .addon(p.resolvedStream); declaredRank = p.qualityRank
+            expectedCodec = nil; providerExpiry = p.expiresAt
+        case .independent(let selectedSource,let p):
+            guard current() == p.context else { throw DeezerMediaAdmissionError.staleContext }
+            guard scope.approvedHostsBySource[selectedSource]?.isEmpty == false else {
+                throw DeezerAuthorizedMediaTransportError.outsideScope
+            }
+            let resolved: DeezerResolvedIndependentDescriptor
+            switch (selectedSource,p.carrier.carrierID) {
+            case (.apolloTube,.youtube):
+                resolved = try await DeezerMediaAdmission.resolveApolloTubeDescriptor(p,current:current,now:now,
+                    resolve:{ _ in try await resolveIndependent(p.carrier.carrierID) })
+            case (.jioSaavn,.external(let id)) where id.source == .jiosaavn:
+                resolved = try await DeezerMediaAdmission.resolveJioSaavnDescriptor(p,current:current,now:now,
+                    resolve:{ _ in try await resolveIndependent(p.carrier.carrierID) })
+            default: throw DeezerAutomaticSourceError.unexpectedSource
+            }
+            song = p.catalogueSong; carrier = p.carrier.carrierID; source = selectedSource
+            context = p.context; attempt = p.attemptID
+            descriptor = .independent(resolved.result); declaredRank = nil
+            expectedCodec = resolved.expectedCodec; providerExpiry = resolved.expiresAt
+        }
+        try Task.checkCancellation()
+        guard current() == context, let id = DeezerPlaybackBoundary.trackID(context.catalogueID),
+              DeezerPlaybackBoundary.route(playbackID:song.videoId,catalogueID:song.catalogID) == .catalogueTrack(id)
+        else { throw DeezerMediaAdmissionError.staleContext }
+        let (url,mime) = try DeezerAuthorizedMediaTransport.scopedURL(descriptor,
+            approvedHosts:scope.hosts(source:source,descriptor:descriptor))
+        let type = mime.split(separator:";",maxSplits:1).first?
+            .trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard let type, ["audio/mp4","audio/x-m4a","audio/aac","audio/aacp",
+            "audio/webm","audio/ogg","application/ogg","audio/opus","audio/x-caf",
+            "audio/flac","audio/x-flac","audio/eac3","audio/e-ac-3","audio/mpeg"].contains(type)
+        else { throw DeezerAuthorizedMediaTransportError.unsupportedFormat }
+        let time = now()
+        guard time.timeIntervalSinceReferenceDate.isFinite,
+              providerExpiry.map({ $0.timeIntervalSinceReferenceDate.isFinite && time < $0 }) ?? true
+        else { throw DeezerMediaAdmissionError.expired }
+        return .init(song:song,carrierID:carrier,source:source,context:context,attemptID:attempt,
+            url:url,mimeType:mime,declaredRank:declaredRank,expectedCodec:expectedCodec,
+            expiresAt:min(providerExpiry ?? time.addingTimeInterval(15),time.addingTimeInterval(15)))
+    }
 }
 
 @MainActor

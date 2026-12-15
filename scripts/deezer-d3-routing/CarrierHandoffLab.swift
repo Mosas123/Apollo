@@ -1217,6 +1217,66 @@ final class HandoffRig {
                     match.carrier.carrierID.playbackID == "AAAAAAAAAAA" &&
                     match.context == r.context && evidenceRequests == 1)
             }
+            try await test("streaming candidate accepts scoped WebM without byte acquisition") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                let prepared = DeezerPreparedAudioSelection.independent(.apolloTube,p)
+                let scope = DeezerSourceTransportScope(approvedHostsBySource:[.apolloTube:["example.invalid"]])
+                let stream = try await prepared.prepareStreamingCandidate(scope:scope,
+                    current:{r.context},now:{r.now},resolveIndependent:{ id in
+                        try check(id == p.carrier.carrierID)
+                        return tubeResult()
+                    })
+                try check(stream.song.videoId == r.selected.videoId &&
+                    stream.carrierID == p.carrier.carrierID && stream.attemptID == p.attemptID &&
+                    stream.expectedCodec == .opus && stream.mimeType.hasPrefix("audio/webm") &&
+                    stream.declaredRank == nil && stream.expiresAt == r.now.addingTimeInterval(15))
+                try stream.revalidate(current:r.context,now:r.now)
+                try await mediaRejected(.expired) {
+                    try stream.revalidate(current:r.context,now:r.now.addingTimeInterval(15))
+                }
+                r.change(generation:true)
+                try await mediaRejected(.staleContext) {
+                    try stream.revalidate(current:r.context,now:r.now)
+                }
+            }
+            try await test("streaming candidate keeps provider and initial host guards") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                let prepared = DeezerPreparedAudioSelection.independent(.apolloTube,p)
+                let scope = DeezerSourceTransportScope(approvedHostsBySource:[.apolloTube:["example.invalid"]])
+                do {
+                    _ = try await prepared.prepareStreamingCandidate(scope:.init(approvedHostsBySource:[:]),
+                        current:{r.context},now:{r.now},resolveIndependent:{_ in throw HandoffLabError.assertion})
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.outsideScope {}
+                for url in ["https://other.example.invalid/audio","https://example.invalid:444/audio"] {
+                    do {
+                        _ = try await prepared.prepareStreamingCandidate(scope:scope,current:{r.context},
+                            now:{r.now},resolveIndependent:{_ in tubeResult(url:url)})
+                        throw HandoffLabError.assertion
+                    } catch DeezerAuthorizedMediaTransportError.outsideScope {}
+                }
+                try await tubeRejected(.wrongCarrier) {
+                    _ = try await prepared.prepareStreamingCandidate(scope:scope,current:{r.context},
+                        now:{r.now},resolveIndependent:{_ in tubeResult(id:"BBBBBBBBBBB")})
+                }
+            }
+            try await test("streaming addon CD rank stays provisional and bound to installation") {
+                let r = try HandoffRig()
+                r.change(mode:.cd)
+                let p = try r.prepare(await r.resolve())
+                let scope = DeezerSourceTransportScope(approvedHostsBySource:[.addon("a"):["example.invalid"]])
+                let prepared = DeezerPreparedAudioSelection.addon(.addon("a"),p)
+                let stream = try await prepared.prepareStreamingCandidate(scope:scope,current:{r.context},
+                    now:{r.now},resolveIndependent:{_ in throw HandoffLabError.assertion})
+                try check(stream.declaredRank == 3 && stream.expectedCodec == nil &&
+                    stream.mimeType == "audio/flac" && stream.expiresAt == r.now.addingTimeInterval(5))
+                do {
+                    _ = try await DeezerPreparedAudioSelection.addon(.addon("b"),p)
+                        .prepareStreamingCandidate(scope:scope,current:{r.context},now:{r.now},
+                            resolveIndependent:{_ in throw HandoffLabError.assertion})
+                    throw HandoffLabError.assertion
+                } catch DeezerBoundStreamError.invalidStream {}
+            }
             try await test("automatic selection stops on provider failure and stale selection") {
                 let r = try HandoffRig()
                 r.change(mode:.auto)
@@ -1405,7 +1465,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 104/104 cases")
+            print("D3.4B + owned provider composition PASS: 107/107 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
