@@ -215,6 +215,11 @@ private struct DeezerReadOnlyDetailView: View {
     }
     @State private var libraryIntent: LibraryIntent?
     @State private var libraryMessage: String?
+    private struct PlaylistSelection: Identifiable {
+        let song: SongItem
+        var id: String { song.videoId }
+    }
+    @State private var playlistSelection: PlaylistSelection?
 
     var body: some View {
         Group {
@@ -292,6 +297,7 @@ private struct DeezerReadOnlyDetailView: View {
             extraPlaylists = []
             libraryIntent = nil
             libraryMessage = nil
+            playlistSelection = nil
             do {
                 let loaded = try await composition.load(target)
                 try Task.checkCancellation()
@@ -345,6 +351,9 @@ private struct DeezerReadOnlyDetailView: View {
             } catch {
                 if !Task.isCancelled && artistRequest == request { artistFailure = relation }
             }
+        }
+        .sheet(item: $playlistSelection) { selection in
+            DeezerLocalPlaylistPicker(song:selection.song,client:composition.client)
         }
         .task(id: libraryIntent?.token) {
             guard let intent = libraryIntent else { return }
@@ -437,6 +446,9 @@ private struct DeezerReadOnlyDetailView: View {
                             libraryButton("Remove from favorites", action:.favorite(false), song:rows[i])
                             libraryButton("Add to library", action:.library(true), song:rows[i])
                             libraryButton("Remove from library", action:.library(false), song:rows[i])
+                            Button("Manage local playlists") {
+                                playlistSelection = .init(song:rows[i])
+                            }
                         } label: {
                             Image(systemName:"ellipsis.circle")
                                 .accessibilityLabel("Local library actions")
@@ -462,6 +474,98 @@ private struct DeezerReadOnlyDetailView: View {
                 let a = rows[i]
                 NavigationLink(a.title, value: DetailRoute.album(browseId: a.browseId))
             }
+        }
+    }
+}
+
+
+/// Explicit local playlist picker for a canonical catalogue row. No remote
+/// playlist mutation, download, player or account dependency.
+private struct DeezerLocalPlaylistPicker: View {
+    let song: SongItem
+    let client: DeezerUnifiedCatalogue
+    @Environment(\.dismiss) private var dismiss
+    @State private var choices: [DeezerLocalPlaylistChoice] = []
+    @State private var name = ""
+    @State private var loading = true
+    @State private var message: String?
+    private struct Intent: Identifiable {
+        let id = UUID()
+        let action: DeezerLocalPlaylistAction
+    }
+    @State private var intent: Intent?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(song.title)
+                    if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                }
+                Section("Local playlists") {
+                    if loading { ProgressView() }
+                    else if choices.isEmpty { Text("No local playlists").foregroundStyle(.secondary) }
+                    ForEach(choices) { choice in
+                        Button {
+                            intent = .init(action:choice.containsTrack ? .remove(choice.id) : .add(choice.id))
+                        } label: {
+                            HStack {
+                                Text(choice.name)
+                                Spacer()
+                                Image(systemName:choice.containsTrack ? "checkmark.circle.fill" : "plus.circle")
+                            }
+                        }
+                        .disabled(intent != nil || loading)
+                    }
+                }
+                Section("New playlist") {
+                    TextField("Playlist name",text:$name)
+                    Button("Create and add song") { intent = .init(action:.create(name)) }
+                        .disabled(loading || intent != nil || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .navigationTitle("Local playlists")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await reload() }
+            .task(id:intent?.id) {
+                guard let request = intent else { return }
+                defer { if intent?.id == request.id { intent = nil } }
+                do {
+                    let evidence: DeezerRecordingEvidence?
+                    if case .remove = request.action { evidence = nil }
+                    else {
+                        guard let id = DeezerPlaybackBoundary.trackID(song.videoId), song.catalogID == song.videoId else {
+                            throw DeezerLibraryIdentityError.invalidIdentity
+                        }
+                        evidence = try await DeezerRecordingEvidenceLoader(catalogue:client).load(trackID:id)
+                    }
+                    try Task.checkCancellation()
+                    guard intent?.id == request.id else { return }
+                    try await DatabaseService.shared.applyDeezerLocalPlaylist(request.action,key:song.videoId,evidence:evidence)
+                    guard !Task.isCancelled, intent?.id == request.id else { return }
+                    if case .create = request.action { name = "" }
+                    message = "Local playlist updated."
+                    await reload()
+                } catch is CancellationError {
+                    // Explicit committed writes survive dismissal.
+                } catch {
+                    if !Task.isCancelled && intent?.id == request.id { message = "Could not update the local playlist." }
+                }
+            }
+        }
+    }
+
+    private func reload() async {
+        loading = true
+        defer { loading = false }
+        do {
+            let loaded = try await DatabaseService.shared.deezerLocalPlaylistChoices(for:song.videoId)
+            try Task.checkCancellation()
+            choices = loaded
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { message = "Could not load local playlists." }
         }
     }
 }

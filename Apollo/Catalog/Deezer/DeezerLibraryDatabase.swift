@@ -41,3 +41,21 @@ extension DatabaseService {
         }
     }
 }
+
+
+extension DatabaseService {
+    func deezerLocalPlaylistChoices(for key: String) async throws -> [DeezerLocalPlaylistChoice] {
+        try Task.checkCancellation()
+        return try await dbPool.read { db in
+            try DeezerLibraryTransactions.localPlaylistChoices(for:key,in:db)
+        }
+    }
+
+    func applyDeezerLocalPlaylist(_ action: DeezerLocalPlaylistAction, key: String,
+                                  evidence: DeezerRecordingEvidence?, now: Date = Date()) async throws {
+        try Task.checkCancellation()
+        try await dbPool.write { db in
+            try DeezerLibraryTransactions.applyPlaylist(action,key:key,evidence:evidence,in:db,now:now)
+        }
+    }
+}

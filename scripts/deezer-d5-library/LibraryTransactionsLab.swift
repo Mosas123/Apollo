@@ -321,6 +321,81 @@ enum TransactionLabError: Error { case assertion(String) }
                 }
             }
             print("D5.3C.4C PASS: 4/4 real GRDB local action groups")
+            try test("create local playlist and append atomically") {
+                let q = try database(), e = try evidence()
+                try q.write { try DeezerLibraryTransactions.applyPlaylist(.create("  Mix  "),key:e.catalogueID,evidence:e,in:$0,now:now) }
+                try q.read { db in
+                    let choices = try DeezerLibraryTransactions.localPlaylistChoices(for:e.catalogueID,in:db)
+                    let maps = try PlaylistSongMap.fetchAll(db)
+                    try check(choices.count == 1 && choices[0].name == "Mix" && choices[0].containsTrack &&
+                        maps.count == 1 && maps[0].position == 0,"created")
+                }
+            }
+            try test("append to mixed local playlist preserves existing positions and avoids duplicate") {
+                let q = try database(), e = try evidence()
+                try q.write { db in
+                    try PlaylistEntity(id:"mix",browseId:nil,name:"Mix",thumbnailUrl:nil,isEditable:true,
+                        bookmarkedAt:now,remoteSongCount:nil).insert(db)
+                    try existing("AAAAAAAAAAA").insert(db)
+                    try PlaylistSongMap(id:nil,playlistId:"mix",songId:"AAAAAAAAAAA",position:5,setVideoId:nil).insert(db)
+                    try DeezerLibraryTransactions.applyPlaylist(.add("mix"),key:e.catalogueID,evidence:e,in:db,now:now)
+                    try DeezerLibraryTransactions.applyPlaylist(.add("mix"),key:e.catalogueID,evidence:e,in:db,now:now)
+                }
+                try q.read { db in
+                    let maps = try PlaylistSongMap.fetchAll(db,sql:"SELECT * FROM playlist_song_map ORDER BY position")
+                    try check(maps.map(\.songId) == ["AAAAAAAAAAA",e.catalogueID] &&
+                        maps.map(\.position) == [5,6],"order")
+                }
+            }
+            try test("remove membership keeps song user state and other positions") {
+                let q = try database(), e = try evidence()
+                _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                let before = try q.read { try SongEntity.fetchOne($0,key:e.catalogueID) }
+                try q.write { db in
+                    try DeezerLibraryTransactions.applyPlaylist(.remove("local-list"),key:e.catalogueID,evidence:nil,in:db,now:now)
+                    try DeezerLibraryTransactions.applyPlaylist(.remove("local-list"),key:e.catalogueID,evidence:nil,in:db,now:now)
+                }
+                try q.read { db in
+                    let after = try SongEntity.fetchOne(db,key:e.catalogueID)
+                    let maps = try PlaylistSongMap.fetchAll(db)
+                    try check(before == after && maps.count == 1 && maps[0].position == 1,"preserve")
+                }
+            }
+            try test("remote and autosync lists never receive canonical local membership") {
+                let q = try database(), e = try evidence()
+                try q.write { db in
+                    try PlaylistEntity(id:"remote",browseId:"VLremote",name:"Remote",thumbnailUrl:nil,isEditable:true,
+                        bookmarkedAt:now,remoteSongCount:0).insert(db)
+                    try PlaylistEntity(id:"auto",browseId:nil,name:"Auto",thumbnailUrl:nil,isEditable:true,
+                        bookmarkedAt:now,remoteSongCount:nil,isAutoSync:true).insert(db)
+                }
+                for key in ["remote","auto","missing"] {
+                    do {
+                        try q.write { try DeezerLibraryTransactions.applyPlaylist(.add(key),key:e.catalogueID,evidence:e,in:$0,now:now) }
+                        throw TransactionLabError.assertion("accepted")
+                    } catch DeezerLocalPlaylistError.invalidPlaylist {}
+                }
+                try q.read { db in
+                    let choices = try DeezerLibraryTransactions.localPlaylistChoices(for:e.catalogueID,in:db)
+                    let count = try SongEntity.fetchCount(db)
+                    try check(choices.isEmpty && count == 0,"no write")
+                }
+            }
+            try test("invalid name and conflicting song roll back playlist creation") {
+                let q = try database(), e = try evidence()
+                do {
+                    try q.write { try DeezerLibraryTransactions.applyPlaylist(.create(" "),key:e.catalogueID,evidence:e,in:$0,now:now) }
+                    throw TransactionLabError.assertion("accepted")
+                } catch DeezerLocalPlaylistError.invalidName {}
+                try q.write { try existing(e.catalogueID,episode:true).insert($0) }
+                do {
+                    try q.write { try DeezerLibraryTransactions.applyPlaylist(.create("Valid"),key:e.catalogueID,evidence:e,in:$0,now:now) }
+                    throw TransactionLabError.assertion("accepted")
+                } catch DeezerLibraryIdentityError.conflictingStoredRow {}
+                let count = try q.read { try PlaylistEntity.fetchCount($0) }
+                try check(count == 0,"atomic rollback")
+            }
+            print("D5.3C.4D PASS: 5/5 real GRDB playlist action groups")
 
         } catch { print("D5.3A/B GRDB FAIL \(error)"); exit(1) }
     }
