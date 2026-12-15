@@ -832,7 +832,7 @@ final class DeezerAppAudioSelection {
         resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult
     ) async throws -> DeezerOwnedAudioHandoff {
         try Task.checkCancellation()
-        let transportScope = DeezerSourceTransportScope.production
+        let transportScope = DeezerSourceTransportScope.configuredProduction(enabledKeys:expected.enabledKeys)
         // Metadata availability does not grant rights to an audio host.
         guard DeezerNativeTransport.sharedCatalogue != nil,
               !transportScope.approvedHostsBySource.isEmpty else { throw CatalogError.unsupported }
@@ -858,8 +858,9 @@ final class DeezerAppAudioSelection {
     ) async throws -> PlaybackResult {
         let now = NowPlaying.shared
         guard now.queueSongs.indices.contains(now.queueIndex),
-              now.playbackGeneration == intentGeneration,
-              let catalogue = DeezerNativeTransport.sharedCatalogue else {
+              now.playbackGeneration == intentGeneration else { throw CancellationError() }
+        guard let catalogue = DeezerNativeTransport.sharedCatalogue else {
+            Log.player.error("DEEZER_AUDIO unavailable reason=metadata_scope_not_enabled gen=\(intentGeneration)")
             throw MusicCatalogError.unavailableTrack
         }
         let song = now.queueSongs[now.queueIndex]
@@ -879,6 +880,12 @@ final class DeezerAppAudioSelection {
         let selection = DeezerAppAudioSelection()
         let context = try selection.begin(song)
         defer { selection.invalidate() }
+        let scope = DeezerSourceTransportScope.configuredProduction(enabledKeys:context.enabledKeys)
+        let ordered = try DeezerIndependentAudioPreparation.orderedSources(context)
+        guard ordered.contains(where:{ scope.approvedHostsBySource[$0]?.isEmpty == false }) else {
+            Log.player.error("DEEZER_AUDIO unavailable reason=no_approved_source_for_quality gen=\(intentGeneration)")
+            throw MusicCatalogError.unavailableTrack
+        }
         let handoff = try await selection.selectOwned(song,loader:.init(catalogue:catalogue),
             expected:context,ownsSelection:owns,
             searchApolloTube:{ query,limit in
@@ -911,7 +918,8 @@ final class DeezerAppAudioSelection {
         guard owns(), selection.current() == context else { throw CancellationError() }
         let observed = handoff.admission.observed
         try await PlayerController.shared.playOwnedCatalogue(handoff,current:context,intentGeneration:intentGeneration)
-        guard owns(), let url = now.currentStreamURL else { throw CancellationError() }
+        guard owns(), selection.current() == context,
+              let url = now.currentStreamURL else { throw CancellationError() }
         let lossless = observed.codec == .flac
         // This result is a transient local-renderer receipt, not a carrier
         // URL or cache entry; canonical queue identity is never replaced.
@@ -947,7 +955,8 @@ final class DeezerAppAudioSelection {
     func resolveSelectedAddon(_ ticket: CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt {
         try Task.checkCancellation()
         guard DeezerNativeTransport.sharedCatalogue != nil,
-              DeezerSourceTransportScope.production.approvedHostsBySource[.addon(ticket.ref.k)]?.isEmpty == false else {
+              DeezerSourceTransportScope.configuredProduction(enabledKeys:ticket.context.enabledKeys)
+                  .approvedHostsBySource[.addon(ticket.ref.k)]?.isEmpty == false else {
             throw CatalogError.unsupported
         }
         guard current() == ticket.context, ticket.context.mode != .off,
@@ -1567,10 +1576,62 @@ enum DeezerAuthorizedMediaTransport {
 
 /// Finite-object transport approval belongs to an exact source, including
 /// an individual addon installation. Never infer approval from a result URL.
-/// The shipped scope is empty; a documented provider grant is required.
+/// The app-bundle scope is empty unless explicit documented approval is
+/// configured at build time. A manifest, returned URL, or installed addon
+/// is not itself an approval.
 struct DeezerSourceTransportScope: Sendable {
     let approvedHostsBySource: [DeezerAutomaticSource: Set<String>]
-    static let production = Self(approvedHostsBySource: [:])
+    static var production: Self { configuredProduction(enabledKeys:[]) }
+
+    static func configuredProduction(enabledKeys: Set<String>) -> Self {
+        configured(Bundle.main.object(forInfoDictionaryKey:"ApolloApprovedAudioHosts") as? [String:[String]],
+                   enabledKeys:enabledKeys)
+    }
+
+    // Installation keys can contain private manifest parameters. Use a
+    // fingerprint for the build configuration, never embed the raw key.
+    static func addonFingerprint(_ key: String) -> String {
+        SHA256.hash(data:Data(key.utf8)).map { String(format:"%02x",$0) }.joined()
+    }
+
+    static func configured(_ entries: [String:[String]]?, enabledKeys: Set<String>) -> Self {
+        let closed = Self(approvedHostsBySource:[:])
+        guard let entries, entries.count <= 10, enabledKeys.count <= 8 else { return closed }
+        var approved: [DeezerAutomaticSource:Set<String>] = [:]
+        for (name,hosts) in entries {
+            guard (1...32).contains(hosts.count), Set(hosts).count == hosts.count,
+                  hosts.allSatisfy(validConfiguredHost) else { return closed }
+            let source: DeezerAutomaticSource
+            switch name {
+            case "apolloTube": source = .apolloTube
+            case "jioSaavn": source = .jioSaavn
+            default:
+                guard name.hasPrefix("addon:"),
+                      String(name.dropFirst(6)).range(of:"^[0-9a-f]{64}$",options:.regularExpression) != nil else { return closed }
+                let matching = enabledKeys.filter { "addon:" + addonFingerprint($0) == name }
+                guard matching.count <= 1 else { return closed }
+                guard let key = matching.first else { continue }
+                source = .addon(key)
+            }
+            approved[source] = Set(hosts)
+        }
+        return Self(approvedHostsBySource:approved)
+    }
+
+    private static func validConfiguredHost(_ host: String) -> Bool {
+        // Exact lowercase DNS names only; no wildcard/suffix, port, path,
+        // credentials, IP literals or local pseudo domains. Trust in a
+        // configured DNS host must come from the reviewed provider contract.
+        guard host.utf8.count <= 253, host == host.lowercased() else { return false }
+        let parts = host.split(separator:".",omittingEmptySubsequences:false)
+        guard parts.count >= 2, let last = parts.last,
+              last.range(of:"^[a-z]{2,63}$",options:.regularExpression) != nil,
+              !["localhost","local","internal","invalid","test","example","onion"].contains(String(last))
+              else { return false }
+        return parts.allSatisfy { label in
+            label.range(of:"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",options:.regularExpression) != nil
+        }
+    }
 
     func hosts(source: DeezerAutomaticSource, descriptor: DeezerPlaybackDescriptor) throws -> Set<String> {
         switch (source,descriptor) {

@@ -1295,6 +1295,18 @@ final class HandoffRig {
             try await test("empty shipping source scope denies before any network acquisition") {
                 let scope = DeezerSourceTransportScope.production
                 try check(scope.approvedHostsBySource.isEmpty)
+                let key = "fixture-installation"
+                let fingerprint = DeezerSourceTransportScope.addonFingerprint(key)
+                let entries = ["apolloTube":["media.example.com"],"addon:" + fingerprint:["music.example.org"]]
+                let configured = DeezerSourceTransportScope.configured(entries,enabledKeys:[key])
+                try check(configured.approvedHostsBySource == [.apolloTube:["media.example.com"],.addon(key):["music.example.org"]])
+                let other = DeezerSourceTransportScope.configured(entries,enabledKeys:["other-installation"])
+                try check(other.approvedHostsBySource == [.apolloTube:["media.example.com"]])
+                for invalid in ["*.example.com","https://example.com","127.0.0.1","music.local","media.example.com:443","MEDIA.example.com","example.com.","user@music.example.com"] {
+                    try check(DeezerSourceTransportScope.configured(["apolloTube":[invalid]],enabledKeys:[]).approvedHostsBySource.isEmpty)
+                }
+                try check(DeezerSourceTransportScope.configured(["unknown":["media.example.com"]],enabledKeys:[]).approvedHostsBySource.isEmpty)
+                try check(DeezerSourceTransportScope.configured(["jioSaavn":["media.example.com","media.example.com"]],enabledKeys:[]).approvedHostsBySource.isEmpty)
                 do {
                     _ = try await scope.acquire(source:.apolloTube,descriptor:.independent(tubeResult(mime:"audio/mp4")))
                     throw HandoffLabError.assertion

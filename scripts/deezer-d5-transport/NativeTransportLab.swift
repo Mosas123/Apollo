@@ -89,7 +89,11 @@ enum NativeLabError: Error { case assertion(String) }
                 }
                 do { try DeezerNativeTransportPolicy.validateScope(track,allowed:[]); throw NativeLabError.assertion("empty scope") }
                 catch CatalogError.unsupported {}
-                try check(DeezerNativeTransportPolicy.approvedEndpoints.isEmpty,"production scope")
+                try check(DeezerNativeTransportPolicy.approvedEndpoints.isEmpty,"unconfigured executable scope")
+                try check(DeezerNativeTransportPolicy.configuredEndpoints(["searchTracks","trackDetail"]) == [.searchTracks,.trackDetail],"explicit route subset")
+                for names in [["searchTracks","searchTracks"],["trackDetail","unknown"],["podcastDetail"],["/track/9"],["*"]] {
+                    try check(DeezerNativeTransportPolicy.configuredEndpoints(names).isEmpty,"invalid config fails closed")
+                }
             }
             try test("all endpoint families are distinct and scope never bypasses request validation") {
                 let examples: [(DeezerNativeEndpoint,String)] = [

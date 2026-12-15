@@ -2074,10 +2074,8 @@ actor PlaybackManager {
                 Log.player.error("DEEZER_AUDIO rejected reason=invalid_or_unbound_identity gen=\(intentGeneration)")
                 throw MusicCatalogError.unavailableTrack
             }
-            guard !DeezerSourceTransportScope.production.approvedHostsBySource.isEmpty else {
-                Log.player.error("DEEZER_AUDIO unavailable reason=source_admission_not_enabled gen=\(intentGeneration)")
-                throw MusicCatalogError.unavailableTrack
-            }
+            // The selected queue context owns exact addon/quality approval.
+            // A global empty-addon check must not reject an approved addon.
             return try await DeezerAppAudioSelection.playSelected(requestedID:videoId,intentGeneration:intentGeneration) { carrier,song in
                 switch carrier {
                 case .youtube(let id):

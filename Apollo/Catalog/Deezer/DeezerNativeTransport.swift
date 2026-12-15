@@ -52,8 +52,20 @@ enum DeezerNativeEndpoint: String, CaseIterable, Hashable, Sendable {
 }
 
 enum DeezerNativeTransportPolicy {
-    // Shipping scope remains empty until documented provider approval.
-    static let approvedEndpoints: Set<DeezerNativeEndpoint> = []
+    // An explicit, reviewed app-bundle configuration records permitted
+    // metadata routes. No defaults, remote switches or provider inference.
+    static let approvedEndpoints = configuredEndpoints(
+        Bundle.main.object(forInfoDictionaryKey:"ApolloApprovedDeezerMetadataRoutes") as? [String])
+
+    static func configuredEndpoints(_ names: [String]?) -> Set<DeezerNativeEndpoint> {
+        guard let names, !names.isEmpty, names.count <= publicDevelopmentEndpoints.count,
+              Set(names).count == names.count else { return [] }
+        let routes = names.compactMap { name in
+            publicDevelopmentEndpoints.first { String(describing:$0) == name }
+        }
+        guard routes.count == names.count else { return [] }
+        return Set(routes)
+    }
 
     // Explicit opt-in development build only, after applicable terms have
     // been accepted and the intended development access is permitted.
