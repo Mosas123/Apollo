@@ -7,6 +7,7 @@ import ApolloTube
 #endif
 #if canImport(ApoloEngine)
 import ApoloEngine
+import SwiftUI
 #endif
 
 enum DeezerCarrierHandoffError: Error, Equatable {
@@ -1206,3 +1207,131 @@ extension DeezerMediaAdmission {
         return .init(admission:admission,lease:asset)
     }
 }
+
+
+#if canImport(ApoloEngine)
+/// Explicit simulator-only runtime smoke path. The ordinary app/player is
+/// not initialized in this launch mode. All catalogue data and audio are
+/// synthetic; no provider, account, library, production queue or network.
+@MainActor
+enum DeezerOwnedEngineSmoke {
+    static var isRequested: Bool {
+        #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.arguments.contains("--deezer-owned-audio-smoke")
+        #else
+        return false
+        #endif
+    }
+
+    enum Failure: Error {
+        case notEnabled, noPCMBuffer, identityChanged, clockDidNotAdvance
+    }
+
+    static func run() async throws -> String {
+        guard isRequested else { throw Failure.notEnabled }
+        let json = #"{"id":9,"title":"Apollo Local Test Tone","duration":12,"explicit_lyrics":false,"artist":{"id":2,"name":"Apollo Lab"},"album":{"id":7,"title":"Synthetic Fixtures"}}"#
+        let detail = try DeezerDetailParser.parse(DeezerTrackDetail.self,data:Data(json.utf8),expectedID:9)
+        let evidence = try DeezerRecordingEvidence(detail:detail,expectedID:9)
+        let song = try DeezerCatalogueUIMapper.song(from:evidence.catalogueTrack)
+        let context = CatalogueAddonResolutionContext(catalogueID:song.videoId,selectionGeneration:UUID(),
+            configurationRevision:0,enabledKeys:[],mode:.auto,preferHiRes:false,preferAtmos:false)
+        let candidate = CatalogueCarrierCandidate(playbackID:"AAAAAAAAAAA",title:song.title,
+            performers:["Apollo Lab"],album:"Synthetic Fixtures",durationSeconds:12,
+            isrc:nil,explicit:false,kind:.studioAudio)
+        let match = try CatalogueCarrierMatching.evaluate(evidence.carrierRequest,candidate).get()
+        let prepared = DeezerIndependentCandidateHandoff(catalogueSong:song,carrier:match,
+            context:context,attemptID:UUID())
+        let bytes = try makeOwnedTone()
+        let handoff = try await DeezerMediaAdmission.inspectOwnedIndependent(prepared,bytes:bytes,format:.m4a,
+            current:{context},now:{Date()})
+        let lease = try handoff.consume(current:context,now:Date()) { selected,lease,observed in
+            guard selected.videoId == context.catalogueID, observed.codec == .aac,
+                  abs(observed.durationSeconds - 12) < 1 else { throw Failure.identityChanged }
+            return lease
+        }
+        // Separate real engine, not the application's active player. This
+        // launch path does not register the usual system media controls.
+        let engine = ApoloEngine(managesSystemMediaControls:false,managesAudioSession:true)
+        defer {
+            engine.stop()
+            withExtendedLifetime(lease) {}
+        }
+        engine.volume = 0
+        try await engine.load(url:lease.url,metadata:NowPlayingMetadata(title:song.title,
+            artist:"Apollo Lab",album:song.album,artworkData:nil),sourceMIMEType:"audio/mp4",
+            externalID:song.videoId)
+        try Task.checkCancellation()
+        guard engine.currentExternalID == context.catalogueID else { throw Failure.identityChanged }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by:.seconds(8))
+        var passed = false
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            guard engine.currentExternalID == context.catalogueID else { throw Failure.identityChanged }
+            if case .playing = engine.state,
+               engine.currentTime.isFinite, engine.currentTime >= 0.25,
+               engine.duration.isFinite, abs(engine.duration - 12) < 1 {
+                passed = true
+                break
+            }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard passed else { throw Failure.clockDidNotAdvance }
+        try lease.verify()
+        return "DEEZER_OWNED_ENGINE_SMOKE_PASS canonical_identity=1 clock_advanced=1 duration_verified=1"
+    }
+
+    private static func makeOwnedTone() throws -> Data {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let url = dir.appendingPathComponent("synthetic.m4a")
+        do {
+            let file = try AVAudioFile(forWriting:url,settings:[
+                AVFormatIDKey:kAudioFormatMPEG4AAC,AVSampleRateKey:44100,
+                AVNumberOfChannelsKey:1,AVEncoderBitRateKey:64000
+            ],commonFormat:.pcmFormatFloat32,interleaved:false)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:4096),
+                  let channel = buffer.floatChannelData?[0] else { throw Failure.noPCMBuffer }
+            var offset = 0
+            let count = 44100 * 12
+            while offset < count {
+                let frames = min(4096,count-offset)
+                for i in 0..<frames {
+                    channel[i] = Float(0.02 * sin(2 * Double.pi * 440 * Double(offset+i) / 44100))
+                }
+                buffer.frameLength = AVAudioFrameCount(frames)
+                try file.write(from:buffer)
+                offset += frames
+            }
+        }
+        return try Data(contentsOf:url)
+    }
+}
+
+@MainActor
+struct DeezerOwnedEngineSmokeView: View {
+    @State private var started = false
+    @State private var status = "DEEZER_OWNED_ENGINE_SMOKE_PENDING"
+
+    var body: some View {
+        Text(status)
+            .font(.system(.body,design:.monospaced))
+            .padding()
+            .accessibilityIdentifier("deezer-owned-engine-smoke-status")
+            .task {
+                guard !started else { return }
+                started = true
+                do {
+                    status = try await DeezerOwnedEngineSmoke.run()
+                    Log.player.info("\(status)")
+                    print(status)
+                } catch {
+                    status = "DEEZER_OWNED_ENGINE_SMOKE_FAIL"
+                    Log.player.error("\(status)")
+                    print(status)
+                }
+            }
+    }
+}
+#endif

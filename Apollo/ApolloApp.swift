@@ -19,6 +19,7 @@ struct ApolloApp: App {
         FileLog.shared.beginNewLaunch()
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         Log.player.info("APP_LOG_SESSION_START build=\(build)")
+        if DeezerOwnedEngineSmoke.isRequested { return }
         configureNuke()
         configureURLCache()
         ensureDirectories()
@@ -62,11 +63,15 @@ struct ApolloApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .preferredColorScheme(settings.preferredColorScheme)
-                .tint(settings.accentColor)
-                .environment(settings)
-                .environment(\.downloadManager, DownloadManager.shared)
+            if DeezerOwnedEngineSmoke.isRequested {
+                DeezerOwnedEngineSmokeView()
+            } else {
+                ContentView()
+                    .preferredColorScheme(settings.preferredColorScheme)
+                    .tint(settings.accentColor)
+                    .environment(settings)
+                    .environment(\.downloadManager, DownloadManager.shared)
+            }
         }
     }
 

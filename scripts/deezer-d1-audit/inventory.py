@@ -59,6 +59,7 @@ def main():
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
     )
     integration_files = {
+        "Apollo/ApolloApp.swift",
         "Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift",
         "Apollo/Catalog/Deezer/DeezerCatalogueCore.swift",
         "Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift",
@@ -254,6 +255,17 @@ def main():
             assert source.count(after) == 1, f"Deezer screen dispatch changed: {file}"
             source = source.replace(after, before)
         assert source == git("show", BASE + ":" + file).decode(), f"Non-Deezer edit since S5: {file}"
+    # Exact simulator smoke root additions only; reconstruct the untouched
+    # normal launch. The engine and four pinned gapless files stay frozen.
+    smoke_root = Path("Apollo/ApolloApp.swift").read_text()
+    for after, before in [
+        ("        Log.player.info(\"APP_LOG_SESSION_START build=\\(build)\")\n        if DeezerOwnedEngineSmoke.isRequested { return }\n        configureNuke()", "        Log.player.info(\"APP_LOG_SESSION_START build=\\(build)\")\n        configureNuke()"),
+        ("            if DeezerOwnedEngineSmoke.isRequested {\n                DeezerOwnedEngineSmokeView()\n            } else {\n                ContentView()\n                    .preferredColorScheme(settings.preferredColorScheme)\n                    .tint(settings.accentColor)\n                    .environment(settings)\n                    .environment(\\.downloadManager, DownloadManager.shared)\n            }", "            ContentView()\n                .preferredColorScheme(settings.preferredColorScheme)\n                .tint(settings.accentColor)\n                .environment(settings)\n                .environment(\\.downloadManager, DownloadManager.shared)"),
+    ]:
+        assert smoke_root.count(after) == 1, "Unexpected Deezer simulator launch change"
+        smoke_root = smoke_root.replace(after, before)
+    assert smoke_root == git("show", BASE + ":Apollo/ApolloApp.swift").decode(), "Non-lab ApolloApp edit"
+    print("PASS isolated simulator smoke launch; normal root reconstructed")
     print("PASS exact Deezer guards and injected Explore/Home/Search edits; existing base reconstructed")
     print("PASS branch isolation: Deezer additions and exact pinned user gapless integration")
     print("D1.9 inventory PASS; semantic review and production integration still pending")
