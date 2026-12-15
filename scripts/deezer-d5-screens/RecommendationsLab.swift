@@ -71,7 +71,7 @@ actor RecommendationFixture {
             }
             try await test("foreign or malformed seeds never trigger name fallback") {
                 let f = RecommendationFixture(), r = make(f)
-                let rows = try await r.recommend(seeds:[seed(source:.spotify),seed(8,artist:"deezer:artist:02"),seed(7,artist:"spotify:artist:abc")],excludedCatalogueIDs:[])
+                let rows = try await r.recommend(seeds:[seed(source:.apple),seed(8,artist:"deezer:artist:02"),seed(7,artist:"apple:artist:abc")],excludedCatalogueIDs:[])
                 let paths = await f.paths
                 try check(rows.isEmpty && paths.isEmpty,"no exchange")
             }
