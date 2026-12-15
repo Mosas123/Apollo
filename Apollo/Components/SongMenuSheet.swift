@@ -13,6 +13,7 @@ struct SongMenuSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.settingsStore) private var settings
+    @Environment(\.deezerDetails) private var deezerDetails
     @ObservedObject private var downloadManager = DownloadManager.shared
     @ObservedObject private var likeStore = LikeStore.shared
 
@@ -113,6 +114,37 @@ struct SongMenuSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } else if DeezerPlaybackBoundary.trackID(song.videoId) != nil, song.catalogID == song.videoId {
+                    MenuCard {
+                        MenuRow(icon: isLiked ? "heart.slash" : "heart", title: isLiked ? "Unlike" : "Like") {
+                            Task { await likeStore.toggle(song: song) }
+                        }
+                        if deezerDetails != nil {
+                            Divider()
+                            MenuRow(icon: "music.note.list", title: "Add to Playlist") { showPlaylistPicker = true }
+                        }
+                    }
+                    MenuCard {
+                        MenuRow(icon: "text.insert", title: "Play Next") { playNext() }
+                        Divider()
+                        MenuRow(icon: "list.bullet", title: "Add to Queue") { addToQueue() }
+                        if let albumId = song.albumId, DeezerDetailTarget(key: albumId, kind: .album) != nil {
+                            Divider()
+                            MenuRow(icon: "record.circle", title: "View Album") { navigate(.album(browseId: albumId)) }
+                        }
+                        ForEach(song.artists.filter { artist in
+                            artist.id.flatMap { DeezerDetailTarget(key: $0, kind: .artist) } != nil
+                        }, id: \.self) { artist in
+                            if let id = artist.id {
+                                Divider()
+                                MenuRow(icon: "music.mic", title: "View Artist", subtitle: artist.name) {
+                                    navigate(.artist(browseId: id))
+                                }
+                            }
+                        }
+                        Divider()
+                        MenuRow(icon: "info.circle", title: "Details") { navigate(.songDetails(song)) }
+                    }
                 } else {
                     MenuCard {
                         MenuRow(icon: "text.insert", title: "Play Next") { playNext() }
@@ -149,7 +181,12 @@ struct SongMenuSheet: View {
             }
         }
         .sheet(isPresented: $showPlaylistPicker) {
-            AddSongToPlaylistSheet(song: song)
+            if let deezerDetails, DeezerPlaybackBoundary.trackID(song.videoId) != nil,
+               song.catalogID == song.videoId {
+                DeezerLocalPlaylistPicker(song: song, client: deezerDetails.client)
+            } else {
+                AddSongToPlaylistSheet(song: song)
+            }
         }
         .sheet(isPresented: $showComments) {
             CommentsSheet(

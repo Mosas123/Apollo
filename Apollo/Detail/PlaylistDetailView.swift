@@ -18,6 +18,13 @@ final class PlaylistDetailViewModel {
     var playlist: PlaylistDetailInfo?
     var isLoading = true
     var error: Error?
+    private var catalogue: DeezerDetailComposition?
+    private var initialPage: DeezerDetailPage?
+    var nextCatalogueOffset: Int?
+    var cataloguePageBound = false
+    var isLoadingMoreCatalogue = false
+    var catalogueMoreFailed = false
+    private var catalogueGeneration = UUID()
     private var loadGeneration = UUID()
 
     let autoRoute: AutoPlaylistRoute?
@@ -36,7 +43,14 @@ final class PlaylistDetailViewModel {
 
     /// Fetches every playlist page from InnerTube and parses the response.
     /// Prependes "VL" to the playlistId if not already present (required by the browse endpoint).
-    func load() async {
+    func load(deezerDetails: DeezerDetailComposition? = nil) async {
+        catalogueGeneration = UUID()
+        initialPage = nil
+        catalogue = nil
+        nextCatalogueOffset = nil
+        cataloguePageBound = false
+        isLoadingMoreCatalogue = false
+        catalogueMoreFailed = false
         let generation = UUID()
         loadGeneration = generation
         if let route = autoRoute {
@@ -49,9 +63,31 @@ final class PlaylistDetailViewModel {
         error = nil
 
         if DeezerPlaybackBoundary.reserves(playlistId) {
-            playlist = nil
-            error = CatalogError.unsupported
-            isLoading = false
+            let generation = catalogueGeneration
+            defer { if catalogueGeneration == generation { isLoading = false } }
+            guard let deezerDetails, let target = DeezerDetailTarget(key: playlistId, kind: .playlist) else {
+                playlist = nil
+                error = CatalogError.unsupported
+                return
+            }
+            do {
+                let loaded = try await deezerDetails.load(target)
+                try Task.checkCancellation()
+                guard catalogueGeneration == generation,
+                      case .playlist(let page) = loaded else { return }
+                catalogue = deezerDetails
+                initialPage = loaded
+                playlist = page.value
+                nextCatalogueOffset = page.nextOffset
+                cataloguePageBound = page.reachedOffsetBound
+                
+            } catch is CancellationError {
+            } catch {
+                if catalogueGeneration == generation && !Task.isCancelled {
+                    playlist = nil
+                    self.error = error
+                }
+            }
             return
         }
 
@@ -130,6 +166,30 @@ final class PlaylistDetailViewModel {
 
     /// Correct video fallbacks after the playlist is visible. Sequential lookups
     /// bound catalogue traffic; MetadataResolver caches successes and misses.
+    func loadMoreCatalogue() async {
+        guard let catalogue, let initialPage, let offset = nextCatalogueOffset,
+              let target = DeezerDetailTarget(key: playlistId, kind: .playlist),
+              !isLoadingMoreCatalogue else { return }
+        let generation = catalogueGeneration
+        isLoadingMoreCatalogue = true
+        catalogueMoreFailed = false
+        defer { if catalogueGeneration == generation { isLoadingMoreCatalogue = false } }
+        do {
+            let more = try await catalogue.moreTracks(target, initial: initialPage, offset: offset)
+            try Task.checkCancellation()
+            guard catalogueGeneration == generation, nextCatalogueOffset == offset,
+                  var value = playlist else { return }
+            value.songs.append(contentsOf: more.value)
+            value.duration = value.songs.reduce(0) { $0 + $1.duration }
+            playlist = value
+            nextCatalogueOffset = more.nextOffset
+            cataloguePageBound = more.reachedOffsetBound
+        } catch is CancellationError {
+        } catch {
+            if catalogueGeneration == generation && !Task.isCancelled { catalogueMoreFailed = true }
+        }
+    }
+
     private func enrichVideoMetadata(generation: UUID) async {
         guard var songs = playlist?.songs else { return }
         var didChange = false
@@ -447,6 +507,7 @@ struct PlaylistDetailView: View {
     @State private var pendingRoute: DetailRoute?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.deezerDetails) private var deezerDetails
 
     init(playlistId: String) {
         self.playlistId = playlistId
@@ -498,7 +559,7 @@ struct PlaylistDetailView: View {
         .task {
             guard viewModel.isLoading else { return }
             await fetchEntity()
-            await viewModel.load()
+            await viewModel.load(deezerDetails: deezerDetails)
         }
         .detailRouteSheet(item: $pendingRoute)
     }
@@ -527,6 +588,19 @@ struct PlaylistDetailView: View {
                 }
             } else {
                 songList(for: playlist)
+            }
+            if viewModel.cataloguePageBound {
+                Text("Catalogue page limit reached").font(.footnote).foregroundStyle(.secondary)
+                    .padding()
+            } else if viewModel.nextCatalogueOffset != nil {
+                if viewModel.isLoadingMoreCatalogue {
+                    ProgressView().padding()
+                } else {
+                    Button(viewModel.catalogueMoreFailed ? "Retry loading tracks" : "Load more tracks") {
+                        Task { await viewModel.loadMoreCatalogue() }
+                    }
+                    .padding()
+                }
             }
         }
     }

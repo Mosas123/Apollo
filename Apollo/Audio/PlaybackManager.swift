@@ -2061,12 +2061,18 @@ actor PlaybackManager {
         }
         guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
         if catalogueRoute != .other {
-            // Only the explicit synthetic simulator fixture has a source.
-            // Production remains fail-closed; never enter a legacy resolver.
+            // Only the explicit synthetic simulator fixture has an admitted
+            // source today. Distinguish a valid canonical selection without
+            // an admitted source from malformed or unbound provenance.
             if case .catalogueTrack = catalogueRoute, addonRecoveryTicket == nil,
                addonRecoveryQuality == nil, await DeezerOwnedEngineSmoke.isQueueRequested {
                 return try await DeezerOwnedEngineSmoke.playQueueFixture(
                     requestedID:videoId,intentGeneration:intentGeneration)
+            }
+            if case .catalogueTrack = catalogueRoute {
+                Log.player.error("DEEZER_AUDIO unavailable reason=source_admission_not_enabled gen=\(intentGeneration)")
+            } else {
+                Log.player.error("DEEZER_AUDIO rejected reason=invalid_or_unbound_identity gen=\(intentGeneration)")
             }
             throw MusicCatalogError.unavailableTrack
         }

@@ -46,8 +46,14 @@ import Foundation
             N.songShareURL(song("deezer:track:9",catalogueID:"deezer:track:10")) == nil &&
                 N.songShareURL(song("bad",catalogueID:"deezer:track:9")) == nil
         }
-        check("all Deezer song routes remain blocked") {
-            N.blocksSong(song("deezer:track:9")) && N.blocksSong(song("AAAAAAAAAAA",catalogueID:"deezer:track:9")) &&
+        check("canonical tap selects only valid provenance; legacy carrier stays blocked") {
+            N.canSelectCanonicalSong(song("deezer:track:9",catalogueID:"deezer:track:9")) &&
+                !N.canSelectCanonicalSong(song("deezer:track:9")) &&
+                !N.canSelectCanonicalSong(song("deezer:track:9",catalogueID:"deezer:track:10")) &&
+                !N.canSelectCanonicalSong(song("deezer:track:09",catalogueID:"deezer:track:09")) &&
+                !N.canSelectCanonicalSong(song("AAAAAAAAAAA",catalogueID:"deezer:track:9")) &&
+                N.blocksSong(song("deezer:track:9")) &&
+                N.blocksSong(song("AAAAAAAAAAA",catalogueID:"deezer:track:9")) &&
                 N.blocksSong(song("deezer:track:09"))
         }
         check("music item router reserves catalogue identifiers") {

@@ -4,7 +4,34 @@ import SwiftUI
 @MainActor
 enum AlbumActions {
     static func songs(for album: AlbumItem) async -> [SongItem] {
-        guard !DeezerPlaybackBoundary.reserves(album.browseId) else { return [] }
+        if DeezerPlaybackBoundary.reserves(album.browseId) {
+            guard let catalogue = DeezerNativeTransport.sharedCatalogue,
+                  let target = DeezerDetailTarget(key: album.browseId, kind: .album) else { return [] }
+            let composition = DeezerDetailComposition(client: catalogue)
+            do {
+                let initial = try await composition.load(target)
+                guard case .album(let page) = initial else { return [] }
+                var songs = page.value.songs
+                var next = page.nextOffset
+                var bounded = page.reachedOffsetBound
+                while let offset = next, !bounded {
+                    try Task.checkCancellation()
+                    let more = try await composition.moreTracks(target, initial: initial, offset: offset)
+                    songs.append(contentsOf: more.value)
+                    if let following = more.nextOffset, following <= offset { throw CatalogError.invalidResponse }
+                    next = more.nextOffset
+                    bounded = more.reachedOffsetBound
+                }
+                try Task.checkCancellation()
+                // A context action means the complete album, not a silently
+                // truncated page. Native detail can still show partial data.
+                guard !bounded else { return [] }
+                return songs
+            } catch {
+                Log.albumDetail.error("DEEZER_ALBUM_ACTION catalogue load failed")
+                return []
+            }
+        }
         guard !album.browseId.contains(":") else { return [] }
         guard let json = try? await InnerTubeClient.apolloShared.browse(browseId: album.browseId).value else {
             return []

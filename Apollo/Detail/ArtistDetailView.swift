@@ -26,6 +26,12 @@ final class ArtistDetailViewModel {
     var artist: ArtistDetailInfo?
     var isLoading = true
     var error: Error?
+    private var catalogue: DeezerDetailComposition?
+    private var initialCatalogueArtist: DeezerArtistProjection?
+    var catalogueCursors: [DeezerArtistRelation: Int] = [:]
+    var loadingCatalogueRelation: DeezerArtistRelation?
+    var failedCatalogueRelation: DeezerArtistRelation?
+    private var catalogueGeneration = UUID()
 
     private let innerTube = InnerTubeClient.apolloShared
 
@@ -34,14 +40,44 @@ final class ArtistDetailViewModel {
     }
 
     /// Fetches artist browse page from InnerTube and parses the response.
-    func load() async {
+    func load(deezerDetails: DeezerDetailComposition? = nil) async {
+        catalogueGeneration = UUID()
+        catalogue = nil
+        initialCatalogueArtist = nil
+        catalogueCursors = [:]
+        loadingCatalogueRelation = nil
+        failedCatalogueRelation = nil
         isLoading = true
         error = nil
 
         if DeezerPlaybackBoundary.reserves(browseId) {
-            artist = nil
-            error = CatalogError.unsupported
-            isLoading = false
+            let generation = catalogueGeneration
+            defer { if catalogueGeneration == generation { isLoading = false } }
+            guard let deezerDetails,
+                  DeezerDetailTarget(key: browseId, kind: .artist) != nil else {
+                artist = nil
+                error = CatalogError.unsupported
+                return
+            }
+            do {
+                let page = try await deezerDetails.artist(browseId)
+                var value = page.value
+                let saved = try? await DatabaseService.shared.fetchOne(ArtistEntity.self, key: browseId)
+                try Task.checkCancellation()
+                guard catalogueGeneration == generation else { return }
+                value.isSubscribed = saved?.bookmarkedAt != nil
+                Self.preloadHeroArtwork(for: value.thumbnailUrl)
+                catalogue = deezerDetails
+                initialCatalogueArtist = page
+                catalogueCursors = page.cursors
+                artist = value
+            } catch is CancellationError {
+            } catch {
+                if catalogueGeneration == generation && !Task.isCancelled {
+                    artist = nil
+                    self.error = error
+                }
+            }
             return
         }
 
@@ -82,6 +118,42 @@ final class ArtistDetailViewModel {
         } catch {
             self.error = error
             isLoading = false
+        }
+    }
+    func loadMoreCatalogue(_ relation: DeezerArtistRelation) async {
+        guard let catalogue, let initialCatalogueArtist,
+              let target = DeezerDetailTarget(key: browseId, kind: .artist),
+              let offset = catalogueCursors[relation], loadingCatalogueRelation == nil else { return }
+        let generation = catalogueGeneration
+        loadingCatalogueRelation = relation
+        failedCatalogueRelation = nil
+        defer { if catalogueGeneration == generation { loadingCatalogueRelation = nil } }
+        do {
+            let more = try await catalogue.moreArtist(target, initial: initialCatalogueArtist,
+                                                     relation: relation, offset: offset)
+            try Task.checkCancellation()
+            guard catalogueGeneration == generation, catalogueCursors[relation] == offset,
+                  var value = artist else { return }
+            switch more.value {
+            case .top(let rows):
+                var seen = Set(value.songs.map(\.videoId))
+                value.songs.append(contentsOf: rows.filter { seen.insert($0.videoId).inserted })
+            case .releases(let albums, let singles):
+                var seen = Set(value.albums.map(\.browseId) + value.singles.map(\.browseId))
+                value.albums.append(contentsOf: albums.filter { seen.insert($0.browseId).inserted })
+                value.singles.append(contentsOf: singles.filter { seen.insert($0.browseId).inserted })
+            case .related(let rows):
+                var seen = Set(value.relatedArtists.map(\.browseId))
+                value.relatedArtists.append(contentsOf: rows.filter { seen.insert($0.browseId).inserted })
+            case .playlists(let rows):
+                var seen = Set(value.playlists.map(\.id))
+                value.playlists.append(contentsOf: rows.filter { seen.insert($0.id).inserted })
+            }
+            artist = value
+            catalogueCursors[relation] = more.nextOffset
+        } catch is CancellationError {
+        } catch {
+            if catalogueGeneration == generation && !Task.isCancelled { failedCatalogueRelation = relation }
         }
     }
 }
@@ -348,6 +420,7 @@ struct ArtistDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.deezerDetails) private var deezerDetails
 
     @State private var scrollOffset: CGFloat = 0
     @State private var linkCopied = false
@@ -400,7 +473,7 @@ struct ArtistDetailView: View {
             .background(artistBackdrop)
             .task {
                 guard viewModel.isLoading else { return }
-                await viewModel.load()
+                await viewModel.load(deezerDetails: deezerDetails)
             }
 
             customTopBar
@@ -519,6 +592,7 @@ struct ArtistDetailView: View {
             if !artist.songs.isEmpty {
                 songsSection(artist: artist)
             }
+            catalogueContinuation(.top, title: "Load more tracks")
 
             if !artist.albums.isEmpty {
                 albumsSection(albums: artist.albums)
@@ -527,6 +601,7 @@ struct ArtistDetailView: View {
             if !artist.singles.isEmpty {
                 singlesSection(singles: artist.singles)
             }
+            catalogueContinuation(.releases, title: "Load more releases")
 
             if !artist.videos.isEmpty {
                 videosSection(videos: artist.videos)
@@ -535,10 +610,12 @@ struct ArtistDetailView: View {
             if !artist.playlists.isEmpty {
                 playlistsSection(playlists: artist.playlists)
             }
+            catalogueContinuation(.playlists, title: "Load more playlists")
 
             if !artist.relatedArtists.isEmpty {
                 relatedArtistsSection(artists: artist.relatedArtists)
             }
+            catalogueContinuation(.related, title: "Load more related artists")
 
             if artist.songs.isEmpty && artist.albums.isEmpty && artist.singles.isEmpty
                 && artist.videos.isEmpty && artist.playlists.isEmpty && artist.relatedArtists.isEmpty {
@@ -548,6 +625,21 @@ struct ArtistDetailView: View {
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func catalogueContinuation(_ relation: DeezerArtistRelation, title: String) -> some View {
+        if viewModel.catalogueCursors[relation] != nil {
+            if viewModel.loadingCatalogueRelation == relation {
+                ProgressView().padding()
+            } else {
+                Button(viewModel.failedCatalogueRelation == relation ? "Retry" : title) {
+                    Task { await viewModel.loadMoreCatalogue(relation) }
+                }
+                .disabled(viewModel.loadingCatalogueRelation != nil)
+                .padding()
             }
         }
     }

@@ -71,8 +71,13 @@ struct DetailRouteDestinationView: View {
                 } else { deezerUnavailable }
             } else { SongAlbumDestinationView(song: song) }
         case .songArtist(let song, let name):
-            if DeezerNavigation.blocksSong(song) { deezerUnavailable }
-            else { SongArtistDestinationView(song: song, artistName: name) }
+            if DeezerNavigation.blocksSong(song) {
+                let ids = Set(song.artists.filter { $0.name == name }.compactMap(\.id))
+                if ids.count == 1, let key = ids.first,
+                   DeezerDetailTarget(key: key, kind: .artist) != nil {
+                    collection(key, kind: .artist) { deezerUnavailable }
+                } else { deezerUnavailable }
+            } else { SongArtistDestinationView(song: song, artistName: name) }
         case .album(let browseId):
             collection(browseId, kind: .album) { AlbumDetailView(browseId: browseId) }
         case .artist(let browseId):
@@ -106,8 +111,13 @@ struct DetailRouteDestinationView: View {
     private func collection<Legacy: View>(_ key: String, kind: DeezerSearchKind,
                                            @ViewBuilder legacy: () -> Legacy) -> some View {
         if DeezerPlaybackBoundary.reserves(key) {
-            if let target = DeezerDetailTarget(key: key, kind: kind), let deezerDetails {
-                DeezerReadOnlyDetailView(target: target, composition: deezerDetails)
+            if let target = DeezerDetailTarget(key: key, kind: kind), deezerDetails != nil {
+                switch target.kind {
+                case .artist: ArtistDetailView(browseId: target.key)
+                case .album: AlbumDetailView(browseId: target.key)
+                case .playlist: PlaylistDetailView(playlistId: target.key)
+                case .track: deezerUnavailable
+                }
             } else { deezerUnavailable }
         } else { legacy() }
     }
@@ -133,6 +143,8 @@ enum YTItemRouter {
     ) {
         if DeezerNavigation.blocksItem(item) {
             switch item {
+            case .song(let song) where DeezerNavigation.canSelectCanonicalSong(song):
+                playSong(song)
             case .album(let a) where DeezerDetailTarget(key: a.browseId, kind: .album) != nil:
                 appendRoute(.album(browseId: a.browseId))
             case .artist(let a) where DeezerDetailTarget(key: a.browseId, kind: .artist) != nil:
@@ -193,305 +205,9 @@ extension EnvironmentValues {
     }
 }
 
-private struct DeezerReadOnlyDetailView: View {
-    let target: DeezerDetailTarget
-    let composition: DeezerDetailComposition
-    @State private var page: DeezerDetailPage?
-    @State private var failed = false
-    @State private var additionalTracks: [SongItem] = []
-    @State private var nextOffset: Int?
-    @State private var reachedBound = false
-    @State private var moreRequest: UUID?
-    @State private var moreFailed = false
-    @State private var artistCursors: [DeezerArtistRelation: Int] = [:]
-    @State private var artistRequest: UUID?
-    @State private var artistRelation: DeezerArtistRelation?
-    @State private var artistFailure: DeezerArtistRelation?
-    @State private var extraTop: [SongItem] = []
-    @State private var extraAlbums: [AlbumItem] = []
-    @State private var extraSingles: [AlbumItem] = []
-    @State private var extraRelated: [ArtistItem] = []
-    @State private var extraPlaylists: [PlaylistItem] = []
-    private struct LibraryIntent: Equatable {
-        let token = UUID()
-        let key: String
-        let action: DeezerLibraryAction
-    }
-    @State private var libraryIntent: LibraryIntent?
-    @State private var libraryMessage: String?
-    private struct PlaylistSelection: Identifiable {
-        let song: SongItem
-        var id: String { song.videoId }
-    }
-    @State private var playlistSelection: PlaylistSelection?
-
-    var body: some View {
-        Group {
-            if let page {
-                List {
-                    Text("Music metadata only · Playback not enabled")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if let libraryMessage {
-                        Text(libraryMessage).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    switch page {
-                    case .album(let p):
-                        if let year = p.value.year { Text(String(year)) }
-                        Section("Artists") {
-                            ForEach(p.value.artists.indices, id: \.self) { i in
-                                let artist = p.value.artists[i]
-                                if let id = artist.id, DeezerDetailTarget(key: id, kind: .artist) != nil {
-                                    NavigationLink(artist.name, value: DetailRoute.artist(browseId: id))
-                                } else { Text(artist.name) }
-                            }
-                        }
-                        tracks(p.value.songs + additionalTracks)
-                        continuation
-                    case .playlist(let p):
-                        tracks(p.value.songs + additionalTracks)
-                        continuation
-                    case .artist(let p):
-                        tracks(p.value.songs + extraTop)
-                        artistContinuation(.top, title: "Load more tracks")
-                        albums(p.value.albums + extraAlbums, title: "Albums")
-                        albums(p.value.singles + extraSingles, title: "Singles")
-                        artistContinuation(.releases, title: "Load more releases")
-                        Section("Related artists") {
-                            let rows = p.value.relatedArtists + extraRelated
-                            ForEach(rows.indices, id: \.self) { i in
-                                let a = rows[i]
-                                NavigationLink(a.name, value: DetailRoute.artist(browseId: a.browseId))
-                            }
-                        }
-                        artistContinuation(.related, title: "Load more related artists")
-                        Section("Playlists") {
-                            let rows = p.value.playlists + extraPlaylists
-                            ForEach(rows.indices, id: \.self) { i in
-                                let list = rows[i]
-                                NavigationLink(list.title, value: DetailRoute.playlist(playlistId: list.id))
-                            }
-                        }
-                        artistContinuation(.playlists, title: "Load more playlists")
-                    }
-                }
-            } else if failed {
-                ContentUnavailableView("Catalogue unavailable", systemImage: "exclamationmark.triangle",
-                                       description: Text("Could not load the Deezer metadata."))
-            } else {
-                ProgressView()
-            }
-        }
-        .navigationTitle(page?.title ?? "Deezer")
-        .task(id: target) {
-            page = nil
-            failed = false
-            additionalTracks = []
-            nextOffset = nil
-            reachedBound = false
-            moreRequest = nil
-            moreFailed = false
-            artistCursors = [:]
-            artistRequest = nil
-            artistRelation = nil
-            artistFailure = nil
-            extraTop = []
-            extraAlbums = []
-            extraSingles = []
-            extraRelated = []
-            extraPlaylists = []
-            libraryIntent = nil
-            libraryMessage = nil
-            playlistSelection = nil
-            do {
-                let loaded = try await composition.load(target)
-                try Task.checkCancellation()
-                page = loaded
-                switch loaded {
-                case .album(let p): nextOffset = p.nextOffset; reachedBound = p.reachedOffsetBound
-                case .playlist(let p): nextOffset = p.nextOffset; reachedBound = p.reachedOffsetBound
-                case .artist(let p): artistCursors = p.cursors
-                }
-            } catch is CancellationError {
-                // A disappearing or replaced view must not publish stale data.
-            } catch {
-                if !Task.isCancelled { failed = true }
-            }
-        }
-        .task(id: moreRequest) {
-            guard let request = moreRequest, let page, let offset = nextOffset else { return }
-            defer { if moreRequest == request { moreRequest = nil } }
-            do {
-                let loaded = try await composition.moreTracks(target,initial:page,offset:offset)
-                try Task.checkCancellation()
-                guard moreRequest == request, nextOffset == offset else { return }
-                additionalTracks.append(contentsOf:loaded.value)
-                nextOffset = loaded.nextOffset
-                reachedBound = loaded.reachedOffsetBound
-            } catch is CancellationError {
-                // Keep the previous pages; a replaced view cannot append.
-            } catch {
-                if !Task.isCancelled && moreRequest == request { moreFailed = true }
-            }
-        }
-        .task(id: artistRequest) {
-            guard let request = artistRequest, let relation = artistRelation,
-                  let offset = artistCursors[relation], case .artist(let initial)? = page else { return }
-            defer { if artistRequest == request { artistRequest = nil; artistRelation = nil } }
-            do {
-                let result = try await composition.moreArtist(target,initial:initial,relation:relation,offset:offset)
-                try Task.checkCancellation()
-                guard artistRequest == request, artistCursors[relation] == offset else { return }
-                switch result.value {
-                case .top(let rows): extraTop.append(contentsOf:rows)
-                case .releases(let albums,let singles):
-                    extraAlbums.append(contentsOf:albums)
-                    extraSingles.append(contentsOf:singles)
-                case .related(let rows): extraRelated.append(contentsOf:rows)
-                case .playlists(let rows): extraPlaylists.append(contentsOf:rows)
-                }
-                artistCursors[relation] = result.nextOffset
-            } catch is CancellationError {
-                // Retain earlier pages.
-            } catch {
-                if !Task.isCancelled && artistRequest == request { artistFailure = relation }
-            }
-        }
-        .sheet(item: $playlistSelection) { selection in
-            DeezerLocalPlaylistPicker(song:selection.song,client:composition.client)
-        }
-        .task(id: libraryIntent?.token) {
-            guard let intent = libraryIntent else { return }
-            defer { if libraryIntent == intent { libraryIntent = nil } }
-            do {
-                guard let id = DeezerPlaybackBoundary.trackID(intent.key) else {
-                    throw DeezerLibraryIdentityError.invalidIdentity
-                }
-                let evidence: DeezerRecordingEvidence?
-                if intent.action.requiresEvidence {
-                    evidence = try await DeezerRecordingEvidenceLoader(catalogue:composition.client).load(trackID:id)
-                } else {
-                    evidence = nil
-                }
-                try Task.checkCancellation()
-                guard libraryIntent == intent else { return }
-                _ = try await DatabaseService.shared.applyDeezerLibraryAction(intent.action,key:intent.key,evidence:evidence)
-                // Existing Library views reload these local state notifications.
-                switch intent.action {
-                case .favorite: NotificationCenter.default.post(name:Notification.Name("apollo.likeChanged"),object:nil)
-                case .library: NotificationCenter.default.post(name:Notification.Name("apollo.libraryChanged"),object:nil)
-                }
-                guard !Task.isCancelled, libraryIntent == intent else { return }
-                switch intent.action {
-                case .favorite(true): libraryMessage = "Added to local favorites."
-                case .favorite(false): libraryMessage = "Removed from local favorites."
-                case .library(true): libraryMessage = "Added to local library."
-                case .library(false): libraryMessage = "Removed from local library."
-                }
-            } catch is CancellationError {
-                // A committed explicit local write is not rolled back by navigation.
-            } catch {
-                if !Task.isCancelled && libraryIntent == intent {
-                    libraryMessage = "Could not update the local library."
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func artistContinuation(_ relation: DeezerArtistRelation, title: String) -> some View {
-        if artistCursors[relation] != nil {
-            if artistFailure == relation {
-                Text("Could not load more results. Previous results are preserved.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if artistRequest != nil && artistRelation == relation {
-                ProgressView()
-            } else {
-                Button(artistFailure == relation ? "Retry" : title) {
-                    artistFailure = nil
-                    artistRelation = relation
-                    artistRequest = UUID()
-                }
-                .disabled(artistRequest != nil)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var continuation: some View {
-        if reachedBound {
-            Text("Catalogue page limit reached")
-                .font(.footnote).foregroundStyle(.secondary)
-        } else if nextOffset != nil {
-            if moreFailed {
-                Text("Could not load more tracks. Previous results are preserved.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if moreRequest != nil {
-                ProgressView()
-            } else {
-                Button(moreFailed ? "Retry" : "Load more tracks") {
-                    moreFailed = false
-                    moreRequest = UUID()
-                }
-            }
-        }
-    }
-
-    private func tracks(_ rows: [SongItem]) -> some View {
-        Section("Tracks") {
-            if rows.isEmpty { Text("No tracks found").foregroundStyle(.secondary) }
-            ForEach(rows.indices, id: \.self) { i in
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(rows[i].title)
-                        Text(rows[i].artistNamesDisplay).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if DeezerPlaybackBoundary.trackID(rows[i].videoId) != nil,
-                       rows[i].catalogID == rows[i].videoId {
-                        Menu {
-                            NavigationLink("Track metadata",value:DetailRoute.songDetails(rows[i]))
-                            libraryButton("Add to favorites", action:.favorite(true), song:rows[i])
-                            libraryButton("Remove from favorites", action:.favorite(false), song:rows[i])
-                            libraryButton("Add to library", action:.library(true), song:rows[i])
-                            libraryButton("Remove from library", action:.library(false), song:rows[i])
-                            Button("Manage local playlists") {
-                                playlistSelection = .init(song:rows[i])
-                            }
-                        } label: {
-                            Image(systemName:"ellipsis.circle")
-                                .accessibilityLabel("Local library actions")
-                        }
-                        .disabled(libraryIntent != nil)
-                    }
-                }
-            }
-        }
-    }
-
-    private func libraryButton(_ title: String, action: DeezerLibraryAction, song: SongItem) -> some View {
-        Button(title) {
-            guard libraryIntent == nil else { return }
-            libraryMessage = nil
-            libraryIntent = .init(key:song.videoId,action:action)
-        }
-    }
-
-    private func albums(_ rows: [AlbumItem], title: String) -> some View {
-        Section(title) {
-            ForEach(rows.indices, id: \.self) { i in
-                let a = rows[i]
-                NavigationLink(a.title, value: DetailRoute.album(browseId: a.browseId))
-            }
-        }
-    }
-}
-
-
 /// Explicit local playlist picker for a canonical catalogue row. No remote
 /// playlist mutation, download, player or account dependency.
-private struct DeezerLocalPlaylistPicker: View {
+struct DeezerLocalPlaylistPicker: View {
     let song: SongItem
     let client: DeezerUnifiedCatalogue
     @Environment(\.dismiss) private var dismiss

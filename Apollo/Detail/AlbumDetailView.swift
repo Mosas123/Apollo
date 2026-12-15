@@ -18,6 +18,13 @@ final class AlbumDetailViewModel {
     var album: AlbumDetailInfo?
     var isLoading = true
     var error: Error?
+    private var catalogue: DeezerDetailComposition?
+    private var initialPage: DeezerDetailPage?
+    var nextCatalogueOffset: Int?
+    var cataloguePageBound = false
+    var isLoadingMoreCatalogue = false
+    var catalogueMoreFailed = false
+    private var catalogueGeneration = UUID()
     var isSaved = false
 
     private let innerTube = InnerTubeClient.apolloShared
@@ -27,15 +34,44 @@ final class AlbumDetailViewModel {
     }
 
     /// Fetches album browse page from InnerTube and parses the response.
-    func load() async {
+    func load(deezerDetails: DeezerDetailComposition? = nil) async {
+        catalogueGeneration = UUID()
+        initialPage = nil
+        catalogue = nil
+        nextCatalogueOffset = nil
+        cataloguePageBound = false
+        isLoadingMoreCatalogue = false
+        catalogueMoreFailed = false
         Log.albumDetailViewModel.debug("Loading album browseId=\(browseId)")
         isLoading = true
         error = nil
 
         if DeezerPlaybackBoundary.reserves(browseId) {
-            album = nil
-            error = CatalogError.unsupported
-            isLoading = false
+            let generation = catalogueGeneration
+            defer { if catalogueGeneration == generation { isLoading = false } }
+            guard let deezerDetails, let target = DeezerDetailTarget(key: browseId, kind: .album) else {
+                album = nil
+                error = CatalogError.unsupported
+                return
+            }
+            do {
+                let loaded = try await deezerDetails.load(target)
+                try Task.checkCancellation()
+                guard catalogueGeneration == generation,
+                      case .album(let page) = loaded else { return }
+                catalogue = deezerDetails
+                initialPage = loaded
+                album = page.value
+                nextCatalogueOffset = page.nextOffset
+                cataloguePageBound = page.reachedOffsetBound
+                await refreshSavedState()
+            } catch is CancellationError {
+            } catch {
+                if catalogueGeneration == generation && !Task.isCancelled {
+                    album = nil
+                    self.error = error
+                }
+            }
             return
         }
 
@@ -64,6 +100,30 @@ final class AlbumDetailViewModel {
             Log.albumDetailViewModel.error("Failed: \(error)")
             self.error = error
             isLoading = false
+        }
+    }
+
+    func loadMoreCatalogue() async {
+        guard let catalogue, let initialPage, let offset = nextCatalogueOffset,
+              let target = DeezerDetailTarget(key: browseId, kind: .album),
+              !isLoadingMoreCatalogue else { return }
+        let generation = catalogueGeneration
+        isLoadingMoreCatalogue = true
+        catalogueMoreFailed = false
+        defer { if catalogueGeneration == generation { isLoadingMoreCatalogue = false } }
+        do {
+            let more = try await catalogue.moreTracks(target, initial: initialPage, offset: offset)
+            try Task.checkCancellation()
+            guard catalogueGeneration == generation, nextCatalogueOffset == offset,
+                  var value = album else { return }
+            value.songs.append(contentsOf: more.value)
+            value.duration = value.songs.reduce(0) { $0 + $1.duration }
+            album = value
+            nextCatalogueOffset = more.nextOffset
+            cataloguePageBound = more.reachedOffsetBound
+        } catch is CancellationError {
+        } catch {
+            if catalogueGeneration == generation && !Task.isCancelled { catalogueMoreFailed = true }
         }
     }
 
@@ -366,6 +426,7 @@ struct AlbumDetailView: View {
     @State private var descriptionExpanded = false
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.deezerDetails) private var deezerDetails
 
     init(browseId: String) {
         self.browseId = browseId
@@ -410,7 +471,7 @@ struct AlbumDetailView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             guard viewModel.isLoading else { return }
-            await viewModel.load()
+            await viewModel.load(deezerDetails: deezerDetails)
         }
         .detailRouteSheet(item: $pendingRoute)
         .sheet(isPresented: $showMoreSheet) {
@@ -502,6 +563,19 @@ struct AlbumDetailView: View {
                 }
             } else {
                 songList(for: album)
+            }
+            if viewModel.cataloguePageBound {
+                Text("Catalogue page limit reached").font(.footnote).foregroundStyle(.secondary)
+                    .padding()
+            } else if viewModel.nextCatalogueOffset != nil {
+                if viewModel.isLoadingMoreCatalogue {
+                    ProgressView().padding()
+                } else {
+                    Button(viewModel.catalogueMoreFailed ? "Retry loading tracks" : "Load more tracks") {
+                        Task { await viewModel.loadMoreCatalogue() }
+                    }
+                    .padding()
+                }
             }
 
             if !album.videos.isEmpty {

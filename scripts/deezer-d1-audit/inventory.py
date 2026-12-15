@@ -53,12 +53,32 @@ AUDIO_ONLY_BASE = "f8854feef310611558bc37d5d0a8465a9b8c06c4"
 AUDIO_ONLY_PINNED = {
     "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "6b91e8defabd7e1429a5761a5902f0b795c8da5c",
     "Apollo/Audio/NowPlaying.swift": "a86eadc222dc788a52df488965bb2a57f6089e0e",
-    "Apollo/Audio/PlaybackManager.swift": "98366cfaa136be3b36f5d6ce0f38fd0fac4f85d9",
+    "Apollo/Audio/PlaybackManager.swift": "d2814eea48922a2e2becb56ce7bbd7d4ee05d03d",
     "Apollo/Audio/PlayerController/PlayerController.swift": "4a397c3e472dde6ae90090e98100b7a35f24e595",
     "Apollo/ContentView.swift": "27402f86c09d11503758b4595e444ef5be22c27a",
 }
 
+# Physical #119 regression: restore native detail layouts with canonical data.
+# These exact app/UI changes are separately pinned; older historical checks
+# still reconstruct their reviewed pre-restoration sources.
+DETAIL_UI_BASE = "b6f9ec392e08491caa8f65ef005107179b4f2294"
+DETAIL_UI_PINNED = {
+    "Apollo/Components/AlbumContextMenu.swift": "fc4dc8b80a66209c19ef4827a2882524d56138dc",
+    "Apollo/Components/SongMenuSheet.swift": "33b82103d63fc8b2ea597fd30628dc3fcef69bc9",
+    "Apollo/Detail/AlbumDetailView.swift": "e64538a41940ffbe3cad8378a38698489d39b111",
+    "Apollo/Detail/ArtistDetailView.swift": "7dd99aaa7e2dcb1ecee3dce360bc2a202c8bf624",
+    "Apollo/Detail/DetailRoute.swift": "0e7f295be73c515b31b21f8d8c89174cb979b357",
+    "Apollo/Detail/PlaylistDetailView.swift": "6f5073853ba68c50b152d4e9e166a64663e70912",
+    "Apollo/Services/LikeStore.swift": "63edd3f6186092e9214e3ef508fcd8fbcd655751",
+    "Apollo/Catalog/Deezer/DeezerNavigation.swift": "9fcf72a78ee9b4002bf2f95346d4d259a3fa672a",
+    "scripts/deezer-d5-screens/NavigationLab.swift": "49d17bbfc2eff7244bfb9be15fef66a999a52522",
+}
+
 def historical_source(file):
+    if file in DETAIL_UI_PINNED:
+        actual = git("hash-object", file).decode().strip()
+        assert actual == DETAIL_UI_PINNED[file], f"Unexpected native detail edit: {file}"
+        return git("show", DETAIL_UI_BASE + ":" + file)
     if file in AUDIO_ONLY_PINNED:
         actual = git("hash-object", file).decode().strip()
         assert actual == AUDIO_ONLY_PINNED[file], f"Unexpected audio-only edit: {file}"
@@ -72,6 +92,12 @@ def historical_source(file):
     return Path(file).read_bytes()
 
 def main():
+    for file, expected in DETAIL_UI_PINNED.items():
+        assert git("hash-object", file).decode().strip() == expected, f"Unexpected native detail edit: {file}"
+    for file in ("ArtistDetailView", "AlbumDetailView", "PlaylistDetailView"):
+        assert f"{file}(" in Path("Apollo/Detail/DetailRoute.swift").read_text(), f"Native detail missing: {file}"
+    assert "DeezerReadOnlyDetailView" not in Path("Apollo/Detail/DetailRoute.swift").read_text(), "Provisional detail screen returned"
+    print("PASS native detail cutover pins and route anchors")
     files = [p for p in git("ls-files", "-z", "--", "Apollo").decode().split("\0") if p.endswith(".swift")]
     assert files, "missing Apollo Swift source"
     count = {k: 0 for k in PATTERNS}
@@ -127,6 +153,8 @@ def main():
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
     )
     integration_files = {
+        "Apollo/Components/SongMenuSheet.swift",
+        "Apollo/Services/LikeStore.swift",
         "Apollo.xcodeproj/project.pbxproj",
         "Apollo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
         "Apollo/Audio/FullPlayerView.swift",

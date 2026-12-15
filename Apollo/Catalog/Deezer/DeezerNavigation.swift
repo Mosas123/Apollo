@@ -23,6 +23,13 @@ enum DeezerNavigation {
         return legacy()
     }
 
+    /// Queue selection is distinct from media admission. Only a complete
+    /// canonical track can cross this UI boundary; legacy carrier fallback
+    /// remains blocked by the playback boundary.
+    static func canSelectCanonicalSong(_ song: SongItem) -> Bool {
+        DeezerPlaybackBoundary.trackID(song.videoId) != nil && song.catalogID == song.videoId
+    }
+
     static func blocksSong(_ song: SongItem) -> Bool {
         DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:song.videoId,catalogueID:song.catalogID)
     }

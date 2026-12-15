@@ -41,7 +41,17 @@ class LikeStore: ObservableObject {
         liked = updated
 
         do {
-            if MusicPlaybackIdentity.isYouTube(videoId) {
+            if DeezerPlaybackBoundary.reserves(videoId) || DeezerPlaybackBoundary.reserves(song.catalogID) {
+                guard let id = DeezerPlaybackBoundary.trackID(videoId), song.catalogID == videoId else {
+                    throw DeezerLibraryIdentityError.invalidIdentity
+                }
+                let evidence: DeezerRecordingEvidence?
+                if target {
+                    guard let catalogue = DeezerNativeTransport.sharedCatalogue else { throw CatalogError.unsupported }
+                    evidence = try await DeezerRecordingEvidenceLoader(catalogue: catalogue).load(trackID: id)
+                } else { evidence = nil }
+                _ = try await DatabaseService.shared.applyDeezerLibraryAction(.favorite(target), key: videoId, evidence: evidence)
+            } else if MusicPlaybackIdentity.isYouTube(videoId) {
                 // Library likes are local-only now; no YouTube account is used.
                 if target {
                     try await SyncBridge.mutations.likeSong(videoId: videoId, syncRemote: false)
