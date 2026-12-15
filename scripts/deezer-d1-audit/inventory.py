@@ -25,7 +25,7 @@ ANCHORS = {
     "Apollo/Home/HomeViewModel.swift": ("loadDeezer", "storeDeezerLocalSections"),
     "Apollo/Explore/ExploreViewModel.swift": ("fetchDeezer", "CatalogError.unsupported"),
     "Apollo/Audio/PlaybackManager.swift": ("DeezerPlaybackBoundary.primaryRoute", "MusicPlaybackIdentity.isYouTube"),
-    "Apollo/Services/DownloadManager.swift": ("DeezerPlaybackBoundary.blocksLegacyPlayback", "MusicPlaybackIdentity.isExternal"),
+    "Apollo/Services/DownloadManager.swift": ("DeezerPlaybackBoundary.route(playbackID:inputSong.videoId,catalogueID:inputSong.catalogID)", "guard inputSong.catalogID == inputSong.videoId else { return }", "await downloadCanonical(inputSong,allowLossless:allowLosslessSource)", "default: return", "MusicPlaybackIdentity.isExternal"),
     "Apollo/Core/LibrarySync/PlaylistImportService.swift": ("DeezerNativeTransport.sharedCatalogue", "DeezerLibraryTransactions.saveRecording"),
     "Apollo/Detail/AlbumDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
     "Apollo/Detail/ArtistDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
@@ -74,7 +74,21 @@ DETAIL_UI_PINNED = {
     "scripts/deezer-d5-screens/NavigationLab.swift": "bab2b666d19af2c6f6c87643936b53b77246e24a",
 }
 
+# Exact reviewed R3 RSS changes. Preserve the historical guard audit
+# using the pre-RSS source; do not exempt an entire directory.
+RSS_BASE = "dffed6eba671a5acd237151e637520d7de0415e0"
+RSS_PINS = {
+    "Apollo/Detail/PodcastDetailView.swift": "d1ecccb8b8ce8003efe5350b9a8c379b46b70c5a",
+    "Apollo/Core/Podcast/PodcastRSSFeed.swift": "899c010ef35d52514aab0be5c4f077ed218f6b4d",
+    "Apollo/Core/Podcast/PodcastIndexClient.swift": "1bd701a1798c34b5f9e0fc2f34ee2d7dad04956b",
+    "Apollo/Core/Recommendations/LocalDiscoveryService.swift": "76435c62cb7be0e4b7684d60d67d68c1b09535ef",
+    "tests/Podcast/PodcastRSSParserChecks.swift": "cce187ce30e8fa1b0aaacfe32097b40a8e68d2ed",
+}
+
 def historical_source(file):
+    if file in RSS_PINS:
+        assert git("hash-object", file).decode().strip() == RSS_PINS[file], f"Unexpected RSS edit: {file}"
+        return git("show", RSS_BASE + ":" + file)
     if file in DETAIL_UI_PINNED:
         actual = git("hash-object", file).decode().strip()
         assert actual == DETAIL_UI_PINNED[file], f"Unexpected native detail edit: {file}"
@@ -371,7 +385,10 @@ def main():
     for file, expected in quality_pins.items():
         assert git("hash-object", file).decode().strip() == expected, f"Unexpected R3 CD/HiFi edit: {file}"
     print("PASS exact reviewed R3 CD/HiFi source pins")
-    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS and p not in quality_pins]
+    for file, expected in RSS_PINS.items():
+        assert git("hash-object", file).decode().strip() == expected, f"Unexpected R3 RSS edit: {file}"
+    print("PASS exact reviewed R3 RSS source and test pins")
+    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS and p not in quality_pins and p not in RSS_PINS]
     assert not unexpected, f"Unexpected changed paths since S5 base: {unexpected}"
     guard_only = {
         "Apollo/Audio/PlaybackManager.swift": [
