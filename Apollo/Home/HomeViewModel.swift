@@ -29,7 +29,7 @@ final class HomeViewModel {
     private var isLoadingMore = false
     private var loadGeneration = 0
     private var previousHomePage: HomePage?
-    private let personalization = PersonalizationService.shared
+    // No legacy remote personalization dependency.
 
     private var cachedLocalSections: [HomeSection] = []
     private var cachedPhase2Sections: [HomeSection] = []
@@ -71,39 +71,7 @@ final class HomeViewModel {
     private nonisolated func refreshLocalSections() {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if self.usesDeezerCatalogue {
-                await self.storeDeezerLocalSections()
-                self.mergeSections()
-                return
-            }
-            let settings = SettingsStore.shared
-            async let qp: HomeSection = settings.showQuickPicks
-                ? await personalization.buildQuickPicks(limit: settings.topListsLength)
-                : .quickPicks(items: [])
-            async let kl: HomeSection = await personalization.buildKeepListening()
-            async let ff: HomeSection = await personalization.buildForgottenFavorites()
-            let (qpResult, klResult, ffResult) = await (qp, kl, ff)
-            var local: [HomeSection] = []
-            if !qpResult.items.isEmpty { local.append(qpResult) }
-            if !klResult.items.isEmpty { local.append(klResult) }
-            if !ffResult.items.isEmpty { local.append(ffResult) }
-            self.cachedLocalSections = local
-            self.mergeSections()
-            await self.personalization.drainEnrichments()
-            let refreshed = await (
-                self.personalization.buildForgottenFavorites(),
-                self.personalization.buildKeepListening()
-            )
-            var merged = local
-            merged.removeAll { section in
-                switch section {
-                case .forgottenFavorites, .keepListening: return true
-                default: return false
-                }
-            }
-            if !refreshed.0.items.isEmpty { merged.append(refreshed.0) }
-            if !refreshed.1.items.isEmpty { merged.append(refreshed.1) }
-            self.cachedLocalSections = merged
+            await self.storeDeezerLocalSections()
             self.mergeSections()
         }
     }
@@ -148,30 +116,11 @@ final class HomeViewModel {
             return
         }
         loadGeneration += 1
-        let generation = loadGeneration
         isLoading = true
-        error = nil
-
-        async let localTask: Void = storeLocalSections()
-        _ = await localTask
-        guard generation == loadGeneration else { return }
-        await personalization.drainEnrichments()
-
-        async let phase2Work: Void = loadPhase2Sections()
-
-        await fetchHomePage(generation: generation)
-        guard generation == loadGeneration else {
-            await phase2Work
-            return
-        }
-        await ensureQuickPicksAvailable(generation: generation)
-        guard generation == loadGeneration else {
-            await phase2Work
-            return
-        }
-        await phase2Work
-
-        guard generation == loadGeneration else { return }
+        cachedPhase2Sections = []
+        homePage = HomePage(chips:[],sections:[],continuation:nil)
+        await storeDeezerLocalSections()
+        error = CatalogError.unsupported
         mergeSections()
         isLoading = false
     }
@@ -260,41 +209,7 @@ final class HomeViewModel {
         } ?? false
     }
 
-    private func fetchHomePage(generation: Int) async {
-        do {
-            let sections = try await SpotifyHomeService.shared.sections()
-            guard generation == loadGeneration else { return }
-            homePage = HomePage(chips: [], sections: sections, continuation: nil)
-        } catch {
-            if generation == loadGeneration {
-                self.error = error
-            }
-        }
-    }
-
-    private func storeLocalSections() async {
-        let settings = SettingsStore.shared
-        async let qp: HomeSection = settings.showQuickPicks
-            ? personalization.buildQuickPicks(limit: settings.topListsLength)
-            : .quickPicks(items: [])
-        async let kl: HomeSection = personalization.buildKeepListening()
-        async let ff: HomeSection = personalization.buildForgottenFavorites()
-
-        let (qpResult, klResult, ffResult) = await (qp, kl, ff)
-
-        var local: [HomeSection] = []
-        if !qpResult.items.isEmpty { local.append(qpResult) }
-        if !klResult.items.isEmpty { local.append(klResult) }
-        if !ffResult.items.isEmpty { local.append(ffResult) }
-        cachedLocalSections = local
-    }
-
-    private func loadPhase2Sections() async {
-        // YouTube Music account shelves are no longer a catalogue source.
-        // The Spotify home feed above and the local library cover this space.
-        cachedPhase2Sections = []
-        mergeSections()
-    }
+    // Remote home and enrichment are handled by the canonical composition.
 
     // MARK: - Per-category feeds
 
@@ -305,58 +220,8 @@ final class HomeViewModel {
     func loadCategoryFeed(_ category: ContentCategory) async {
         guard category == .podcast || category == .audiobook else { return }
         guard categoryFeeds[category] == nil else { return }
-
-        // Deezer music mode must never silently request Spotify shelves.
-        // Keep already-loaded rows only; independent non-music catalogue
-        // coverage remains a separate cutover requirement.
-        if usesDeezerCatalogue {
-            categoryFeeds[category] = (homePage?.sections ?? []).filter { $0.category == category }
-            return
-        }
-
-        // The anonymous Spotify home feed is music-heavy. Seed the podcast
-        // and audiobook tabs with search shelves so they are never empty.
-        let sections = await categorySearchSections(category)
-        if !sections.isEmpty {
-            categoryFeeds[category] = sections
-            return
-        }
-
+        // Nonmusic discovery needs its own provider. Never use Spotify here.
         categoryFeeds[category] = (homePage?.sections ?? []).filter { $0.category == category }
-    }
-
-    private func categorySearchSections(_ category: ContentCategory) async -> [HomePage.Section] {
-        let seeds: [(title: String, query: String)] = category == .podcast
-            ? [
-                ("Podcasts for you", "podcasts"),
-                ("True crime", "true crime podcast")
-            ]
-            : [
-                ("Audiobooks", "audiobooks")
-            ]
-
-        var sections: [HomePage.Section] = []
-        var seen = Set<String>()
-
-        for seed in seeds {
-            guard let results = try? await SpotifyCatalogProvider().search(seed.query, limit: 20) else {
-                continue
-            }
-
-            var items: [YTItem]
-            if category == .podcast {
-                items = results.podcasts.map { .podcast(SpotifyCatalogMapper.podcast(from: $0)) }
-                    + results.episodes.map { .episode(SpotifyCatalogMapper.episode(from: $0)) }
-            } else {
-                items = results.audiobooks.map { .album(SpotifyCatalogMapper.audiobook(from: $0)) }
-            }
-
-            items = items.filter { seen.insert($0.id).inserted }
-            guard !items.isEmpty else { continue }
-            sections.append(HomePage.Section(title: seed.title, items: items))
-        }
-
-        return sections
     }
 
     private func chipMatches(_ title: String, _ category: ContentCategory) -> Bool {

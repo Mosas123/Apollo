@@ -54,36 +54,10 @@ final class ExploreViewModel {
             await fetchDeezer(deezerDiscovery)
             return
         }
-        phase = .loading
-        error = nil
-        do {
-            let spotifySections = try await SpotifyHomeService.shared.sections()
-            var mapped: [ExploreSection] = []
-            for section in spotifySections {
-                let kind: ExploreSection.Kind = section.items.allSatisfy { item in
-                    if case .song = item { return true }
-                    return false
-                } ? .rows : .cards
-                mapped.append(
-                    ExploreSection(
-                        title: section.title,
-                        kind: kind,
-                        items: section.items,
-                        moods: []
-                    )
-                )
-            }
-            let appleSections = await CombinedDiscoveryService.appleChartSections()
-            mapped.append(contentsOf: appleSections)
-
-            sections = mapped
-            phase = sections.isEmpty ? .empty : .loaded
-            hasLoaded = phase == .loaded
-        } catch {
-            Log.explore.error("Explore fetch failed: \(error)")
-            self.error = error
-            phase = .failed
-        }
+        sections = []
+        error = CatalogError.unsupported
+        phase = .failed
+        hasLoaded = false
     }
 
     /// Serialize refreshes in this path; the shared catalogue intentionally
@@ -125,28 +99,9 @@ final class ExploreViewModel {
 
     // MARK: - Moods
 
-    /// Full category page backed by Spotify search.
+    /// Legacy mood keys cannot be resolved through the canonical catalogue.
     static func loadMoodDetail(_ mood: MoodItem) async -> [ExploreSection] {
-        guard !DeezerPlaybackBoundary.reserves(mood.params) else { return [] }
-        do {
-            let results = try await SpotifyCatalogProvider().search(mood.title, limit: 20)
-            let items = results.tracks.map { YTItem.song(SpotifyCatalogMapper.song(from: $0)) }
-                + results.albums.map { YTItem.album(SpotifyCatalogMapper.album(from: $0)) }
-                + results.artists.map { YTItem.artist(SpotifyCatalogMapper.artist(from: $0)) }
-                + results.playlists.map { YTItem.playlist(SpotifyCatalogMapper.playlist(from: $0)) }
-            guard !items.isEmpty else { return [] }
-            return [
-                ExploreSection(
-                    title: mood.title,
-                    kind: .cards,
-                    items: items,
-                    moods: []
-                )
-            ]
-        } catch {
-            Log.explore.error("Explore mood '\(mood.title)' failed: \(error)")
-            return []
-        }
+        return []
     }
 
 }

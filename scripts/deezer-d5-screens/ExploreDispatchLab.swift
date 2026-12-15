@@ -106,10 +106,10 @@ actor ExploreFixture {
                 await t.value
                 try check(vm.phase == .idle && vm.sections.isEmpty && vm.error == nil,"cancel")
             }
-            try await test("default initializer still uses existing legacy path") {
+            try await test("default initializer fails closed without legacy requests") {
                 let vm = ExploreViewModel()
                 await vm.refresh()
-                try check(ExploreLegacyProbe.calls == 2 && vm.phase == .empty,"legacy")
+                try check(ExploreLegacyProbe.calls == 0 && vm.phase == .failed && vm.error != nil,"no legacy")
             }
             print("D5.3C.1 PASS: 8/8 actual Explore view-model groups")
         } catch { print("D5.3C.1 FAIL \(error)"); exit(1) }

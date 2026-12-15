@@ -340,61 +340,10 @@ final class SearchViewModel {
     }
 
     private func fetchResults(for query: String) async {
-        if let deezerScreen {
-            await fetchDeezerResults(for: query, screen: deezerScreen)
-            return
-        }
-        isFetching = true
-        defer { isFetching = false }
-        audiusTracks = []
-        qobuzTracks = []
-        jiosaavnTracks = []
-        addonTracks = []
-        async let localResults = try? SearchService.shared.localSearch(query: query)
-        var primaryFailure: Error?
-        do {
-            let catalog = try await SpotifyCatalogProvider().search(query, limit: 30)
-            guard !Task.isCancelled, query == submittedQuery else { return }
-            let sections = SpotifyCatalogMapper.searchSections(from: catalog)
-            resultCache[query] = sections
-            cacheOrder.removeAll { $0 == query }
-            cacheOrder.append(query)
-            if cacheOrder.count > 20 {
-                resultCache.removeValue(forKey: cacheOrder.removeFirst())
-            }
-            results = sections
-            extractHero()
-        } catch {
-            guard !Task.isCancelled, query == submittedQuery else { return }
-            primaryFailure = error
-        }
-        let local = await localResults
-        guard !Task.isCancelled, query == submittedQuery else { return }
-        if let local {
-            localSongs = local.songs
-            localArtists = local.artists
-            localAlbums = local.albums
-            localPlaylists = local.playlists
-        }
-        error = primaryFailure
-
-        // Only when Spotify cannot answer do we borrow the integrated audio
-        // catalogues as search fallbacks. They stay out of normal results.
-        if primaryFailure != nil {
-            isFallbackMode = true
-            async let audius = try? AudiusClient().searchTracks(query: query, limit: 25)
-            async let qobuz = QobuzCatalogService.shared.searchIfConfigured(query: query, limit: 25)
-            async let jiosaavn = try? JioSaavnClient().search(query: query, limit: 25)
-            let (remoteAudius, remoteQobuz, remoteJioSaavn) = await (audius, qobuz, jiosaavn)
-            guard !Task.isCancelled, query == submittedQuery else { return }
-            audiusTracks = remoteAudius ?? []
-            qobuzTracks = remoteQobuz
-            jiosaavnTracks = remoteJioSaavn ?? []
-        } else {
-            isFallbackMode = false
-        }
-
-        updateResultPhase()
+        let screen = deezerScreen ?? DeezerScreenComposition(client:DeezerUnifiedCatalogue(exchange: { _ in
+            throw CatalogError.unsupported
+        }))
+        await fetchDeezerResults(for:query,screen:screen)
     }
 
     private func fetchDeezerResults(for query: String, screen: DeezerScreenComposition) async {

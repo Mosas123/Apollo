@@ -26,11 +26,12 @@ struct ApolloApp: App {
             deezerSession = nil
             return
         }
-        if let client = DeezerNativeTransport.sharedCatalogue {
-            deezerSession = DeezerCatalogueScreenSession(client:client)
-        } else {
-            deezerSession = nil
-        }
+        // The cutover branch never falls back to the previous music catalogue.
+        // When the native factory is disabled this exchange sends no requests.
+        let client = DeezerNativeTransport.sharedCatalogue ?? DeezerUnifiedCatalogue(exchange: { _ in
+            throw CatalogError.unsupported
+        })
+        deezerSession = DeezerCatalogueScreenSession(client:client)
         configureNuke()
         configureURLCache()
         ensureDirectories()
