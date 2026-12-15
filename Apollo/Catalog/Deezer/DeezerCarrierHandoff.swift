@@ -828,17 +828,20 @@ final class DeezerAppAudioSelection {
         searchApolloTube: @MainActor (String, Int) async throws -> [SearchSection],
         searchJioSaavn: @MainActor (String, Int) async throws -> [MusicCatalogTrack],
         searchAddon: @MainActor (String, String, Int) async throws -> [AddonTrack],
-        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
-        acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
+        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult
     ) async throws -> DeezerOwnedAudioHandoff {
         try Task.checkCancellation()
-        guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail) else { throw CatalogError.unsupported }
+        let transportScope = DeezerSourceTransportScope.production
+        guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail),
+              !transportScope.approvedHostsBySource.isEmpty else { throw CatalogError.unsupported }
         guard current() == expected else { throw CatalogueAddonResolutionError.staleContext }
         return try await DeezerIndependentAudioPreparation(loader:loader).selectOwnedFromProviders(
             selected:song,expected:expected,current:{ self.current() },now:{ Date() },
             searchApolloTube:searchApolloTube,searchJioSaavn:searchJioSaavn,searchAddon:searchAddon,
             resolveIndependent:resolveIndependent,resolveAddon:{ try await self.resolveSelectedAddon($0) },
-            acquire:acquire)
+            acquire:{ source,descriptor in
+                try await transportScope.acquire(source:source,descriptor:descriptor)
+            })
     }
 
     /// Actual app-side composition of the selected canonical row with one
@@ -1379,6 +1382,42 @@ enum DeezerAuthorizedMediaTransport {
     }
 }
 
+/// Finite-object transport approval belongs to an exact source, including
+/// an individual addon installation. Never infer approval from a result URL.
+/// The shipped scope is empty; a documented provider grant is required.
+struct DeezerSourceTransportScope: Sendable {
+    let approvedHostsBySource: [DeezerAutomaticSource: Set<String>]
+    static let production = Self(approvedHostsBySource: [:])
+
+    func hosts(source: DeezerAutomaticSource, descriptor: DeezerPlaybackDescriptor) throws -> Set<String> {
+        switch (source,descriptor) {
+        case (.apolloTube,.independent(let result)):
+            guard let id = CatalogueCarrierID(playbackID:result.videoId),
+                  case .youtube = id else { throw DeezerAuthorizedMediaTransportError.outsideScope }
+        case (.jioSaavn,.independent(let result)):
+            guard let id = CatalogueCarrierID(playbackID:result.videoId),
+                  case .external(let external) = id, external.source == .jiosaavn
+            else { throw DeezerAuthorizedMediaTransportError.outsideScope }
+        case (.addon(let key),.addon):
+            guard !key.isEmpty else { throw DeezerAuthorizedMediaTransportError.outsideScope }
+        default: throw DeezerAuthorizedMediaTransportError.outsideScope
+        }
+        guard let approved = approvedHostsBySource[source], !approved.isEmpty else {
+            throw DeezerAuthorizedMediaTransportError.outsideScope
+        }
+        return approved
+    }
+
+    func prepare(source: DeezerAutomaticSource, descriptor: DeezerPlaybackDescriptor) throws -> DeezerAuthorizedMediaRequest {
+        try DeezerAuthorizedMediaTransport.prepare(descriptor,approvedHosts:hosts(source:source,descriptor:descriptor))
+    }
+
+    func acquire(source: DeezerAutomaticSource, descriptor: DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes {
+        try Task.checkCancellation()
+        return try await DeezerAuthorizedMediaTransport.acquire(descriptor,approvedHosts:hosts(source:source,descriptor:descriptor))
+    }
+}
+
 private final class DeezerMediaNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
@@ -1464,7 +1503,7 @@ extension DeezerMediaAdmission {
 
 /// Automatic source ordering uses existing quality preferences. This is
 /// not a provider permission or a reason to retry a denied request.
-enum DeezerAutomaticSource: Equatable, Sendable {
+enum DeezerAutomaticSource: Hashable, Sendable {
     case addon(String), jioSaavn, apolloTube
 }
 

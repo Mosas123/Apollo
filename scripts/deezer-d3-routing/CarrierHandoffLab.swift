@@ -1239,7 +1239,40 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerIndependentSourceAdapterError.excessiveRows {}
             }
-            print("D3.4B + owned provider composition PASS: 97/97 cases")
+            try await test("finite transport scope is bound to exact source and installation") {
+                let scope = DeezerSourceTransportScope(approvedHostsBySource:[
+                    .apolloTube:["example.invalid"], .addon("a"):["addon.example.invalid"]])
+                let tube = DeezerPlaybackDescriptor.independent(tubeResult(mime:"audio/mp4"))
+                _ = try scope.prepare(source:.apolloTube,descriptor:tube)
+                let addon = DeezerPlaybackDescriptor.addon(AddonStream(
+                    kind:.url(URL(string:"https://addon.example.invalid/audio")!),mimeType:"audio/flac",
+                    bitrate:900,qualityTier:"Lossless"))
+                _ = try scope.prepare(source:.addon("a"),descriptor:addon)
+                for (source,descriptor) in [(DeezerAutomaticSource.jioSaavn,tube),
+                    (.apolloTube,.independent(jioResult())),(.addon("b"),addon),
+                    (.addon("a"),tube),(.apolloTube,addon)] {
+                    do {
+                        _ = try scope.prepare(source:source,descriptor:descriptor)
+                        throw HandoffLabError.assertion
+                    } catch DeezerAuthorizedMediaTransportError.outsideScope {}
+                }
+                let wrongHost = DeezerPlaybackDescriptor.addon(AddonStream(
+                    kind:.url(URL(string:"https://example.invalid/audio")!),mimeType:"audio/flac",
+                    bitrate:900,qualityTier:"Lossless"))
+                do {
+                    _ = try scope.prepare(source:.addon("a"),descriptor:wrongHost)
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.outsideScope {}
+            }
+            try await test("empty shipping source scope denies before any network acquisition") {
+                let scope = DeezerSourceTransportScope.production
+                try check(scope.approvedHostsBySource.isEmpty)
+                do {
+                    _ = try await scope.acquire(source:.apolloTube,descriptor:.independent(tubeResult(mime:"audio/mp4")))
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.outsideScope {}
+            }
+            print("D3.4B + owned provider composition PASS: 99/99 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
