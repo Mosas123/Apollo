@@ -932,8 +932,17 @@ extension PlayerController {
         }
     }
 
+    private func applyEqualizer(to backend: ApoloAudioBackend) {
+        let settings = SettingsStore.shared
+        backend.applyEqualizer(enabled: settings.equalizerEnabled, gains: settings.equalizerGains)
+    }
+
     func applyPlaybackSettings() {
         applyPlayerVolume()
+        if let backend = apoloBackend { applyEqualizer(to: backend) }
+        if let backend = apoloLoadingBackend, backend !== apoloBackend {
+            applyEqualizer(to: backend)
+        }
     }
 }
 
@@ -1873,6 +1882,7 @@ extension PlayerController {
         let traceStart = Date()
         let outStartPos = currentTime
         let staged = ApoloAudioBackend()
+        applyEqualizer(to: staged)
         staged.volume = 0
         do {
             try await staged.load(
@@ -2004,6 +2014,7 @@ extension PlayerController {
         let newGeneration = apoloGeneration
         apoloMonitorTask?.cancel()
         retireApoloSeekWorker()
+        applyEqualizer(to: staged)
         apoloBackend = staged
         outgoing.stop()
         let stagedAtSwap = staged.currentTime
@@ -2152,6 +2163,7 @@ extension PlayerController {
         // queue may change its selection; never publish engine-advance
         // callbacks from the isolated owned-asset route.
         if ownedCatalogue != nil { backend.onTrackChange = nil }
+        applyEqualizer(to: backend)
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
         let apoloBegan = Date()
         // The watchdog must cover the load itself: a slow asset track lookup

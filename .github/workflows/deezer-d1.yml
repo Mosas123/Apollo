@@ -149,6 +149,10 @@ jobs:
         run: python3 scripts/deezer-d1-audit/zero_retired_catalogue.py
       - name: Audit audio-only source graph
         run: python3 scripts/deezer-d1-audit/audio_only.py
+      - name: Validate native five-band EQ policy and saved presets
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Audio/Equalizer.swift scripts/deezer-d5-engine/EqualizerPolicyLab.swift -o "$RUNNER_TEMP/native-eq-policy"
+          "$RUNNER_TEMP/native-eq-policy"
       - name: Audit working branch integration and S5 isolation
         run: python3 scripts/deezer-d1-audit/inventory.py
       - name: Compile standalone catalogue identity lab

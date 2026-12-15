@@ -39,7 +39,10 @@ struct PlayerSettingsView: View {
                 ) {
                     AudioQualitySettingsView()
                 }
-                LabeledContent("Equalizer", value: "Unavailable")
+                SettingsNavigationRow("Equalizer", icon: "slider.vertical.3",
+                    detail: settings.equalizerEnabled ? "On" : "Off") {
+                    EqualizerView()
+                }
                 LabeledContent("Sound Check", value: "Unavailable")
                 SettingsNavigationRow(
                     "Song Transitions",

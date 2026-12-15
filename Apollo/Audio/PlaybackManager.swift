@@ -2069,12 +2069,27 @@ actor PlaybackManager {
                 return try await DeezerOwnedEngineSmoke.playQueueFixture(
                     requestedID:videoId,intentGeneration:intentGeneration)
             }
-            if case .catalogueTrack = catalogueRoute {
-                Log.player.error("DEEZER_AUDIO unavailable reason=source_admission_not_enabled gen=\(intentGeneration)")
-            } else {
+            guard case .catalogueTrack = catalogueRoute,
+                  addonRecoveryTicket == nil, addonRecoveryQuality == nil else {
                 Log.player.error("DEEZER_AUDIO rejected reason=invalid_or_unbound_identity gen=\(intentGeneration)")
+                throw MusicCatalogError.unavailableTrack
             }
-            throw MusicCatalogError.unavailableTrack
+            guard !DeezerSourceTransportScope.production.approvedHostsBySource.isEmpty else {
+                Log.player.error("DEEZER_AUDIO unavailable reason=source_admission_not_enabled gen=\(intentGeneration)")
+                throw MusicCatalogError.unavailableTrack
+            }
+            return try await DeezerAppAudioSelection.playSelected(requestedID:videoId,intentGeneration:intentGeneration) { carrier,song in
+                switch carrier {
+                case .youtube(let id):
+                    var request = StreamResolveRequest.playback(videoId:id)
+                    request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
+                    return try await StreamFallback.resolveFirstValid(request,using:InnerTubeClient.apolloShared,providers:.apolloLive)
+                case .external(let identifier) where identifier.source == .jiosaavn:
+                    return try await self.resolveJioSaavn(videoId:identifier.storageKey,song:song)
+                default:
+                    throw MusicCatalogError.unavailableTrack
+                }
+            }
         }
         // Instant local downloads replace outgoing playback directly in `play()`.
         let localStart = PlaybackPerf.now()

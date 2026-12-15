@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// A graphic equalizer: a line graph across 10 band frequencies whose
+/// A graphic equalizer: a line graph across five native band frequencies whose
 /// points can be dragged up/down (±12 dB), plus a horizontal preset strip.
 struct EqualizerView: View {
     @Environment(\.settingsStore) private var settings
@@ -48,6 +48,14 @@ struct EqualizerView: View {
                 activeDrag: $dragIndex
             )
             .frame(height: 260)
+
+            HStack {
+                ForEach(["60 Hz", "240 Hz", "1 kHz", "3.5 kHz", "10 kHz"], id: \.self) { band in
+                    Text(band).frame(maxWidth: .infinity)
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
 
             HStack {
                 Text("\(Int(equalizerMinGain)) dB")

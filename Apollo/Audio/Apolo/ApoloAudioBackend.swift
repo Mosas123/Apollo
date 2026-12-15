@@ -103,6 +103,14 @@ final class ApoloAudioBackend {
         return Double(token)
     }
 
+    /// Apply the current UI's native band values to the existing engine.
+    /// Repeated observation notifications must not rebuild identical filters.
+    func applyEqualizer(enabled: Bool, gains: [Double]) {
+        let settings = EqualizerSettings(bandsDB: ApolloEqualizerPolicy.activeGains(enabled: enabled, values: gains))
+        guard engine.equalizer != settings else { return }
+        engine.equalizer = settings
+    }
+
     var volume: Float {
         get { engine.volume }
         set { engine.volume = max(0, min(1, newValue)) }

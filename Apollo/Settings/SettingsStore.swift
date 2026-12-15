@@ -700,8 +700,10 @@ final class SettingsStore: @unchecked Sendable {
         lyricsEnabled = Self.load(Keys.lyricsEnabled, default: true)
         equalizerEnabled = Self.load(Keys.equalizerEnabled, default: false)
         equalizerPresetID = Self.loadString(Keys.equalizerPresetID, default: "flat")
-        if let saved = d.array(forKey: Keys.equalizerGains) as? [Double], saved.count == equalizerFrequencies.count {
-            equalizerGains = saved
+        if let saved = d.array(forKey: Keys.equalizerGains) as? [Double] {
+            let migrated = ApolloEqualizerPolicy.nativeGains(saved)
+            equalizerGains = migrated
+            if saved != migrated { d.set(migrated, forKey: Keys.equalizerGains) }
         } else {
             equalizerGains = EqualizerPresets.all.first?.gains ?? Array(repeating: 0, count: equalizerFrequencies.count)
         }

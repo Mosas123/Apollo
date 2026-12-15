@@ -825,6 +825,7 @@ final class DeezerAppAudioSelection {
     func selectOwned(
         _ song: SongItem, loader: DeezerRecordingEvidenceLoader,
         expected: CatalogueAddonResolutionContext,
+        ownsSelection: @MainActor () -> Bool,
         searchApolloTube: @MainActor (String, Int) async throws -> [SearchSection],
         searchJioSaavn: @MainActor (String, Int) async throws -> [MusicCatalogTrack],
         searchAddon: @MainActor (String, String, Int) async throws -> [AddonTrack],
@@ -832,16 +833,93 @@ final class DeezerAppAudioSelection {
     ) async throws -> DeezerOwnedAudioHandoff {
         try Task.checkCancellation()
         let transportScope = DeezerSourceTransportScope.production
-        guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail),
+        // Metadata availability does not grant rights to an audio host.
+        guard DeezerNativeTransport.sharedCatalogue != nil,
               !transportScope.approvedHostsBySource.isEmpty else { throw CatalogError.unsupported }
-        guard current() == expected else { throw CatalogueAddonResolutionError.staleContext }
+        guard ownsSelection(), current() == expected else { throw CatalogueAddonResolutionError.staleContext }
         return try await DeezerIndependentAudioPreparation(loader:loader).selectOwnedFromProviders(
-            selected:song,expected:expected,current:{ self.current() },now:{ Date() },
+            selected:song,expected:expected,current:{
+                if !ownsSelection() { self.invalidate() }
+                return self.current()
+            },now:{ Date() },
+            allowedSources:Set(transportScope.approvedHostsBySource.filter { !$0.value.isEmpty }.keys),
             searchApolloTube:searchApolloTube,searchJioSaavn:searchJioSaavn,searchAddon:searchAddon,
             resolveIndependent:resolveIndependent,resolveAddon:{ try await self.resolveSelectedAddon($0) },
             acquire:{ source,descriptor in
                 try await transportScope.acquire(source:source,descriptor:descriptor)
             })
+    }
+
+    /// Normal queue entry: a provider may be queried only after its exact
+    /// source scope is explicitly approved. No raw carrier is inserted into
+    /// the queue, cache or player. The owned asset is retained by the renderer.
+    static func playSelected(requestedID: String, intentGeneration: Int,
+        resolveIndependent: @MainActor (CatalogueCarrierID, SongItem) async throws -> PlaybackResult
+    ) async throws -> PlaybackResult {
+        let now = NowPlaying.shared
+        guard now.queueSongs.indices.contains(now.queueIndex),
+              now.playbackGeneration == intentGeneration,
+              let catalogue = DeezerNativeTransport.sharedCatalogue else {
+            throw MusicCatalogError.unavailableTrack
+        }
+        let song = now.queueSongs[now.queueIndex]
+        guard song.catalogID == requestedID,
+              let intent = DeezerQueuePlaybackIntent(requestedID:requestedID,
+                activeID:now.videoId,selectedID:song.videoId,selectedCatalogueID:song.catalogID,
+                generation:intentGeneration,index:now.queueIndex) else {
+            throw DeezerIndependentPreparationError.invalidSelection
+        }
+        @MainActor func owns() -> Bool {
+            guard !Task.isCancelled, now.queueSongs.indices.contains(now.queueIndex) else { return false }
+            let selected = now.queueSongs[now.queueIndex]
+            return intent.owns(activeID:now.videoId,selectedID:selected.videoId,
+                selectedCatalogueID:selected.catalogID,generation:now.playbackGeneration,index:now.queueIndex)
+        }
+        guard owns() else { throw CancellationError() }
+        let selection = DeezerAppAudioSelection()
+        let context = try selection.begin(song)
+        defer { selection.invalidate() }
+        let handoff = try await selection.selectOwned(song,loader:.init(catalogue:catalogue),
+            expected:context,ownsSelection:owns,
+            searchApolloTube:{ query,limit in
+                guard owns() else { throw CancellationError() }
+                let response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
+                try Task.checkCancellation()
+                guard owns() else { throw CancellationError() }
+                let sections = SearchParser.parseSearchResults(from:response.value)
+                let songs = sections.flatMap(\.items).filter { if case .song = $0 { return true }; return false }
+                return [SearchSection(title:"Songs",items:Array(songs.prefix(limit)))]
+            },searchJioSaavn:{ query,limit in
+                guard owns() else { throw CancellationError() }
+                let rows = try await JioSaavnClient().search(query:query,limit:limit)
+                guard owns() else { throw CancellationError() }
+                return rows
+            },searchAddon:{ key,query,limit in
+                guard owns(), selection.current() == context,
+                      context.enabledKeys.contains(key),
+                      let installation = MusicAddonsStore.shared.installation(key:key),
+                      installation.runtimeConfigurationRevision == context.configurationRevision else {
+                    throw CatalogueAddonResolutionError.staleContext
+                }
+                let rows = try await MusicAddonClient(installation:installation).search(query,limit:limit)
+                guard owns(), selection.current() == context else { throw CatalogueAddonResolutionError.staleContext }
+                return rows
+            },resolveIndependent:{ id in
+                guard owns(), selection.current() == context else { throw CancellationError() }
+                return try await resolveIndependent(id,song)
+            })
+        guard owns(), selection.current() == context else { throw CancellationError() }
+        let observed = handoff.admission.observed
+        try await PlayerController.shared.playOwnedCatalogue(handoff,current:context,intentGeneration:intentGeneration)
+        guard owns(), let url = now.currentStreamURL else { throw CancellationError() }
+        let lossless = observed.codec == .flac
+        // This result is a transient local-renderer receipt, not a carrier
+        // URL or cache entry; canonical queue identity is never replaced.
+        return PlaybackResult(streamUrl:url,itag:0,mimeType:lossless ? "audio/flac" : "audio/mp4",bitrate:0,
+            audioQuality:lossless ? "lossless" : "standard",videoId:song.videoId,
+            title:song.title,author:song.artistNamesDisplay,duration:song.duration,
+            expiresInSeconds:0,clientName:"deezer-admitted",
+            musicVideoType:nil,hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
     }
 
     /// Actual app-side composition of the selected canonical row with one
@@ -868,7 +946,8 @@ final class DeezerAppAudioSelection {
     /// catalogue access is disabled; actual provider permission is separate.
     func resolveSelectedAddon(_ ticket: CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt {
         try Task.checkCancellation()
-        guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail) else {
+        guard DeezerNativeTransport.sharedCatalogue != nil,
+              DeezerSourceTransportScope.production.approvedHostsBySource[.addon(ticket.ref.k)]?.isEmpty == false else {
             throw CatalogError.unsupported
         }
         guard current() == ticket.context, ticket.context.mode != .off,
@@ -1634,6 +1713,7 @@ extension DeezerIndependentAudioPreparation {
         selected: SongItem, expected: CatalogueAddonResolutionContext,
         current: @MainActor () -> CatalogueAddonResolutionContext,
         now: @MainActor () -> Date,
+        allowedSources: Set<DeezerAutomaticSource>? = nil,
         searchApolloTube: @MainActor (String, Int) async throws -> [SearchSection],
         searchJioSaavn: @MainActor (String, Int) async throws -> [MusicCatalogTrack],
         searchAddon: @MainActor (String, String, Int) async throws -> [AddonTrack],
@@ -1642,7 +1722,7 @@ extension DeezerIndependentAudioPreparation {
         acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
     ) async throws -> DeezerOwnedAudioHandoff {
         try await selectOwned(selected:selected,expected:expected,current:current,now:now,
-            searchIndependent:{ source,request,limit in
+            allowedSources:allowedSources,searchIndependent:{ source,request,limit in
                 let query = try DeezerIndependentSourceAdapter.query(request)
                 switch source {
                 case .apolloTube:
@@ -1669,6 +1749,7 @@ extension DeezerIndependentAudioPreparation {
         selected: SongItem, expected: CatalogueAddonResolutionContext,
         current: @MainActor () -> CatalogueAddonResolutionContext,
         now: @MainActor () -> Date,
+        allowedSources: Set<DeezerAutomaticSource>? = nil,
         searchIndependent: @MainActor (DeezerIndependentSource, CatalogueRecordingRequest, Int) async throws -> [CatalogueCarrierCandidate],
         searchAddon: @MainActor (String, CatalogueRecordingRequest, Int) async throws -> [AddonTrack],
         resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
@@ -1676,7 +1757,7 @@ extension DeezerIndependentAudioPreparation {
         acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
     ) async throws -> DeezerOwnedAudioHandoff {
         _ = try validate(selected,expected:expected,current:current)
-        let sources = try Self.orderedSources(expected)
+        let sources = try Self.orderedSources(expected).filter { allowedSources?.contains($0) ?? true }
         guard !sources.isEmpty else { throw DeezerAutomaticSourceError.noEligibleSource }
         let recording = try await evidence(selected,expected:expected,current:current)
         for source in sources {

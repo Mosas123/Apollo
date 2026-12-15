@@ -1161,6 +1161,34 @@ final class HandoffRig {
                 let asset = try handoff.consumePlaybackAsset(current:r.context,now:r.now)
                 try check(attempted == [.addon("a"),.jioSaavn,.apolloTube] &&
                     asset.song.videoId == r.selected.videoId)
+                attempted.removeAll()
+                let scoped = try await fixture.preparation.selectOwned(selected:r.selected,
+                    expected:r.context,current:{r.context},now:{r.now},
+                    allowedSources:[.apolloTube],
+                    searchIndependent:{ source,_,_ in
+                        try check(source == .apolloTube)
+                        attempted.append(.apolloTube)
+                        return [candidate()]
+                    },searchAddon:{_,_,_ in throw HandoffLabError.assertion},
+                    resolveIndependent:{_ in tubeResult(mime:"audio/mp4")},
+                    resolveAddon:{_ in throw HandoffLabError.assertion},
+                    acquire:{source,_ in
+                        try check(source == .apolloTube)
+                        return .init(bytes:bytes,format:.m4a)
+                    })
+                let scopedAsset = try scoped.consumePlaybackAsset(current:r.context,now:r.now)
+                try check(attempted == [.apolloTube] && scopedAsset.song.videoId == r.selected.videoId)
+                do {
+                    _ = try await fixture.preparation.selectOwned(selected:r.selected,
+                        expected:r.context,current:{r.context},now:{r.now},
+                        allowedSources:[],
+                        searchIndependent:{_,_,_ in throw HandoffLabError.assertion},
+                        searchAddon:{_,_,_ in throw HandoffLabError.assertion},
+                        resolveIndependent:{_ in throw HandoffLabError.assertion},
+                        resolveAddon:{_ in throw HandoffLabError.assertion},
+                        acquire:{_,_ in throw HandoffLabError.assertion})
+                    throw HandoffLabError.assertion
+                } catch DeezerAutomaticSourceError.noEligibleSource {}
             }
             try await test("automatic selection stops on provider failure and stale selection") {
                 let r = try HandoffRig()

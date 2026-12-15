@@ -51,10 +51,10 @@ CLEANUP_PINNED = {
 # reconstruction from the previous checkpoint, not from the new renderer.
 AUDIO_ONLY_BASE = "f8854feef310611558bc37d5d0a8465a9b8c06c4"
 AUDIO_ONLY_PINNED = {
-    "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "6b91e8defabd7e1429a5761a5902f0b795c8da5c",
+    "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "f40326962479acbbb832ed3572d8a048f8e25a24",
     "Apollo/Audio/NowPlaying.swift": "a86eadc222dc788a52df488965bb2a57f6089e0e",
-    "Apollo/Audio/PlaybackManager.swift": "d2814eea48922a2e2becb56ce7bbd7d4ee05d03d",
-    "Apollo/Audio/PlayerController/PlayerController.swift": "4a397c3e472dde6ae90090e98100b7a35f24e595",
+    "Apollo/Audio/PlaybackManager.swift": "9f40a49c594a584ce129a195da701f854e1aa302",
+    "Apollo/Audio/PlayerController/PlayerController.swift": "fa413ea6e7ba5d959a7f3fec9af9834b8a4d217f",
     "Apollo/ContentView.swift": "27402f86c09d11503758b4595e444ef5be22c27a",
 }
 
