@@ -755,7 +755,66 @@ final class HandoffRig {
                 ]
                 try check(changes.allSatisfy { $0 != first && $0.selectionGeneration == first.selectionGeneration })
             }
-            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6/B.7/B.8 PASS: 67/67 cases")
+            try await test("same resolved addon stream reaches probe and one-time consumer") {
+                let r = try HandoffRig(), b = try await r.resolve(), p = try r.prepare(b)
+                var observedURL: URL?
+                let bound = try await DeezerMediaAdmission.inspectResolvedAddon(p,current:{r.context},now:{r.now},probe:{ t, s in
+                    guard case .url(let url) = s.kind else { throw HandoffLabError.assertion }
+                    observedURL = url
+                    try check(s.qualityTier == "Lossless" && s.expiresAt == p.expiresAt)
+                    return receipt(t,observed:audio(),expiry:r.now.addingTimeInterval(60))
+                })
+                let id = try bound.consume(current:r.context,now:r.now) { song, stream, observed in
+                    guard case .url(let url) = stream.kind else { throw HandoffLabError.assertion }
+                    try check(url == observedURL && observed.codec == .flac && song.catalogID == "deezer:track:9")
+                    return song.videoId
+                }
+                try check(id == "deezer:track:9" && bound.admission.ticket.attemptID == b.attemptID)
+                do {
+                    let _: Void = try bound.consume(current:r.context,now:r.now) { _,_,_ in throw HandoffLabError.assertion }
+                    throw HandoffLabError.assertion
+                } catch DeezerBoundStreamError.alreadyConsumed {}
+            }
+            try await test("late or changed context cannot consume resolved stream") {
+                for changed in [false,true] {
+                    let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                    let bound = try await DeezerMediaAdmission.inspectResolvedAddon(p,current:{r.context},now:{r.now},probe:{ t,_ in
+                        receipt(t,observed:audio(),expiry:r.now.addingTimeInterval(60))
+                    })
+                    if changed { r.change(generation:true) }
+                    try await mediaRejected(changed ? .staleContext : .expired) {
+                        let _: Void = try bound.consume(current:r.context,now:changed ? r.now : r.now.addingTimeInterval(5)) { _,_,_ in
+                            throw HandoffLabError.assertion
+                        }
+                    }
+                }
+            }
+            try await test("failed consumer cannot reuse transient stream") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                let bound = try await DeezerMediaAdmission.inspectResolvedAddon(p,current:{r.context},now:{r.now},probe:{ t,_ in
+                    receipt(t,observed:audio(),expiry:r.now.addingTimeInterval(60))
+                })
+                do {
+                    let _: Void = try bound.consume(current:r.context,now:r.now) { _,_,_ in
+                        throw HandoffLabError.assertion
+                    }
+                } catch HandoffLabError.assertion {}
+                do {
+                    let _: Void = try bound.consume(current:r.context,now:r.now) { _,_,_ in
+                        throw HandoffLabError.assertion
+                    }
+                    throw HandoffLabError.assertion
+                } catch DeezerBoundStreamError.alreadyConsumed {}
+            }
+            try await test("wrong observed quality never publishes a bound offer") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                try await mediaRejected(.qualityMismatch) {
+                    _ = try await DeezerMediaAdmission.inspectResolvedAddon(p,current:{r.context},now:{r.now},probe:{ t,_ in
+                        receipt(t,observed:audio(codec:.aac,bits:nil),expiry:r.now.addingTimeInterval(60))
+                    })
+                }
+            }
+            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6/B.7/B.8/B.9 PASS: 71/71 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

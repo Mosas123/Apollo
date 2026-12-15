@@ -9,9 +9,10 @@ enum DeezerCarrierHandoffError: Error, Equatable {
     case invalidSelection, staleContext, evidenceChanged, expiredOrIneligible
 }
 
-/// Transient identity projection only. No URL, no Codable conformance, no
-/// playback authorization or library writes. The selected catalogue SongItem
-/// stays canonical, while the distinct carrier ID is kept out of that row.
+/// Transient identity projection. The resolved offer is kept private to
+/// this file so the subsequent inspector sees the same source attempt.
+/// No Codable conformance, playback authorization, cache or library writes.
+/// Canonical identity remains distinct from the provider carrier.
 struct DeezerPreparedCarrierHandoff {
     let catalogueSong: SongItem
     let carrierID: CatalogueCarrierID
@@ -19,6 +20,7 @@ struct DeezerPreparedCarrierHandoff {
     let attemptID: UUID
     let qualityRank: Int
     let expiresAt: Date?
+    fileprivate let resolvedStream: AddonStream
 
     var catalogueID: String { catalogueSong.videoId }
 }
@@ -65,7 +67,8 @@ enum DeezerCarrierHandoff {
         try Task.checkCancellation()
         return DeezerPreparedCarrierHandoff(catalogueSong: song,
             carrierID: resolution.provisional.evidence.carrierID, context: current,
-            attemptID: resolution.attemptID, qualityRank: rechecked.qualityRank, expiresAt: offer.stream.expiresAt)
+            attemptID: resolution.attemptID, qualityRank: rechecked.qualityRank,
+            expiresAt: offer.stream.expiresAt, resolvedStream:offer.stream)
     }
 }
 
@@ -812,6 +815,24 @@ final class DeezerAppAudioSelection {
             preferAtmos:settings.preferAtmos)
     }
 
+    /// Actual app-side composition of the selected canonical row with one
+    /// eligible addon track. Keep the existing authorization gate closed.
+    /// No UI/player caller and no new provider search or transport.
+    func prepareSelectedAddon(
+        _ song: SongItem, track: AddonTrack, loader: DeezerRecordingEvidenceLoader,
+        expected: CatalogueAddonResolutionContext
+    ) async throws -> DeezerPreparedCarrierHandoff {
+        try Task.checkCancellation()
+        guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail) else {
+            throw CatalogError.unsupported
+        }
+        guard current() == expected else { throw CatalogueAddonResolutionError.staleContext }
+        let preparation = DeezerIndependentAudioPreparation(loader:loader)
+        return try await preparation.prepareAddon(selected:song,track:track,
+            expected:expected,current:{ self.current() },now:{ Date() },
+            exchange:{ try await self.resolveSelectedAddon($0) })
+    }
+
     /// Resolve only the exact already-selected installation and track. No
     /// addon discovery, fallback, credentials, stream decryption, playback
     /// or new network implementation. Existing client is not called while
@@ -842,3 +863,61 @@ final class DeezerAppAudioSelection {
     }
 }
 #endif
+
+
+/// D5.3C.3B.9: keep the exact provisional addon offer and accepted media
+/// observation together. This is transient, not a persistent audio URL or
+/// proof that two HTTP responses contain identical bytes. A trusted future
+/// inspector must inspect the actual authorized media used by its consumer.
+enum DeezerBoundStreamError: Error, Equatable {
+    case invalidStream, alreadyConsumed
+}
+
+@MainActor
+final class DeezerInspectedAddonOffer {
+    let admission: DeezerAdmittedMedia
+    private var stream: AddonStream?
+
+    fileprivate init(admission: DeezerAdmittedMedia, stream: AddonStream) {
+        self.admission = admission
+        self.stream = stream
+    }
+
+    /// A single synchronous handoff after revalidating the current selection
+    /// and short expiry. No engine call, prefetch, network request or cache
+    /// write here. Future playback consumer must retain its own cancellation
+    /// and byte/transport identity guarantees across asynchronous operations.
+    func consume<T>(current: CatalogueAddonResolutionContext, now: Date,
+                    _ body: @MainActor (SongItem, AddonStream, DeezerObservedAudio) throws -> T) throws -> T {
+        guard let stream else { throw DeezerBoundStreamError.alreadyConsumed }
+        // Even failed consumers may not retry a previously resolved offer.
+        self.stream = nil
+        try admission.revalidate(current:current,now:now)
+        guard stream.isFresh(at:now), !stream.isEncrypted else {
+            throw DeezerBoundStreamError.invalidStream
+        }
+        return try body(admission.catalogueSong,stream,admission.observed)
+    }
+}
+
+extension DeezerMediaAdmission {
+    /// Inspect the resolved stream from the same attempt rather than asking
+    /// an independent resolver to pick a second URL. The injected inspector
+    /// still owns authorization, safe transport and actual media evidence.
+    static func inspectResolvedAddon(
+        _ prepared: DeezerPreparedCarrierHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        probe: @MainActor (DeezerMediaProbeTicket, AddonStream) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerInspectedAddonOffer {
+        let source = prepared.resolvedStream
+        guard case .url = source.kind, !source.isEncrypted else {
+            throw DeezerBoundStreamError.invalidStream
+        }
+        let admission = try await inspect(prepared,current:current,now:now) { ticket in
+            try await probe(ticket,source)
+        }
+        try admission.revalidate(current:current(),now:now())
+        return .init(admission:admission,stream:source)
+    }
+}
