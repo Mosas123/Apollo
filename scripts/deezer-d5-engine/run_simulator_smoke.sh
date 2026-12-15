@@ -29,7 +29,7 @@ test -d "$app"
 test ! -e build/Apollo.ipa
 
 python3 - "$app" <<'PY'
-import json, pathlib, plistlib, re, subprocess, sys, time
+import base64, hashlib, json, pathlib, plistlib, re, subprocess, sys, time, zlib
 
 def sim(*args, timeout=45):
     print("SIMCTL", args[0], flush=True)
@@ -79,6 +79,7 @@ try:
     cases = [
         ([], "DEEZER_OWNED_ENGINE_SMOKE_PASS canonical_identity=1 clock_advanced=1 duration_verified=1"),
         (["--deezer-main-queue-smoke"], "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1 synthetic_sources=3 typed_sources=3 disk_staging=1"),
+        (["--deezer-local-opus-smoke"], "DEEZER_LOCAL_OPUS_SMOKE_PASS webm=1 ogg=1 libavcodec=1 clock_advanced=1 duration_verified=1"),
     ]
     for extra, expected in cases:
         print(f"DEEZEER_SMOKE_CASE_START {expected.split()[0]}", flush=True)
@@ -86,6 +87,19 @@ try:
         container = pathlib.Path(sim("get_app_container", udid, bundle, "data").strip())
         marker = container / "tmp" / "deezer-owned-engine-smoke.txt"
         marker.unlink(missing_ok=True)
+        if "--deezer-local-opus-smoke" in extra:
+            # Original 3s mono silence, FFmpeg/libopus 48 kHz at 6 kb/s.
+            # Compressed fixture bytes avoid a new runner tool dependency.
+            fixtures = {
+                "ogg": ("820c9271120f1a7a895b9f0eb2e979b20b9ce21c2bfb6d5ba736ea7e16c65ca6",
+                        "eNrzT08PZmBigIKzHLkyIPrtpVh1RmH/gtJij9TEFEZGC8aG3WAF/iDlDMjKGYF0JPfeT4y2IOUhienFPEARn8SyNDNDPXM9QwNjkApZIE7NS85PSS2yBcolA+UMLYGShgo5mUn5QI0Qg6G2gA0GOSrDWeipETsbqYCD+5m18uoEDo41m/mOjZL4SWiUljPCQ54ZFPJtK5YbsZEe8qOBSmLANxgxwQOeBUg7uO0WGg142gc8yw5jRMCzAulPGYHLGaHhCADU3Y7F"),
+                "webm": ("ca4edc39b487a70f367d7f96ff0d0690e4a5008d05482f6dafee6a15bbaa3d24",
+                         "eNq11t1LU2EcwPFzzHPOc86hF4OioiiLLgqSjejFInBro4TmqqkRFKXTRpS9sFZ0EexxU1caIdJFVNgcEZVJYhY1AqUX7KKLLkq6COmiNyjohYiopDMt9u0P6GGD74/znLOH8bk4s/wjmU5vs1S935zvZ1no/SKFtzF5pL62wdvijE2yYEYoHlGV3BKjRYGzh+4Esq2hq8lp5Zd3hbplenyaXtmzx5meBbJtzjS18l4k1N2olo2Ps0NZ52KjePt+/DnKVuV/rdypri8e7k1M9pYF4m0bag7vWu4uWVHidi3d4vln9B1PlV2Kj92UO/yrnj9n2zYs1eiDVLVnpL2obeTHOanM7z+XiO2rS0mludmzI7ixKlR9JREuuVCdTRbev6EkZMHL9k6p9qfK3hwYe0RtnZwS7uoIHohF19fX1KnqSjWeHbuS+2N+RqOd4YF4ZOiMP9Pir1gb9Pk3+1r+OVs0OhweaA3nTxEZ6uLm087msLPZXersds/bu7t2v/NbkaG0P5PyVW32VJYHK3wtHS7XqtxnaYnLtdI1tpS5a2/G1hW/kUqmVSpKXNivVy+4ujNzQirT4kJ09016mOtF6DXoTeh69FH0SXQa3Y9+hH6B/pRvVUPPRC9Be9BV6N3oY+h29EX0bfRj9Ev013wXmOg5aDfaj96KbkBL9Gn0ZfRd9BP0K/T3fE+YiC5GL0OXo7ejD6Kb0GfQ19CD6Kfod+hf+S4sQi9El6ID6Bp0DH0cfR7di36Afo7+kG9NRcO/Bv8a/Gvwr8G/Bv8a/Gvwr8G/Bv8a/Gvwr8O/Dv86/Ovwr8O/Dv86/Ovwr8O/Dv86/Ovwr8O/Af8G/Bvwb8C/Af8G/Bvwb8C/Af8G/Bvwb8C/Af8C/gX8C/gX8C/gX8C/gH8B/wL+BfwL+BfwL+DfhH8T/k34N+HfhH8T/k34N+HfhH8T/k34N+Hfgn8L/i34t+Dfgn8L/i34t+Dfgn8L/i34t+Dfgn8b/m34t+Hfhn8b/m34t+Hfhn/7r/8LHWlnuq2MT7GupPJ4dGfujaU9e6pPKrdOOG9GnxrVwY9ywm8NNJWI"),
+            }
+            for ext, (digest, encoded) in fixtures.items():
+                payload = zlib.decompress(base64.b64decode(encoded))
+                assert hashlib.sha256(payload).hexdigest() == digest, ext
+                (container / "tmp" / f"deezer-original-opus-fixture.{ext}").write_bytes(payload)
         sim("launch", udid, bundle, "--deezer-owned-audio-smoke", *extra, timeout=60)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:

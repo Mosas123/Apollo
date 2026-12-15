@@ -1976,9 +1976,56 @@ enum DeezerOwnedEngineSmoke {
         return "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1 synthetic_sources=3 typed_sources=3 disk_staging=1"
     }
 
+    // Dedicated simulator-only proof of the pinned engine's public playback
+    // path. These are original local fixtures, not admitted provider media.
+    static var isOpusRequested: Bool {
+        #if targetEnvironment(simulator)
+        return isRequested && ProcessInfo.processInfo.arguments.contains("--deezer-local-opus-smoke")
+        #else
+        return false
+        #endif
+    }
+
+    private static func runLocalOpus() async throws -> String {
+        guard isOpusRequested, !isQueueRequested else { throw Failure.notEnabled }
+        for (ext,mime,container) in [("webm","audio/webm","matroska,webm"),("ogg","audio/ogg","ogg")] {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("deezer-original-opus-fixture").appendingPathExtension(ext)
+            let evidence = try DeezerEngineLocalDemux.inspect(url)
+            guard evidence.container == container, evidence.codec == .opus,
+                  evidence.sampleRateHz == 48000, evidence.channels == 1,
+                  abs(evidence.durationSeconds-3) < 0.15 else { throw Failure.identityChanged }
+            let engine = ApoloEngine(managesSystemMediaControls:false,managesAudioSession:true)
+            defer { engine.stop() }
+            engine.volume = 0
+            let id = "deezer:track:9"
+            try await engine.load(url:url,sourceMIMEType:mime,externalID:id)
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by:.seconds(8))
+            var passed = false
+            while clock.now < deadline {
+                try Task.checkCancellation()
+                guard engine.currentExternalID == id else { throw Failure.identityChanged }
+                let facts = engine.diagnostics
+                if case .playing = engine.state, facts.route == .libavcodec,
+                   facts.codec == "opus", facts.sampleRate == 48000, facts.channels == 1,
+                   engine.currentTime.isFinite, engine.currentTime >= 0.25,
+                   engine.duration.isFinite, abs(engine.duration-3) < 0.15 {
+                    passed = true
+                    break
+                }
+                try await Task.sleep(for:.milliseconds(50))
+            }
+            guard passed else { throw Failure.clockDidNotAdvance }
+            print("DEEZER_LOCAL_OPUS_CASE_PASS container=\(ext) route=libavcodec")
+        }
+        return "DEEZER_LOCAL_OPUS_SMOKE_PASS webm=1 ogg=1 libavcodec=1 clock_advanced=1 duration_verified=1"
+    }
+
     static func run() async throws -> String {
         guard isRequested else { throw Failure.notEnabled }
         if isQueueRequested { return try await runMainQueue() }
+        if isOpusRequested { return try await runLocalOpus() }
         let json = #"{"id":9,"title":"Apollo Local Test Tone","duration":12,"explicit_lyrics":false,"artist":{"id":2,"name":"Apollo Lab"},"album":{"id":7,"title":"Synthetic Fixtures"}}"#
         let detail = try DeezerDetailParser.parse(DeezerTrackDetail.self,data:Data(json.utf8),expectedID:9)
         let evidence = try DeezerRecordingEvidence(detail:detail,expectedID:9)
