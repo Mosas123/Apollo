@@ -146,6 +146,12 @@ private final class DeezerNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 enum DeezerNativeTransport {
+    /// One admission/cache/refusal owner for ordinary catalogue and radio.
+    static let sharedCatalogue: DeezerUnifiedCatalogue? = {
+        guard let exchange = try? liveExchange() else { return nil }
+        return DeezerUnifiedCatalogue(exchange:exchange)
+    }()
+
     /// The existing app root uses this factory. The explicit private
     /// development build never changes the shipping approval or audio gates.
     static func liveExchange() throws -> DeezerTrackHTTPClient.Exchange {

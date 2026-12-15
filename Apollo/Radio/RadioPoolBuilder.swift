@@ -44,25 +44,49 @@ enum RadioKeys {
 /// All network work of a song radio. One instance per session: it remembers
 /// which artists it already fetched, so background refills only add new music
 /// and starting a station costs one parallel burst of requests.
+private struct DeezerStationSnapshot: Sendable {
+    let artist: CatalogArtist
+    let topTracks: [SongItem]
+    let related: [CatalogArtist]
+}
+
+/// Reuse the typed public catalogue, its exact endpoint scope and shared cache.
+/// No Spotify fallback and no direct unscoped Deezer requests.
+private struct DeezerStationSource: Sendable {
+    func snapshot(artistID: String) async throws -> DeezerStationSnapshot {
+        guard let client = DeezerNativeTransport.sharedCatalogue,
+              artistID.hasPrefix("deezer:artist:"),
+              let id = Int64(artistID.dropFirst("deezer:artist:".count)),
+              id > 0, artistID == DeezerApolloMapper.id(.artist,id)
+        else { throw CatalogError.unsupported }
+        let window = try DeezerPageWindow(limit:20)
+        guard case .artist(let artist) = try await client.detail(.artist,id:id),
+              case .tracks(let top) = try await client.discover(.artistTop(id:id),window:window),
+              case .artists(let related) = try await client.discover(.artistRelated(id:id),window:window)
+        else { throw CatalogError.invalidResponse }
+        return .init(artist:.init(id:artistID,name:artist.name,artworkURL:DeezerApolloMapper.artwork(artist.pictureXL)),
+                     topTracks:try top.items.map { try DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) },
+                     related:related.items.map(DeezerApolloMapper.artist))
+    }
+}
+
 actor RadioPoolBuilder {
     private enum Source {
-        static let spotify = "spotify"
-        static let deezerRadio = "deezer-radio"
-        static let deezerRelated = "deezer-related"
+        static let deezer = "deezer"
         static let listenBrainz = "listenbrainz"
         static let youTube = "youtube"
     }
 
     private let seed: SongItem
     private let allowExplicit: Bool
-    private let source = SpotifyStationSource()
+    private let source = DeezerStationSource()
     private let musicBrainz = MusicBrainzClient()
     private let seedArtistName: String
     private let seedArtistKey: String
 
     /// Artists linked to the seed, with the independent sources that agree.
     private var artistSources: [String: Set<String>] = [:]
-    /// Spotify artist ids already turned into candidates.
+    /// Deezer artist ids already turned into candidates.
     private var fetchedArtistIDs = Set<String>()
     /// Related artists of every snapshot seen, for later expansions.
     private var relatedIndex: [String: [CatalogArtist]] = [:]
@@ -73,7 +97,7 @@ actor RadioPoolBuilder {
     private var knownArtists = Set<String>()
     /// Song key per title key, to recognise a co-listened song already pooled.
     private var keyByTitle: [String: String] = [:]
-    /// Spotify artist id per song key, so re-centring does not search again.
+    /// Deezer artist id per song key, so re-centring does not search again.
     private var artistIDBySong: [String: String] = [:]
 
     init(seed: SongItem, allowExplicit: Bool) {
@@ -88,7 +112,7 @@ actor RadioPoolBuilder {
 
     // MARK: - Initial pool
 
-    /// `quick` skips Deezer, ListenBrainz and second-degree artists: used for
+    /// `quick` skips ListenBrainz and second-degree artists: used for
     /// one-off "similar songs" lists where a few requests are enough.
     func build(quick: Bool = false) async -> RadioPool {
         guard let artistID = await resolveArtistID(for: seed),
@@ -101,7 +125,7 @@ actor RadioPoolBuilder {
 
         let related = Array(snapshot.related.prefix(6))
         for artist in snapshot.related {
-            addSource(Source.spotify, to: artist.name)
+            addSource(Source.deezer, to: artist.name)
         }
         // Direct related artists beyond the first six are the best next
         // expansions: give them a head start in the frontier.
@@ -111,20 +135,11 @@ actor RadioPoolBuilder {
 
         async let albumSongs = albumTracks()
         async let relatedSnapshots = snapshots(related.map(\.id))
-        async let deezerTracks = deezerRadio(artistName: artistName, enabled: !quick)
-        async let deezerRelated = deezerRelatedNames(artistName: artistName, enabled: !quick)
-        async let listenBrainz = listenBrainzNames(artistName: artistName, enabled: !quick)
+         async let listenBrainz = listenBrainzNames(artistName: artistName, enabled: !quick)
 
         let album = await albumSongs
         let nearSnapshots = await relatedSnapshots
-        let deezer = await deezerTracks
-        for track in deezer {
-            if let name = track.artist?.name { addSource(Source.deezerRadio, to: name) }
-        }
-        for name in await deezerRelated {
-            addSource(Source.deezerRelated, to: name)
-        }
-        let similarNames = await listenBrainz
+         let similarNames = await listenBrainz
         for name in similarNames {
             addSource(Source.listenBrainz, to: name)
         }
@@ -157,17 +172,8 @@ actor RadioPoolBuilder {
             return pool
         }
 
-        // Deezer's seed radio and ListenBrainz co-listening add artists that
-        // Spotify did not surface; second-degree artists open discovery.
+        // ListenBrainz co-listening and second-degree artists open discovery.
         let inPool = Set(pool.candidates.map(\.artistKey))
-        let deezerPairs = deezer
-            .compactMap { track -> (title: String, artist: String)? in
-                guard let name = track.artist?.name else { return nil }
-                let key = TextMatch.normalizeArtist(name)
-                guard key != seedArtistKey, !inPool.contains(key) else { return nil }
-                return (track.title, name)
-            }
-            .prefix(6)
         let missingSimilar = similarNames
             .filter { !inPool.contains(TextMatch.normalizeArtist($0)) }
             .prefix(4)
@@ -176,13 +182,9 @@ actor RadioPoolBuilder {
         // with a head start, but they are near, not discovery.)
         let secondDegree = takeFrontier(4, preferUnlinked: true)
 
-        async let deezerSongs = resolveTracks(Array(deezerPairs))
         async let similarSongs = topSongs(for: Array(missingSimilar))
         async let discoverySnapshots = snapshots(secondDegree.map(\.id))
 
-        for (rank, song) in (await deezerSongs).enumerated() {
-            add(song, ring: .near, rank: rank, popularity: 0.6, to: &pool)
-        }
         for (rank, song) in (await similarSongs).enumerated() {
             add(song, ring: ring(forArtist: RadioKeys.artistKey(song)), rank: rank, popularity: 0.6, to: &pool)
         }
@@ -268,7 +270,7 @@ actor RadioPoolBuilder {
     }
 
     /// Songs YouTube Music listeners play together with the seed. Names are
-    /// matched exactly in Spotify; songs already pooled are only marked.
+    /// matched exactly in Deezer; songs already pooled are only marked.
     /// `allowNewArtists`: the seed doesn't sound like its artist (a salsa
     /// song by a reggaeton artist), so its artist's neighbours are the wrong
     /// company and this song's own mix may bring new artists.
@@ -341,9 +343,8 @@ actor RadioPoolBuilder {
         let titleQuery = [song.title, artistName].filter { !$0.isEmpty }.joined(separator: " ")
         var pool = RadioPool()
         for query in [artistName, titleQuery] where !query.isEmpty {
-            guard let results = try? await SpotifyCatalogProvider().search(query, limit: 20) else { continue }
-            for (rank, track) in results.tracks.enumerated() {
-                let item = SpotifyCatalogMapper.song(from: track)
+            let tracks = await Self.searchTracks(query,limit:20)
+            for (rank, item) in tracks.enumerated() {
                 let artistRing = ring(forArtist: RadioKeys.artistKey(item))
                 let score = popularity(rank, of: 20)
                 add(item, ring: artistRing, rank: rank, popularity: score, hops: depth + 1, to: &pool)
@@ -432,7 +433,7 @@ actor RadioPoolBuilder {
 
     // MARK: - Artists
 
-    private func register(_ snapshot: SpotifyStationSnapshot, id: String) {
+    private func register(_ snapshot: DeezerStationSnapshot, id: String) {
         let raw = Self.rawID(id)
         fetchedArtistIDs.insert(raw)
         frontier[raw] = nil
@@ -470,8 +471,8 @@ actor RadioPoolBuilder {
     }
 
     private func resolveArtistID(for song: SongItem) async -> String? {
-        if let id = song.artists.first(where: { $0.id?.hasPrefix("spotify:artist:") == true })?.id {
-            return Self.rawID(id)
+        if let id = song.artists.first?.id, Self.validArtistID(id) {
+            return id
         }
         let songKey = RadioKeys.key(song)
         if let cached = artistIDBySong[songKey] {
@@ -485,59 +486,49 @@ actor RadioPoolBuilder {
     }
 
     private func searchArtistID(for song: SongItem) async -> String? {
-        let artistName = song.artists.first?.name ?? ""
-        let wanted = TextMatch.normalizeArtist(artistName)
-        let query = [song.title, artistName].filter { !$0.isEmpty }.joined(separator: " ")
-        guard !query.isEmpty,
-              let results = try? await SpotifyCatalogProvider().search(query, limit: 5) else { return nil }
-        if !wanted.isEmpty,
-           let exact = results.artists.first(where: { TextMatch.normalizeArtist($0.name) == wanted }) {
-            return Self.rawID(exact.id)
-        }
-        let track = results.tracks.first { track in
-            track.artists.contains { TextMatch.normalizeArtist($0.name) == wanted }
-        } ?? results.tracks.first
-        return track?.artists.first.map { Self.rawID($0.id) }
+        guard let client = DeezerNativeTransport.sharedCatalogue,
+              let name = song.artists.first?.name, !name.isEmpty,
+              let window = try? DeezerPageWindow(limit:20),
+              let id = try? await client.resolveRadioArtist(name:name,window:window)
+        else { return nil }
+        return DeezerApolloMapper.id(.artist,id)
     }
 
-    private static func rawID(_ id: String) -> String {
-        SpotifyCatalogID.rawID(id) ?? id
+    private static func validArtistID(_ id: String) -> Bool {
+        guard id.hasPrefix("deezer:artist:"),
+              let raw = Int64(id.dropFirst("deezer:artist:".count)), raw > 0 else { return false }
+        return id == DeezerApolloMapper.id(.artist,raw)
     }
+
+    private static func rawID(_ id: String) -> String { id }
 
     // MARK: - Network helpers
 
     private func albumTracks() async -> [SongItem] {
-        guard let album = seed.albumId,
-              album.hasPrefix("spotify:album:"),
-              let id = SpotifyCatalogID.rawID(album),
-              let detail = try? await SpotifyDetailService.shared.albumDetail(id: id) else { return [] }
-        return detail.songs
-    }
-
-    private func snapshots(_ ids: [String]) async -> [(Int, SpotifyStationSnapshot)] {
-        let source = self.source
-        return await withTaskGroup(of: (Int, SpotifyStationSnapshot?).self) { group in
-            for (index, id) in ids.enumerated() {
-                group.addTask {
-                    (index, try? await source.snapshot(artistID: Self.rawID(id)))
-                }
-            }
-            var result: [(Int, SpotifyStationSnapshot)] = []
-            for await (index, snapshot) in group {
-                if let snapshot { result.append((index, snapshot)) }
-            }
-            return result.sorted { $0.0 < $1.0 }
+        guard let client = DeezerNativeTransport.sharedCatalogue,
+              let key = seed.albumId, key.hasPrefix("deezer:album:"),
+              let id = Int64(key.dropFirst("deezer:album:".count)), id > 0,
+              key == DeezerApolloMapper.id(.album,id),
+              let window = try? DeezerPageWindow(limit:20),
+              case .relationTracks(let page) = try? await client.discover(.albumTracks(id:id),window:window)
+        else { return [] }
+        return page.items.compactMap { row in
+            let track = CatalogTrack(id:DeezerApolloMapper.id(.track,row.id),source:.deezer,
+                title:row.title,artists:row.artist.map { [DeezerApolloMapper.artist($0)] } ?? [],
+                album:seed.album.map { CatalogAlbumRef(id:key,title:$0,artworkURL:nil) },
+                durationMS:(row.duration ?? 0)*1000,isrc:DeezerApolloMapper.normalizedISRC(row.isrc),
+                artworkURL:nil,externalURL:nil,isExplicit:row.explicitLyrics ?? true)
+            return try? DeezerCatalogueUIMapper.song(from:track)
         }
     }
 
-    private func deezerRadio(artistName: String, enabled: Bool) async -> [DeezerRadioTrack] {
-        guard enabled else { return [] }
-        return await DeezerRadioClient.shared.radioTracks(artistName: artistName, limit: 25)
-    }
-
-    private func deezerRelatedNames(artistName: String, enabled: Bool) async -> [String] {
-        guard enabled else { return [] }
-        return await DeezerRadioClient.shared.relatedArtistNames(artistName: artistName, limit: 10)
+    private func snapshots(_ ids: [String]) async -> [(Int, DeezerStationSnapshot)] {
+        var result: [(Int, DeezerStationSnapshot)] = []
+        for (index,id) in ids.enumerated() {
+            guard !Task.isCancelled else { break }
+            if let snapshot = try? await source.snapshot(artistID:id) { result.append((index,snapshot)) }
+        }
+        return result
     }
 
     /// ListenBrainz is slow: read the disk cache now and warm it for later.
@@ -553,66 +544,50 @@ actor RadioPoolBuilder {
     }
 
     private func resolveTracks(_ pairs: [(title: String, artist: String)]) async -> [SongItem] {
-        let allowExplicit = self.allowExplicit
-        return await withTaskGroup(of: (Int, SongItem?).self) { group in
-            for (index, pair) in pairs.enumerated() {
-                group.addTask {
-                    let song = await Self.spotifySong(
-                        title: pair.title,
-                        artist: pair.artist,
-                        allowExplicit: allowExplicit
-                    )
-                    return (index, song)
-                }
+        var result: [SongItem] = []
+        for pair in pairs {
+            guard !Task.isCancelled else { break }
+            if let song = await Self.catalogueSong(title:pair.title,artist:pair.artist,allowExplicit:allowExplicit) {
+                result.append(song)
             }
-            var result: [(Int, SongItem)] = []
-            for await (index, song) in group {
-                if let song { result.append((index, song)) }
-            }
-            return result.sorted { $0.0 < $1.0 }.map(\.1)
         }
+        return result
     }
 
     private func topSongs(for artistNames: [String]) async -> [SongItem] {
-        let allowExplicit = self.allowExplicit
-        return await withTaskGroup(of: (Int, SongItem?).self) { group in
-            for (index, name) in artistNames.enumerated() {
-                group.addTask {
-                    (index, await Self.spotifyTopSong(artistName: name, allowExplicit: allowExplicit))
-                }
-            }
-            var result: [(Int, SongItem)] = []
-            for await (index, song) in group {
-                if let song { result.append((index, song)) }
-            }
-            return result.sorted { $0.0 < $1.0 }.map(\.1)
+        var result: [SongItem] = []
+        for name in artistNames {
+            guard !Task.isCancelled else { break }
+            if let song = await Self.catalogueTopSong(artistName:name,allowExplicit:allowExplicit) { result.append(song) }
         }
+        return result
     }
 
-    /// Exact title + artist match only; a near miss is worse than nothing.
-    private static func spotifySong(title: String, artist: String, allowExplicit: Bool) async -> SongItem? {
-        let query = [title, artist].filter { !$0.isEmpty }.joined(separator: " ")
-        guard !query.isEmpty,
-              let results = try? await SpotifyCatalogProvider().search(query, limit: 5) else { return nil }
-        let wantedTitle = TextMatch.normalizeTitle(title)
-        let wantedArtist = TextMatch.normalizeArtist(artist)
-        let match = results.tracks.first { track in
-            TextMatch.normalizeTitle(track.title) == wantedTitle
-                && track.artists.contains { TextMatch.normalizeArtist($0.name) == wantedArtist }
-                && (allowExplicit || !track.isExplicit)
-        }
-        return match.map(SpotifyCatalogMapper.song(from:))
+    private static func searchTracks(_ query: String, limit: Int) async -> [SongItem] {
+        guard let client = DeezerNativeTransport.sharedCatalogue,
+              let window = try? DeezerPageWindow(limit:limit),
+              case .tracks(let page) = try? await client.search(.track,query:query,window:window)
+        else { return [] }
+        return page.items.compactMap { try? DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) }
     }
 
-    /// The artist's best track, only if Spotify returns that exact artist:
-    /// ListenBrainz can name producers and search can surface namesakes.
-    private static func spotifyTopSong(artistName: String, allowExplicit: Bool) async -> SongItem? {
-        guard let results = try? await SpotifyCatalogProvider().search(artistName, limit: 8) else { return nil }
-        let wanted = TextMatch.normalizeArtist(artistName)
-        let match = results.tracks.first { track in
-            (allowExplicit || !track.isExplicit)
-                && track.artists.first.map { TextMatch.normalizeArtist($0.name) == wanted } == true
+    private static func catalogueSong(title: String, artist: String, allowExplicit: Bool) async -> SongItem? {
+        let query = [title,artist].filter { !$0.isEmpty }.joined(separator:" ")
+        guard !query.isEmpty else { return nil }
+        let songs = await searchTracks(query,limit:5)
+        let matches = songs.filter {
+            TextMatch.normalize($0.title) == TextMatch.normalize(title) &&
+            $0.artists.contains { TextMatch.normalizeArtist($0.name) == TextMatch.normalizeArtist(artist) } &&
+            (allowExplicit || !$0.isExplicit)
         }
-        return match.map(SpotifyCatalogMapper.song(from:))
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private static func catalogueTopSong(artistName: String, allowExplicit: Bool) async -> SongItem? {
+        let songs = await searchTracks(artistName,limit:8)
+        return songs.first {
+            (allowExplicit || !$0.isExplicit) &&
+            $0.artists.first.map { TextMatch.normalizeArtist($0.name) == TextMatch.normalizeArtist(artistName) } == true
+        }
     }
 }

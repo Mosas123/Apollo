@@ -26,8 +26,8 @@ struct ApolloApp: App {
             deezerSession = nil
             return
         }
-        if let exchange = try? DeezerNativeTransport.liveExchange() {
-            deezerSession = DeezerCatalogueScreenSession(client:DeezerUnifiedCatalogue(exchange:exchange))
+        if let client = DeezerNativeTransport.sharedCatalogue {
+            deezerSession = DeezerCatalogueScreenSession(client:client)
         } else {
             deezerSession = nil
         }

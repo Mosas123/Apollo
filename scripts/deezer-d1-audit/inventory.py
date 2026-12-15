@@ -104,6 +104,7 @@ def main():
         "Apollo/Catalog/CatalogModels.swift",
         "Apollo/Catalog/CatalogEnricher.swift",
         "Apollo/Catalog/CatalogIdentity.swift",
+        "Apollo/Radio/RadioPoolBuilder.swift",
         "Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift",
     }
     gapless_changed = set(git("diff", "--name-only", "-z", PRE_GAPLESS, GAPLESS_BASE).decode().split("\0")) - {""}
@@ -374,6 +375,8 @@ def main():
         content_root = content_root.replace(after, before)
     assert content_root == git("show", BASE + ":Apollo/ContentView.swift").decode(), "Non-Deezer ContentView edit"
     smoke_root = Path("Apollo/ApolloApp.swift").read_text()
+    assert smoke_root.count("        if let client = DeezerNativeTransport.sharedCatalogue {\n            deezerSession = DeezerCatalogueScreenSession(client:client)") == 1, "Unexpected shared catalogue root"
+    smoke_root = smoke_root.replace("        if let client = DeezerNativeTransport.sharedCatalogue {\n            deezerSession = DeezerCatalogueScreenSession(client:client)", "        if let exchange = try? DeezerNativeTransport.liveExchange() {\n            deezerSession = DeezerCatalogueScreenSession(client:DeezerUnifiedCatalogue(exchange:exchange))")
     for after, before in [
         ("    @State private var settings = SettingsStore.shared\n    // The existing native factory is fail-closed. Keep one actor for the\n    // app lifetime if a future approved catalogue contract enables it.\n    private let deezerSession: DeezerCatalogueScreenSession?", "    @State private var settings = SettingsStore.shared"),
         ("        if DeezerOwnedEngineSmoke.isRequested {\n            deezerSession = nil\n            return\n        }\n        if let exchange = try? DeezerNativeTransport.liveExchange() {\n            deezerSession = DeezerCatalogueScreenSession(client:DeezerUnifiedCatalogue(exchange:exchange))\n        } else {\n            deezerSession = nil\n        }", "        if DeezerOwnedEngineSmoke.isRequested { return }"),
