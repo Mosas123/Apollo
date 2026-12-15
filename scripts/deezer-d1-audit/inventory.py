@@ -84,6 +84,9 @@ def main():
     for file in files:
         assert not re.search(r"\bSpotifyCatalogProvider\b", Path(file).read_text(encoding="utf-8")), f"Deleted search provider referenced: {file}"
     print("PASS obsolete search provider removed")
+    for path in ("Apollo/Components/PlaylistMoreSheet.swift", "Apollo/Core/LibrarySync/PortableLibraryCSVImporter.swift", "Apollo/Core/Podcast/PodcastAudioResolver.swift", "Apollo/Core/Podcast/PodcastYouTubeResolver.swift"):
+        assert "spotify" not in Path(path).read_text(encoding="utf-8").lower(), f"Legacy provider residue: {path}"
+    print("PASS portable import, playlist menu and podcast identity cleanup")
     changed = git("diff", "--name-only", "-z", BASE, "HEAD").decode().split("\0")
     allowed = (
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
@@ -135,6 +138,11 @@ def main():
         "Apollo/Catalog/CatalogEnricher.swift",
         "Apollo/Catalog/CatalogIdentity.swift",
         "Apollo/Radio/RadioPoolBuilder.swift",
+        "Apollo/Components/PlaylistMoreSheet.swift",
+        "Apollo/Core/LibrarySync/PortableLibraryCSVImporter.swift",
+        "tests/LibrarySync/PortableLibraryCSVChecks.swift",
+        "Apollo/Core/Podcast/PodcastAudioResolver.swift",
+        "Apollo/Core/Podcast/PodcastYouTubeResolver.swift",
         "Apollo/Core/LibrarySync/PlaylistImportService.swift",
         "Apollo/Core/LibrarySync/PlaylistCSVImporter.swift",
         "Apollo/Settings/PlaylistImportView.swift",

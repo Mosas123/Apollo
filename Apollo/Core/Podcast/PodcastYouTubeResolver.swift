@@ -27,7 +27,7 @@ actor PodcastYouTubeResolver {
     private let negativeTTL: TimeInterval = 5 * 60
 
     func resolve(for song: SongItem) async -> SongItem? {
-        guard song.contentKind == .episode || song.videoId.hasPrefix("spotify:episode:") else {
+        guard song.contentKind == .episode else {
             return nil
         }
         let cacheKey = song.catalogID ?? song.videoId

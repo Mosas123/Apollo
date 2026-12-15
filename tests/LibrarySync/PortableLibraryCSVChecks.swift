@@ -23,8 +23,8 @@ struct PortableLibraryCSVChecks {
         precondition(first.rows[0].artist == "Artist \"A\"")
         precondition(first.rows[0].album == "Album, One")
         precondition(first.rows[0].item.isrc == "USAAA2300001")
-        precondition(first.rows[0].item.source.provider == "spotify")
-        precondition(first.rows[0].item.source.remoteID == "track-1")
+        precondition(first.rows[0].item.source.provider == "portableFile")
+        precondition(first.rows[0].item.source.remoteID.hasPrefix("row:"))
         precondition(first.rows[1].item.source.provider == "qobuz")
         precondition(first.rows[1].item.source.remoteID == "1099")
         precondition(first.rows.map(\.position) == [0, 1])
@@ -32,20 +32,20 @@ struct PortableLibraryCSVChecks {
         precondition(first.rows.map(\.item) == again.rows.map(\.item))
         precondition(first.sourceFileHash == again.sourceFileHash)
 
-        let spotifyID = "0VjIjW4GlUZAMYd2vXMi3b"
+        let trackID = "123456789"
         let exportify = """
-        Track URI;Track Name;Artist Name(s);Album Name;ISRC
-        spotify:track:\(spotifyID);Blinding Lights;The Weeknd;After Hours;USUG11904206
-        spotify:track:\(spotifyID);Blinding Lights;The Weeknd;After Hours;USUG11904206
+        Platform;Track ID;Track Name;Artist Name(s);Album Name;ISRC
+        Deezer;\(trackID);Blinding Lights;The Weeknd;After Hours;USUG11904206
+        Deezer;\(trackID);Blinding Lights;The Weeknd;After Hours;USUG11904206
         """
         let second = try parser.parse(
             data: Data(exportify.utf8), fileName: "Exportify.csv",
             destinationAccountID: "profile-A"
         )
         precondition(second.rows.count == 2)
-        precondition(second.rows[0].item.source.provider == "spotify")
-        precondition(second.rows[0].item.source.remoteID == spotifyID)
-        precondition(second.rows[1].item.source.remoteID == spotifyID)
+        precondition(second.rows[0].item.source.provider == "deezer")
+        precondition(second.rows[0].item.source.remoteID == trackID)
+        precondition(second.rows[1].item.source.remoteID == trackID)
         // The user's playlist can contain repeat occurrences in order.
         precondition(second.rows.map(\.position) == [0, 1])
         let planned = try LibraryImportPlanner().preview(
@@ -55,6 +55,12 @@ struct PortableLibraryCSVChecks {
         )
         precondition(planned.inserts.count == 2) // one playlist + one track
         precondition(planned.duplicateInputs.count == 1)
+
+        let invalid = try parser.parse(
+            data:Data("title,artist,platform,trackid\nTrack,Artist,Deezer,not-a-number".utf8),
+            fileName:"Invalid ID.csv",destinationAccountID:"profile-A",importAsPlaylist:false
+        )
+        precondition(invalid.rows[0].item.source.provider == "portableFile")
 
         let fallback = """
         title\tartist\talbum

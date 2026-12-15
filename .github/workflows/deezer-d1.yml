@@ -303,6 +303,8 @@ jobs:
         run: '"$RUNNER_TEMP/deezer-explore-dispatch"'
       - name: Run existing generic playlist CSV checks
         run: bash scripts/test-playlist-import.sh
+      - name: Run existing portable library CSV checks
+        run: bash scripts/test-portable-library-csv.sh
   library-grdb:
     name: D5.3A/B Real GRDB persistence and export (isolated memory)
     if: github.ref == 'refs/heads/deezer-new-way'

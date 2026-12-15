@@ -15,15 +15,15 @@ struct PlaylistMoreSheet: View {
     @State private var showEditAlert = false
     @State private var isSaved = false
 
-    private var isSpotify: Bool {
-        SpotifyCatalogID.isSpotify(playlist.playlistId)
+    private var isCataloguePlaylist: Bool {
+        DeezerNavigation.shareURL(playlist.playlistId,kind:.playlist) != nil
     }
     @State private var editedName = ""
 
     var body: some View {
         SheetChrome {
             MenuCard {
-                if isSpotify {
+                if isCataloguePlaylist {
                     MenuRow(
                         icon: isSaved ? "bookmark.fill" : "bookmark",
                         title: isSaved ? "Saved" : "Save to Library",
@@ -34,7 +34,7 @@ struct PlaylistMoreSheet: View {
                     }
                     Divider()
                 }
-                if !isSpotify {
+                if !isCataloguePlaylist {
                     MenuRow(
                         icon: "pencil",
                         title: "Edit",
@@ -89,7 +89,7 @@ struct PlaylistMoreSheet: View {
                     share()
                     dismiss()
                 }
-                if !isSpotify {
+                if !isCataloguePlaylist {
                     Divider()
                     MenuRow(
                         icon: "trash",
@@ -104,7 +104,7 @@ struct PlaylistMoreSheet: View {
             }
         }
         .task {
-            guard isSpotify else { return }
+            guard isCataloguePlaylist else { return }
             let saved = try? await DatabaseService.shared.fetchOne(
                 PlaylistEntity.self,
                 key: playlist.playlistId
@@ -181,8 +181,10 @@ struct PlaylistMoreSheet: View {
     }
 
     private func share() {
-        let url = SpotifyCatalogID.shareURL(for: playlist.playlistId)
-            ?? URL.playlistShareURL(id: playlist.playlistId)
+        let url = DeezerNavigation.shareURL(playlist.playlistId,kind:.playlist) {
+            guard !playlist.playlistId.contains(":") else { return nil }
+            return URL.playlistShareURL(id:playlist.playlistId)
+        }
         guard let url else { return }
         presentShareSheet(items: [url])
         dismiss()

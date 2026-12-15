@@ -45,7 +45,7 @@ struct PortableLibraryCSVPreview: Sendable {
     }
 }
 
-/// Read-only importer for Soundiiz CSV and Spotify Exportify-style CSV files.
+/// Read-only importer for portable playlist CSV files.
 /// No network or database writes; caller must explicitly choose an account
 /// and review the preview before any future transactional commit.
 struct PortableLibraryCSVImporter: Sendable {
@@ -84,9 +84,8 @@ struct PortableLibraryCSVImporter: Sendable {
         let isrcIndex = Self.firstIndex(keys, matching: ["isrc", "trackisrc"])
         let sourceIndex = Self.firstIndex(keys, matching: ["platform", "service", "source"])
         let identifierIndex = Self.firstIndex(keys, matching: [
-            "trackid", "trackuri", "spotifyid", "spotifyuri", "uri"
+            "trackid", "trackuri", "uri"
         ])
-        let urlIndex = Self.firstIndex(keys, matching: ["url", "trackurl", "spotifyurl"])
 
         guard let titleIndex else { throw PortableLibraryFileError.missingTitleColumn }
         let fileHash = Self.sha256(Data(text.utf8))
@@ -116,16 +115,12 @@ struct PortableLibraryCSVImporter: Sendable {
             let normalizedISRC = LibraryImportPlanner.normalizedISRC(rawISRC)
             let rawPlatform = sourceIndex.map { Self.cell(record, at: $0) } ?? ""
             let explicitID = identifierIndex.map { Self.cell(record, at: $0) } ?? ""
-            let rawURL = urlIndex.map { Self.cell(record, at: $0) } ?? ""
-            let spotifyTrackID = Self.spotifyTrackID(explicitID) ?? Self.spotifyTrackID(rawURL)
             let provider: String
             let remoteID: String
 
-            if let spotifyTrackID {
-                provider = "spotify"
-                remoteID = spotifyTrackID
-            } else if !explicitID.isEmpty, explicitID.count <= 256,
-                      let recognized = Self.recognizedProvider(rawPlatform) {
+            if !explicitID.isEmpty, explicitID.count <= 256,
+               let recognized = Self.recognizedProvider(rawPlatform),
+               recognized != "deezer" || Self.validDeezerTrackID(explicitID) {
                 provider = recognized
                 remoteID = explicitID
             } else {
@@ -163,7 +158,6 @@ struct PortableLibraryCSVImporter: Sendable {
 
     private static func recognizedProvider(_ input: String) -> String? {
         switch input.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
-        case "spotify": return "spotify"
         case "youtube", "youtube music", "youtubemusic": return "youtubeMusic"
         case "apple music", "applemusic": return "appleMusic"
         case "qobuz": return "qobuz"
@@ -175,24 +169,9 @@ struct PortableLibraryCSVImporter: Sendable {
         }
     }
 
-    private static func spotifyTrackID(_ raw: String) -> String? {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id: String
-        if value.hasPrefix("spotify:track:") {
-            id = String(value.dropFirst("spotify:track:".count))
-        } else if let url = URL(string: value), url.scheme == "https",
-                  url.host == "open.spotify.com",
-                  url.pathComponents.count == 3,
-                  url.pathComponents[1] == "track" {
-            id = url.pathComponents[2]
-        } else {
-            return nil
-        }
-        guard id.count == 22,
-              id.utf8.allSatisfy({
-                  (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0)
-              }) else { return nil }
-        return id
+    private static func validDeezerTrackID(_ raw: String) -> Bool {
+        guard let id = Int64(raw), id > 0 else { return false }
+        return String(id) == raw
     }
 
     private static func sha256(_ data: Data) -> String {

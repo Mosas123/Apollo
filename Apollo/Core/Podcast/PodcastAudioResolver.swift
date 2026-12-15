@@ -35,7 +35,7 @@ actor PodcastAudioResolver {
     }
 
     func resolve(for song: SongItem, feedURL: URL? = nil) async -> PodcastAudioMatch? {
-        guard song.contentKind == .episode || song.videoId.hasPrefix("spotify:episode:") else {
+        guard song.contentKind == .episode else {
             return nil
         }
         let key = song.catalogID ?? song.videoId
