@@ -81,6 +81,7 @@ try:
         (["--deezer-main-queue-smoke"], "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1 synthetic_sources=3"),
     ]
     for extra, expected in cases:
+        print(f"DEEZEER_SMOKE_CASE_START {expected.split()[0]}", flush=True)
         fresh_install(udid, bundle, app)
         container = pathlib.Path(sim("get_app_container", udid, bundle, "data").strip())
         marker = container / "tmp" / "deezer-owned-engine-smoke.txt"
