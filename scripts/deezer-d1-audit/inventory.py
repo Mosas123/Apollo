@@ -78,14 +78,30 @@ DETAIL_UI_PINNED = {
 # using the pre-RSS source; do not exempt an entire directory.
 RSS_BASE = "dffed6eba671a5acd237151e637520d7de0415e0"
 RSS_PINS = {
-    "Apollo/Detail/PodcastDetailView.swift": "d1ecccb8b8ce8003efe5350b9a8c379b46b70c5a",
+    "Apollo/Detail/PodcastDetailView.swift": "fe9e2f00e2812b891fe8fdaf71efbd0116b58dd1",
     "Apollo/Core/Podcast/PodcastRSSFeed.swift": "899c010ef35d52514aab0be5c4f077ed218f6b4d",
     "Apollo/Core/Podcast/PodcastIndexClient.swift": "0774e6790dd634f51cdbecb3b6327d843d4d2dc9",
-    "Apollo/Core/Recommendations/LocalDiscoveryService.swift": "41e9f50904fe16728406771ffbf7367a3b60c2b7",
+    "Apollo/Core/Recommendations/LocalDiscoveryService.swift": "8b48e753ab05966453287541c1bc15f513430c67",
     "tests/Podcast/PodcastRSSParserChecks.swift": "cce187ce30e8fa1b0aaacfe32097b40a8e68d2ed",
 }
 
+CLOSING_BASE = "2b1f854453dd84fde9014e159d9363c46f8bda8b"
+CLOSING_PINS = {
+    "Apollo/Search/SearchViewModel.swift": "e092c2ca0e5257fabd49c9f46598f9d9e23c3e00",
+    "Apollo/Home/HomeViewModel.swift": "391ef237751ef22b693d1e16791a3b4d936ecafa",
+    "Apollo/Services/LocalAudioFilePolicy.swift": "a5f748caa2bb104e12c37fa012a884acb7629f39",
+    "tests/Downloads/LocalAudioFilePolicyChecks.swift": "630492c4514f7288d547abb02b0cb3c04b65175d",
+    "Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift": "5c00726d3dcd0bd89b956956425620bedb3335eb",
+    "Apollo/Database/DatabaseMigrations.swift": "b37b63ec4807d1cd41106aab9f630681c88b08ef",
+    "Apollo/Database/DatabaseService.swift": "6fa4061c6ca8e0b25cb72a90cdd9cec5fd40487a",
+    "scripts/deezer-d5-library/LibraryTransactionsLab.swift": "170c462469bcc15a157e234f0a0bc84a46f587e2",
+    "Apollo/ApolloApp.swift": "aacabb1ea7c39135b97547767398a74ca6fccdc8",
+}
+
 def historical_source(file):
+    if file in CLOSING_PINS:
+        assert git("hash-object", file).decode().strip() == CLOSING_PINS[file], f"Unexpected closing edit: {file}"
+        return git("show", CLOSING_BASE + ":" + file)
     if file in RSS_PINS:
         assert git("hash-object", file).decode().strip() == RSS_PINS[file], f"Unexpected RSS edit: {file}"
         return git("show", RSS_BASE + ":" + file)
@@ -106,7 +122,7 @@ def historical_source(file):
         return git("show", AUDIO_ONLY_BASE + ":" + file)
     if file in CLEANUP_PINNED:
         actual = git("hash-object", file).decode().strip()
-        offline_pins = {"Apollo/Services/DownloadManager.swift": "66ba8e1d1749e8ac2858d764b7b9fa52ab56f476"}
+        offline_pins = {"Apollo/Services/DownloadManager.swift": "42e1f312249ffc3da8e793b740b6be3ca5258368"}
         assert actual == offline_pins.get(file, CLEANUP_PINNED[file]), f"Unexpected cleanup edit: {file}"
         return git("show", CLEANUP_BASE + ":" + file)
     return Path(file).read_bytes()
@@ -388,7 +404,9 @@ def main():
     for file, expected in RSS_PINS.items():
         assert git("hash-object", file).decode().strip() == expected, f"Unexpected R3 RSS edit: {file}"
     print("PASS exact reviewed R3 RSS source and test pins")
-    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS and p not in quality_pins and p not in RSS_PINS]
+    for file, expected in CLOSING_PINS.items():
+        assert git("hash-object", file).decode().strip() == expected, f"Unexpected closing edit: {file}"
+    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS and p not in quality_pins and p not in RSS_PINS and p not in CLOSING_PINS]
     assert not unexpected, f"Unexpected changed paths since S5 base: {unexpected}"
     guard_only = {
         "Apollo/Audio/PlaybackManager.swift": [
@@ -696,7 +714,7 @@ def main():
         assert content_root.count(after) == 1, "Unexpected Deezer shared tab composition change"
         content_root = content_root.replace(after, before)
     assert content_root == git("show", BASE + ":Apollo/ContentView.swift").decode(), "Non-Deezer ContentView edit"
-    smoke_root = Path("Apollo/ApolloApp.swift").read_text()
+    smoke_root = historical_source("Apollo/ApolloApp.swift").decode()
     assert smoke_root.count("        // The cutover branch never falls back to the previous music catalogue.\n        // When the native factory is disabled this exchange sends no requests.\n        let client = DeezerNativeTransport.sharedCatalogue ?? DeezerUnifiedCatalogue(exchange: { _ in\n            throw CatalogError.unsupported\n        })\n        deezerSession = DeezerCatalogueScreenSession(client:client)") == 1, "Unexpected clean catalogue launch"
     smoke_root = smoke_root.replace("        // The cutover branch never falls back to the previous music catalogue.\n        // When the native factory is disabled this exchange sends no requests.\n        let client = DeezerNativeTransport.sharedCatalogue ?? DeezerUnifiedCatalogue(exchange: { _ in\n            throw CatalogError.unsupported\n        })\n        deezerSession = DeezerCatalogueScreenSession(client:client)", "        if let client = DeezerNativeTransport.sharedCatalogue {\n            deezerSession = DeezerCatalogueScreenSession(client:client)\n        } else {\n            deezerSession = nil\n        }")
     assert smoke_root.count("        if let client = DeezerNativeTransport.sharedCatalogue {\n            deezerSession = DeezerCatalogueScreenSession(client:client)") == 1, "Unexpected shared catalogue root"

@@ -348,4 +348,36 @@ enum DatabaseMigrations {
         try v10(db)
     }
 
+    // One-time pre-beta reset: archived rows stay recoverable. Unknown IDs,
+    // nonmusic records and user imports are retained.
+    static let v14: @Sendable (Database) throws -> Void = logged("v14") { db in
+        let statements = [
+            "CREATE TABLE r4_music_reset_song AS SELECT * FROM song WHERE is_episode = 0 AND is_uploaded = 0 AND id NOT IN (SELECT id FROM episode) AND (id GLOB 'deezer:track:[0-9]*' OR (length(id) = 11 AND id NOT GLOB '*[^A-Za-z0-9_-]*') OR id LIKE 'jiosaavn:%' OR id LIKE 'qobuz:%' OR id LIKE 'audius:%' OR id LIKE 'addon:%')",
+            "CREATE TABLE r4_music_reset_download AS SELECT * FROM downloaded_track WHERE id IN (SELECT id FROM r4_music_reset_song)",
+            "CREATE TABLE r4_music_reset_map AS SELECT * FROM playlist_song_map WHERE song_id IN (SELECT id FROM r4_music_reset_song)",
+            "CREATE TABLE r4_music_reset_playlist AS SELECT * FROM playlist WHERE id IN (SELECT playlist_id FROM r4_music_reset_map) AND id NOT IN (SELECT playlist_id FROM playlist_song_map WHERE song_id NOT IN (SELECT id FROM r4_music_reset_song))",
+            "CREATE TABLE r4_music_reset_event AS SELECT * FROM event WHERE song_id IN (SELECT id FROM r4_music_reset_song)",
+            "CREATE TABLE r4_music_reset_count AS SELECT * FROM play_count WHERE song_id IN (SELECT id FROM r4_music_reset_song)",
+            "CREATE TABLE r4_music_reset_format AS SELECT * FROM format WHERE id IN (SELECT id FROM r4_music_reset_song)",
+            "CREATE TABLE r4_music_reset_dial AS SELECT * FROM speed_dial WHERE video_id IN (SELECT id FROM r4_music_reset_song)",
+            "CREATE TABLE r4_music_reset_playback AS SELECT * FROM playback_event WHERE video_id IN (SELECT id FROM r4_music_reset_song)",
+            "CREATE TABLE r4_music_reset_artist AS SELECT * FROM artist WHERE is_podcast_channel = 0 AND id GLOB 'deezer:artist:[0-9]*'",
+            "CREATE TABLE r4_music_reset_album AS SELECT * FROM album WHERE is_uploaded = 0 AND id GLOB 'deezer:album:[0-9]*'",
+            "CREATE TABLE r4_music_reset_identity AS SELECT * FROM catalog_identity",
+            "DELETE FROM playlist_song_map WHERE song_id IN (SELECT id FROM r4_music_reset_song)",
+            "DELETE FROM playlist WHERE id IN (SELECT id FROM r4_music_reset_playlist)",
+            "DELETE FROM downloaded_track WHERE id IN (SELECT id FROM r4_music_reset_download)",
+            "DELETE FROM event WHERE song_id IN (SELECT id FROM r4_music_reset_song)",
+            "DELETE FROM play_count WHERE song_id IN (SELECT id FROM r4_music_reset_song)",
+            "DELETE FROM format WHERE id IN (SELECT id FROM r4_music_reset_song)",
+            "DELETE FROM speed_dial WHERE video_id IN (SELECT id FROM r4_music_reset_song)",
+            "DELETE FROM playback_event WHERE video_id IN (SELECT id FROM r4_music_reset_song)",
+            "DELETE FROM artist WHERE id IN (SELECT id FROM r4_music_reset_artist)",
+            "DELETE FROM album WHERE id IN (SELECT id FROM r4_music_reset_album)",
+            "DELETE FROM catalog_identity",
+            "DELETE FROM song WHERE id IN (SELECT id FROM r4_music_reset_song)"
+        ]
+        for sql in statements { try db.execute(sql:sql) }
+    }
+
 }

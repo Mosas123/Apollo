@@ -911,7 +911,7 @@ final class HandoffRig {
             }
             try await test("JioSaavn rejects unsupported media and invalid descriptor") {
                 let r = try HandoffRig(), p = try await jioPreparation(r)
-                for result in [jioResult(mime:"audio/mpeg"),jioResult(mime:"audio/flac"),
+                for result in [jioResult(mime:"audio/flac"),
                                jioResult(client:"addon"),jioResult(url:"http://example.invalid/audio"),
                                jioResult(duration:180),jioResult(lifetime:-1),jioResult(video:true)] {
                     try await jioRejected(.invalidResult) {
@@ -1599,7 +1599,18 @@ final class HandoffRig {
                 }
                 try DeezerAuthorizedMediaTransport.requireConsent(bytes:limit+1,unconfirmedLimit:nil)
             }
-            print("D3.4B + owned provider composition PASS: 113/113 cases")
+            try await test("JioSaavn MP3 finite route matches declared codec and canonical identity") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                let result = try await DeezerMediaAdmission.inspectResolvedJioSaavn(p,current:{r.context},now:{r.now},
+                    resolve:{ _ in jioResult(mime:"audio/mpeg") },probe:{ t,_ in
+                        receipt(t,observed:audio(codec:.mp3,rate:44100,bits:nil),expiry:r.now.addingTimeInterval(60))
+                    })
+                try check(result.admission.observed.codec == .mp3)
+                let media = try DeezerAuthorizedMediaTransport.prepare(.independent(jioResult(mime:"audio/mpeg")),
+                    approvedHosts:["example.invalid"])
+                try check(media.format == .mp3)
+            }
+            print("D3.4B + owned provider composition PASS: 114/114 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

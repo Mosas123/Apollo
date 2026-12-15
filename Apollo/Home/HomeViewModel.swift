@@ -188,8 +188,22 @@ final class HomeViewModel {
     func loadCategoryFeed(_ category: ContentCategory) async {
         guard category == .podcast || category == .audiobook else { return }
         guard categoryFeeds[category] == nil else { return }
-        // Nonmusic discovery needs its own provider.
-        categoryFeeds[category] = (homePage?.sections ?? []).filter { $0.category == category }
+        if category == .podcast {
+            categoryFeeds[category] = []
+            let trending = await LocalDiscoveryService.podcasts(limit:12)
+            guard !Task.isCancelled else { categoryFeeds.removeValue(forKey:category); return }
+            if !trending.isEmpty {
+                categoryFeeds[category]?.append(.init(title:"Podcasts for you",items:trending))
+            }
+            for name in ["Comedy","News","Society & Culture","Music","Technology"] {
+                let items = await LocalDiscoveryService.podcastCategory(name)
+                guard !Task.isCancelled else { categoryFeeds.removeValue(forKey:category); return }
+                if !items.isEmpty { categoryFeeds[category]?.append(.init(title:name,items:items)) }
+            }
+            if categoryFeeds[category]?.isEmpty == true { categoryFeeds.removeValue(forKey:category) }
+        } else {
+            categoryFeeds[category] = (homePage?.sections ?? []).filter { $0.category == category }
+        }
     }
 
     private func chipMatches(_ title: String, _ category: ContentCategory) -> Bool {

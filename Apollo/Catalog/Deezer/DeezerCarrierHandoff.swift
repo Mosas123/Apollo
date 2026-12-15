@@ -490,7 +490,7 @@ enum DeezerMediaAdmission {
     private static func checkQuality(_ a: DeezerObservedAudio, carrier: CatalogueCarrierID,
                                      declaredRank: Int?, context: CatalogueAddonResolutionContext) throws {
         let flac = a.codec == .flac
-        let lossy = a.codec == .aac || a.codec == .opus
+        let lossy = a.codec == .aac || a.codec == .opus || a.codec == .mp3
         let atmos = a.codec == .eac3 && a.hasVerifiedAtmos
         // FLAC bit depth must come from inspection, not a PCM output format.
         guard !flac || a.bitDepth != nil else { throw DeezerMediaAdmissionError.invalidFacts }
@@ -505,7 +505,7 @@ enum DeezerMediaAdmission {
         case .external(let id):
             switch id.source {
             case .jiosaavn:
-                guard declaredRank == nil, a.codec == .aac, context.mode != .off
+                guard declaredRank == nil, (a.codec == .aac || a.codec == .mp3), context.mode != .off
                 else { throw DeezerMediaAdmissionError.qualityMismatch }
             case .addon:
                 guard context.mode != .off, let ref = AddonPlaybackID.decode(carrier.playbackID),
@@ -641,6 +641,10 @@ enum DeezerLocalAACInspector {
                 guard actual == kAudioFileAAC_ADTSType else {
                     throw DeezerLocalMediaInspectionError.unsupportedContainer
                 }
+            case .mp3:
+                guard actual == kAudioFileMP3Type else {
+                    throw DeezerLocalMediaInspectionError.unsupportedContainer
+                }
             default: throw DeezerLocalMediaInspectionError.unsupportedContainer
             }
         }
@@ -649,7 +653,9 @@ enum DeezerLocalAACInspector {
         let processing = file.processingFormat
         // Initially admit AAC-LC only; HE-AAC and other variants require
         // their own fixtures before admission. Never infer codec by suffix.
-        guard encoded.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC else {
+        let codec: DeezerObservedCodec = expectedFormat == .mp3 ? .mp3 : .aac
+        let expectedCodec = codec == .mp3 ? kAudioFormatMPEGLayer3 : kAudioFormatMPEG4AAC
+        guard encoded.streamDescription.pointee.mFormatID == expectedCodec else {
             throw DeezerLocalMediaInspectionError.unsupportedCodec
         }
         let rate = encoded.sampleRate
@@ -667,7 +673,7 @@ enum DeezerLocalAACInspector {
         try file.read(into:buffer,frameCount:frames)
         guard buffer.frameLength == frames else { throw DeezerLocalMediaInspectionError.noDecodedAudio }
         try Task.checkCancellation()
-        return .init(codec:.aac,sampleRateHz:Int(rate),bitDepth:nil,channels:Int(channels),
+        return .init(codec:codec,sampleRateHz:Int(rate),bitDepth:nil,channels:Int(channels),
                      durationSeconds:Double(length) / rate,hasVerifiedAtmos:false)
     }
 }
@@ -1424,13 +1430,18 @@ extension DeezerMediaAdmission {
         resolve: @MainActor (MusicCatalogID) async throws -> PlaybackResult,
         probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
     ) async throws -> DeezerInspectedIndependentOffer {
-        let resolved = try await resolveJioSaavnDescriptor(prepared,current:current,now:now,resolve:resolve)
+        let resolved = try await resolveJioSaavnDescriptor(prepared,current:current,now:now,
+            permitsStreamingMP3:true,resolve:resolve)
         let result = resolved.result
         let expiry = resolved.expiresAt
         let admission = try await inspect(song:prepared.catalogueSong,carrier:prepared.carrier.carrierID,
             attempt:prepared.attemptID,expected:prepared.context,declaredRank:nil,
             sourceExpiry:expiry,current:current,now:now) { ticket in
-                try await probe(ticket,result)
+                let receipt = try await probe(ticket,result)
+                guard receipt.observed.codec == resolved.expectedCodec else {
+                    throw DeezerMediaAdmissionError.qualityMismatch
+                }
+                return receipt
             }
         try admission.revalidate(current:current(),now:now())
         return .init(admission:admission,result:result)
@@ -1468,7 +1479,7 @@ enum DeezerInspectedSource {
 /// Local owned media only: caller supplies authorized bytes, not a URL.
 /// Keep the inspected file alive for the eventual playback consumer.
 enum DeezerOwnedAudioFormat: String, Sendable {
-    case flac, m4a, aac, caf
+    case flac, m4a, aac, caf, mp3
 
     var mimeType: String {
         switch self {
@@ -1476,6 +1487,7 @@ enum DeezerOwnedAudioFormat: String, Sendable {
         case .m4a: return "audio/mp4"
         case .aac: return "audio/aac"
         case .caf: return "audio/x-caf"
+        case .mp3: return "audio/mpeg"
         }
     }
 }
@@ -1572,7 +1584,7 @@ final class DeezerOwnedAudioLease: @unchecked Sendable {
         let result: DeezerObservedAudio
         switch format {
         case .flac: result = try DeezerLocalFLACInspector.observe(url)
-        case .m4a, .aac: result = try DeezerLocalAACInspector.observe(url,expectedFormat:format)
+        case .m4a, .aac, .mp3: result = try DeezerLocalAACInspector.observe(url,expectedFormat:format)
         case .caf: result = try DeezerLocalOpusInspector.observe(url)
         }
         try verify()
@@ -1810,6 +1822,7 @@ enum DeezerAuthorizedMediaTransport {
         case "audio/mp4", "audio/x-m4a": return .m4a
         case "audio/aac", "audio/aacp": return .aac
         case "audio/x-caf": return .caf
+        case "audio/mpeg", "audio/mp3": return .mp3
         default: throw DeezerAuthorizedMediaTransportError.unsupportedFormat
         }
     }

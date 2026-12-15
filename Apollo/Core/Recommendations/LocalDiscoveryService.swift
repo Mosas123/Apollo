@@ -99,6 +99,45 @@ enum LocalDiscoveryService {
         return await iTunesPodcasts(term:term,limit:bounded).map(YTItem.podcast)
     }
 
+    static func searchPodcastSections(_ query: String) async -> [SearchSection] {
+        let shows = await searchPodcasts(query)
+        guard !Task.isCancelled else { return [] }
+        var sections: [SearchSection] = []
+        if !shows.isEmpty { sections.append(SearchSection(title:"Podcasts",items:shows)) }
+        let wanted = TextMatch.normalizeTitle(query)
+        guard !wanted.isEmpty else { return sections }
+        var episodes: [YTItem] = []
+        var seen = Set<String>()
+        for item in shows.prefix(4) {
+            guard !Task.isCancelled else { return [] }
+            guard case .podcast(let show) = item,
+                  let feedURL = PodcastRSSIdentity.feedURL(show.browseId),
+                  let content = await PodcastRSSFeedLoader.shared.content(for:feedURL) else { continue }
+            for episode in content.episodes where TextMatch.normalizeTitle(episode.title).contains(wanted) {
+                guard let id = PodcastRSSIdentity.episodeID(feed:feedURL,episode:episode),
+                      seen.insert(id).inserted,
+                      PodcastRSSIdentity.match(id,episodes:content.episodes) != nil else { continue }
+                episodes.append(.episode(EpisodeItem(videoId:id,title:episode.title,
+                    artists:[YTArtist(name:content.title)],duration:episode.duration ?? 0,
+                    thumbnailUrl:content.artworkURL?.absoluteString ?? show.thumbnailUrl,
+                    publishDate:nil,descriptionText:nil,viewsText:nil)))
+                if episodes.count >= 20 { break }
+            }
+            if episodes.count >= 20 { break }
+        }
+        if !episodes.isEmpty { sections.append(SearchSection(title:"Episodes",items:episodes)) }
+        return sections
+    }
+
+    static func podcastCategory(_ category: String, limit: Int = 12) async -> [YTItem] {
+        if let client = PodcastIndexClient.fromSettings(),
+           let feeds = try? await client.trending(max:limit,category:category) {
+            let rows = podcastItems(feeds:feeds)
+            if !rows.isEmpty { return Array(rows.prefix(limit)) }
+        }
+        return await iTunesPodcasts(term:category,limit:limit).map(YTItem.podcast)
+    }
+
     private static func podcastItems(feeds: [PodcastIndexFeed]) -> [YTItem] {
         var seen = Set<String>()
         return feeds.compactMap { feed in

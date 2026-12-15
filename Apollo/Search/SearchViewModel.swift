@@ -371,6 +371,15 @@ final class SearchViewModel {
             guard !Task.isCancelled, deezerRequestID == requestID, query == submittedQuery else { return }
             self.error = error
         }
+        let podcastSections = await LocalDiscoveryService.searchPodcastSections(query)
+        guard !Task.isCancelled, deezerRequestID == requestID, query == submittedQuery else { return }
+        results.removeAll { $0.title == "Podcasts" || $0.title == "Episodes" }
+        results.append(contentsOf:podcastSections)
+        if !podcastSections.isEmpty {
+            resultCache[query] = results
+            if !cacheOrder.contains(query) { cacheOrder.append(query) }
+            if cacheOrder.count > 20 { resultCache.removeValue(forKey:cacheOrder.removeFirst()) }
+        }
         let local = await localResults
         guard !Task.isCancelled, deezerRequestID == requestID, query == submittedQuery else { return }
         if let local {

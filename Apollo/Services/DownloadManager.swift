@@ -255,6 +255,14 @@ final class DownloadManager: ObservableObject {
 
     private func resolvedURL(for track: DownloadedTrackEntity) -> URL? {
         let stored = track.localPath
+        if LocalAudioFilePolicy.isHashedPodcastFilename((stored as NSString).lastPathComponent) {
+            let name = (stored as NSString).lastPathComponent
+            guard LocalAudioFilePolicy.matchesStoredFilename(name,videoId:track.id) else { return nil }
+            let local = downloadsDir.appendingPathComponent(name)
+            guard let info = try? local.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true else { return nil }
+            return local
+        }
         let url: URL
         if stored.hasPrefix("/") {
             url = URL(fileURLWithPath: stored)
@@ -287,10 +295,14 @@ final class DownloadManager: ObservableObject {
         defer { isReloading = false }
 
         ensureDirectories()
-        let scanned = await Self.scanDownloads(downloadsDir)
-
         var rebuilt: [String: DownloadedTrackEntity] = [:]
         let databaseTracks = await fetchAllFromDatabase()
+        let archived = try? await DatabaseService.shared.fetchAll(DownloadedTrackEntity.self,
+            sql:"SELECT * FROM r4_music_reset_download")
+        let liveIDs = Set(databaseTracks.map(\.id))
+        if let archived { quarantineResetFiles(archived,excluding:liveIDs) }
+        let scanned = await Self.scanDownloads(downloadsDir)
+        let archivedIDs = Set((archived ?? []).map(\.id))
 
         for track in databaseTracks {
             guard let url = resolvedURL(for: track) ?? scanned[track.id] else {
@@ -307,7 +319,8 @@ final class DownloadManager: ObservableObject {
 
         for (videoId, url) in scanned where rebuilt[videoId] == nil {
             // A filename alone is not proof of an admitted canonical download.
-            guard !DeezerPlaybackBoundary.reserves(videoId) else { continue }
+            guard archived != nil, !archivedIDs.contains(videoId),
+                  !DeezerPlaybackBoundary.reserves(videoId) else { continue }
             let metadata = await songMetadata(for: videoId)
             let entity = DownloadedTrackEntity(
                 id: videoId,
@@ -326,6 +339,29 @@ final class DownloadManager: ObservableObject {
 
         apply(rebuilt)
         isLoaded = true
+    }
+
+    /// Recoverable file cleanup, never permanently delete reset downloads.
+    private func quarantineResetFiles(_ rows: [DownloadedTrackEntity], excluding liveIDs: Set<String>) {
+        let recovery = downloadsDir.deletingLastPathComponent()
+            .appendingPathComponent("MusicResetRecovery-v14",isDirectory:true)
+        guard !rows.isEmpty else { return }
+        do {
+            try fileManager.createDirectory(at:recovery,withIntermediateDirectories:true)
+            let folder = try recovery.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+            guard folder.isDirectory == true, folder.isSymbolicLink != true else { return }
+        } catch { return }
+        for row in rows where !liveIDs.contains(row.id) {
+            let name = (row.localPath as NSString).lastPathComponent
+            guard LocalAudioFilePolicy.videoId(from:name) == row.id else { continue }
+            let source = downloadsDir.appendingPathComponent(name)
+            guard let info = try? source.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true else { continue }
+            let destination = recovery.appendingPathComponent(name)
+            guard !fileManager.fileExists(atPath:destination.path) else { continue }
+            do { try fileManager.moveItem(at:source,to:destination) }
+            catch { Log.downloadManager.error("Music reset recovery move failed") }
+        }
     }
 
     func reconcileDownloadedFiles() async {
@@ -1470,7 +1506,13 @@ extension DownloadManager {
 
         // Remove files directly (off-main) so orphaned downloads are cleaned too.
         let scanned = await Self.scanDownloads(downloadsDir)
-        let urls = Array(scanned.values)
+        let rows = await fetchAllFromDatabase()
+        let registered = rows.compactMap { row -> URL? in
+            guard let url = resolvedURL(for:row),
+                  url.deletingLastPathComponent().standardizedFileURL == downloadsDir.standardizedFileURL else { return nil }
+            return url
+        }
+        let urls = Array(Set(scanned.values).union(registered))
         await Task.detached(priority: .utility) {
             let fm = FileManager.default
             for url in urls { try? fm.removeItem(at: url) }

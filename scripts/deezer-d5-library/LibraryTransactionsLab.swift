@@ -59,6 +59,24 @@ enum TransactionLabError: Error { case assertion(String) }
     }
     static func main() {
         do {
+            try test("v14 reset archives music and preserves podcasts/imports") {
+                let queue = try database()
+                try queue.write { db in
+                    for (id,episode,uploaded) in [("deezer:track:91",0,0),("abcdefghijk",1,0),("local:import",0,1)] {
+                        try db.execute(sql:"INSERT INTO song (id,title,duration,create_date,modify_date,is_episode,is_uploaded) VALUES (?, ?, 100, '2026-01-01', '2026-01-01', ?, ?)",arguments:[id,id,episode,uploaded])
+                    }
+                    try db.execute(sql:"INSERT INTO podcast (id,name) VALUES ('podcast:show','Show')")
+                    try db.execute(sql:"INSERT INTO downloaded_track (id,title,artist,duration,local_path,downloaded_at) VALUES ('deezer:track:91','Music','Artist',100,'music.m4a','2026-01-01')")
+                    try DatabaseMigrations.v14(db)
+                    let remaining = try String.fetchAll(db,sql:"SELECT id FROM song ORDER BY id")
+                    let archived = try String.fetchAll(db,sql:"SELECT id FROM r4_music_reset_song")
+                    let files = try String.fetchAll(db,sql:"SELECT id FROM r4_music_reset_download")
+                    let shows = try String.fetchAll(db,sql:"SELECT id FROM podcast")
+                    precondition(remaining == ["abcdefghijk","local:import"])
+                    precondition(archived == ["deezer:track:91"] && files == archived)
+                    precondition(shows == ["podcast:show"])
+                }
+            }
             try test("actual schema v1-v13 restore and ordered membership") {
                 let q = try database()
                 let r = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }

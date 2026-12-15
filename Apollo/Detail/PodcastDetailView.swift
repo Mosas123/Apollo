@@ -67,7 +67,8 @@ final class PodcastDetailViewModel {
             var seen = Set<String>()
             let episodes = feed.episodes.compactMap { episode -> EpisodeItem? in
                 guard let id = PodcastRSSIdentity.episodeID(feed:feedURL,episode:episode),
-                      seen.insert(id).inserted else { return nil }
+                      seen.insert(id).inserted,
+                      PodcastRSSIdentity.match(id,episodes:feed.episodes) != nil else { return nil }
                 return EpisodeItem(videoId:id,title:episode.title,
                     artists:[YTArtist(name:feed.title)],duration:episode.duration ?? 0,
                     thumbnailUrl:feed.artworkURL?.absoluteString,publishDate:nil,
@@ -499,6 +500,7 @@ struct PodcastDetailView: View {
     @State private var showMoreSheet = false
     @State private var artworkSeed: Color?
     @State private var episodeRequestSerial: UInt64 = 0
+    @State private var visibleEpisodeCount = 30
     @Environment(\.colorScheme) private var colorScheme
 
     @Environment(\.dismiss) private var dismiss
@@ -650,7 +652,8 @@ struct PodcastDetailView: View {
     @ViewBuilder
     private func episodeList(for podcast: PodcastDetailInfo) -> some View {
         // Direct LazyVStack children → rows build lazily.
-        ForEach(Array(podcast.episodes.enumerated()), id: \.element.videoId) { index, episode in
+        let visible = podcast.episodes.prefix(visibleEpisodeCount)
+        ForEach(Array(visible.enumerated()), id: \.element.videoId) { index, episode in
             EpisodeRowView(
                 episode: episode,
                 showArtworkURL: podcast.thumbnailUrl,
@@ -659,10 +662,16 @@ struct PodcastDetailView: View {
             )
             .id(episode.videoId)
 
-            if index < podcast.episodes.count - 1 {
+            if index < visible.count - 1 {
                 Divider()
                     .padding(.leading, 100)
             }
+        }
+        if visible.count < podcast.episodes.count {
+            Button("Load more episodes") {
+                visibleEpisodeCount = min(podcast.episodes.count,visibleEpisodeCount + 30)
+            }
+            .padding()
         }
     }
 

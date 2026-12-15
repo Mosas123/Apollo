@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Filename allowlist shared by the file importer and the on-disk download
 /// reconciliation. This is an audio-only feature, not arbitrary file access.
@@ -41,6 +42,7 @@ enum LocalAudioFilePolicy {
             options: .regularExpression
         ) else { return nil }
         let token = String(stem[range].dropFirst().dropLast())
+        if token.hasPrefix("rsshash_") { return nil }
         if token.hasPrefix("b64_") {
             return decodeToken(String(token.dropFirst(4)))
         }
@@ -52,9 +54,31 @@ enum LocalAudioFilePolicy {
         videoId: String,
         fileExtension: String
     ) -> String {
-        let safeTitle = safeComponent(title.isEmpty ? "audio" : title)
-        let token = encodedToken(videoId)
-        return "\(safeTitle) [\(token)].\(fileExtension.lowercased())"
+        var safeTitle = safeComponent(title.isEmpty ? "audio" : title)
+        let ext = fileExtension.lowercased()
+        var token = encodedToken(videoId)
+        if videoId.hasPrefix("podcast:"), token.utf8.count > 150 {
+            token = podcastToken(videoId)
+        }
+        while !safeTitle.isEmpty && "\(safeTitle) [\(token)].\(ext)".utf8.count > 240 {
+            safeTitle.removeLast()
+        }
+        return "\(safeTitle.isEmpty ? "audio" : safeTitle) [\(token)].\(ext)"
+    }
+
+    static func matchesStoredFilename(_ name: String, videoId: String) -> Bool {
+        if self.videoId(from:name) == videoId { return true }
+        guard videoId.hasPrefix("podcast:") else { return false }
+        return (name as NSString).deletingPathExtension.hasSuffix("[\(podcastToken(videoId))]")
+    }
+
+    static func isHashedPodcastFilename(_ name: String) -> Bool {
+        (name as NSString).deletingPathExtension.range(of:#"\[rsshash_[a-f0-9]{64}\]$"#,
+            options:.regularExpression) != nil
+    }
+
+    private static func podcastToken(_ id: String) -> String {
+        "rsshash_" + SHA256.hash(data:Data(id.utf8)).map { String(format:"%02x",$0) }.joined()
     }
 
     private static func encodedToken(_ value: String) -> String {

@@ -30,6 +30,14 @@ struct LocalAudioFilePolicyChecks {
             LocalAudioFilePolicy.videoId(from: "no id here.m4a") == nil
         )
 
+        let longID = "podcast:rss1:" + String(repeating:"A",count:900)
+        let longName = LocalAudioFilePolicy.storedFilename(title:String(repeating:"🎵",count:150),
+            videoId:longID,fileExtension:"mp3")
+        precondition(longName.utf8.count <= 240)
+        precondition(LocalAudioFilePolicy.videoId(from:longName) == nil)
+        precondition(LocalAudioFilePolicy.isHashedPodcastFilename(longName))
+        precondition(LocalAudioFilePolicy.matchesStoredFilename(longName,videoId:longID))
+        precondition(!LocalAudioFilePolicy.matchesStoredFilename(longName,videoId:longID + "B"))
         print("LocalAudioFilePolicyChecks passed")
     }
 }

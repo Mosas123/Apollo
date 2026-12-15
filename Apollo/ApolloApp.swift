@@ -32,6 +32,7 @@ struct ApolloApp: App {
             throw CatalogError.unsupported
         })
         deezerSession = DeezerCatalogueScreenSession(client:client)
+        Self.resetOldMusicQueueOnce()
         configureNuke()
         configureURLCache()
         ensureDirectories()
@@ -53,7 +54,7 @@ struct ApolloApp: App {
         Task { await InnerTubeClient.apolloShared.syncApolloLocale() }
     }
 
-    /// Re-applies mpv playback settings whenever the user changes the
+    /// Re-applies native playback settings whenever the user changes the
     /// equalizer or the audio filters from any screen.
     private func observePlaybackSettings() {
         func register() {
@@ -85,6 +86,48 @@ struct ApolloApp: App {
                     .environment(\.downloadManager, DownloadManager.shared)
             }
         }
+    }
+
+    /// Keep a recoverable copy of the old queue. This is independent of
+    /// user preferences and never rewrites a later restored queue.
+    private static func resetOldMusicQueueOnce() {
+        let defaults = UserDefaults.standard
+        let marker = "library.musicResetQueue.v14"
+        let key = "nowPlaying.queue"
+        guard !defaults.bool(forKey:marker) else { return }
+        guard let data = defaults.data(forKey:key) else {
+            defaults.set(true,forKey:marker)
+            return
+        }
+        guard let songs = try? JSONDecoder().decode([SongItem].self,from:data) else { return }
+        let kept = songs.enumerated().filter { _,song in
+            guard song.contentKind == nil || song.contentKind == .music else { return true }
+            let id = song.videoId
+            let knownMusic = id.hasPrefix("deezer:track:") ||
+                id.range(of:#"^[A-Za-z0-9_-]{11}$"#,options:.regularExpression) != nil ||
+                ["jiosaavn:","qobuz:","audius:","addon:"].contains(where:{ id.hasPrefix($0) })
+            return !knownMusic
+        }
+        if kept.count != songs.count {
+            guard let updated = try? JSONEncoder().encode(kept.map(\.element)) else { return }
+            let oldIndex = defaults.integer(forKey:"nowPlaying.queueIndex")
+            defaults.set(data,forKey:"library.musicResetQueue.backup.v14")
+            defaults.set(oldIndex,forKey:"library.musicResetQueue.index.v14")
+            if let position = defaults.dictionary(forKey:"nowPlaying.lastPosition") {
+                defaults.set(position,forKey:"library.musicResetQueue.position.v14")
+            }
+            if kept.isEmpty {
+                defaults.removeObject(forKey:key)
+                defaults.removeObject(forKey:"nowPlaying.queueIndex")
+                defaults.removeObject(forKey:"nowPlaying.lastPosition")
+            } else {
+                let next = kept.firstIndex { $0.offset >= oldIndex } ?? kept.count - 1
+                defaults.set(updated,forKey:key)
+                defaults.set(next,forKey:"nowPlaying.queueIndex")
+                if kept[next].offset != oldIndex { defaults.removeObject(forKey:"nowPlaying.lastPosition") }
+            }
+        }
+        defaults.set(true,forKey:marker)
     }
 
     private func configureNuke() {
