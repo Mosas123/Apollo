@@ -814,7 +814,72 @@ final class HandoffRig {
                     })
                 }
             }
-            print("D3.4B + D5.3C.3B.1/B.2/B.3/B.4/B.5/B.6/B.7/B.8/B.9 PASS: 71/71 cases")
+            try await test("actual ApolloTube model binds exact ATV result and canonical song") {
+                let r = try HandoffRig()
+                let p = try await tubePreparation(r)
+                let result = tubeResult()
+                let offer = try await DeezerMediaAdmission.inspectResolvedApolloTube(p,current:{r.context},now:{r.now},
+                    resolve:{ id in try check(id == result.videoId); return result },
+                    probe:{ t,stream in
+                        try check(stream == result)
+                        return receipt(t,observed:audio(codec:.opus,rate:48000,bits:nil),expiry:r.now.addingTimeInterval(60))
+                    })
+                let actual = try offer.consume(current:r.context,now:r.now) { song,stream,observed in
+                    try check(song.catalogID == "deezer:track:9" && observed.codec == .opus)
+                    return stream
+                }
+                try check(actual == result && offer.admission.expiresAt == r.now.addingTimeInterval(15))
+                do {
+                    let _: Void = try offer.consume(current:r.context,now:r.now) { _,_,_ in throw HandoffLabError.assertion }
+                    throw HandoffLabError.assertion
+                } catch DeezerBoundStreamError.alreadyConsumed {}
+            }
+            try await test("ApolloTube resolver cannot substitute a different recording ID") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                try await tubeRejected(.wrongCarrier) {
+                    _ = try await DeezerMediaAdmission.inspectResolvedApolloTube(p,current:{r.context},now:{r.now},
+                        resolve:{ _ in tubeResult(id:"BBBBBBBBBBB") },probe:{ _,_ in throw HandoffLabError.assertion })
+                }
+            }
+            try await test("ApolloTube rejects video, invalid URLs, and wrong declared media") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                for result in [tubeResult(type:"MUSIC_VIDEO_TYPE_OMV"),tubeResult(type:nil),
+                               tubeResult(url:"http://example.invalid/audio"),
+                               tubeResult(url:"https://user@example.invalid/audio"),
+                               tubeResult(mime:"video/webm"),tubeResult(duration:180),tubeResult(lifetime:0)] {
+                    try await tubeRejected(.invalidResult) {
+                        _ = try await DeezerMediaAdmission.inspectResolvedApolloTube(p,current:{r.context},now:{r.now},
+                            resolve:{ _ in result },probe:{ _,_ in throw HandoffLabError.assertion })
+                    }
+                }
+            }
+            try await test("ApolloTube observed codec must agree with audio container") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                try await tubeRejected(.inconsistentCodec) {
+                    _ = try await DeezerMediaAdmission.inspectResolvedApolloTube(p,current:{r.context},now:{r.now},
+                        resolve:{ _ in tubeResult(mime:"audio/mp4") },probe:{ t,_ in
+                            receipt(t,observed:audio(codec:.opus,rate:48000,bits:nil),expiry:r.now.addingTimeInterval(60))
+                        })
+                }
+            }
+            try await test("ApolloTube resolution expiry is measured before await") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                var now = r.now
+                try await mediaRejected(.expired) {
+                    _ = try await DeezerMediaAdmission.inspectResolvedApolloTube(p,current:{r.context},now:{now},
+                        resolve:{ _ in now = now.addingTimeInterval(5); return tubeResult(lifetime:5) },
+                        probe:{ _,_ in throw HandoffLabError.assertion })
+                }
+            }
+            try await test("ApolloTube late result cannot reach probe after reselection") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                try await mediaRejected(.staleContext) {
+                    _ = try await DeezerMediaAdmission.inspectResolvedApolloTube(p,current:{r.context},now:{r.now},
+                        resolve:{ _ in r.change(generation:true); return tubeResult() },
+                        probe:{ _,_ in throw HandoffLabError.assertion })
+                }
+            }
+            print("D3.4B + D5.3C.3B.1-B.10 PASS: 77/77 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -931,5 +996,29 @@ private extension CarrierHandoffLab {
     @MainActor static func demuxTrack(codec: String = "opus", rate: Int = 48000,
                                       channels: Int = 2, joc: Bool = false) -> DeezerDemuxTrackFacts {
         .init(index:0,codec:codec,sampleRateHz:rate,channels:channels,isJOCProfile:joc)
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    @MainActor static func tubePreparation(_ r: HandoffRig) async throws -> DeezerIndependentCandidateHandoff {
+        let fixture = PreparationFixture()
+        r.change(mode:.auto)
+        return try await fixture.preparation.prepare(selected:r.selected,source:.apolloTube,
+            expected:r.context,current:{r.context},search:{ _,_ in [candidate()] })
+    }
+
+    @MainActor static func tubeResult(id: String = "AAAAAAAAAAA", type: String? = "MUSIC_VIDEO_TYPE_ATV",
+                                      url: String = "https://example.invalid/audio", mime: String = "audio/webm; codecs=opus",
+                                      duration: Int = 240, lifetime: Int = 60) -> PlaybackResult {
+        .init(streamUrl:url,itag:251,mimeType:mime,bitrate:128000,audioQuality:"AUDIO_QUALITY_MEDIUM",
+              videoId:id,title:nil,author:nil,duration:duration,expiresInSeconds:lifetime,clientName:"fixture",
+              musicVideoType:type,hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
+    }
+
+    @MainActor static func tubeRejected(_ expected: DeezerApolloTubeOfferError,
+                                       _ body: @MainActor () async throws -> Void) async throws {
+        do { try await body(); throw HandoffLabError.assertion }
+        catch let e as DeezerApolloTubeOfferError { try check(e == expected) }
     }
 }

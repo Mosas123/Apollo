@@ -1,6 +1,9 @@
 import Foundation
 import AVFoundation
 import AudioToolbox
+#if canImport(ApolloTube)
+import ApolloTube
+#endif
 #if canImport(ApoloEngine)
 import ApoloEngine
 #endif
@@ -919,5 +922,95 @@ extension DeezerMediaAdmission {
         }
         try admission.revalidate(current:current(),now:now())
         return .init(admission:admission,stream:source)
+    }
+}
+
+
+/// D5.3C.3B.10: bind one already-authorized ApolloTube playback result
+/// to the exact matched audio carrier. The existing resolver is not called
+/// here. URLs and MIME declarations are provisional, not decoded evidence.
+enum DeezerApolloTubeOfferError: Error, Equatable {
+    case wrongCarrier, invalidResult, inconsistentCodec
+}
+
+@MainActor
+final class DeezerInspectedApolloTubeOffer {
+    let admission: DeezerAdmittedMedia
+    private var result: PlaybackResult?
+
+    fileprivate init(admission: DeezerAdmittedMedia, result: PlaybackResult) {
+        self.admission = admission
+        self.result = result
+    }
+
+    func consume<T>(current: CatalogueAddonResolutionContext, now: Date,
+                    _ body: @MainActor (SongItem, PlaybackResult, DeezerObservedAudio) throws -> T) throws -> T {
+        guard let result else { throw DeezerBoundStreamError.alreadyConsumed }
+        self.result = nil
+        try admission.revalidate(current:current,now:now)
+        return try body(admission.catalogueSong,result,admission.observed)
+    }
+}
+
+extension DeezerMediaAdmission {
+    /// An injected, authorized resolver must return a fresh result for the
+    /// matched carrier. Its lifetime is conservatively measured from before
+    /// the resolver await. No cache publication or automatic fallback.
+    static func inspectResolvedApolloTube(
+        _ prepared: DeezerIndependentCandidateHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        resolve: @MainActor (String) async throws -> PlaybackResult,
+        probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerInspectedApolloTubeOffer {
+        try Task.checkCancellation()
+        guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
+        guard case .youtube(let id) = prepared.carrier.carrierID,
+              !prepared.context.mode.prefersLossless, !prepared.context.policy.allowAtmos else {
+            throw DeezerApolloTubeOfferError.wrongCarrier
+        }
+        let started = now()
+        guard started.timeIntervalSinceReferenceDate.isFinite else { throw DeezerMediaAdmissionError.expired }
+        let result = try await resolve(id)
+        try Task.checkCancellation()
+        guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
+        guard result.videoId == id else { throw DeezerApolloTubeOfferError.wrongCarrier }
+        guard result.musicVideoType == "MUSIC_VIDEO_TYPE_ATV", !result.hasRealVideo,
+              result.addonConfigurationRevision == nil, result.itag > 0, result.bitrate > 0,
+              (1...86400).contains(result.expiresInSeconds),
+              let url = URLComponents(string:result.streamUrl),
+              url.scheme == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, url.fragment == nil else {
+            throw DeezerApolloTubeOfferError.invalidResult
+        }
+        if let duration = result.duration {
+            guard duration > 0, prepared.catalogueSong.duration > 0,
+                  abs(Double(duration) - Double(prepared.catalogueSong.duration)) <= Double(max(5,prepared.catalogueSong.duration / 30))
+            else { throw DeezerApolloTubeOfferError.invalidResult }
+        }
+        let mime = result.mimeType.split(separator:";",maxSplits:1).first?
+            .trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        let expectedCodec: DeezerObservedCodec
+        switch mime {
+        case "audio/mp4": expectedCodec = .aac
+        case "audio/webm": expectedCodec = .opus
+        default: throw DeezerApolloTubeOfferError.invalidResult
+        }
+        let expiry = started.addingTimeInterval(Double(result.expiresInSeconds))
+        let end = now()
+        guard end.timeIntervalSinceReferenceDate.isFinite, end >= started, end < expiry else {
+            throw DeezerMediaAdmissionError.expired
+        }
+        let admission = try await inspect(song:prepared.catalogueSong,carrier:prepared.carrier.carrierID,
+            attempt:prepared.attemptID,expected:prepared.context,declaredRank:nil,
+            sourceExpiry:expiry,current:current,now:now) { ticket in
+                let receipt = try await probe(ticket,result)
+                guard receipt.observed.codec == expectedCodec else {
+                    throw DeezerApolloTubeOfferError.inconsistentCodec
+                }
+                return receipt
+            }
+        try admission.revalidate(current:current(),now:now())
+        return .init(admission:admission,result:result)
     }
 }
