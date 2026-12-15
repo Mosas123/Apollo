@@ -60,7 +60,10 @@ final class ArtistDetailViewModel {
                 return
             }
             do {
+                let start = ContinuousClock().now
                 let page = try await deezerDetails.artist(browseId)
+                let elapsed = start.duration(to: ContinuousClock().now).components
+                Log.artistDetail.info("CATALOGUE_DETAIL artist dataMs=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)")
                 var value = page.value
                 let saved = try? await DatabaseService.shared.fetchOne(ArtistEntity.self, key: browseId)
                 try Task.checkCancellation()

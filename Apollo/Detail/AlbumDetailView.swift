@@ -55,7 +55,10 @@ final class AlbumDetailViewModel {
                 return
             }
             do {
+                let start = ContinuousClock().now
                 let loaded = try await deezerDetails.load(target)
+                let elapsed = start.duration(to: ContinuousClock().now).components
+                Log.albumDetailViewModel.info("CATALOGUE_DETAIL album dataMs=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)")
                 try Task.checkCancellation()
                 guard catalogueGeneration == generation,
                       case .album(let page) = loaded else { return }

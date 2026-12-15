@@ -31,6 +31,16 @@ enum DeezerCarrierHandoff {
         }
     }
 
+    static func searchQueries(for selected: SongItem) -> [String] {
+        // Try the original credit/edition before the existing simplified query.
+        // Matching still uses the unchanged canonical selection, not the query.
+        let artist = selected.artists.first?.name ?? ""
+        var seen = Set<String>()
+        return [selected.title, TextMatch.queryTitle(selected.title)].map { title in
+            [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
+        }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
     static func candidates(for selected: SongItem, rows: [SongItem]) -> [SongItem] {
         var seen = Set<String>()
         // Provider order within each group; a second valid hit is a fallback,

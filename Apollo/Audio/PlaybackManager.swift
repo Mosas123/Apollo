@@ -3188,6 +3188,7 @@ actor PlaybackManager {
                    cached.videoId == song.videoId,
                    (!mode.prefersLossless || Self.isLosslessResult(cached) || (atmos && cached.audioQuality.contains("atmos"))),
                    DeezerCarrierHandoff.audioURL(cached) != nil {
+                    Log.player.info("CATALOGUE_AUDIO upgradeCache hit")
                     return cached
                 }
                 if (mode.prefersLossless || mode == .auto), let preference = manager.addonPreference {
@@ -3198,7 +3199,10 @@ actor PlaybackManager {
                         return lossless
                     }
                 }
-                if mode.prefersLossless { throw DeezerPlaybackUnavailableError.noSourceForSelectedQuality }
+                if mode.prefersLossless {
+                    Log.player.info("CATALOGUE_AUDIO noSourceForSelectedQuality mode=\(mode.rawValue)")
+                    throw DeezerPlaybackUnavailableError.noSourceForSelectedQuality
+                }
                 if mode != .off,
                    let lossy = await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:.urgent),
                    DeezerCarrierHandoff.audioURL(lossy) != nil {
@@ -3206,35 +3210,43 @@ actor PlaybackManager {
                 }
                 if let cached = await StreamCache.shared.get(videoId:song.videoId,context:context),
                    cached.videoId == song.videoId, DeezerCarrierHandoff.audioURL(cached) != nil {
+                    Log.player.info("CATALOGUE_AUDIO youtubeCache hit")
                     return cached
                 }
+                Log.player.info("CATALOGUE_AUDIO providerMiss mode=\(mode.rawValue)")
             }
             // ApolloTube is the fallback; search the existing music catalogue
             // and pass the matched provider ID, never the qualified Deezer ID.
-            let query = [song.artists.first?.name ?? "", TextMatch.queryTitle(song.title)]
-                .filter { !$0.isEmpty }.joined(separator:" ")
-            guard !query.isEmpty else { throw MusicCatalogError.unavailableTrack }
-            let response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
-            try Task.checkCancellation()
-            let rows = SearchParser.parseSearchResults(from:response.value).flatMap(\.items).compactMap { item -> SongItem? in
-                if case .song(let track) = item { return track }
-                return nil
-            }
-            for carrier in DeezerCarrierHandoff.candidates(for:song,rows:rows).prefix(5) {
+            var attempted = Set<String>()
+            for query in DeezerCarrierHandoff.searchQueries(for:song) {
                 try Task.checkCancellation()
-                do {
-                    let resolved = try await manager.resolveFromNetwork(videoId:carrier.videoId,
-                        preferredFormat:nil,forDownload:forDownload,
-                        downloadQuality:downloadQuality ?? SettingsStore.shared.downloadQuality,audioQuality:audioQuality)
-                    if let bound = DeezerCarrierHandoff.bindYouTube(resolved,carrier:carrier,selected:song) {
-                        if !forDownload {
-                            await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
+                guard attempted.count < 5 else { break }
+                let response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
+                try Task.checkCancellation()
+                let rows = SearchParser.parseSearchResults(from:response.value).flatMap(\.items).compactMap { item -> SongItem? in
+                    if case .song(let track) = item { return track }
+                    return nil
+                }
+                let carriers = DeezerCarrierHandoff.candidates(for:song,rows:rows)
+                Log.player.info("CATALOGUE_AUDIO youtubeSearch rows=\(rows.count) verified=\(carriers.count)")
+                for carrier in carriers where attempted.count < 5 && attempted.insert(carrier.videoId).inserted {
+                    try Task.checkCancellation()
+                    do {
+                        let resolved = try await manager.resolveFromNetwork(videoId:carrier.videoId,
+                            preferredFormat:nil,forDownload:forDownload,
+                            downloadQuality:downloadQuality ?? SettingsStore.shared.downloadQuality,audioQuality:audioQuality)
+                        if let bound = DeezerCarrierHandoff.bindYouTube(resolved,carrier:carrier,selected:song) {
+                            if !forDownload {
+                                await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
+                            }
+                            return bound
                         }
-                        return bound
-                    }
-                } catch is CancellationError { throw CancellationError() }
-                catch { continue }
+                        Log.player.info("CATALOGUE_AUDIO youtubeCarrier rejected")
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { Log.player.info("CATALOGUE_AUDIO youtubeCarrier failed"); continue }
+                }
             }
+            Log.player.info("CATALOGUE_AUDIO noVerifiedSource mode=\(mode.rawValue) attempted=\(attempted.count)")
             throw MusicCatalogError.unavailableTrack
         }
         try Task.checkCancellation()

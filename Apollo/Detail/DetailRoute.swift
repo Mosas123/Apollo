@@ -336,8 +336,11 @@ private struct DeezerTrackMetadataView: View {
             enrichment = nil
             failed = false
             do {
+                let start = ContinuousClock().now
                 let evidence = try await DeezerRecordingEvidenceLoader(catalogue:client).load(trackID:trackID)
                 try Task.checkCancellation()
+                let elapsed = start.duration(to: ContinuousClock().now).components
+                Log.player.info("CATALOGUE_DETAIL track dataMs=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)")
                 track = evidence.catalogueTrack
                 if let cached = await CatalogIdentityStore.deezerEnrichment(for:evidence.catalogueTrack) {
                     try Task.checkCancellation()

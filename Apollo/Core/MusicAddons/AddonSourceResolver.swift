@@ -114,6 +114,27 @@ enum AddonSourceResolver {
             return cached
         }
 
+        // Manual return to a recent canonical recording: the prior URL can
+        // be expired, but its independently verified provider ID is still
+        // usable to request a NEW stream. Never extend the URL's lifetime.
+        if song.videoId.hasPrefix("deezer:track:"), song.catalogID == song.videoId,
+           let track = await AddonMatchCache.shared.recentTrack(cacheKey),
+           let installation = installations.first(where: { $0.key == track.installationKey }),
+           Self.verified(track, for: criteria), !Task.isCancelled,
+           configurationIsCurrent(installations, lossy: false),
+           let client = try? MusicAddonClient(installation: installation),
+           let (refreshed, _) = await resolveBest([track], in: client, requireCD: requireCD,
+                preferAtmos: preferAtmos, preferHiRes: preferHiRes, priority: priority),
+           refreshed.stream.isFresh(at: Date().addingTimeInterval(5)), !Task.isCancelled,
+           revision == MusicAddonsStore.shared.configurationRevision,
+           configurationIsCurrent(installations, lossy: false) {
+            await AddonMatchCache.shared.store(refreshed, for: cacheKey)
+            guard !Task.isCancelled, revision == MusicAddonsStore.shared.configurationRevision else { return nil }
+            Log.player.info("CATALOGUE_AUDIO refreshedVerifiedAddonTrack")
+            return refreshed
+        }
+        guard !Task.isCancelled, revision == MusicAddonsStore.shared.configurationRevision,
+              configurationIsCurrent(installations, lossy: false) else { return nil }
         let sorted = await orderedAvailableInstallations(from: installations)
 
         for start in stride(from: 0, to: sorted.count, by: 2) {
@@ -139,7 +160,10 @@ enum AddonSourceResolver {
     }
 
     private static func makeCriteria(for song: SongItem) -> Criteria {
+        // Keep explicit collaboration credits in one of the existing two
+        // searches; a normalized title alone can surface only a solo version.
         let title = TextMatch.queryTitle(song.title)
+        let exactTitle = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = TextMatch.queryArtist(song.artists.first?.name ?? "")
         // Two searches race per addon: the specific one (artist + album +
         // title) and the fallback (artist + title) for addons whose search
@@ -147,7 +171,8 @@ enum AddonSourceResolver {
         let album = TextMatch.queryTitle(song.album ?? "")
         var queries: [String] = []
         let withAlbum = [artist, album, title].filter { !$0.isEmpty }.joined(separator: " ")
-        let withoutAlbum = [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
+        let credited = exactTitle.range(of: #"(?i)\s*[\[(]\s*with\s+"#, options: .regularExpression) != nil
+        let withoutAlbum = [artist, credited ? exactTitle : title].filter { !$0.isEmpty }.joined(separator: " ")
         if !withAlbum.isEmpty { queries.append(withAlbum) }
         if !withoutAlbum.isEmpty, !queries.contains(withoutAlbum) { queries.append(withoutAlbum) }
         return Criteria(
@@ -722,8 +747,23 @@ actor AddonMatchCache {
     }
 
     private var entries: [String: Entry] = [:]
+    // Metadata only: a short replay window, with the same policy/config key.
+    // No expired stream URL is exposed through this dictionary.
+    private struct RecentTrack {
+        let track: AddonTrack
+        let at: ContinuousClock.Instant
+    }
+    private var recentTracks: [String: RecentTrack] = [:]
+    private let trackTTL: Duration = .seconds(600)
     private let ttl: Duration = .seconds(240)
     private let maxEntries = 200
+
+    func recentTrack(_ key: String, monotonicNow: ContinuousClock.Instant = ContinuousClock().now) -> AddonTrack? {
+        guard let entry = recentTracks[key] else { return nil }
+        let age = entry.at.duration(to: monotonicNow)
+        guard age >= .zero, age < trackTTL else { recentTracks[key] = nil; return nil }
+        return entry.track
+    }
 
     func get(_ key: String, now: Date = Date(),
              monotonicNow: ContinuousClock.Instant = ContinuousClock().now) -> AddonSourceResolver.Match? {
@@ -748,6 +788,15 @@ actor AddonMatchCache {
             entries[oldest.key] = nil
         }
         entries[key] = Entry(match: match, at: monotonicNow)
+        recentTracks = recentTracks.filter { _, entry in
+            let age = entry.at.duration(to: monotonicNow)
+            return age >= .zero && age < trackTTL
+        }
+        if recentTracks[key] == nil, recentTracks.count >= maxEntries,
+           let oldest = recentTracks.min(by: { $0.value.at < $1.value.at }) {
+            recentTracks[oldest.key] = nil
+        }
+        recentTracks[key] = RecentTrack(track: match.track, at: monotonicNow)
     }
 }
 

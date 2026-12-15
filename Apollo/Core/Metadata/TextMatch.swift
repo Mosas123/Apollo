@@ -340,6 +340,35 @@ extension TextMatch {
         return !a.isEmpty && a == b
     }
 
+    /// Some catalogues label the same credited collaboration "(with X)"
+    /// and others "(feat. X)". Compare both the base and explicit guest
+    /// credit; never equate a "with" recording to the uncredited solo track.
+    private static func collaborationTitle(_ title: String) -> (base: String, guest: String)? {
+        let pattern = #"(?i)\s*[\[(]\s*(?:with|feat\.?|ft\.?|featuring)\s+([^\])]+)\s*[\])]\s*$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let match = expression.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+              let full = Range(match.range, in: title), let guestRange = Range(match.range(at: 1), in: title) else { return nil }
+        let base = normalize(recordingTitle(String(title[..<full.lowerBound])))
+        let guest = normalize(String(title[guestRange]))
+        guard !base.isEmpty, !guest.isEmpty else { return nil }
+        return (base, guest)
+    }
+
+    private static func verifiedRecordingTitle(_ wanted: String, _ candidate: String) -> Bool {
+        // Preserve all previously verified exact recording labels first.
+        if recordingsMatch(wanted, candidate) { return true }
+        guard versionsCompatible(wanted, candidate) else { return false }
+        // An explicit "with" credit describes a particular collaboration.
+        // Preserve the old matching policy for unrelated catalogue titles.
+        let withPattern = #"(?i)\s*[\[(]\s*with\s+"#
+        if wanted.range(of: withPattern, options: .regularExpression) != nil ||
+            candidate.range(of: withPattern, options: .regularExpression) != nil {
+            guard let a = collaborationTitle(wanted), let b = collaborationTitle(candidate) else { return false }
+            return a.base == b.base && a.guest == b.guest
+        }
+        return false
+    }
+
     /// Fail-closed policy for substituting audio from another catalogue.
     /// Unlike a search-result ranking, missing performer and missing timing
     /// without an exact album are NOT evidence of recording identity.
@@ -358,7 +387,7 @@ extension TextMatch {
         guard !performer.isEmpty,
               let candidateArtist,
               performer == normalizeArtist(candidateArtist),
-              recordingsMatch(wantedTitle, candidateTitle) else { return false }
+              verifiedRecordingTitle(wantedTitle, candidateTitle) else { return false }
 
         let requestedRelease = normalize(wantedAlbum ?? "")
         let foundRelease = normalize(candidateAlbum ?? "")

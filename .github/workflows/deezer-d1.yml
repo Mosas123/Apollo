@@ -212,6 +212,22 @@ jobs:
         run: bash scripts/test-audio-match.sh
       - name: Run existing S5 independent addon quality checks
         run: bash scripts/test-addon-quality-policy.sh
+      - name: Verify QA replay cache expiry and recording identity
+        run: |
+          set -euo pipefail
+          {
+            printf 'import Foundation\nenum AddonSourceResolver {\n'
+            sed -n '/^    struct Match: Sendable {/,/^    }$/p' Apollo/Core/MusicAddons/AddonSourceResolver.swift
+            printf '}\n'
+            sed -n '/^actor AddonMatchCache {/,/^}$/p' Apollo/Core/MusicAddons/AddonSourceResolver.swift
+            sed -n '/^struct AddonTrack: Sendable, Equatable {/,/^}$/p' Apollo/Core/MusicAddons/MusicAddonClient.swift
+          } > "$RUNNER_TEMP/QAAddonMatchCache.swift"
+          {
+            printf 'import Foundation\n'
+            sed -n '/^enum AddonStreamQuality: String, Sendable {/,/^}$/p; /^struct AddonStream: Sendable {/,/^}$/p' Apollo/Core/MusicAddons/MusicAddonClient.swift
+          } > "$RUNNER_TEMP/QAAddonStream.swift"
+          swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete "$RUNNER_TEMP/QAAddonMatchCache.swift" "$RUNNER_TEMP/QAAddonStream.swift" tests/Playback/EclipseMatchCacheChecks.swift -o "$RUNNER_TEMP/qa-addon-match-cache"
+          "$RUNNER_TEMP/qa-addon-match-cache"
       - name: Verify actual streaming tier selection (Wi-Fi and cellular)
         run: python3 scripts/deezer-d3-routing/streaming_settings_lab.py
       - name: Run existing studio audio selection checks

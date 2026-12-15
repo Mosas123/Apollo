@@ -32,6 +32,18 @@ import Foundation
             !DeezerCarrierHandoff.matches(selected,wrong) &&
             !DeezerCarrierHandoff.matches(selected,mismatch) &&
             !DeezerCarrierHandoff.matches(selected,video))
+        let collaboration = song("deezer:track:10",title:"Dracula (with JENNIE)",artist:"Tame Impala")
+        let feature = song("EEEEEEEEEEE",title:"Dracula (feat. JENNIE)",artist:"Tame Impala")
+        let solo = song("FFFFFFFFFFF",title:"Dracula",artist:"Tame Impala")
+        let otherGuest = song("GGGGGGGGGGG",title:"Dracula (feat. Other)",artist:"Tame Impala")
+        let live = song("HHHHHHHHHHH",title:"Dracula (Live) (feat. JENNIE)",artist:"Tame Impala")
+        check("collaboration query preserves the full credit before simplified fallback",
+              DeezerCarrierHandoff.searchQueries(for:collaboration) == ["Tame Impala Dracula (with JENNIE)", "Tame Impala Dracula"])
+        check("same featured credit accepted, solo, other guest and live rejected",
+              DeezerCarrierHandoff.matches(collaboration,feature) &&
+              !DeezerCarrierHandoff.matches(collaboration,solo) &&
+              !DeezerCarrierHandoff.matches(collaboration,otherGuest) &&
+              !DeezerCarrierHandoff.matches(collaboration,live))
         let original = result(a.videoId)
         let bound = DeezerCarrierHandoff.bindYouTube(original,carrier:a,selected:selected)
         check("original audio URL and canonical queue ID preserved",

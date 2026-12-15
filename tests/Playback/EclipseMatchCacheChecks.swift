@@ -27,12 +27,17 @@ struct EclipseMatchCacheChecks {
         await cache.store(match("b", expiry: 20), for: "b", now: wall, monotonicNow: mono)
         check(await get("b", age: 14, offset: 14) != nil)
         check(await get("b", age: 15, offset: 15) == nil)
+        // The replay can renew the provider ID, not reuse the expired URL.
+        check(await cache.recentTrack("b", monotonicNow: mono.advanced(by: .seconds(254)))?.id == "b")
+        check(await cache.recentTrack("b|different-config", monotonicNow: mono.advanced(by: .seconds(254))) == nil)
+        check(await cache.recentTrack("b", monotonicNow: mono.advanced(by: .seconds(600))) == nil)
         await cache.store(match("expired", expiry: 0), for: "expired", now: wall, monotonicNow: mono)
         check(await get("expired") == nil)
         await cache.store(match("near", expiry: 5), for: "near", now: wall, monotonicNow: mono)
         check(await get("near") == nil)
         await cache.store(match("encrypted", encrypted: true), for: "encrypted", now: wall, monotonicNow: mono)
         check(await get("encrypted") == nil)
+        check(await cache.recentTrack("encrypted", monotonicNow: mono) == nil)
         await cache.store(match("future"), for: "future", now: wall, monotonicNow: mono)
         check(await get("future", age: -1) == nil)
         for i in 0..<200 {

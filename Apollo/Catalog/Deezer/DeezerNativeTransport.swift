@@ -174,15 +174,29 @@ enum DeezerNativeTransport {
     private actor ScopedExchange {
         let allowed: Set<DeezerNativeEndpoint>
         private var stopped = false
+        private let session: URLSession
 
-        init(allowed: Set<DeezerNativeEndpoint>) { self.allowed = allowed }
+        init(allowed: Set<DeezerNativeEndpoint>) {
+            self.allowed = allowed
+            let config = URLSessionConfiguration.ephemeral
+            config.httpShouldSetCookies = false
+            config.httpCookieStorage = nil
+            config.urlCredentialStorage = nil
+            config.urlCache = nil
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.timeoutIntervalForRequest = 8
+            config.timeoutIntervalForResource = 12
+            self.session = URLSession(configuration:config,delegate:DeezerNoRedirectDelegate(),delegateQueue:nil)
+        }
+
+        deinit { session.invalidateAndCancel() }
 
         func send(_ request: URLRequest) async throws -> DeezerHTTPPayload {
             guard !stopped else { throw CatalogError.unsupported }
             try DeezerNativeTransportPolicy.validateScope(request,allowed:allowed)
             try Task.checkCancellation()
             do {
-                let payload = try await DeezerNativeTransport.perform(request)
+                let payload = try await DeezerNativeTransport.perform(request, session:session)
                 if let json = try? JSONSerialization.jsonObject(with:payload.body) as? [String:Any],
                    let error = json["error"] as? [String:Any],
                    let code = error["code"] as? Int,
@@ -199,20 +213,12 @@ enum DeezerNativeTransport {
         }
     }
 
-    private static func perform(_ request: URLRequest) async throws -> DeezerHTTPPayload {
+    // Reuse the scoped ephemeral connection pool across the detail requests.
+    // The route, refusal, redirect, timeout and body checks are unchanged.
+    private static func perform(_ request: URLRequest, session: URLSession) async throws -> DeezerHTTPPayload {
         try Task.checkCancellation()
         try DeezerNativeTransportPolicy.validate(request)
         guard let url = request.url else { throw DeezerNativeTransportError.invalidRequest }
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 12
-        let session = URLSession(configuration:config,delegate:DeezerNoRedirectDelegate(),delegateQueue:nil)
-        defer { session.invalidateAndCancel() }
         let (bytes,response) = try await session.bytes(for:request)
         let http = try DeezerNativeTransportPolicy.validateResponse(response,requestedURL:url)
         var body = Data()

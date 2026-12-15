@@ -55,6 +55,8 @@ struct ContentView: View {
                 .ignoresSafeArea(.container, edges: .all)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The full player is a sibling of the tabs, not a child of Library.
+        .environment(\.deezerDetails,deezerSession?.details)
         .environment(scrollState)
         .onAppear {
             if selectedTab == 1 && !settings.showRadioTab { selectedTab = 0 }
@@ -131,7 +133,6 @@ struct ContentView: View {
 
             Tab("Library", systemImage: "music.note.square.stack", value: 2) {
                 LibraryView()
-                    .environment(\.deezerDetails,deezerSession?.details)
             }
 
             if settings.showExploreTab {
