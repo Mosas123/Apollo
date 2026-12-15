@@ -110,6 +110,7 @@ def main():
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
     )
     integration_files = {
+        "build_ipa.sh",
         ".github/workflows/station-policy-checks.yml",
         "Apollo/Audio/Equalizer.swift",
         "Apollo/Audio/QueueView.swift",

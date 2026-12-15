@@ -55,7 +55,7 @@ enum DeezerNativeTransportPolicy {
     // Shipping scope remains empty until documented provider approval.
     static let approvedEndpoints: Set<DeezerNativeEndpoint> = []
 
-    // Explicit private development build only, after applicable terms have
+    // Explicit opt-in development build only, after applicable terms have
     // been accepted and the intended development access is permitted.
     // These are candidate public read-only music routes, NOT a grant of access.
     static let publicDevelopmentEndpoints: Set<DeezerNativeEndpoint> = [
@@ -152,10 +152,10 @@ enum DeezerNativeTransport {
         return DeezerUnifiedCatalogue(exchange:exchange)
     }()
 
-    /// The existing app root uses this factory. The explicit private
+    /// The existing app root uses this factory. The explicit opt-in
     /// development build never changes the shipping approval or audio gates.
     static func liveExchange() throws -> DeezerTrackHTTPClient.Exchange {
-        #if DEBUG && DEEZER_PUBLIC_METADATA_DEVELOPMENT
+        #if DEEZER_PUBLIC_METADATA_DEVELOPMENT
         let allowed = DeezerNativeTransportPolicy.publicDevelopmentEndpoints
         #else
         let allowed = DeezerNativeTransportPolicy.approvedEndpoints

@@ -322,9 +322,9 @@ jobs:
       - name: Execute actual migrations and canonical transactions
         run: bash scripts/deezer-d5-library/run_grdb.sh
   integration-compile:
-    name: D5.0 iOS compile or explicit simulator smoke (no IPA)
+    name: D5.0 iOS compile, simulator smoke or explicit metadata beta IPA
     needs: [parser, library-grdb]
-    if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]') || contains(github.event.head_commit.message, '[deezer-simulator-smoke]'))
+    if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]') || contains(github.event.head_commit.message, '[deezer-simulator-smoke]') || contains(github.event.head_commit.message, '[deezer-metadata-ipa]'))
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
@@ -357,7 +357,7 @@ jobs:
           test "$APOLLO_COMPILE_ONLY" = 1
           test ! -e build/Apollo.ipa
       - name: Compile and link using existing Apollo build path
-        if: "!contains(github.event.head_commit.message, '[deezer-simulator-smoke]')"
+        if: "!contains(github.event.head_commit.message, '[deezer-simulator-smoke]') && !contains(github.event.head_commit.message, '[deezer-metadata-ipa]')"
         env:
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
         run: |
@@ -374,3 +374,23 @@ jobs:
           set -euo pipefail
           bash scripts/deezer-d5-engine/run_simulator_smoke.sh
           test ! -e build/Apollo.ipa
+      - name: Build explicit experimental metadata IPA
+        if: github.event_name == 'push' && github.ref == 'refs/heads/deezer-new-way' && contains(github.event.head_commit.message, '[deezer-metadata-ipa]')
+        env:
+          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
+          APOLLO_COMPILE_ONLY: '0'
+          APOLLO_DEEZER_METADATA_BETA: '1'
+        run: |
+          set -euo pipefail
+          bash build_ipa.sh 2>&1 | tee "$RUNNER_TEMP/deezer-metadata-ipa.log"
+          grep -F 'APOLLO_DEEZER_METADATA_BETA: opt-in read-only metadata; no live audio grant' "$RUNNER_TEMP/deezer-metadata-ipa.log"
+          test -s build/Apollo.ipa
+          unzip -tq build/Apollo.ipa
+      - name: Upload experimental metadata IPA only
+        if: github.event_name == 'push' && github.ref == 'refs/heads/deezer-new-way' && contains(github.event.head_commit.message, '[deezer-metadata-ipa]')
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-Deezer-Metadata-Experimental
+          path: build/Apollo.ipa
+          if-no-files-found: error
+          retention-days: 3

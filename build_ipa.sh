@@ -204,6 +204,12 @@ if [ -n "${MARKETING_VERSION:-}" ]; then
     XCODE_VERSION_ARGS+=("MARKETING_VERSION=$MARKETING_VERSION")
 fi
 
+# Explicit experimental metadata IPA only; ordinary Release stays unchanged.
+if [ "${APOLLO_DEEZER_METADATA_BETA:-0}" = "1" ]; then
+    XCODE_VERSION_ARGS+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEEZER_PUBLIC_METADATA_DEVELOPMENT')
+    echo 'APOLLO_DEEZER_METADATA_BETA: opt-in read-only metadata; no live audio grant'
+fi
+
 # shellcheck disable=SC2086
 # Empty arrays + `set -u` explode on macOS bash 3.2; expand only when populated.
 xcodebuild -project "$WORKING_LOCATION/$PROJECT_NAME.xcodeproj" \
