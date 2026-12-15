@@ -54,6 +54,7 @@ on:
       - 'Apollo/Database/Entities/PlaylistSongMap.swift'
       - 'Apollo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
       - 'scripts/deezer-d5-transport/**'
+      - 'scripts/deezer-d5-engine/**'
       - 'Apollo/Detail/AlbumDetailView.swift'
       - 'Apollo/Detail/ArtistDetailView.swift'
       - 'Apollo/Detail/PlaylistDetailView.swift'
@@ -359,7 +360,7 @@ jobs:
           grep -F 'APOLLO_INTEGRATION_COMPILE_PASS' "$RUNNER_TEMP/deezer-full-compile.log"
           test ! -e build/Apollo.ipa
           echo 'DEEZER_D5_FULL_COMPILE_PASS no IPA'
-      - name: Build simulator app and execute isolated owned-audio engine smoke
+      - name: Build simulator app and execute engine and main-queue smoke
         if: contains(github.event.head_commit.message, '[deezer-simulator-smoke]')
         env:
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
