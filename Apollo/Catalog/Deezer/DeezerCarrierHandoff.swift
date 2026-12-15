@@ -1825,24 +1825,26 @@ enum DeezerOwnedEngineSmoke {
         let preparation = DeezerIndependentAudioPreparation(loader:.init(catalogue:catalogue))
         let bytes = try makeOwnedTone()
         var acquired = false
-        let handoff = try await preparation.selectOwned(selected:selected,expected:context,
+        let scope = DeezerSourceTransportScope(approvedHostsBySource:[source:["example.invalid"]])
+        var tubeRow = song
+        tubeRow.videoId = "AAAAAAAAAAA"
+        tubeRow.catalogID = nil
+        tubeRow.musicVideoType = "MUSIC_VIDEO_TYPE_ATV"
+        let typedTubeRow = tubeRow
+        let handoff = try await preparation.selectOwnedFromProviders(selected:selected,expected:context,
             current:{ owns() ? context : invalid },now:{ Date() },
-            searchIndependent:{ kind,_,_ in
-                let id: String
-                let carrierKind: CatalogueCarrierKind
-                switch kind {
-                case .jioSaavn:
-                    guard source == .jioSaavn else { return [] }
-                    id = "jiosaavn:fixture\(rawID)"
-                    carrierKind = .declaredAudio
-                case .apolloTube:
-                    guard source == .apolloTube else { throw Failure.identityChanged }
-                    id = "AAAAAAAAAAA"
-                    carrierKind = .studioAudio
+            searchApolloTube:{ query,limit in
+                guard source == .apolloTube, query.contains("Apollo Lab"), limit == 50 else {
+                    throw Failure.identityChanged
                 }
-                return [.init(playbackID:id,title:song.title,performers:["Apollo Lab"],
-                    album:"Synthetic Fixtures",durationSeconds:12,isrc:nil,explicit:false,kind:carrierKind)]
-            },searchAddon:{ key,_,_ in
+                return [.init(title:"Songs",items:[.song(typedTubeRow)])]
+            },searchJioSaavn:{ query,limit in
+                guard query.contains("Apollo Lab"), limit == 50 else { throw Failure.identityChanged }
+                guard source == .jioSaavn else { return [] }
+                return [.init(id:.init(source:.jiosaavn,rawValue:"fixture\(rawID)"),title:song.title,
+                    artist:"Apollo Lab",durationSeconds:12,artworkURL:nil,permalinkURL:nil,isStreamable:true)]
+            },searchAddon:{ key,query,limit in
+                guard query.contains("Apollo Lab"), limit == 50 else { throw Failure.identityChanged }
                 guard source == .addon(key) else { return [] }
                 return [.init(installationKey:key,type:"track",id:"fixture:\(rawID)",title:song.title,
                     poster:nil,detail:nil,artist:"Apollo Lab",album:"Synthetic Fixtures",durationSeconds:12,isrc:nil)]
@@ -1865,13 +1867,20 @@ enum DeezerOwnedEngineSmoke {
                 return .init(attemptID:ticket.attemptID,ref:ticket.ref,stream:stream)
             },acquire:{ actual,descriptor in
                 guard actual == source, !acquired, owns() else { throw Failure.identityChanged }
-                let request = try DeezerAuthorizedMediaTransport.prepare(descriptor,approvedHosts:["example.invalid"])
+                let request = try scope.prepare(source:actual,descriptor:descriptor)
                 guard request.format == .m4a,
                       request.request.url?.absoluteString == "https://example.invalid/fixture.m4a" else {
                     throw Failure.identityChanged
                 }
+                // No network: stage the owned fixture using the same disk writer
+                // that the bounded transport uses for an authorized response.
+                let writer = try DeezerFiniteAudioWriter(format:request.format)
+                for start in stride(from:0,to:bytes.count,by:4096) {
+                    try writer.append(Data(bytes[start..<min(start+4096,bytes.count)]))
+                }
+                let lease = try writer.finish(expected:Int64(bytes.count))
                 acquired = true
-                return .init(bytes:bytes,format:.m4a)
+                return .init(staged:lease)
             })
         guard acquired else { throw Failure.identityChanged }
         guard owns() else { throw CancellationError() }
@@ -1964,7 +1973,7 @@ enum DeezerOwnedEngineSmoke {
         let previousGeneration = now.playbackGeneration
         guard previousGeneration > repeatedGeneration else { throw Failure.identityChanged }
         _ = try await waitForPlaying(index:1,generation:previousGeneration)
-        return "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1 synthetic_sources=3"
+        return "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1 synthetic_sources=3 typed_sources=3 disk_staging=1"
     }
 
     static func run() async throws -> String {
