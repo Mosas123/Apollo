@@ -341,7 +341,7 @@ extension DeezerIndependentAudioPreparation {
 /// provider labels, URL suffixes or a proof of recording/master provenance.
 /// No inspector, transport or player is enabled by these types.
 enum DeezerObservedCodec: Sendable, Equatable {
-    case flac, aac, opus, eac3, unknown
+    case flac, aac, opus, eac3, mp3, unknown
 }
 
 struct DeezerObservedAudio: Sendable, Equatable {
@@ -1286,6 +1286,7 @@ extension DeezerMediaAdmission {
         _ prepared: DeezerIndependentCandidateHandoff,
         current: @MainActor () -> CatalogueAddonResolutionContext,
         now: @MainActor () -> Date,
+        permitsStreamingMP3: Bool = false,
         resolve: @MainActor (MusicCatalogID) async throws -> PlaybackResult
     ) async throws -> DeezerResolvedIndependentDescriptor {
         try Task.checkCancellation()
@@ -1306,7 +1307,8 @@ extension DeezerMediaAdmission {
         guard result.clientName == "jiosaavn", result.addonConfigurationRevision == nil,
               result.musicVideoType == nil, !result.hasVideoContent, result.muxedStreamUrl == nil,
               result.itag == 0, result.bitrate > 0, (0...86400).contains(result.expiresInSeconds),
-              mime == "audio/aac" || mime == "audio/mp4",
+              mime == "audio/aac" || mime == "audio/mp4" ||
+                  (permitsStreamingMP3 && mime == "audio/mpeg"),
               let url = URLComponents(string:result.streamUrl), url.scheme == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, url.fragment == nil
         else { throw DeezerJioSaavnOfferError.invalidResult }
@@ -1322,7 +1324,7 @@ extension DeezerMediaAdmission {
               expiry.map({ end < $0 }) ?? true else { throw DeezerMediaAdmissionError.expired }
         // Existing JioSaavn results declare 320 kbps, but neither the
         // declaration nor an AAC observation verifies actual bitrate.
-        return .init(result:result,expectedCodec:.aac,expiresAt:expiry)
+        return .init(result:result,expectedCodec:mime == "audio/mpeg" ? .mp3 : .aac,expiresAt:expiry)
     }
 
     static func inspectResolvedJioSaavn(
@@ -2080,7 +2082,7 @@ extension DeezerPreparedAudioSelection {
                     resolve:{ _ in try await resolveIndependent(p.carrier.carrierID) })
             case (.jioSaavn,.external(let id)) where id.source == .jiosaavn:
                 resolved = try await DeezerMediaAdmission.resolveJioSaavnDescriptor(p,current:current,now:now,
-                    resolve:{ _ in try await resolveIndependent(p.carrier.carrierID) })
+                    permitsStreamingMP3:true,resolve:{ _ in try await resolveIndependent(p.carrier.carrierID) })
             default: throw DeezerAutomaticSourceError.unexpectedSource
             }
             song = p.catalogueSong; carrier = p.carrier.carrierID; source = selectedSource

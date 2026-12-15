@@ -920,6 +920,20 @@ final class HandoffRig {
                     }
                 }
             }
+            try await test("JioSaavn MP3 direct streaming preserves exact source and standard quality") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                let prepared = DeezerPreparedAudioSelection.independent(.jioSaavn,p)
+                let scope = DeezerSourceTransportScope(approvedHostsBySource:[.jioSaavn:["example.invalid"]])
+                let stream = try await prepared.prepareStreamingCandidate(scope:scope,
+                    current:{r.context},now:{r.now},resolveIndependent:{_ in jioResult(mime:"audio/mpeg")})
+                try check(stream.expectedCodec == .mp3 && stream.mimeType == "audio/mpeg" &&
+                    stream.song.videoId == r.selected.videoId && stream.source == .jioSaavn)
+                try stream.claimStandardRenderer(scope:scope,current:r.context,now:r.now)
+                try await jioRejected(.invalidResult) {
+                    _ = try await prepared.prepareStreamingCandidate(scope:scope,current:{r.context},
+                        now:{r.now},resolveIndependent:{_ in jioResult(mime:"audio/flac")})
+                }
+            }
             try await test("JioSaavn AAC declaration cannot admit non-AAC observation") {
                 let r = try HandoffRig(), p = try await jioPreparation(r)
                 for a in [audio(codec:.opus,rate:48000,bits:nil),audio()] {
@@ -1552,7 +1566,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 110/110 cases")
+            print("D3.4B + owned provider composition PASS: 111/111 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
