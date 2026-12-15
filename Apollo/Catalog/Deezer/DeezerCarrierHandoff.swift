@@ -1591,12 +1591,16 @@ enum DeezerOwnedEngineSmoke {
         try DeezerCatalogueUIMapper.song(from:queueFixtureEvidence(id:id).catalogueTrack)
     }
 
-    private static func queueFixtureEvidence(id: Int64) throws -> DeezerRecordingEvidence {
+    private static func queueFixtureJSON(id: Int64) throws -> Data {
         guard id == 9 || id == 10 else { throw Failure.identityChanged }
         let json = """
         {"id":\(id),"title":"Apollo Local Test Tone \(id)","duration":12,"explicit_lyrics":false,"artist":{"id":2,"name":"Apollo Lab"},"album":{"id":7,"title":"Synthetic Fixtures"}}
         """
-        let detail = try DeezerDetailParser.parse(DeezerTrackDetail.self,data:Data(json.utf8),expectedID:id)
+        return Data(json.utf8)
+    }
+
+    private static func queueFixtureEvidence(id: Int64) throws -> DeezerRecordingEvidence {
+        let detail = try DeezerDetailParser.parse(DeezerTrackDetail.self,data:queueFixtureJSON(id:id),expectedID:id)
         return try DeezerRecordingEvidence(detail:detail,expectedID:id)
     }
 
@@ -1621,17 +1625,77 @@ enum DeezerOwnedEngineSmoke {
         let evidence = try queueFixtureEvidence(id:rawID)
         let song = try DeezerCatalogueUIMapper.song(from:evidence.catalogueTrack)
         guard selected.title == song.title, selected.duration == song.duration, owns() else { throw Failure.identityChanged }
+        // Each position drives a different source through the automatic
+        // selector, exact provider result, staged decode and actual player.
+        // All adapters are synthetic and never contact a provider.
+        let source: DeezerAutomaticSource
+        switch intent.index {
+        case 0: source = .addon("fixture")
+        case 1: source = .jioSaavn
+        default: source = .apolloTube
+        }
         let context = CatalogueAddonResolutionContext(catalogueID:song.videoId,selectionGeneration:UUID(),
-            configurationRevision:0,enabledKeys:[],mode:.auto,preferHiRes:false,preferAtmos:false)
-        let carrier = CatalogueCarrierCandidate(playbackID:"AAAAAAAAAAA",title:song.title,
-            performers:["Apollo Lab"],album:"Synthetic Fixtures",durationSeconds:12,
-            isrc:nil,explicit:false,kind:.studioAudio)
-        let match = try CatalogueCarrierMatching.evaluate(evidence.carrierRequest,carrier).get()
-        let prepared = DeezerIndependentCandidateHandoff(catalogueSong:song,carrier:match,
-            context:context,attemptID:UUID())
+            configurationRevision:0,enabledKeys:["fixture"],mode:.auto,preferHiRes:false,preferAtmos:false)
+        let invalid = CatalogueAddonResolutionContext(catalogueID:song.videoId,selectionGeneration:UUID(),
+            configurationRevision:0,enabledKeys:[],mode:.off,preferHiRes:false,preferAtmos:false)
+        let data = try queueFixtureJSON(id:rawID)
+        let path = "/track/\(rawID)"
+        let catalogue = DeezerUnifiedCatalogue { request in
+            guard request.url?.path == path else { throw Failure.identityChanged }
+            return .init(status:200,mimeType:"application/json",body:data)
+        }
+        let preparation = DeezerIndependentAudioPreparation(loader:.init(catalogue:catalogue))
         let bytes = try makeOwnedTone()
-        let handoff = try await DeezerMediaAdmission.inspectOwnedIndependent(prepared,bytes:bytes,format:.m4a,
-            current:{ context },now:{ Date() })
+        var acquired = false
+        let handoff = try await preparation.selectOwned(selected:selected,expected:context,
+            current:{ owns() ? context : invalid },now:{ Date() },
+            searchIndependent:{ kind,_,_ in
+                let id: String
+                let carrierKind: CatalogueCarrierKind
+                switch kind {
+                case .jioSaavn:
+                    guard source == .jioSaavn else { return [] }
+                    id = "jiosaavn:fixture\(rawID)"
+                    carrierKind = .declaredAudio
+                case .apolloTube:
+                    guard source == .apolloTube else { throw Failure.identityChanged }
+                    id = "AAAAAAAAAAA"
+                    carrierKind = .studioAudio
+                }
+                return [.init(playbackID:id,title:song.title,performers:["Apollo Lab"],
+                    album:"Synthetic Fixtures",durationSeconds:12,isrc:nil,explicit:false,kind:carrierKind)]
+            },searchAddon:{ key,_,_ in
+                guard source == .addon(key) else { return [] }
+                return [.init(installationKey:key,type:"track",id:"fixture:\(rawID)",title:song.title,
+                    poster:nil,detail:nil,artist:"Apollo Lab",album:"Synthetic Fixtures",durationSeconds:12,isrc:nil)]
+            },resolveIndependent:{ carrier in
+                let tube = source == .apolloTube
+                guard carrier.playbackID == (tube ? "AAAAAAAAAAA" : "jiosaavn:fixture\(rawID)") else {
+                    throw Failure.identityChanged
+                }
+                return PlaybackResult(streamUrl:"https://example.invalid/fixture.m4a",itag:tube ? 140 : 0,
+                    mimeType:"audio/mp4",bitrate:64000,audioQuality:"fixture",videoId:carrier.playbackID,
+                    title:song.title,author:"Apollo Lab",duration:12,expiresInSeconds:60,
+                    clientName:tube ? "fixture" : "jiosaavn",musicVideoType:tube ? "MUSIC_VIDEO_TYPE_ATV" : nil,
+                    hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
+            },resolveAddon:{ ticket in
+                guard source == .addon(ticket.ref.k), ticket.ref.i == "fixture:\(rawID)" else {
+                    throw Failure.identityChanged
+                }
+                let stream = AddonStream(kind:.url(URL(string:"https://example.invalid/fixture.m4a")!),
+                    mimeType:"audio/mp4",bitrate:64000,qualityTier:"High")
+                return .init(attemptID:ticket.attemptID,ref:ticket.ref,stream:stream)
+            },acquire:{ actual,descriptor in
+                guard actual == source, !acquired, owns() else { throw Failure.identityChanged }
+                let request = try DeezerAuthorizedMediaTransport.prepare(descriptor,approvedHosts:["example.invalid"])
+                guard request.format == .m4a,
+                      request.request.url?.absoluteString == "https://example.invalid/fixture.m4a" else {
+                    throw Failure.identityChanged
+                }
+                acquired = true
+                return .init(bytes:bytes,format:.m4a)
+            })
+        guard acquired else { throw Failure.identityChanged }
         guard owns() else { throw CancellationError() }
         try await PlayerController.shared.playOwnedCatalogue(handoff,current:context,intentGeneration:intentGeneration)
         guard owns(), let url = now.currentStreamURL else { throw CancellationError() }
@@ -1722,7 +1786,7 @@ enum DeezerOwnedEngineSmoke {
         let previousGeneration = now.playbackGeneration
         guard previousGeneration > repeatedGeneration else { throw Failure.identityChanged }
         _ = try await waitForPlaying(index:1,generation:previousGeneration)
-        return "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1"
+        return "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1 synthetic_sources=3"
     }
 
     static func run() async throws -> String {
