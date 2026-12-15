@@ -81,6 +81,12 @@ enum DeezerNativeTransportPolicy {
         .albumTracks, .playlistTracks
     ]
 
+    /// Search-only scope can display catalogue rows but cannot obtain the
+    /// exact recording evidence required before selecting an audio source.
+    static func permitsRecordingEvidence(_ allowed: Set<DeezerNativeEndpoint>) -> Bool {
+        allowed.contains(.trackDetail)
+    }
+
     static func validateScope(_ request: URLRequest, allowed: Set<DeezerNativeEndpoint>) throws {
         try validate(request)
         guard let path = request.url?.path, let endpoint = DeezerNativeEndpoint.classify(path),
@@ -166,12 +172,16 @@ enum DeezerNativeTransport {
 
     /// The existing app root uses this factory. The explicit opt-in
     /// development build never changes the shipping approval or audio gates.
-    static func liveExchange() throws -> DeezerTrackHTTPClient.Exchange {
+    static var activeEndpoints: Set<DeezerNativeEndpoint> {
         #if DEEZER_PUBLIC_METADATA_DEVELOPMENT
-        let allowed = DeezerNativeTransportPolicy.publicDevelopmentEndpoints
+        return DeezerNativeTransportPolicy.publicDevelopmentEndpoints
         #else
-        let allowed = DeezerNativeTransportPolicy.approvedEndpoints
+        return DeezerNativeTransportPolicy.approvedEndpoints
         #endif
+    }
+
+    static func liveExchange() throws -> DeezerTrackHTTPClient.Exchange {
+        let allowed = activeEndpoints
         guard !allowed.isEmpty else { throw CatalogError.unsupported }
         let scope = ScopedExchange(allowed:allowed)
         return { request in

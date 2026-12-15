@@ -1159,6 +1159,8 @@ final class HandoffRig {
                         return .init(bytes:bytes,format:.m4a)
                     })
                 let asset = try handoff.consumePlaybackAsset(current:r.context,now:r.now)
+                let evidenceRequests = await fixture.calls
+                try check(evidenceRequests == 1)
                 try check(attempted == [.addon("a"),.jioSaavn,.apolloTube] &&
                     asset.song.videoId == r.selected.videoId)
                 attempted.removeAll()

@@ -152,6 +152,26 @@ struct DeezerIndependentAudioPreparation {
             throw DeezerIndependentPreparationError.ineligibleQuality
         }
         let recording = try await evidence(selected, expected: expected, current: current)
+        return try await prepareUsingEvidence(selected:selected,source:source,recording:recording,
+            expected:expected,current:current,search:search)
+    }
+
+    private func prepareUsingEvidence(
+        selected: SongItem, source: DeezerIndependentSource, recording: DeezerRecordingEvidence,
+        expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        search: @MainActor (CatalogueRecordingRequest, Int) async throws -> [CatalogueCarrierCandidate]
+    ) async throws -> DeezerIndependentCandidateHandoff {
+        _ = try validate(selected,expected:expected,current:current)
+        guard recording.catalogueID == expected.catalogueID else {
+            throw DeezerIndependentPreparationError.wrongEvidence
+        }
+        guard !expected.mode.prefersLossless, !expected.policy.allowAtmos else {
+            throw DeezerIndependentPreparationError.ineligibleQuality
+        }
+        if case .jioSaavn = source, expected.mode == .off {
+            throw DeezerIndependentPreparationError.ineligibleQuality
+        }
         let attemptID = UUID()
         let candidates = try await search(recording.carrierRequest, Self.candidateLimit)
         _ = try validate(selected, expected: expected, current: current)
@@ -200,6 +220,24 @@ struct DeezerIndependentAudioPreparation {
             throw CatalogueAddonResolutionError.ineligibleTrack
         }
         let recording = try await evidence(selected, expected: expected, current: current)
+        return try await prepareAddonUsingEvidence(selected:selected,track:track,recording:recording,
+            expected:expected,current:current,now:now,exchange:exchange)
+    }
+
+    private func prepareAddonUsingEvidence(
+        selected: SongItem, track: AddonTrack, recording: DeezerRecordingEvidence,
+        expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        exchange: @MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt
+    ) async throws -> DeezerPreparedCarrierHandoff {
+        _ = try validate(selected,expected:expected,current:current)
+        guard recording.catalogueID == expected.catalogueID else {
+            throw DeezerIndependentPreparationError.wrongEvidence
+        }
+        guard expected.mode != .off, expected.enabledKeys.contains(track.installationKey) else {
+            throw CatalogueAddonResolutionError.ineligibleTrack
+        }
         let bound = try await CatalogueAddonResolution.resolve(request: recording.carrierRequest,
             track: track, expected: expected, current: current, now: now, exchange: exchange)
         _ = try validate(selected, expected: expected, current: current)
@@ -859,7 +897,8 @@ final class DeezerAppAudioSelection {
         let now = NowPlaying.shared
         guard now.queueSongs.indices.contains(now.queueIndex),
               now.playbackGeneration == intentGeneration else { throw CancellationError() }
-        guard let catalogue = DeezerNativeTransport.sharedCatalogue else {
+        guard DeezerNativeTransportPolicy.permitsRecordingEvidence(DeezerNativeTransport.activeEndpoints),
+              let catalogue = DeezerNativeTransport.sharedCatalogue else {
             Log.player.error("DEEZER_AUDIO unavailable reason=metadata_scope_not_enabled gen=\(intentGeneration)")
             throw DeezerPlaybackConfigurationError.metadataScopeUnavailable
         }
@@ -1838,15 +1877,16 @@ extension DeezerIndependentAudioPreparation {
                 guard eligible.count == 1, let track = eligible.first else {
                     throw DeezerAutomaticSourceError.ambiguousAddon
                 }
-                let p = try await prepareAddon(selected:selected,track:track,expected:expected,
-                    current:current,now:now,exchange:resolveAddon)
+                let p = try await prepareAddonUsingEvidence(selected:selected,track:track,recording:recording,
+                    expected:expected,current:current,now:now,exchange:resolveAddon)
                 return try await DeezerMediaAdmission.inspectOwnedResolvedAddon(p,current:current,now:now,
                     acquire:{ descriptor in try await acquire(source,descriptor) })
             case .jioSaavn, .apolloTube:
                 let independent: DeezerIndependentSource = source == .jioSaavn ? .jioSaavn : .apolloTube
                 let p: DeezerIndependentCandidateHandoff
                 do {
-                    p = try await prepare(selected:selected,source:independent,expected:expected,current:current,
+                    p = try await prepareUsingEvidence(selected:selected,source:independent,recording:recording,
+                        expected:expected,current:current,
                         search:{ request,limit in try await searchIndependent(independent,request,limit) })
                 } catch DeezerIndependentPreparationError.noMatch {
                     continue
