@@ -306,6 +306,14 @@ final class HomeViewModel {
         guard category == .podcast || category == .audiobook else { return }
         guard categoryFeeds[category] == nil else { return }
 
+        // Deezer music mode must never silently request Spotify shelves.
+        // Keep already-loaded rows only; independent non-music catalogue
+        // coverage remains a separate cutover requirement.
+        if usesDeezerCatalogue {
+            categoryFeeds[category] = (homePage?.sections ?? []).filter { $0.category == category }
+            return
+        }
+
         // The anonymous Spotify home feed is music-heavy. Seed the podcast
         // and audiobook tabs with search shelves so they are never empty.
         let sections = await categorySearchSections(category)
