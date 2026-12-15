@@ -1249,13 +1249,12 @@ final class HandoffRig {
                 let finite = DeezerSourceTransportScope(approvedHostsBySource:[.apolloTube:["example.invalid"]])
                 let direct = finite.intersecting(.init(approvedHostsBySource:[.apolloTube:["example.invalid","other.example.invalid"]]))
                 try check(direct.approvedHostsBySource == [.apolloTube:["example.invalid"]])
-                let candidate = try await prepared.prepareStreamingCandidate(scope:finite,
+                let streamCandidate = try await prepared.prepareStreamingCandidate(scope:finite,
                     current:{r.context},now:{r.now},resolveIndependent:{_ in tubeResult()})
-                // tubePreparation sets the standard mode; inspect it before claiming.
                 try check(r.context.mode == .high || r.context.mode == .off)
-                try candidate.claimStandardRenderer(scope:direct,current:r.context,now:r.now)
+                try streamCandidate.claimStandardRenderer(scope:direct,current:r.context,now:r.now)
                 do {
-                    try candidate.claimStandardRenderer(scope:direct,current:r.context,now:r.now)
+                    try streamCandidate.claimStandardRenderer(scope:direct,current:r.context,now:r.now)
                     throw HandoffLabError.assertion
                 } catch DeezerOwnedAudioError.alreadyConsumed {}
                 let denied = try await prepared.prepareStreamingCandidate(scope:finite,
