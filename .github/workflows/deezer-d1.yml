@@ -315,9 +315,9 @@ jobs:
       - name: Execute actual migrations and canonical transactions
         run: bash scripts/deezer-d5-library/run_grdb.sh
   integration-compile:
-    name: D5.0 Full iOS compile and link (no IPA)
+    name: D5.0 iOS compile or explicit simulator smoke (no IPA)
     needs: [parser, library-grdb]
-    if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]'))
+    if: github.ref == 'refs/heads/deezer-new-way' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deezer-full-compile]') || contains(github.event.head_commit.message, '[deezer-simulator-smoke]'))
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
@@ -350,6 +350,7 @@ jobs:
           test "$APOLLO_COMPILE_ONLY" = 1
           test ! -e build/Apollo.ipa
       - name: Compile and link using existing Apollo build path
+        if: "!contains(github.event.head_commit.message, '[deezer-simulator-smoke]')"
         env:
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
         run: |
@@ -358,3 +359,11 @@ jobs:
           grep -F 'APOLLO_INTEGRATION_COMPILE_PASS' "$RUNNER_TEMP/deezer-full-compile.log"
           test ! -e build/Apollo.ipa
           echo 'DEEZER_D5_FULL_COMPILE_PASS no IPA'
+      - name: Build simulator app and execute isolated owned-audio engine smoke
+        if: contains(github.event.head_commit.message, '[deezer-simulator-smoke]')
+        env:
+          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          bash scripts/deezer-d5-engine/run_simulator_smoke.sh
+          test ! -e build/Apollo.ipa

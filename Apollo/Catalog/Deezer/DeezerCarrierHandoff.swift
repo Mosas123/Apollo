@@ -1331,6 +1331,17 @@ struct DeezerOwnedEngineSmokeView: View {
                     Log.player.error("\(status)")
                     print(status)
                 }
+                // The simulator harness reads a fresh process-local result
+                // from the installed app sandbox, not buffered stdout.
+                if DeezerOwnedEngineSmoke.isRequested {
+                    let result = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("deezer-owned-engine-smoke.txt")
+                    do {
+                        try Data(status.utf8).write(to:result,options:.atomic)
+                    } catch {
+                        Log.player.error("DEEZER_OWNED_ENGINE_SMOKE_RESULT_WRITE_FAILED")
+                    }
+                }
             }
     }
 }
