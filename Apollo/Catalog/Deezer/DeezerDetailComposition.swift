@@ -285,3 +285,15 @@ extension DeezerDetailComposition {
         }
     }
 }
+
+
+/// A single catalogue actor for the lifetime of an explicitly selected
+/// screen session. All projections share the same cache and admission.
+@MainActor
+struct DeezerCatalogueScreenSession {
+    let client: DeezerUnifiedCatalogue
+
+    var screen: DeezerScreenComposition { .init(client:client) }
+    var details: DeezerDetailComposition { .init(client:client) }
+    var evidence: DeezerRecordingEvidenceLoader { .init(catalogue:client) }
+}

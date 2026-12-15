@@ -371,6 +371,11 @@ private struct DeezerReadOnlyDetailView: View {
                 try Task.checkCancellation()
                 guard libraryIntent == intent else { return }
                 _ = try await DatabaseService.shared.applyDeezerLibraryAction(intent.action,key:intent.key,evidence:evidence)
+                // Existing Library views reload these local state notifications.
+                switch intent.action {
+                case .favorite: NotificationCenter.default.post(name:Notification.Name("apollo.likeChanged"),object:nil)
+                case .library: NotificationCenter.default.post(name:Notification.Name("apollo.libraryChanged"),object:nil)
+                }
                 guard !Task.isCancelled, libraryIntent == intent else { return }
                 switch intent.action {
                 case .favorite(true): libraryMessage = "Added to local favorites."
@@ -543,6 +548,7 @@ private struct DeezerLocalPlaylistPicker: View {
                     try Task.checkCancellation()
                     guard intent?.id == request.id else { return }
                     try await DatabaseService.shared.applyDeezerLocalPlaylist(request.action,key:song.videoId,evidence:evidence)
+                    NotificationCenter.default.post(name:Notification.Name("apollo.libraryChanged"),object:nil)
                     guard !Task.isCancelled, intent?.id == request.id else { return }
                     if case .create = request.action { name = "" }
                     message = "Local playlist updated."

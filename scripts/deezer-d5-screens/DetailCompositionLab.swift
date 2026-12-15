@@ -237,7 +237,18 @@ actor DetailScreenFixture {
                 let paths = await f.paths
                 try check(paths.count == 5,"no extra exchange")
             }
-            print("D5.1B + D5.3C.3A + pagination PASS: 22/22 cases")
+            try await test("shared catalogue session keeps one actor across all projections") {
+                let f = DetailScreenFixture()
+                let session = DeezerCatalogueScreenSession(client:DeezerUnifiedCatalogue { try await f.exchange($0) })
+                try check(session.screen.client === session.client && session.details.client === session.client &&
+                    session.evidence.catalogue === session.client,"shared actor")
+                let target = DeezerDetailTarget(key:"deezer:album:7",kind:.album)!
+                _ = try await session.details.load(target)
+                _ = try await session.details.load(target)
+                let paths = await f.paths
+                try check(paths == ["/album/7","/album/7/tracks"],"shared cache")
+            }
+            print("D5.1B + D5.3C.3A + pagination + session PASS: 23/23 cases")
         } catch { print("D5.1B FAIL \(error)"); exit(1) }
     }
 }

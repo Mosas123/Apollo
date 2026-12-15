@@ -12,6 +12,9 @@ import UIKit
 @main
 struct ApolloApp: App {
     @State private var settings = SettingsStore.shared
+    // The existing native factory is fail-closed. Keep one actor for the
+    // app lifetime if a future approved catalogue contract enables it.
+    private let deezerSession: DeezerCatalogueScreenSession?
 
     init() {
         // New process = clean Documents/log.txt; foreground transitions do not
@@ -19,7 +22,15 @@ struct ApolloApp: App {
         FileLog.shared.beginNewLaunch()
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         Log.player.info("APP_LOG_SESSION_START build=\(build)")
-        if DeezerOwnedEngineSmoke.isRequested { return }
+        if DeezerOwnedEngineSmoke.isRequested {
+            deezerSession = nil
+            return
+        }
+        if let exchange = try? DeezerNativeTransport.liveExchange() {
+            deezerSession = DeezerCatalogueScreenSession(client:DeezerUnifiedCatalogue(exchange:exchange))
+        } else {
+            deezerSession = nil
+        }
         configureNuke()
         configureURLCache()
         ensureDirectories()
@@ -66,7 +77,7 @@ struct ApolloApp: App {
             if DeezerOwnedEngineSmoke.isRequested {
                 DeezerOwnedEngineSmokeView()
             } else {
-                ContentView()
+                ContentView(deezerSession:deezerSession)
                     .preferredColorScheme(settings.preferredColorScheme)
                     .tint(settings.accentColor)
                     .environment(settings)

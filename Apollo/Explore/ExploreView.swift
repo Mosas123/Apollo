@@ -220,6 +220,8 @@ struct ExploreSectionsList: View {
 private struct MoodDetailView: View {
     let mood: MoodItem
 
+    @Environment(\.deezerDetails) private var deezerDetails
+    @State private var deezerFailed = false
     @State private var sections: [ExploreSection]?
     @State private var pendingRoute: DetailRoute?
 
@@ -240,6 +242,9 @@ private struct MoodDetailView: View {
                     .scrollIndicators(.automatic)
                     .miniPlayerTracksScroll().scrollEdgeEffectHidden(true, for: .bottom)
                 }
+            } else if deezerFailed {
+                ContentUnavailableView("Catalogue unavailable",systemImage:"exclamationmark.triangle",
+                    description:Text("Could not load this Deezer genre."))
             } else {
                 MoodDetailSkeletonView()
             }
@@ -253,7 +258,27 @@ private struct MoodDetailView: View {
             }
         }
         .task {
-            sections = await ExploreViewModel.loadMoodDetail(mood)
+            if DeezerPlaybackBoundary.reserves(mood.params) {
+                deezerFailed = false
+                guard let deezerDetails,
+                      let key = mood.params, DeezerScreenComposition.genreID(key) != nil else {
+                    deezerFailed = true
+                    return
+                }
+                do {
+                    let loaded = try await DeezerScreenComposition(client:deezerDetails.client).genre(mood)
+                    try Task.checkCancellation()
+                    sections = loaded
+                } catch is CancellationError {
+                } catch {
+                    if !Task.isCancelled { deezerFailed = true }
+                }
+            } else if deezerDetails != nil {
+                // No Spotify/legacy fallback from an injected catalogue.
+                deezerFailed = true
+            } else {
+                sections = await ExploreViewModel.loadMoodDetail(mood)
+            }
         }
     }
 }

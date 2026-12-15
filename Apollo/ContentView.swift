@@ -20,6 +20,11 @@ struct ContentView: View {
     @State private var collapseFallbackTask: Task<Void, Never>?
     @ObservedObject private var downloadManager = DownloadManager.shared
     @Namespace private var playerArtworkNamespace
+    private let deezerSession: DeezerCatalogueScreenSession?
+
+    init(deezerSession: DeezerCatalogueScreenSession? = nil) {
+        self.deezerSession = deezerSession
+    }
 
     var body: some View {
         ZStack {
@@ -115,7 +120,7 @@ struct ContentView: View {
     private var tabContent: some View {
         TabView(selection: tabSelection) {
             Tab("Home", systemImage: "house.fill", value: 0) {
-                HomeScreenView()
+                HomeScreenView(deezerDiscovery:deezerSession.map { DeezerProgressiveDiscovery(client:$0.client) })
             }
 
             if settings.showRadioTab {
@@ -126,16 +131,17 @@ struct ContentView: View {
 
             Tab("Library", systemImage: "music.note.square.stack", value: 2) {
                 LibraryView()
+                    .environment(\.deezerDetails,deezerSession?.details)
             }
 
             if settings.showExploreTab {
                 Tab("Explore", systemImage: "flame", value: 4) {
-                    ExploreView()
+                    ExploreView(deezerDiscovery:deezerSession.map { DeezerProgressiveDiscovery(client:$0.client) })
                 }
             }
 
             Tab("Search", systemImage: "magnifyingglass", value: 3, role: .search) {
-                SearchView()
+                SearchView(deezerScreen:deezerSession?.screen)
             }
         }
         .background {
