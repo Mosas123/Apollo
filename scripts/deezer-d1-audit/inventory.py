@@ -355,7 +355,17 @@ def main():
                 current = current.replace(raw, b"")
         assert current == git("show", GAPLESS_BASE + ":" + file), f"Gapless file changed after reconciliation: {file}"
     print("PASS pinned gapless reconstructed exactly; explicit Deezer entry, backend and controller changes only")
-    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS]
+    # R3 CD/HiFi vocabulary: only these reviewed exact blobs from #127.
+    # Do not add a directory exemption or modify the existing S5/gapless pins.
+    quality_pins = {
+        "Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift": "05b2ad4212a104e7207db6dd9d08c6495f646a47",
+        "Apollo/Core/MusicAddons/MusicAddonClient.swift": "6337b4140605e6859dd864d888f145419deec183",
+        "Apollo/Settings/MusicQualityMode.swift": "ef3a0b7ad24ef3c4d3cdad7b671872063e2b1f9f",
+    }
+    for file, expected in quality_pins.items():
+        assert git("hash-object", file).decode().strip() == expected, f"Unexpected R3 CD/HiFi edit: {file}"
+    print("PASS exact reviewed R3 CD/HiFi source pins")
+    unexpected = [p for p in changed if p and not p.startswith(allowed) and p not in integration_files and p not in GAPLESS_PATHS and p not in quality_pins]
     assert not unexpected, f"Unexpected changed paths since S5 base: {unexpected}"
     guard_only = {
         "Apollo/Audio/PlaybackManager.swift": [
