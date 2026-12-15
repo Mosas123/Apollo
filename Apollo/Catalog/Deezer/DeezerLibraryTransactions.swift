@@ -91,3 +91,47 @@ enum DeezerLibraryTransactions {
         }
     }
 }
+
+
+/// Explicit local user intent. Unlike and remove-from-library do not
+/// delete the recording, history, playlist memberships, or downloaded bytes.
+enum DeezerLibraryAction: Sendable, Equatable {
+    case favorite(Bool), library(Bool)
+
+    var requiresEvidence: Bool {
+        switch self {
+        case .favorite(let value), .library(let value): return value
+        }
+    }
+}
+
+extension DeezerLibraryTransactions {
+    /// Positive actions require exact canonical detail evidence. Negative
+    /// actions are local-only and never insert a missing song.
+    static func apply(_ action: DeezerLibraryAction, key: String,
+                      evidence: DeezerRecordingEvidence?, in db: Database,
+                      now: Date) throws -> SongEntity? {
+        guard db.isInsideTransaction else { throw DeezerLibraryTransactionError.transactionRequired }
+        guard now.timeIntervalSinceReferenceDate.isFinite else { throw DeezerLibraryTransactionError.invalidTimestamp }
+        guard DeezerPlaybackBoundary.trackID(key) != nil else { throw DeezerLibraryIdentityError.invalidIdentity }
+        if let evidence, try DeezerLibraryIdentity.trackKey(evidence) != key {
+            throw DeezerLibraryIdentityError.invalidIdentity
+        }
+        var row: SongEntity
+        if action.requiresEvidence {
+            guard let evidence else { throw DeezerLibraryIdentityError.invalidIdentity }
+            row = try saveRecording(evidence,in:db,now:now)
+        } else {
+            guard let existing = try SongEntity.fetchOne(db,key:key) else { return nil }
+            _ = try DeezerLibraryIdentity.seed(from:existing)
+            row = existing
+        }
+        switch action {
+        case .favorite(let value): row.liked = value
+        case .library(let value): row.inLibrary = value ? (row.inLibrary ?? now) : nil
+        }
+        row.modifyDate = now
+        try row.update(db)
+        return row
+    }
+}

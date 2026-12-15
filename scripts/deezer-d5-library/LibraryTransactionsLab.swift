@@ -272,6 +272,55 @@ enum TransactionLabError: Error { case assertion(String) }
                 } catch DeezerLibrarySnapshotError.oversized {}
             }
             print("D5.3B PASS: 10/10 real GRDB export groups")
+            try test("explicit local favorite and library actions are independent") {
+                let q = try database(), e = try evidence()
+                let key = e.catalogueID
+                let first = try q.write { try DeezerLibraryTransactions.apply(.favorite(true),key:key,evidence:e,in:$0,now:now) }
+                try check(first?.liked == true && first?.inLibrary == nil,"favorite")
+                let second = try q.write { try DeezerLibraryTransactions.apply(.library(true),key:key,evidence:e,in:$0,now:now) }
+                try check(second?.liked == true && second?.inLibrary == now,"library")
+                let again = try q.write { try DeezerLibraryTransactions.apply(.library(true),key:key,evidence:e,in:$0,now:now.addingTimeInterval(10)) }
+                try check(again?.inLibrary == now,"preserve added date")
+                let third = try q.write { try DeezerLibraryTransactions.apply(.favorite(false),key:key,evidence:nil,in:$0,now:now) }
+                try check(third?.liked == false && third?.inLibrary == now,"unfavorite")
+                let fourth = try q.write { try DeezerLibraryTransactions.apply(.library(false),key:key,evidence:nil,in:$0,now:now) }
+                try check(fourth?.liked == false && fourth?.inLibrary == nil,"remove")
+            }
+            try test("removing absent track never inserts metadata") {
+                let q = try database()
+                for action in [DeezerLibraryAction.favorite(false),.library(false)] {
+                    let row = try q.write { try DeezerLibraryTransactions.apply(action,key:"deezer:track:9",evidence:nil,in:$0,now:now) }
+                    try check(row == nil,"no insert")
+                }
+                let count = try q.read { try SongEntity.fetchCount($0) }
+                try check(count == 0,"empty")
+            }
+            try test("positive actions require exact evidence and canonical identity") {
+                let q = try database(), e = try evidence()
+                for (key,ev) in [("deezer:track:9",nil as DeezerRecordingEvidence?),("deezer:track:10",e),("spotify:track:9",e)] {
+                    do {
+                        _ = try q.write { try DeezerLibraryTransactions.apply(.favorite(true),key:key,evidence:ev,in:$0,now:now) }
+                        throw TransactionLabError.assertion("accepted")
+                    } catch DeezerLibraryIdentityError.invalidIdentity {}
+                }
+                let count = try q.read { try SongEntity.fetchCount($0) }
+                try check(count == 0,"no rows")
+            }
+            try test("local removal preserves history and playlist membership and unrelated songs") {
+                let q = try database()
+                _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
+                let other = existing("AAAAAAAAAAA")
+                try q.write { try other.insert($0) }
+                _ = try q.write { try DeezerLibraryTransactions.apply(.library(false),key:"deezer:track:9",evidence:nil,in:$0,now:now) }
+                try q.read { db in
+                    let row = try SongEntity.fetchOne(db,key:"deezer:track:9")
+                    let unchanged = try SongEntity.fetchOne(db,key:other.id)
+                    let maps = try PlaylistSongMap.fetchAll(db)
+                    try check(row?.liked == true && row?.totalPlayTime == 200 && row?.inLibrary == nil &&
+                              unchanged == other && maps.count == 2,"preserve")
+                }
+            }
+            print("D5.3C.4C PASS: 4/4 real GRDB local action groups")
 
         } catch { print("D5.3A/B GRDB FAIL \(error)"); exit(1) }
     }

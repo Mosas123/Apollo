@@ -29,3 +29,15 @@ extension DatabaseService {
         }
     }
 }
+
+
+extension DatabaseService {
+    /// Explicit local-only actions from the injected catalogue screen.
+    func applyDeezerLibraryAction(_ action: DeezerLibraryAction, key: String,
+                                  evidence: DeezerRecordingEvidence?, now: Date = Date()) async throws -> SongEntity? {
+        try Task.checkCancellation()
+        return try await dbPool.write { db in
+            try DeezerLibraryTransactions.apply(action,key:key,evidence:evidence,in:db,now:now)
+        }
+    }
+}

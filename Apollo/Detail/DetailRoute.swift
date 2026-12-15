@@ -208,6 +208,13 @@ private struct DeezerReadOnlyDetailView: View {
     @State private var extraSingles: [AlbumItem] = []
     @State private var extraRelated: [ArtistItem] = []
     @State private var extraPlaylists: [PlaylistItem] = []
+    private struct LibraryIntent: Equatable {
+        let token = UUID()
+        let key: String
+        let action: DeezerLibraryAction
+    }
+    @State private var libraryIntent: LibraryIntent?
+    @State private var libraryMessage: String?
 
     var body: some View {
         Group {
@@ -215,7 +222,10 @@ private struct DeezerReadOnlyDetailView: View {
                 List {
                     Text("Music metadata only · Playback not enabled")
                         .font(.footnote).foregroundStyle(.secondary)
-                     switch page {
+                    if let libraryMessage {
+                        Text(libraryMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    switch page {
                     case .album(let p):
                         if let year = p.value.year { Text(String(year)) }
                         Section("Artists") {
@@ -280,6 +290,8 @@ private struct DeezerReadOnlyDetailView: View {
             extraSingles = []
             extraRelated = []
             extraPlaylists = []
+            libraryIntent = nil
+            libraryMessage = nil
             do {
                 let loaded = try await composition.load(target)
                 try Task.checkCancellation()
@@ -334,6 +346,37 @@ private struct DeezerReadOnlyDetailView: View {
                 if !Task.isCancelled && artistRequest == request { artistFailure = relation }
             }
         }
+        .task(id: libraryIntent?.token) {
+            guard let intent = libraryIntent else { return }
+            defer { if libraryIntent == intent { libraryIntent = nil } }
+            do {
+                guard let id = DeezerPlaybackBoundary.trackID(intent.key) else {
+                    throw DeezerLibraryIdentityError.invalidIdentity
+                }
+                let evidence: DeezerRecordingEvidence?
+                if intent.action.requiresEvidence {
+                    evidence = try await DeezerRecordingEvidenceLoader(catalogue:composition.client).load(trackID:id)
+                } else {
+                    evidence = nil
+                }
+                try Task.checkCancellation()
+                guard libraryIntent == intent else { return }
+                _ = try await DatabaseService.shared.applyDeezerLibraryAction(intent.action,key:intent.key,evidence:evidence)
+                guard !Task.isCancelled, libraryIntent == intent else { return }
+                switch intent.action {
+                case .favorite(true): libraryMessage = "Added to local favorites."
+                case .favorite(false): libraryMessage = "Removed from local favorites."
+                case .library(true): libraryMessage = "Added to local library."
+                case .library(false): libraryMessage = "Removed from local library."
+                }
+            } catch is CancellationError {
+                // A committed explicit local write is not rolled back by navigation.
+            } catch {
+                if !Task.isCancelled && libraryIntent == intent {
+                    libraryMessage = "Could not update the local library."
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -381,11 +424,35 @@ private struct DeezerReadOnlyDetailView: View {
         Section("Tracks") {
             if rows.isEmpty { Text("No tracks found").foregroundStyle(.secondary) }
             ForEach(rows.indices, id: \.self) { i in
-                VStack(alignment: .leading) {
-                    Text(rows[i].title)
-                    Text(rows[i].artistNamesDisplay).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(rows[i].title)
+                        Text(rows[i].artistNamesDisplay).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if DeezerPlaybackBoundary.trackID(rows[i].videoId) != nil,
+                       rows[i].catalogID == rows[i].videoId {
+                        Menu {
+                            libraryButton("Add to favorites", action:.favorite(true), song:rows[i])
+                            libraryButton("Remove from favorites", action:.favorite(false), song:rows[i])
+                            libraryButton("Add to library", action:.library(true), song:rows[i])
+                            libraryButton("Remove from library", action:.library(false), song:rows[i])
+                        } label: {
+                            Image(systemName:"ellipsis.circle")
+                                .accessibilityLabel("Local library actions")
+                        }
+                        .disabled(libraryIntent != nil)
+                    }
                 }
             }
+        }
+    }
+
+    private func libraryButton(_ title: String, action: DeezerLibraryAction, song: SongItem) -> some View {
+        Button(title) {
+            guard libraryIntent == nil else { return }
+            libraryMessage = nil
+            libraryIntent = .init(key:song.videoId,action:action)
         }
     }
 
