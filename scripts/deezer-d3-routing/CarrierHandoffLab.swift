@@ -1352,7 +1352,7 @@ final class HandoffRig {
                 } catch DeezerAuthorizedMediaTransportError.incomplete {}
             }
             try await test("verified quality badges and MIME preserve observed source format") {
-                try check(audio().verifiedLosslessLabel == "FLAC · CD")
+                try check(audio().verifiedLosslessLabel == "FLAC · CD / HiFi")
                 try check(audio(rate:48000).verifiedLosslessLabel == "FLAC")
                 try check(audio(rate:96000,bits:24).verifiedLosslessLabel == "FLAC · Hi-Res")
                 try check(audio(rate:44100,bits:24).verifiedLosslessLabel == "FLAC · Hi-Res")

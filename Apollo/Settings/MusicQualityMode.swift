@@ -26,7 +26,7 @@ enum MusicQualityMode: String, CaseIterable, Identifiable, Sendable, Hashable {
         case .off: return "Off"
         case .auto: return "Auto"
         case .high: return "High (320 kbps)"
-        case .cd: return "CD (16/44)"
+        case .cd: return "CD / HiFi (16/44.1)"
         case .lossless: return "Best FLAC"
         }
     }

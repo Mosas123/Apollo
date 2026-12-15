@@ -689,7 +689,13 @@ actor MusicAddonClient {
                 expiresAt: expiresAt
             )
         }
-        if haystack.contains("flac") || haystack.contains("lossless") || haystack.contains("hires") || haystack.contains("hi-res") {
+        // A CD/HiFi label is a provisional lossless offer, not proof of FLAC.
+        // Do not reinterpret explicitly lossy codec/container hints as FLAC.
+        let extensionHint = streamURL.pathExtension.lowercased()
+        let lossyHint = ["aac","mp3","opus","ogg","m4a","mp4","mpeg"].contains(extensionHint)
+            || ["aac","mp3","opus","vorbis","mpeg"].contains(where:{ format.contains($0) })
+        let cdHiFi = AddonStreamQualityPolicy.hasCDHiFiHint(quality) && !lossyHint
+        if haystack.contains("flac") || haystack.contains("lossless") || haystack.contains("hires") || haystack.contains("hi-res") || cdHiFi {
             return AddonStream(
                 kind: .url(streamURL),
                 mimeType: "audio/flac",
@@ -939,7 +945,10 @@ actor MusicAddonClient {
             || haystack.contains("dolby") {
             return ("Atmos", "audio/mp4", 768_000)
         }
-        if ext == "flac" || haystack.contains("flac") || haystack.contains("lossless") {
+        let lossyHint = ["aac","mp3","opus","ogg","m4a","mp4","mpeg"].contains(ext)
+            || text.range(of:#"(?i)\b(?:aac|mp3|opus|vorbis|mpeg)\b"#,options:.regularExpression) != nil
+        let cdHiFi = AddonStreamQualityPolicy.hasCDHiFiHint(text) && !lossyHint
+        if ext == "flac" || haystack.contains("flac") || haystack.contains("lossless") || cdHiFi {
             return ("Lossless", "audio/flac", 0)
         }
         if haystack.contains("hi-res") || haystack.contains("hires") || haystack.contains("24bit") || haystack.contains("24-bit") {

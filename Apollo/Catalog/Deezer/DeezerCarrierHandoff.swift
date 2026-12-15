@@ -357,7 +357,7 @@ struct DeezerObservedAudio: Sendable, Equatable {
     var verifiedLosslessLabel: String? {
         guard codec == .flac, let bits = bitDepth else { return nil }
         if bits > 16 || sampleRateHz > 48_000 { return "FLAC · Hi-Res" }
-        if bits == 16 && sampleRateHz == 44_100 && channels == 2 { return "FLAC · CD" }
+        if bits == 16 && sampleRateHz == 44_100 && channels == 2 { return "FLAC · CD / HiFi" }
         return "FLAC"
     }
 

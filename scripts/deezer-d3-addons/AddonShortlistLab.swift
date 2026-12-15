@@ -66,6 +66,22 @@ import Foundation
             shortlist([offer(tier:"High",bits:nil,hz:nil)]).isEmpty &&
             shortlist([offer(tier:"High",bits:nil,hz:nil)],mode:.high).count == 1
         }
-        print("D3.3A PASS: 10/10 cases")
+        test("CD and HiFi aliases share lossless rank, not Hi-Res") {
+            let labels = ["CD","HiFi","Hi-Fi","Hi Fi","CD/HiFi","HiFi Lossless","lossless"]
+            let offers = labels.enumerated().map { offer(id:"alias-\($0.offset)",tier:$0.element) }
+            let cd = shortlist(offers,mode:.cd)
+            let lossless = shortlist(offers,mode:.lossless)
+            return cd.count == labels.count && lossless.count == labels.count
+                && cd.allSatisfy { $0.qualityRank == 3 }
+                && lossless.allSatisfy { $0.qualityRank == 3 }
+                && shortlist(offers,mode:.high).isEmpty
+                && shortlist([offer(tier:"HiFi",bits:24,hz:96000)],mode:.lossless).isEmpty
+                && shortlist([offer(tier:"HiFi",bits:20,hz:44100)],mode:.lossless).isEmpty
+                && shortlist([offer(tier:"Hi-Res",bits:24,hz:96000)],hiRes:true).first?.qualityRank == 4
+                && AddonStreamQualityPolicy.hasCDHiFiHint("CD · 16/44.1")
+                && AddonStreamQualityPolicy.hasCDHiFiHint("Hi-Fi")
+                && !AddonStreamQualityPolicy.hasCDHiFiHint("CDN")
+        }
+        print("D3.3A PASS: 11/11 cases")
     }
 }

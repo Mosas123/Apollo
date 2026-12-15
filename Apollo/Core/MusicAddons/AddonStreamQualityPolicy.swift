@@ -37,8 +37,23 @@ struct AddonStreamQualityPolicy: Sendable {
             || mime.contains("ec+3") || mime.contains("ec-3")
     }
 
+    /// CD and HiFi are provider vocabulary, not decoded audio facts.
+    /// Match whole label tokens so unrelated strings such as "CDN" or
+    /// "high fidelity" prose do not accidentally become a lossless tier.
+    static func hasCDHiFiHint(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(?:cd|hi[\s-]?fi)\b"#, options:.regularExpression) != nil
+    }
+
+    static func isDeclaredLossless(_ stream: AddonStream) -> Bool {
+        let tier = stream.qualityTier.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        let aliases: Set<String> = ["lossless", "cd", "hifi", "hi-fi", "hi fi", "cd/hifi",
+            "cd / hifi", "cd quality", "cd-quality", "hifi lossless", "hi-fi lossless",
+            "hi-res", "hires", "hi-res lossless", "hires lossless"]
+        return aliases.contains(tier)
+    }
+
     static func isHiRes(_ stream: AddonStream) -> Bool {
-        stream.isHiRes || (stream.bitDepth ?? 0) >= 24
+        stream.isHiRes || (stream.bitDepth ?? 0) > 16
             || (stream.sampleRateHz ?? 0) > 48_000
             || stream.qualityTier.lowercased().contains("hi-res")
             || stream.qualityTier.lowercased().contains("hires")
@@ -51,7 +66,7 @@ struct AddonStreamQualityPolicy: Sendable {
         if Self.isAtmos(stream) { return allowAtmos }
         if Self.isHiRes(stream) && !allowHiRes { return false }
 
-        let lossless = stream.qualityTier.caseInsensitiveCompare("Lossless") == .orderedSame
+        let lossless = Self.isDeclaredLossless(stream)
         switch mode {
         case .cd:
             // 16/44.1 only when the provider supplies this metadata. An
@@ -81,11 +96,9 @@ struct AddonStreamQualityPolicy: Sendable {
         guard accepts(stream) else { return -1 }
         if Self.isAtmos(stream) { return 5 }
         if Self.isHiRes(stream) { return 4 }
-        switch stream.qualityTier {
-        case "Lossless": return 3
-        case "High": return 2
-        default: return 1
-        }
+        if Self.isDeclaredLossless(stream) { return 3 }
+        if stream.qualityTier.caseInsensitiveCompare("High") == .orderedSame { return 2 }
+        return 1
     }
 
     /// Stremio returns several sources in one response, unlike Eclipse.
