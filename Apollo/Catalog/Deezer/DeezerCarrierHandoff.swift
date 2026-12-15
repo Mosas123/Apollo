@@ -825,17 +825,18 @@ final class DeezerAppAudioSelection {
     func selectOwned(
         _ song: SongItem, loader: DeezerRecordingEvidenceLoader,
         expected: CatalogueAddonResolutionContext,
-        searchIndependent: @MainActor (DeezerIndependentSource, CatalogueRecordingRequest, Int) async throws -> [CatalogueCarrierCandidate],
-        searchAddon: @MainActor (String, CatalogueRecordingRequest, Int) async throws -> [AddonTrack],
+        searchApolloTube: @MainActor (String, Int) async throws -> [SearchSection],
+        searchJioSaavn: @MainActor (String, Int) async throws -> [MusicCatalogTrack],
+        searchAddon: @MainActor (String, String, Int) async throws -> [AddonTrack],
         resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
         acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
     ) async throws -> DeezerOwnedAudioHandoff {
         try Task.checkCancellation()
         guard DeezerCataloguePolicy.allowsLiveAccess(to:.trackDetail) else { throw CatalogError.unsupported }
         guard current() == expected else { throw CatalogueAddonResolutionError.staleContext }
-        return try await DeezerIndependentAudioPreparation(loader:loader).selectOwned(
+        return try await DeezerIndependentAudioPreparation(loader:loader).selectOwnedFromProviders(
             selected:song,expected:expected,current:{ self.current() },now:{ Date() },
-            searchIndependent:searchIndependent,searchAddon:searchAddon,
+            searchApolloTube:searchApolloTube,searchJioSaavn:searchJioSaavn,searchAddon:searchAddon,
             resolveIndependent:resolveIndependent,resolveAddon:{ try await self.resolveSelectedAddon($0) },
             acquire:acquire)
     }
@@ -1481,6 +1482,40 @@ extension DeezerIndependentAudioPreparation {
             sources += [.jioSaavn,.apolloTube]
         }
         return sources
+    }
+
+    /// Compose typed provider search responses with the existing automatic
+    /// selector. The caller supplies authorized search/resolve/byte adapters;
+    /// this method does not install a live client or grant access.
+    func selectOwnedFromProviders(
+        selected: SongItem, expected: CatalogueAddonResolutionContext,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        searchApolloTube: @MainActor (String, Int) async throws -> [SearchSection],
+        searchJioSaavn: @MainActor (String, Int) async throws -> [MusicCatalogTrack],
+        searchAddon: @MainActor (String, String, Int) async throws -> [AddonTrack],
+        resolveIndependent: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
+        resolveAddon: @MainActor (CatalogueAddonResolutionTicket) async throws -> CatalogueAddonResolutionReceipt,
+        acquire: @MainActor (DeezerAutomaticSource, DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
+    ) async throws -> DeezerOwnedAudioHandoff {
+        try await selectOwned(selected:selected,expected:expected,current:current,now:now,
+            searchIndependent:{ source,request,limit in
+                let query = try DeezerIndependentSourceAdapter.query(request)
+                switch source {
+                case .apolloTube:
+                    let rows = try await searchApolloTube(query,limit)
+                    try Task.checkCancellation()
+                    return try DeezerIndependentSourceAdapter.apolloTube(rows,limit:limit)
+                case .jioSaavn:
+                    let rows = try await searchJioSaavn(query,limit)
+                    try Task.checkCancellation()
+                    return try DeezerIndependentSourceAdapter.jioSaavn(rows,limit:limit)
+                }
+            },searchAddon:{ key,request,limit in
+                let rows = try await searchAddon(key,DeezerIndependentSourceAdapter.query(request),limit)
+                try Task.checkCancellation()
+                return rows
+            },resolveIndependent:resolveIndependent,resolveAddon:resolveAddon,acquire:acquire)
     }
 
     /// Resolve metadata and actual bytes for one source at a time. An

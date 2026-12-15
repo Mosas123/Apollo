@@ -1187,7 +1187,59 @@ final class HandoffRig {
                 }
                 try check(calls == 0)
             }
-            print("D3.4B + owned provider composition PASS: 95/95 cases")
+            try await test("typed provider search feeds automatic selector without fabricated metadata") {
+                let r = try HandoffRig()
+                r.change(mode:.auto)
+                let fixture = PreparationFixture()
+                let bytes = try generatedOwnedAAC()
+                var attempted: [DeezerAutomaticSource] = []
+                var carrier = r.selected
+                carrier.videoId = "AAAAAAAAAAA"
+                carrier.catalogID = nil
+                carrier.musicVideoType = "MUSIC_VIDEO_TYPE_ATV"
+                let row = carrier
+                let handoff = try await fixture.preparation.selectOwnedFromProviders(selected:r.selected,
+                    expected:r.context,current:{r.context},now:{r.now},
+                    searchApolloTube:{ query,limit in
+                        try check(query.contains("JACKBOYS") && query.contains("GANG GANG") && limit == 50)
+                        attempted.append(.apolloTube)
+                        return [.init(title:"Songs",items:[.song(row)])]
+                    },searchJioSaavn:{ query,limit in
+                        try check(query.contains("JACKBOYS") && limit == 50)
+                        attempted.append(.jioSaavn)
+                        return []
+                    },searchAddon:{ key,query,limit in
+                        try check(query.contains("GANG GANG") && limit == 50)
+                        attempted.append(.addon(key))
+                        return []
+                    },resolveIndependent:{ carrierID in
+                        try check(carrierID.playbackID == "AAAAAAAAAAA")
+                        return tubeResult(mime:"audio/mp4")
+                    },resolveAddon:{_ in throw HandoffLabError.assertion},
+                    acquire:{ source,_ in
+                        try check(source == .apolloTube)
+                        return .init(bytes:bytes,format:.m4a)
+                    })
+                let asset = try handoff.consumePlaybackAsset(current:r.context,now:r.now)
+                try check(attempted == [.addon("a"),.jioSaavn,.apolloTube] && asset.song.videoId == r.selected.videoId)
+            }
+            try await test("typed provider boundary rejects oversized rows without fallback or media retrieval") {
+                let r = try HandoffRig()
+                r.change(mode:.off)
+                let fixture = PreparationFixture()
+                do {
+                    _ = try await fixture.preparation.selectOwnedFromProviders(selected:r.selected,
+                        expected:r.context,current:{r.context},now:{r.now},
+                        searchApolloTube:{ _,_ in [.init(title:"Songs",items:Array(repeating:.song(r.selected),count:51))] },
+                        searchJioSaavn:{ _,_ in throw HandoffLabError.assertion },
+                        searchAddon:{ _,_,_ in throw HandoffLabError.assertion },
+                        resolveIndependent:{_ in throw HandoffLabError.assertion},
+                        resolveAddon:{_ in throw HandoffLabError.assertion},
+                        acquire:{_,_ in throw HandoffLabError.assertion})
+                    throw HandoffLabError.assertion
+                } catch DeezerIndependentSourceAdapterError.excessiveRows {}
+            }
+            print("D3.4B + owned provider composition PASS: 97/97 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
