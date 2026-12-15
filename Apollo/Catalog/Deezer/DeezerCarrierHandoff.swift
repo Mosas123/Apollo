@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import AudioToolbox
+import CryptoKit
 #if canImport(ApolloTube)
 import ApolloTube
 #endif
@@ -1072,5 +1073,136 @@ extension DeezerMediaAdmission {
             }
         try admission.revalidate(current:current(),now:now())
         return .init(admission:admission,result:result)
+    }
+}
+
+
+/// Common transient consumer for the existing provider contracts. This does
+/// not establish remote transport permission or that descriptors share bytes.
+enum DeezerPlaybackDescriptor {
+    case addon(AddonStream)
+    case independent(PlaybackResult)
+}
+
+@MainActor
+enum DeezerInspectedSource {
+    case addon(DeezerInspectedAddonOffer)
+    case independent(DeezerInspectedIndependentOffer)
+
+    func consume<T>(current: CatalogueAddonResolutionContext, now: Date,
+                    _ body: @MainActor (SongItem, DeezerPlaybackDescriptor, DeezerObservedAudio) throws -> T) throws -> T {
+        switch self {
+        case .addon(let offer):
+            return try offer.consume(current:current,now:now) { song,stream,observed in
+                try body(song,.addon(stream),observed)
+            }
+        case .independent(let offer):
+            return try offer.consume(current:current,now:now) { song,result,observed in
+                try body(song,.independent(result),observed)
+            }
+        }
+    }
+}
+
+/// Local owned media only: caller supplies authorized bytes, not a URL.
+/// Keep the inspected file alive for the eventual playback consumer.
+enum DeezerOwnedAudioFormat: String, Sendable {
+    case flac, m4a, aac, caf
+}
+
+enum DeezerOwnedAudioError: Error, Equatable {
+    case invalidSize, modifiedAsset, alreadyConsumed
+}
+
+final class DeezerOwnedAudioLease {
+    let url: URL
+    private let directory: URL
+    private let digest: SHA256.Digest
+    private let size: Int
+    fileprivate let format: DeezerOwnedAudioFormat
+
+    fileprivate init(bytes: Data, format: DeezerOwnedAudioFormat) throws {
+        guard (32...(32 * 1024 * 1024)).contains(bytes.count) else { throw DeezerOwnedAudioError.invalidSize }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,
+            attributes:[.posixPermissions:0o700])
+        let file = dir.appendingPathComponent("owned").appendingPathExtension(format.rawValue)
+        do {
+            try bytes.write(to:file,options:.withoutOverwriting)
+            try FileManager.default.setAttributes([.posixPermissions:0o400],ofItemAtPath:file.path)
+        } catch {
+            try? FileManager.default.removeItem(at:dir)
+            throw error
+        }
+        directory = dir
+        url = file
+        size = bytes.count
+        digest = SHA256.hash(data:bytes)
+        self.format = format
+    }
+
+    deinit { try? FileManager.default.removeItem(at:directory) }
+
+    fileprivate func verify() throws {
+        try Task.checkCancellation()
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == size else {
+            throw DeezerOwnedAudioError.modifiedAsset
+        }
+        let bytes = try Data(contentsOf:url)
+        guard bytes.count == size, SHA256.hash(data:bytes) == digest else {
+            throw DeezerOwnedAudioError.modifiedAsset
+        }
+    }
+
+    fileprivate func observe() throws -> DeezerObservedAudio {
+        try verify()
+        let result: DeezerObservedAudio
+        switch format {
+        case .flac: result = try DeezerLocalFLACInspector.observe(url)
+        case .m4a, .aac: result = try DeezerLocalAACInspector.observe(url)
+        case .caf: result = try DeezerLocalOpusInspector.observe(url)
+        }
+        try verify()
+        return result
+    }
+}
+
+@MainActor
+final class DeezerOwnedAudioHandoff {
+    let admission: DeezerAdmittedMedia
+    private var lease: DeezerOwnedAudioLease?
+
+    fileprivate init(admission: DeezerAdmittedMedia, lease: DeezerOwnedAudioLease) {
+        self.admission = admission
+        self.lease = lease
+    }
+
+    func consume<T>(current: CatalogueAddonResolutionContext, now: Date,
+                    _ body: @MainActor (SongItem, DeezerOwnedAudioLease, DeezerObservedAudio) throws -> T) throws -> T {
+        guard let lease else { throw DeezerOwnedAudioError.alreadyConsumed }
+        self.lease = nil
+        try admission.revalidate(current:current,now:now)
+        try lease.verify()
+        return try body(admission.catalogueSong,lease,admission.observed)
+    }
+}
+
+extension DeezerMediaAdmission {
+    /// Explicit trusted offline caller only. These local bytes are not
+    /// evidence that any provider served the recording.
+    static func inspectOwnedIndependent(
+        _ prepared: DeezerIndependentCandidateHandoff, bytes: Data, format: DeezerOwnedAudioFormat,
+        current: @MainActor () -> CatalogueAddonResolutionContext, now: @MainActor () -> Date
+    ) async throws -> DeezerOwnedAudioHandoff {
+        try Task.checkCancellation()
+        guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
+        let asset = try DeezerOwnedAudioLease(bytes:bytes,format:format)
+        let admission = try await inspect(prepared,current:current,now:now) { ticket in
+            let observed = try asset.observe()
+            return .init(probeID:ticket.probeID,attemptID:ticket.attemptID,carrierID:ticket.carrierID,
+                         observed:observed,expiresAt:now().addingTimeInterval(15))
+        }
+        return .init(admission:admission,lease:asset)
     }
 }

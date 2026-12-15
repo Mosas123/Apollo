@@ -1,4 +1,6 @@
 import Foundation
+import AVFoundation
+import AudioToolbox
 
 enum HandoffLabError: Error { case assertion }
 
@@ -943,7 +945,60 @@ final class HandoffRig {
                         probe:{ _,_ in throw HandoffLabError.assertion })
                 }
             }
-            print("D3.4B + D5.3C.3B.1-B.11 PASS: 82/82 cases")
+            try await test("all three inspected sources use a common consumer") {
+                let a = try HandoffRig(), p = try a.prepare(await a.resolve())
+                let addon = try await DeezerMediaAdmission.inspectResolvedAddon(p,current:{a.context},now:{a.now},probe:{t,_ in
+                    receipt(t,observed:audio(),expiry:a.now.addingTimeInterval(60))
+                })
+                try DeezerInspectedSource.addon(addon).consume(current:a.context,now:a.now) {song,source,_ in
+                    guard case .addon = source else { throw HandoffLabError.assertion }
+                    try check(song.videoId == "deezer:track:9")
+                }
+                let b = try HandoffRig(), tube = try await tubePreparation(b)
+                let independent = try await DeezerMediaAdmission.inspectResolvedApolloTube(tube,current:{b.context},now:{b.now},
+                    resolve:{_ in tubeResult()},probe:{t,_ in
+                        receipt(t,observed:audio(codec:.opus,rate:48000,bits:nil),expiry:b.now.addingTimeInterval(60))
+                    })
+                try DeezerInspectedSource.independent(independent).consume(current:b.context,now:b.now) {song,source,_ in
+                    guard case .independent(let result) = source else { throw HandoffLabError.assertion }
+                    try check(song.videoId == "deezer:track:9" && result.videoId == "AAAAAAAAAAA")
+                }
+                let c = try HandoffRig(), jio = try await jioPreparation(c)
+                let jioOffer = try await DeezerMediaAdmission.inspectResolvedJioSaavn(jio,current:{c.context},now:{c.now},
+                    resolve:{_ in jioResult()},probe:{t,_ in
+                        receipt(t,observed:audio(codec:.aac,bits:nil),expiry:c.now.addingTimeInterval(60))
+                    })
+                try DeezerInspectedSource.independent(jioOffer).consume(current:c.context,now:c.now) {song,source,_ in
+                    guard case .independent(let result) = source else { throw HandoffLabError.assertion }
+                    try check(song.videoId == "deezer:track:9" && result.videoId == "jiosaavn:track9")
+                }
+            }
+            try await test("owned AAC bytes decode and reach consumer as same local file") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                let bytes = try generatedOwnedAAC()
+                let bound = try await DeezerMediaAdmission.inspectOwnedIndependent(p,bytes:bytes,format:.m4a,
+                    current:{r.context},now:{r.now})
+                let lease = try bound.consume(current:r.context,now:r.now) {song,lease,observed in
+                    let actual = try Data(contentsOf:lease.url)
+                    let reopened = try DeezerLocalAACInspector.observe(lease.url)
+                    try check(actual == bytes && observed == reopened && observed.codec == .aac &&
+                        abs(observed.durationSeconds - 240) < 1 && song.videoId == "deezer:track:9")
+                    return lease
+                }
+                try check(FileManager.default.fileExists(atPath:lease.url.path))
+                do {
+                    let _: Void = try bound.consume(current:r.context,now:r.now) {_,_,_ in throw HandoffLabError.assertion}
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.alreadyConsumed {}
+            }
+            try await test("owned local path rejects unrelated short decoded media") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                try await mediaRejected(.durationMismatch) {
+                    _ = try await DeezerMediaAdmission.inspectOwnedIndependent(p,bytes:m4aAAC,format:.m4a,
+                        current:{r.context},now:{r.now})
+                }
+            }
+            print("D3.4B + D5.3C.3B.1-B.12 PASS: 85/85 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -1111,5 +1166,33 @@ private extension CarrierHandoffLab {
                                       _ body: @MainActor () async throws -> Void) async throws {
         do { try await body(); throw HandoffLabError.assertion }
         catch let e as DeezerJioSaavnOfferError { try check(e == expected) }
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    /// Generate owned 240-second mono AAC silence using Apple's encoder.
+    @MainActor static func generatedOwnedAAC() throws -> Data {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let url = dir.appendingPathComponent("generated.m4a")
+        do {
+            let file = try AVAudioFile(forWriting:url,settings:[
+                AVFormatIDKey:kAudioFormatMPEG4AAC, AVSampleRateKey:44100,
+                AVNumberOfChannelsKey:1, AVEncoderBitRateKey:64000
+            ],commonFormat:.pcmFormatFloat32,interleaved:false)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:4096),
+                  let channel = buffer.floatChannelData?[0] else { throw HandoffLabError.assertion }
+            for i in 0..<4096 { channel[i] = 0 }
+            var remaining = 44100 * 240
+            while remaining > 0 {
+                let n = min(remaining,4096)
+                buffer.frameLength = AVAudioFrameCount(n)
+                try file.write(from:buffer)
+                remaining -= n
+            }
+        }
+        return try Data(contentsOf:url)
     }
 }
