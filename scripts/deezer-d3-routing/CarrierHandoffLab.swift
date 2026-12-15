@@ -1019,7 +1019,18 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerMediaAdmissionError.staleContext {}
             }
-            print("D3.4B + D5.3C.3B + player asset PASS: 86/86 cases")
+            try await test("renderer asset can be claimed only once") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                let bound = try await DeezerMediaAdmission.inspectOwnedIndependent(p,bytes:try generatedOwnedAAC(),format:.m4a,
+                    current:{r.context},now:{r.now})
+                let asset = try bound.consumePlaybackAsset(current:r.context,now:r.now)
+                try asset.claimForRenderer(current:r.context,now:r.now)
+                do {
+                    try asset.claimForRenderer(current:r.context,now:r.now)
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.alreadyConsumed {}
+            }
+            print("D3.4B + D5.3C.3B + player asset PASS: 87/87 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

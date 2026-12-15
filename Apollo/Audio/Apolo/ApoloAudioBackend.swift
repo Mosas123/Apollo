@@ -23,6 +23,10 @@ final class ApoloAudioBackend {
     // playback, stop and any pending operations. Never reuse this slot for
     // a second asset; the controller must retire this backend as a unit.
     private var ownedCatalogueAsset: DeezerOwnedPlaybackAsset?
+    var ownsCatalogueAsset: Bool { ownedCatalogueAsset != nil }
+    func ownsCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset) -> Bool {
+        ownedCatalogueAsset === asset
+    }
     private let seekSignal = OSAllocatedUnfairLock(initialState: SeekSignalState())
     private let rendererPCMRevision = OSAllocatedUnfairLock(initialState: UInt64(0))
 
@@ -137,11 +141,16 @@ final class ApoloAudioBackend {
     /// This method never chooses another source or falls back to MPV.
     func loadOwnedCatalogue(_ handoff: DeezerOwnedAudioHandoff,
                             current: CatalogueAddonResolutionContext, now: Date) async throws {
+        let asset = try handoff.consumePlaybackAsset(current:current,now:now)
+        try await loadOwnedCatalogueAsset(asset,current:current,now:now)
+    }
+
+    func loadOwnedCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset,
+                                 current: CatalogueAddonResolutionContext, now: Date) async throws {
         guard ownedCatalogueAsset == nil, currentExternalID == nil else {
             throw DeezerOwnedAudioError.alreadyConsumed
         }
-        let asset = try handoff.consumePlaybackAsset(current:current,now:now)
-        try asset.verifyForLoad(current:current,now:now)
+        try asset.claimForRenderer(current:current,now:now)
         ownedCatalogueAsset = asset
         try await load(audioURL:asset.url,title:asset.song.title,
                        artist:asset.song.artistNamesDisplay,album:asset.song.album,

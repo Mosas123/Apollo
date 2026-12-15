@@ -1199,8 +1199,15 @@ final class DeezerOwnedPlaybackAsset {
     let mimeType: String
     private let admission: DeezerAdmittedMedia
     private let lease: DeezerOwnedAudioLease
+    private var claimedForRenderer = false
 
     var url: URL { lease.url }
+
+    func claimForRenderer(current: CatalogueAddonResolutionContext, now: Date) throws {
+        guard !claimedForRenderer else { throw DeezerOwnedAudioError.alreadyConsumed }
+        claimedForRenderer = true
+        try verifyForLoad(current:current,now:now)
+    }
 
     fileprivate init(song: SongItem, lease: DeezerOwnedAudioLease,
                      observed: DeezerObservedAudio, admission: DeezerAdmittedMedia) {
