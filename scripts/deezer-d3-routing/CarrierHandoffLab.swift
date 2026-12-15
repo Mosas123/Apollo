@@ -1030,7 +1030,59 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerOwnedAudioError.alreadyConsumed {}
             }
-            print("D3.4B + D5.3C.3B + player asset PASS: 87/87 cases")
+            try await test("authorized independent result yields the exact staged bytes for both providers") {
+                let bytes = try generatedOwnedAAC()
+                for source in [DeezerIndependentSource.apolloTube,.jioSaavn] {
+                    let r = try HandoffRig()
+                    let p: DeezerIndependentCandidateHandoff
+                    let result: PlaybackResult
+                    switch source {
+                    case .apolloTube:
+                        p = try await tubePreparation(r)
+                        result = tubeResult(mime:"audio/mp4")
+                    case .jioSaavn:
+                        p = try await jioPreparation(r)
+                        result = jioResult()
+                    }
+                    var acquisitions = 0
+                    let handoff = try await DeezerMediaAdmission.inspectOwnedResolvedIndependent(p,
+                        current:{r.context},now:{r.now},
+                        resolve:{ id in
+                            try check(id == p.carrier.carrierID)
+                            return result
+                        },acquire:{ descriptor in
+                            guard case .independent(let exact) = descriptor else { throw HandoffLabError.assertion }
+                            try check(exact.videoId == result.videoId && exact.streamUrl == result.streamUrl)
+                            acquisitions += 1
+                            return .init(bytes:bytes,format:.m4a)
+                        })
+                    let asset = try handoff.consumePlaybackAsset(current:r.context,now:r.now)
+                    let actual = try Data(contentsOf:asset.url)
+                    try check(acquisitions == 1 && actual == bytes && asset.song.videoId == "deezer:track:9")
+                }
+            }
+            try await test("wrong result prevents byte acquisition") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                var calls = 0
+                try await jioRejected(.wrongCarrier) {
+                    _ = try await DeezerMediaAdmission.inspectOwnedResolvedIndependent(p,
+                        current:{r.context},now:{r.now},resolve:{_ in jioResult(id:"jiosaavn:other")},
+                        acquire:{_ in calls += 1; throw HandoffLabError.assertion})
+                }
+                try check(calls == 0)
+            }
+            try await test("addon staged AAC cannot satisfy a lossless resolved offer") {
+                let r = try HandoffRig(), p = try r.prepare(await r.resolve())
+                let bytes = try generatedOwnedAAC()
+                try await mediaRejected(.qualityMismatch) {
+                    _ = try await DeezerMediaAdmission.inspectOwnedResolvedAddon(p,
+                        current:{r.context},now:{r.now},acquire:{ descriptor in
+                            guard case .addon = descriptor else { throw HandoffLabError.assertion }
+                            return .init(bytes:bytes,format:.m4a)
+                        })
+                }
+            }
+            print("D3.4B + owned provider composition PASS: 90/90 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

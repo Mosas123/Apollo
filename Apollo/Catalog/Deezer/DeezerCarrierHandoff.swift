@@ -1237,6 +1237,90 @@ extension DeezerOwnedAudioHandoff {
     }
 }
 
+/// An explicitly permitted source adapter supplies bytes from the exact
+/// resolved descriptor passed to it. No fetcher, provider authorization,
+/// URL rewriting, decryption, disk cache or fallback is installed here.
+/// The source adapter must enforce its own transport/provenance and size
+/// bounds before returning. Staging verifies the same bytes used by playback.
+struct DeezerAuthorizedSourceBytes {
+    let bytes: Data
+    let format: DeezerOwnedAudioFormat
+}
+
+@MainActor
+private final class DeezerOwnedSourceStaging {
+    private var lease: DeezerOwnedAudioLease?
+
+    func stage(_ ticket: DeezerMediaProbeTicket, descriptor: DeezerPlaybackDescriptor,
+               acquire: @MainActor (DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes,
+               now: @MainActor () -> Date) async throws -> DeezerMediaProbeReceipt {
+        guard lease == nil else { throw DeezerOwnedAudioError.alreadyConsumed }
+        let payload = try await acquire(descriptor)
+        try Task.checkCancellation()
+        let asset = try DeezerOwnedAudioLease(bytes:payload.bytes,format:payload.format)
+        let observed = try asset.observe()
+        lease = asset
+        return .init(probeID:ticket.probeID,attemptID:ticket.attemptID,carrierID:ticket.carrierID,
+                     observed:observed,expiresAt:now().addingTimeInterval(15))
+    }
+
+    func finish(_ source: DeezerInspectedSource, admission: DeezerAdmittedMedia,
+                current: CatalogueAddonResolutionContext, now: Date) throws -> DeezerOwnedAudioHandoff {
+        guard let lease else { throw DeezerOwnedAudioError.modifiedAsset }
+        self.lease = nil
+        return try source.consume(current:current,now:now) { _,_,_ in
+            try lease.verify()
+            return .init(admission:admission,lease:lease)
+        }
+    }
+}
+
+extension DeezerMediaAdmission {
+    /// Compose existing provider-result admission with a single authorized
+    /// byte acquisition and local decoder inspection. The renderer receives
+    /// that local lease, never a fresh network URL or a separately probed file.
+    static func inspectOwnedResolvedIndependent(
+        _ prepared: DeezerIndependentCandidateHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        resolve: @MainActor (CatalogueCarrierID) async throws -> PlaybackResult,
+        acquire: @MainActor (DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
+    ) async throws -> DeezerOwnedAudioHandoff {
+        let staging = DeezerOwnedSourceStaging()
+        let offer: DeezerInspectedIndependentOffer
+        switch prepared.carrier.carrierID {
+        case .youtube:
+            offer = try await inspectResolvedApolloTube(prepared,current:current,now:now,
+                resolve:{ id in try await resolve(.youtube(id)) },
+                probe:{ ticket,result in
+                    try await staging.stage(ticket,descriptor:.independent(result),acquire:acquire,now:now)
+                })
+        case .external(let id) where id.source == .jiosaavn:
+            offer = try await inspectResolvedJioSaavn(prepared,current:current,now:now,
+                resolve:{ id in try await resolve(.external(id)) },
+                probe:{ ticket,result in
+                    try await staging.stage(ticket,descriptor:.independent(result),acquire:acquire,now:now)
+                })
+        default: throw DeezerIndependentPreparationError.invalidSelection
+        }
+        return try staging.finish(.independent(offer),admission:offer.admission,current:current(),now:now())
+    }
+
+    static func inspectOwnedResolvedAddon(
+        _ prepared: DeezerPreparedCarrierHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        acquire: @MainActor (DeezerPlaybackDescriptor) async throws -> DeezerAuthorizedSourceBytes
+    ) async throws -> DeezerOwnedAudioHandoff {
+        let staging = DeezerOwnedSourceStaging()
+        let offer = try await inspectResolvedAddon(prepared,current:current,now:now,
+            probe:{ ticket,stream in
+                try await staging.stage(ticket,descriptor:.addon(stream),acquire:acquire,now:now)
+            })
+        return try staging.finish(.addon(offer),admission:offer.admission,current:current(),now:now())
+    }
+}
+
 extension DeezerMediaAdmission {
     /// Explicit trusted offline caller only. These local bytes are not
     /// evidence that any provider served the recording.
