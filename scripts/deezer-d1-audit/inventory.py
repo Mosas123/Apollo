@@ -103,6 +103,7 @@ def main():
         "Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift",
         "Apollo/Catalog/CatalogModels.swift",
         "Apollo/Catalog/CatalogEnricher.swift",
+        "Apollo/Catalog/CatalogIdentity.swift",
         "Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift",
     }
     gapless_changed = set(git("diff", "--name-only", "-z", PRE_GAPLESS, GAPLESS_BASE).decode().split("\0")) - {""}
@@ -278,6 +279,10 @@ def main():
                 assert source.count(after) == 1, "Unexpected Deezer genre dispatch change"
                 source = source.replace(after, before)
         if file == "Apollo/Detail/DetailRoute.swift":
+            enrichment_after = "                if let cached = await CatalogIdentityStore.deezerEnrichment(for:evidence.catalogueTrack) {\n                    try Task.checkCancellation()\n                    enrichment = cached\n                } else {\n                    let extra = await CatalogEnricher().enrich(evidence.catalogueTrack)\n                    try Task.checkCancellation()\n                    try? await CatalogIdentityStore.saveDeezerEnrichment(extra,for:evidence.catalogueTrack)\n                    try Task.checkCancellation()\n                    enrichment = extra\n                }"
+            enrichment_before = "                let extra = await CatalogEnricher().enrich(evidence.catalogueTrack)\n                try Task.checkCancellation()\n                enrichment = extra"
+            assert source.count(enrichment_after) == 1, "Unexpected Deezer persistence dispatch"
+            source = source.replace(enrichment_after, enrichment_before)
             for after, before in [
                 ("            if DeezerNavigation.blocksSong(song) {\n                if let deezerDetails, let id = DeezerPlaybackBoundary.trackID(song.videoId),\n                   song.catalogID == song.videoId {\n                    DeezerTrackMetadataView(trackID:id,client:deezerDetails.client)\n                } else { deezerUnavailable }\n            } else { SongDetailsView(song: song) }", "            if DeezerNavigation.blocksSong(song) { deezerUnavailable }\n            else { SongDetailsView(song: song) }"),
                 ("                        Menu {\n                            NavigationLink(\"Track metadata\",value:DetailRoute.songDetails(rows[i]))\n                            libraryButton(\"Add to favorites\", action:.favorite(true), song:rows[i])", "                        Menu {\n                            libraryButton(\"Add to favorites\", action:.favorite(true), song:rows[i])"),

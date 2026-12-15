@@ -623,9 +623,16 @@ private struct DeezerTrackMetadataView: View {
                 let evidence = try await DeezerRecordingEvidenceLoader(catalogue:client).load(trackID:trackID)
                 try Task.checkCancellation()
                 track = evidence.catalogueTrack
-                let extra = await CatalogEnricher().enrich(evidence.catalogueTrack)
-                try Task.checkCancellation()
-                enrichment = extra
+                if let cached = await CatalogIdentityStore.deezerEnrichment(for:evidence.catalogueTrack) {
+                    try Task.checkCancellation()
+                    enrichment = cached
+                } else {
+                    let extra = await CatalogEnricher().enrich(evidence.catalogueTrack)
+                    try Task.checkCancellation()
+                    try? await CatalogIdentityStore.saveDeezerEnrichment(extra,for:evidence.catalogueTrack)
+                    try Task.checkCancellation()
+                    enrichment = extra
+                }
             } catch is CancellationError {
             } catch { if !Task.isCancelled { failed = true } }
         }
