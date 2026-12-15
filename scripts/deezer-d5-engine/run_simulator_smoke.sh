@@ -32,7 +32,24 @@ python3 - "$app" <<'PY'
 import json, pathlib, plistlib, re, subprocess, sys, time
 
 def sim(*args, timeout=45):
+    print("SIMCTL", args[0], flush=True)
     return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=timeout)
+
+def cleanup(*args, timeout=30):
+    # Cleanup must never mask the original infrastructure or smoke failure.
+    try:
+        subprocess.run(["xcrun", "simctl", *args], timeout=timeout, check=False)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        print(f"SIMCTL_CLEANUP_WARNING {args[0]}: {type(exc).__name__}", flush=True)
+
+def fresh_install(udid, bundle, app):
+    # Do not terminate an app that has not been installed/launched yet.
+    # Uninstall only if present, and require success before reinstalling.
+    raw = sim("listapps", udid, timeout=90)
+    if bundle in raw:
+        sim("uninstall", udid, bundle, timeout=90)
+        assert bundle not in sim("listapps", udid, timeout=90), "Stale app sandbox"
+    sim("install", udid, str(app), timeout=120)
 
 app = pathlib.Path(sys.argv[1])
 with (app / "Info.plist").open("rb") as f:
@@ -64,9 +81,7 @@ try:
         (["--deezer-main-queue-smoke"], "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1"),
     ]
     for extra, expected in cases:
-        subprocess.run(["xcrun", "simctl", "terminate", udid, bundle], timeout=30, check=False)
-        subprocess.run(["xcrun", "simctl", "uninstall", udid, bundle], timeout=60, check=False)
-        sim("install", udid, str(app), timeout=120)
+        fresh_install(udid, bundle, app)
         container = pathlib.Path(sim("get_app_container", udid, bundle, "data").strip())
         marker = container / "tmp" / "deezer-owned-engine-smoke.txt"
         marker.unlink(missing_ok=True)
@@ -82,9 +97,9 @@ try:
         else:
             raise RuntimeError(f"Simulator smoke produced no fresh result: {extra}")
 finally:
-    subprocess.run(["xcrun", "simctl", "terminate", udid, bundle], timeout=30, check=False)
+    cleanup("terminate", udid, bundle)
     if not booted:
-        subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=60, check=False)
+        cleanup("shutdown", udid, timeout=60)
 PY
 test ! -e build/Apollo.ipa
 echo 'DEEZER_SIMULATOR_SMOKE_PASS no IPA'
