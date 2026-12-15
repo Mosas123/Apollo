@@ -194,6 +194,11 @@ private struct DeezerReadOnlyDetailView: View {
     let composition: DeezerDetailComposition
     @State private var page: DeezerDetailPage?
     @State private var failed = false
+    @State private var additionalTracks: [SongItem] = []
+    @State private var nextOffset: Int?
+    @State private var reachedBound = false
+    @State private var moreRequest: UUID?
+    @State private var moreFailed = false
 
     var body: some View {
         Group {
@@ -201,8 +206,8 @@ private struct DeezerReadOnlyDetailView: View {
                 List {
                     Text("Music metadata only · Playback not enabled")
                         .font(.footnote).foregroundStyle(.secondary)
-                    if page.isPartial {
-                        Text("Showing the first page of results")
+                    if case .artist = page, page.isPartial {
+                        Text("Showing the first page of artist results")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     switch page {
@@ -216,9 +221,11 @@ private struct DeezerReadOnlyDetailView: View {
                                 } else { Text(artist.name) }
                             }
                         }
-                        tracks(p.value.songs)
+                        tracks(p.value.songs + additionalTracks)
+                        continuation
                     case .playlist(let p):
-                        tracks(p.value.songs)
+                        tracks(p.value.songs + additionalTracks)
+                        continuation
                     case .artist(let p):
                         tracks(p.value.songs)
                         albums(p.value.albums, title: "Albums")
@@ -248,14 +255,61 @@ private struct DeezerReadOnlyDetailView: View {
         .task(id: target) {
             page = nil
             failed = false
+            additionalTracks = []
+            nextOffset = nil
+            reachedBound = false
+            moreRequest = nil
+            moreFailed = false
             do {
                 let loaded = try await composition.load(target)
                 try Task.checkCancellation()
                 page = loaded
+                switch loaded {
+                case .album(let p): nextOffset = p.nextOffset; reachedBound = p.reachedOffsetBound
+                case .playlist(let p): nextOffset = p.nextOffset; reachedBound = p.reachedOffsetBound
+                case .artist: break
+                }
             } catch is CancellationError {
                 // A disappearing or replaced view must not publish stale data.
             } catch {
                 if !Task.isCancelled { failed = true }
+            }
+        }
+        .task(id: moreRequest) {
+            guard let request = moreRequest, let page, let offset = nextOffset else { return }
+            defer { if moreRequest == request { moreRequest = nil } }
+            do {
+                let loaded = try await composition.moreTracks(target,initial:page,offset:offset)
+                try Task.checkCancellation()
+                guard moreRequest == request, nextOffset == offset else { return }
+                additionalTracks.append(contentsOf:loaded.value)
+                nextOffset = loaded.nextOffset
+                reachedBound = loaded.reachedOffsetBound
+            } catch is CancellationError {
+                // Keep the previous pages; a replaced view cannot append.
+            } catch {
+                if !Task.isCancelled && moreRequest == request { moreFailed = true }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var continuation: some View {
+        if reachedBound {
+            Text("Catalogue page limit reached")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else if nextOffset != nil {
+            if moreFailed {
+                Text("Could not load more tracks. Previous results are preserved.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if moreRequest != nil {
+                ProgressView()
+            } else {
+                Button(moreFailed ? "Retry" : "Load more tracks") {
+                    moreFailed = false
+                    moreRequest = UUID()
+                }
             }
         }
     }

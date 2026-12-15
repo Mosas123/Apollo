@@ -187,3 +187,35 @@ extension DeezerDetailComposition {
         }
     }
 }
+
+
+/// Explicit next-page composition. Keep the original parent identity and
+/// playlist order; never follow a server-supplied URL or invent artist credits.
+extension DeezerDetailComposition {
+    func moreTracks(_ target: DeezerDetailTarget, initial: DeezerDetailPage,
+                    offset: Int, limit: Int = 50) async throws -> DeezerCollectionProjection<[SongItem]> {
+        try Task.checkCancellation()
+        guard offset > 0 else { throw DeezerRouteError.invalidOffset }
+        let window = try DeezerPageWindow(offset:offset,limit:limit)
+        let parent: CatalogAlbumRef?
+        let route: DeezerDiscoveryRoute
+        switch (target.kind, initial) {
+        case (.album, .album(let page)) where page.value.browseId == target.key:
+            let id = try Self.rawID(target.key,kind:.album)
+            parent = CatalogAlbumRef(id:target.key,title:page.value.title,
+                artworkURL:page.value.thumbnailUrl.flatMap { URL(string:$0) })
+            route = .albumTracks(id:id)
+        case (.playlist, .playlist(let page)) where page.value.playlistId == target.key:
+            let id = try Self.rawID(target.key,kind:.playlist)
+            parent = nil
+            route = .playlistTracks(id:id)
+        default: throw CatalogError.invalidResponse
+        }
+        guard case .relationTracks(let page) = try await client.discover(route,window:window) else {
+            throw CatalogError.invalidResponse
+        }
+        try Task.checkCancellation()
+        return .init(value:try page.items.map { try song($0,parent:parent) },
+                     nextOffset:page.nextOffset,reachedOffsetBound:page.reachedOffsetBound)
+    }
+}

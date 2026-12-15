@@ -13,9 +13,17 @@ actor DetailScreenFixture {
         let body: String
         switch path {
         case "/album/7": body = #"{"id":7,"title":"Album","artist":{"id":2,"name":"Album artist"},"nb_tracks":4,"release_date":"2025-01-01","cover_xl":"https://example.invalid/cover.jpg"}"#
-        case "/album/7/tracks": body = #"{"data":[{"id":9,"title":"First","duration":120},{"id":1,"title":"Second","artist":{"id":3,"name":"Guest"},"duration":90}],"total":4}"#
+        case "/album/7/tracks":
+            let offset = URLComponents(url:request.url!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name == "index"})?.value
+            body = offset == "2"
+                ? #"{"data":[{"id":10,"title":"Third","duration":100},{"id":11,"title":"Fourth","duration":110}],"total":4}"#
+                : #"{"data":[{"id":9,"title":"First","duration":120},{"id":1,"title":"Second","artist":{"id":3,"name":"Guest"},"duration":90}],"total":4}"#
         case "/playlist/4": body = privatePlaylist ? #"{"id":4,"title":"Private","public":false}"# : #"{"id":4,"title":"Public","public":true,"nb_tracks":2}"#
-        case "/playlist/4/tracks": body = #"{"data":[{"id":9,"title":"First"},{"id":9,"title":"First"}],"total":2}"#
+        case "/playlist/4/tracks":
+            let offset = URLComponents(url:request.url!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name == "index"})?.value
+            body = offset == "2"
+                ? #"{"data":[{"id":9,"title":"First"},{"id":10,"title":"Third"}],"total":4}"#
+                : #"{"data":[{"id":9,"title":"First"},{"id":9,"title":"First"}],"total":2}"#
         case "/artist/2": body = #"{"id":2,"name":"Artist","nb_fan":123}"#
         case "/artist/2/top": body = #"{"data":[{"id":9,"title":"First","artist":{"id":2,"name":"Artist"}}],"total":1}"#
         case "/artist/2/albums": body = #"{"data":[{"id":7,"title":"Album","record_type":"album"},{"id":8,"title":"Single","record_type":"single"}],"total":3}"#
@@ -154,7 +162,40 @@ actor DetailScreenFixture {
                 let paths = await f.paths
                 try check(paths.isEmpty,"no exchange")
             }
-            print("D5.1B + D5.3C.3A PASS: 16/16 cases")
+            try await test("album continuation preserves parent and numeric offset") {
+                let f = DetailScreenFixture(), d = make(f)
+                let target = DeezerDetailTarget(key:"deezer:album:7",kind:.album)!
+                let initial = DeezerDetailPage.album(try await d.album(target.key,limit:2))
+                let next = try await d.moreTracks(target,initial:initial,offset:2,limit:2)
+                try check(next.value.map(\.videoId) == ["deezer:track:10","deezer:track:11"],"offset")
+                try check(next.value.allSatisfy {$0.albumId == target.key} && next.nextOffset == nil,"parent and end")
+                let paths = await f.paths
+                try check(paths == ["/album/7","/album/7/tracks","/album/7/tracks"],"no repeated detail")
+            }
+            try await test("playlist continuation preserves repeated recording positions") {
+                let d = make(DetailScreenFixture())
+                let target = DeezerDetailTarget(key:"deezer:playlist:4",kind:.playlist)!
+                let first = try await d.playlist(target.key,limit:2)
+                let next = try await d.moreTracks(target,initial:.playlist(first),offset:2,limit:2)
+                try check((first.value.songs + next.value).map(\.videoId) == ["deezer:track:9","deezer:track:9","deezer:track:9","deezer:track:10"],"repeat")
+                try check(next.nextOffset == nil && next.value.allSatisfy {$0.albumId == nil},"no invented album")
+            }
+            try await test("continuation rejects wrong target and invalid offsets") {
+                let f = DetailScreenFixture(), d = make(f)
+                let target = DeezerDetailTarget(key:"deezer:album:7",kind:.album)!
+                let initial = DeezerDetailPage.album(try await d.album(target.key,limit:2))
+                for offset in [0,-1,1001] {
+                    do { _ = try await d.moreTracks(target,initial:initial,offset:offset); throw DetailCompositionLabError.assertion("accepted") }
+                    catch DeezerRouteError.invalidOffset {}
+                }
+                do {
+                    _ = try await d.moreTracks(DeezerDetailTarget(key:"deezer:album:8",kind:.album)!,initial:initial,offset:2)
+                    throw DetailCompositionLabError.assertion("accepted")
+                } catch CatalogError.invalidResponse {}
+                let paths = await f.paths
+                try check(paths == ["/album/7","/album/7/tracks"],"no invalid exchange")
+            }
+            print("D5.1B + D5.3C.3A + pagination PASS: 19/19 cases")
         } catch { print("D5.1B FAIL \(error)"); exit(1) }
     }
 }
