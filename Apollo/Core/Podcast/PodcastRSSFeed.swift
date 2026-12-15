@@ -19,6 +19,77 @@ struct PodcastFeedContent: Sendable {
     let episodes: [PodcastEpisode]
 }
 
+/// RSS IDs survive refreshes and signed enclosure changes when a GUID exists.
+/// Existing URL-based podcast IDs remain supported by the player.
+enum PodcastRSSIdentity {
+    private struct EpisodeKey: Codable {
+        let feed: URL
+        let guid: String?
+        let enclosure: URL?
+    }
+
+    static func publicURL(_ url: URL) -> Bool {
+        guard let p = URLComponents(url:url,resolvingAgainstBaseURL:false),
+              let host = p.host, !host.isEmpty, p.user == nil, p.password == nil,
+              ["http","https"].contains(p.scheme?.lowercased() ?? "") else { return false }
+        return true
+    }
+
+    static func showID(_ feed: URL) -> String? {
+        guard publicURL(feed), feed.absoluteString.utf8.count <= 2048 else { return nil }
+        return "rss-show:" + encode(Data(feed.absoluteString.utf8))
+    }
+
+    static func feedURL(_ id: String) -> URL? {
+        guard id.hasPrefix("rss-show:"), let data = decode(String(id.dropFirst(9))),
+              let raw = String(data:data,encoding:.utf8), let url = URL(string:raw),
+              publicURL(url) else { return nil }
+        return url
+    }
+
+    static func episodeID(feed: URL,episode: PodcastEpisode) -> String? {
+        guard publicURL(feed), publicURL(episode.audioURL) else { return nil }
+        let guid = episode.guid.flatMap { $0.isEmpty ? nil : $0 }
+        let key = EpisodeKey(feed:feed,guid:guid,enclosure:guid == nil ? episode.audioURL : nil)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(key), data.count <= 4096 else { return nil }
+        return "podcast:rss1:" + encode(data)
+    }
+
+    static func match(_ id: String,episodes: [PodcastEpisode]) -> PodcastEpisode? {
+        guard let key = key(id) else { return nil }
+        let rows = episodes.filter {
+            if let guid = key.guid { return $0.guid == guid }
+            return $0.audioURL == key.enclosure
+        }
+        guard rows.count == 1 else { return nil }
+        return rows.first
+    }
+
+    static func episodeFeed(_ id: String) -> URL? { key(id)?.feed }
+
+    private static func key(_ id: String) -> EpisodeKey? {
+        guard id.hasPrefix("podcast:rss1:"), let data = decode(String(id.dropFirst(13))),
+              let key = try? JSONDecoder().decode(EpisodeKey.self,from:data), publicURL(key.feed),
+              (key.guid != nil) != (key.enclosure != nil),
+              key.enclosure.map(publicURL) ?? true else { return nil }
+        return key
+    }
+
+    private static func encode(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of:"+",with:"-")
+            .replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"=",with:"")
+    }
+
+    private static func decode(_ token: String) -> Data? {
+        guard !token.isEmpty, token.utf8.count <= 6000 else { return nil }
+        var raw = token.replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")
+        while raw.count % 4 != 0 { raw += "=" }
+        return Data(base64Encoded:raw)
+    }
+}
+
 actor PodcastRSSFeedLoader {
     static let shared = PodcastRSSFeedLoader()
 
@@ -33,6 +104,7 @@ actor PodcastRSSFeedLoader {
     private let negativeTTL: TimeInterval = 5 * 60
 
     func content(for feedURL: URL) async -> PodcastFeedContent? {
+        guard PodcastRSSIdentity.publicURL(feedURL) else { return nil }
         let key = feedURL.absoluteString
         if let entry = cache[key] {
             let effective = entry.negative ? negativeTTL : ttl
@@ -67,8 +139,10 @@ actor PodcastRSSFeedLoader {
     /// Pure parser used by the loader and by deterministic tests. No network,
     /// no cache, and only http(s) enclosure/media URLs are accepted.
     nonisolated static func parse(data: Data, fallbackTitle: String = "Podcast") -> PodcastFeedContent? {
+        guard data.count <= 8 * 1024 * 1024 else { return nil }
         let parser = PodcastRSSParser()
         let xml = XMLParser(data: data)
+        xml.shouldResolveExternalEntities = false
         xml.delegate = parser
         guard xml.parse(), !parser.episodes.isEmpty else { return nil }
         return PodcastFeedContent(
@@ -137,8 +211,8 @@ private final class PodcastRSSParser: NSObject, XMLParserDelegate {
         }
 
         if inItem, name == "enclosure", let raw = attributeDict["url"],
-           let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
-           scheme == "http" || scheme == "https" {
+           let url = URL(string: raw), PodcastRSSIdentity.publicURL(url),
+           attributeDict["type"].map({ !$0.lowercased().hasPrefix("video/") }) ?? true {
             itemAudioURL = url
             itemMimeType = attributeDict["type"]
         }
@@ -146,7 +220,7 @@ private final class PodcastRSSParser: NSObject, XMLParserDelegate {
         // Some feeds expose audio only through media:content.
         if inItem, name == "content", itemAudioURL == nil, let raw = attributeDict["url"],
            let url = URL(string: raw), let type = attributeDict["type"],
-           type.hasPrefix("audio/") {
+           type.lowercased().hasPrefix("audio/"), PodcastRSSIdentity.publicURL(url) {
             itemAudioURL = url
             itemMimeType = type
         }
@@ -178,7 +252,7 @@ private final class PodcastRSSParser: NSObject, XMLParserDelegate {
             case "duration": itemDuration = parseDuration(text)
             case "pubDate": itemDate = parseDate(text)
             case "item":
-                if let audioURL = itemAudioURL {
+                if let audioURL = itemAudioURL, episodes.count < 5000 {
                     episodes.append(
                         PodcastEpisode(
                             title: itemTitle ?? "Episode",
@@ -214,13 +288,13 @@ private final class PodcastRSSParser: NSObject, XMLParserDelegate {
 
     private func parseDuration(_ value: String) -> Int? {
         guard !value.isEmpty else { return nil }
-        if value.contains(":") {
-            let parts = value.split(separator: ":").compactMap { Int($0) }
-            guard !parts.isEmpty else { return nil }
-            if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
-            if parts.count == 2 { return parts[0] * 60 + parts[1] }
-        }
-        return Int(value)
+        let parts = value.split(separator:":",omittingEmptySubsequences:false)
+        let numbers = parts.compactMap { Int($0) }
+        guard parts.count == numbers.count, (1...3).contains(numbers.count),
+              numbers.allSatisfy({ (0...604800).contains($0) }) else { return nil }
+        if numbers.count > 1 && numbers.dropFirst().contains(where:{ $0 >= 60 }) { return nil }
+        let seconds = numbers.reduce(0) { $0 * 60 + $1 }
+        return seconds <= 604800 ? seconds : nil
     }
 
     private func parseDate(_ value: String) -> Date? {

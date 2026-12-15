@@ -60,8 +60,12 @@ struct PodcastIndexClient {
     }
 
     /// Trending podcasts — used for local discovery when the AI is off.
-    func trending(max: Int = 20) async throws -> [PodcastIndexFeed] {
-        try await get(path: "podcasts/trending", queryItems: [URLQueryItem(name: "max", value: "\(max)")])
+    func trending(max: Int = 20, category: String? = nil) async throws -> [PodcastIndexFeed] {
+        var items = [URLQueryItem(name:"max",value:"\(min(60,Swift.max(1,max)))")]
+        if let category, !category.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            items.append(URLQueryItem(name:"cat",value:category))
+        }
+        return try await get(path:"podcasts/trending",queryItems:items)
     }
 
     private func get(path: String, queryItems: [URLQueryItem]) async throws -> [PodcastIndexFeed] {

@@ -1005,6 +1005,27 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerOwnedAudioError.alreadyConsumed {}
             }
+            try await test("offline persistence preserves admitted bytes and local replay identity") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                let bytes = try generatedOwnedAAC()
+                let bound = try await DeezerMediaAdmission.inspectOwnedIndependent(p,bytes:bytes,format:.m4a,
+                    current:{r.context},now:{r.now})
+                let destination = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString).appendingPathExtension("m4a")
+                defer { try? FileManager.default.removeItem(at:destination) }
+                try check(bound.stagedFileExtension == "m4a")
+                try bound.persistOffline(to:destination,current:r.context,now:r.now)
+                let persisted = try Data(contentsOf:destination)
+                try check(persisted == bytes)
+                let asset = try DeezerOwnedPlaybackAsset.downloaded(song:r.selected,url:destination,
+                    current:r.context,now:Date())
+                try check(asset.song.videoId == r.selected.videoId && asset.observed.codec == .aac)
+                try asset.claimForRenderer(current:r.context,now:Date())
+                do {
+                    try bound.persistOffline(to:destination,current:r.context,now:r.now)
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.alreadyConsumed {}
+            }
             try await test("owned local path rejects unrelated short decoded media") {
                 let r = try HandoffRig(), p = try await jioPreparation(r)
                 try await mediaRejected(.durationMismatch) {
@@ -1566,7 +1587,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 111/111 cases")
+            print("D3.4B + owned provider composition PASS: 112/112 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

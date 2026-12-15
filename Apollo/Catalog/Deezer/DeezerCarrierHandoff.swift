@@ -881,6 +881,11 @@ final class DeezerPlaybackSelectionState {
 @MainActor
 final class DeezerAppAudioSelection {
     private let state = DeezerPlaybackSelectionState()
+    private let downloadAllowsLossless: Bool?
+
+    init(downloadAllowsLossless: Bool? = nil) {
+        self.downloadAllowsLossless = downloadAllowsLossless
+    }
 
     func begin(_ song: SongItem) throws -> CatalogueAddonResolutionContext {
         try state.begin(song)
@@ -895,6 +900,12 @@ final class DeezerAppAudioSelection {
         let keys = Set(store.enabledStremioInstallations.filter {
             !MusicAddonsStore.isSample($0) && $0.manifest.capabilities.contains(.stream)
         }.map(\.key))
+        if let allowLossless = downloadAllowsLossless {
+            let lossless = allowLossless && settings.losslessDownloads
+            return state.snapshot(revision:store.configurationRevision,enabledKeys:keys,
+                mode:lossless ? .lossless : .high,
+                preferHiRes:lossless && settings.downloadPreferHiRes,preferAtmos:false)
+        }
         return state.snapshot(revision:store.configurationRevision,enabledKeys:keys,
             mode:settings.activeStreamingMode,preferHiRes:settings.activeStreamingPreferHiRes,
             preferAtmos:settings.preferAtmos)
@@ -928,6 +939,117 @@ final class DeezerAppAudioSelection {
             acquire:{ source,descriptor in
                 try await transportScope.acquire(source:source,descriptor:descriptor)
             })
+    }
+
+    private func prepareLive(song: SongItem, preparation: DeezerIndependentAudioPreparation,
+                             context: CatalogueAddonResolutionContext, scope: DeezerSourceTransportScope,
+                             owns: @MainActor () -> Bool,
+                             resolveIndependent: @MainActor (CatalogueCarrierID, SongItem) async throws -> PlaybackResult
+    ) async throws -> DeezerPreparedAudioSelection {
+        try Task.checkCancellation()
+        guard owns(), current() == context else { throw CancellationError() }
+        @MainActor func searchTube(_ query: String, _ limit: Int) async throws -> [SearchSection] {
+            guard owns() else { throw CancellationError() }
+            let response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
+            try Task.checkCancellation()
+            guard owns() else { throw CancellationError() }
+            let sections = SearchParser.parseSearchResults(from:response.value)
+            let songs = sections.flatMap(\.items).filter { if case .song = $0 { return true }; return false }
+            return [SearchSection(title:"Songs",items:Array(songs.prefix(limit)))]
+        }
+        @MainActor func searchJio(_ query: String, _ limit: Int) async throws -> [MusicCatalogTrack] {
+            guard owns() else { throw CancellationError() }
+            let rows = try await JioSaavnClient().search(query:query,limit:limit)
+            guard owns() else { throw CancellationError() }
+            return rows
+        }
+        @MainActor func searchInstalled(_ key: String, _ query: String, _ limit: Int) async throws -> [AddonTrack] {
+            guard owns(), self.current() == context,
+                  context.enabledKeys.contains(key),
+                  let installation = MusicAddonsStore.shared.installation(key:key),
+                  installation.runtimeConfigurationRevision == context.configurationRevision else {
+                throw CatalogueAddonResolutionError.staleContext
+            }
+            let rows = try await MusicAddonClient(installation:installation).search(query,limit:limit)
+            guard owns(), self.current() == context else { throw CatalogueAddonResolutionError.staleContext }
+            return rows
+        }
+        return try await preparation.selectPreparedFromProviders(
+            selected:song,expected:context,current:{
+                if !owns() { self.invalidate() }
+                return self.current()
+            },now:{ Date() },
+            allowedSources:Set(scope.approvedHostsBySource.filter { !$0.value.isEmpty }.keys),
+            searchApolloTube:searchTube,searchJioSaavn:searchJio,searchAddon:searchInstalled,
+            resolveAddon:{ try await self.resolveSelectedAddon($0) })
+    }
+
+    /// Explicit offline request, independent of the current playback queue.
+    /// The separate offline scope is a permission to retain bytes, not just stream.
+    static func downloadSelected(_ song: SongItem, allowLossless: Bool,
+        owns: @MainActor () -> Bool,
+        destination: @MainActor (String) async throws -> URL,
+        resolveIndependent: @MainActor (CatalogueCarrierID, SongItem) async throws -> PlaybackResult
+    ) async throws -> URL {
+        let selection = DeezerAppAudioSelection(downloadAllowsLossless:allowLossless)
+        let context = try selection.begin(song)
+        defer { selection.invalidate() }
+        guard DeezerNativeTransportPolicy.permitsRecordingEvidence(DeezerNativeTransport.activeEndpoints),
+              let catalogue = DeezerNativeTransport.sharedCatalogue else {
+            throw DeezerPlaybackConfigurationError.metadataScopeUnavailable
+        }
+        let scope = DeezerSourceTransportScope.configuredOfflineProduction(enabledKeys:context.enabledKeys)
+        guard try DeezerIndependentAudioPreparation.orderedSources(context).contains(where:{
+            scope.approvedHostsBySource[$0]?.isEmpty == false
+        }) else { throw DeezerPlaybackConfigurationError.noSourceForSelectedQuality }
+        @MainActor func activeContext() -> CatalogueAddonResolutionContext {
+            if !owns() { selection.invalidate() }
+            return selection.current()
+        }
+        let preparation = DeezerIndependentAudioPreparation(loader:.init(catalogue:catalogue))
+        let prepared = try await selection.prepareLive(song:song,preparation:preparation,
+            context:context,scope:scope,owns:owns,resolveIndependent:resolveIndependent)
+        let handoff = try await preparation.consumePreparedOwned(prepared,selected:song,
+            expected:context,current:activeContext,now:{ Date() },
+            resolveIndependent:{ try await resolveIndependent($0,song) },
+            acquire:{ source,descriptor in
+                try await scope.acquire(source:source,descriptor:descriptor)
+            })
+        guard owns(), activeContext() == context,
+              let ext = handoff.stagedFileExtension else { throw CancellationError() }
+        let url = try await destination(ext)
+        guard owns(), activeContext() == context else { throw CancellationError() }
+        try handoff.persistOffline(to:url,current:context,now:Date())
+        return url
+    }
+
+    /// Offline playback is a local, previously persisted recording; no provider
+    /// lookup or fresh stream permission is required. The queue must still own it.
+    static func playDownloaded(requestedID: String, url: URL,
+                               intentGeneration: Int) async throws -> PlaybackResult {
+        let now = NowPlaying.shared
+        guard now.queueSongs.indices.contains(now.queueIndex),
+              now.playbackGeneration == intentGeneration,
+              now.videoId == requestedID else { throw CancellationError() }
+        let song = now.queueSongs[now.queueIndex]
+        guard song.videoId == requestedID, song.catalogID == requestedID else {
+            throw DeezerIndependentPreparationError.invalidSelection
+        }
+        let selection = DeezerAppAudioSelection()
+        let context = try selection.begin(song)
+        defer { selection.invalidate() }
+        let asset = try DeezerOwnedPlaybackAsset.downloaded(song:song,url:url,current:context,now:Date())
+        try await PlayerController.shared.playCatalogueAsset(asset,current:context,intentGeneration:intentGeneration)
+        guard !Task.isCancelled, now.playbackGeneration == intentGeneration,
+              now.videoId == requestedID, let activeURL = now.currentStreamURL else { throw CancellationError() }
+        now.currentSourceName = "Downloaded"
+        now.updateVideoAvailability()
+        let result = PlaybackResult(streamUrl:activeURL,itag:0,mimeType:asset.mimeType,bitrate:0,
+            audioQuality:"local",videoId:song.videoId,title:song.title,author:song.artistNamesDisplay,
+            duration:song.duration,expiresInSeconds:0,clientName:"local",musicVideoType:nil,
+            hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
+        now.currentResult = result
+        return result
     }
 
     /// Normal queue entry: a provider may be queried only after its exact
@@ -967,36 +1089,6 @@ final class DeezerAppAudioSelection {
             Log.player.error("DEEZER_AUDIO unavailable reason=no_approved_source_for_quality gen=\(intentGeneration)")
             throw DeezerPlaybackConfigurationError.noSourceForSelectedQuality
         }
-        @MainActor func searchTube(_ query: String, _ limit: Int) async throws -> [SearchSection] {
-            guard owns() else { throw CancellationError() }
-            let response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
-            try Task.checkCancellation()
-            guard owns() else { throw CancellationError() }
-            let sections = SearchParser.parseSearchResults(from:response.value)
-            let songs = sections.flatMap(\.items).filter { if case .song = $0 { return true }; return false }
-            return [SearchSection(title:"Songs",items:Array(songs.prefix(limit)))]
-        }
-        @MainActor func searchJio(_ query: String, _ limit: Int) async throws -> [MusicCatalogTrack] {
-            guard owns() else { throw CancellationError() }
-            let rows = try await JioSaavnClient().search(query:query,limit:limit)
-            guard owns() else { throw CancellationError() }
-            return rows
-        }
-        @MainActor func searchInstalled(_ key: String, _ query: String, _ limit: Int) async throws -> [AddonTrack] {
-            guard owns(), selection.current() == context,
-                  context.enabledKeys.contains(key),
-                  let installation = MusicAddonsStore.shared.installation(key:key),
-                  installation.runtimeConfigurationRevision == context.configurationRevision else {
-                throw CatalogueAddonResolutionError.staleContext
-            }
-            let rows = try await MusicAddonClient(installation:installation).search(query,limit:limit)
-            guard owns(), selection.current() == context else { throw CatalogueAddonResolutionError.staleContext }
-            return rows
-        }
-        @MainActor func resolveCarrier(_ id: CatalogueCarrierID) async throws -> PlaybackResult {
-            guard owns(), selection.current() == context else { throw CancellationError() }
-            return try await resolveIndependent(id,song)
-        }
         let direct = DeezerSourceTransportScope.configuredDirectProduction(enabledKeys:context.enabledKeys)
         let selectionScope = (context.mode == .off || context.mode == .high) ? direct : scope
         guard ordered.contains(where:{ selectionScope.approvedHostsBySource[$0]?.isEmpty == false }) else {
@@ -1008,11 +1100,8 @@ final class DeezerAppAudioSelection {
             return selection.current()
         }
         let preparation = DeezerIndependentAudioPreparation(loader:.init(catalogue:catalogue))
-        let prepared = try await preparation.selectPreparedFromProviders(
-            selected:song,expected:context,current:activeContext,now:{ Date() },
-            allowedSources:Set(selectionScope.approvedHostsBySource.filter { !$0.value.isEmpty }.keys),
-            searchApolloTube:searchTube,searchJioSaavn:searchJio,searchAddon:searchInstalled,
-            resolveAddon:{ try await selection.resolveSelectedAddon($0) })
+        let prepared = try await selection.prepareLive(song: song, preparation: preparation,
+            context: context, scope: selectionScope, owns: owns, resolveIndependent: resolveIndependent)
         guard owns(), selection.current() == context else { throw CancellationError() }
         if prepared.usesStandardStreaming {
             guard direct.approvedHostsBySource[prepared.selectedSource]?.isEmpty == false else {
@@ -1020,7 +1109,7 @@ final class DeezerAppAudioSelection {
                 throw DeezerPlaybackConfigurationError.noSourceForSelectedQuality
             }
             let candidate = try await prepared.prepareStreamingCandidate(scope:direct,
-                current:activeContext,now:{ Date() },resolveIndependent:resolveCarrier)
+                current:activeContext,now:{ Date() },resolveIndependent:{ try await resolveIndependent($0,song) })
             guard owns(), selection.current() == context else { throw CancellationError() }
             try await PlayerController.shared.playStreamingCatalogue(candidate,current:context,intentGeneration:intentGeneration)
             guard owns(), selection.current() == context,
@@ -1035,7 +1124,7 @@ final class DeezerAppAudioSelection {
         // quality route; never repeat discovery or downgrade the chosen tier.
         let handoff = try await preparation.consumePreparedOwned(prepared,selected:song,
             expected:context,current:activeContext,now:{ Date() },
-            resolveIndependent:resolveCarrier,acquire:{ source,descriptor in
+            resolveIndependent:{ try await resolveIndependent($0,song) },acquire:{ source,descriptor in
                 try await scope.acquire(source:source,descriptor:descriptor)
             })
         guard owns(), selection.current() == context else { throw CancellationError() }
@@ -1432,7 +1521,9 @@ final class DeezerOwnedAudioLease: @unchecked Sendable {
 
     deinit { try? FileManager.default.removeItem(at:directory) }
 
-    fileprivate func verify() throws {
+    fileprivate func verify() throws { try verifyFile(at:url) }
+
+    private func verifyFile(at url: URL) throws {
         try Task.checkCancellation()
         let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == size else {
@@ -1450,6 +1541,29 @@ final class DeezerOwnedAudioLease: @unchecked Sendable {
         }
         guard count == size, hash.finalize() == digest else {
             throw DeezerOwnedAudioError.modifiedAsset
+        }
+    }
+
+    /// Copy the already-inspected bytes without transcoding or another HTTP
+    /// request. Refuse overwriting another download; verify the exact digest.
+    func persistOffline(to destination: URL) throws {
+        guard destination.isFileURL, destination.pathExtension.lowercased() == format.rawValue,
+              !FileManager.default.fileExists(atPath:destination.path) else {
+            throw DeezerOwnedAudioError.modifiedAsset
+        }
+        try verify()
+        // Existing UI's large-file confirmation is not wired to canonical
+        // downloads yet; do not save an unconfirmed >60 MiB object.
+        guard size >= 8192, size <= 60 * 1024 * 1024 else {
+            throw DeezerOwnedAudioError.invalidSize
+        }
+        try FileManager.default.copyItem(at:url,to:destination)
+        do {
+            try verifyFile(at:destination)
+            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:destination.path)
+        } catch {
+            try? FileManager.default.removeItem(at:destination)
+            throw error
         }
     }
 
@@ -1471,6 +1585,7 @@ final class DeezerOwnedAudioHandoff {
     let admission: DeezerAdmittedMedia
     private var lease: DeezerOwnedAudioLease?
     var stagedMIMEType: String? { lease?.format.mimeType }
+    var stagedFileExtension: String? { lease?.format.rawValue }
 
     fileprivate init(admission: DeezerAdmittedMedia, lease: DeezerOwnedAudioLease) {
         self.admission = admission
@@ -1495,7 +1610,8 @@ final class DeezerOwnedPlaybackAsset {
     let song: SongItem
     let observed: DeezerObservedAudio
     let mimeType: String
-    private let admission: DeezerAdmittedMedia
+    private let context: CatalogueAddonResolutionContext
+    private let expiresAt: Date
     private let lease: DeezerOwnedAudioLease
     private var claimedForRenderer = false
 
@@ -1512,17 +1628,64 @@ final class DeezerOwnedPlaybackAsset {
         self.song = song
         self.lease = lease
         self.observed = observed
-        self.admission = admission
+        self.context = admission.ticket.context
+        self.expiresAt = admission.expiresAt
         mimeType = lease.format.mimeType
     }
 
+    private init(song: SongItem, lease: DeezerOwnedAudioLease,
+                 observed: DeezerObservedAudio, context: CatalogueAddonResolutionContext, expiresAt: Date) {
+        self.song = song
+        self.lease = lease
+        self.observed = observed
+        self.context = context
+        self.expiresAt = expiresAt
+        mimeType = lease.format.mimeType
+    }
+
+    /// Caller has independently checked the exact persisted download row
+    /// and sandbox path. Snapshot it into the existing read-only renderer
+    /// lease; do not fabricate an online carrier or admission receipt.
+    static func downloaded(song: SongItem,url: URL,current: CatalogueAddonResolutionContext,
+                           now: Date) throws -> DeezerOwnedPlaybackAsset {
+        try Task.checkCancellation()
+        guard url.isFileURL, current.catalogueID == song.videoId, song.catalogID == song.videoId,
+              DeezerPlaybackBoundary.trackID(song.videoId) != nil,
+              let format = DeezerOwnedAudioFormat(rawValue:url.pathExtension.lowercased()) else {
+            throw DeezerMediaAdmissionError.staleContext
+        }
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, (8192...DeezerAuthorizedMediaTransport.maximumBytes(for:format)).contains(size)
+        else { throw DeezerOwnedAudioError.invalidSize }
+        let writer = try DeezerFiniteAudioWriter(format:format)
+        let file = try FileHandle(forReadingFrom:url)
+        defer { try? file.close() }
+        while let chunk = try file.read(upToCount:64 * 1024), !chunk.isEmpty { try writer.append(chunk) }
+        let lease = try writer.finish(expected:Int64(size))
+        let observed = try lease.observe()
+        guard song.duration > 0,
+              abs(observed.durationSeconds - Double(song.duration)) <= Double(max(5,song.duration / 30))
+        else { throw DeezerMediaAdmissionError.durationMismatch }
+        return .init(song:song,lease:lease,observed:observed,context:current,
+                     expiresAt:Date().addingTimeInterval(15))
+    }
+
     func verifyForLoad(current: CatalogueAddonResolutionContext, now: Date) throws {
-        try admission.revalidate(current:current,now:now)
+        try Task.checkCancellation()
+        guard current == context else { throw DeezerMediaAdmissionError.staleContext }
+        guard now.timeIntervalSinceReferenceDate.isFinite, now < expiresAt else {
+            throw DeezerMediaAdmissionError.expired
+        }
         try lease.verify()
     }
 }
 
 extension DeezerOwnedAudioHandoff {
+    func persistOffline(to url: URL,current: CatalogueAddonResolutionContext,now: Date) throws {
+        try consume(current:current,now:now) { _,lease,_ in try lease.persistOffline(to:url) }
+    }
+
     func consumePlaybackAsset(current: CatalogueAddonResolutionContext, now: Date) throws -> DeezerOwnedPlaybackAsset {
         try consume(current:current,now:now) { song,lease,observed in
             .init(song:song,lease:lease,observed:observed,admission:admission)
@@ -1767,6 +1930,13 @@ struct DeezerSourceTransportScope: Sendable {
         let direct = configured(Bundle.main.object(forInfoDictionaryKey:"ApolloApprovedDirectAudioHosts") as? [String:[String]],
                                 enabledKeys:enabledKeys)
         return finite.intersecting(direct)
+    }
+
+    static func configuredOfflineProduction(enabledKeys: Set<String>) -> Self {
+        let finite = configuredProduction(enabledKeys:enabledKeys)
+        let offline = configured(Bundle.main.object(forInfoDictionaryKey:"ApolloApprovedOfflineAudioHosts") as? [String:[String]],
+                                 enabledKeys:enabledKeys)
+        return finite.intersecting(offline)
     }
 
     func intersecting(_ other: Self) -> Self {

@@ -347,6 +347,19 @@ extension PlayerController {
             throw DeezerMediaAdmissionError.staleContext
         }
         let asset = try handoff.consumePlaybackAsset(current:current,now:Date())
+        try await playCatalogueAsset(asset,current:current,intentGeneration:intentGeneration)
+    }
+
+    func playCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset,
+                            current: CatalogueAddonResolutionContext,
+                            intentGeneration: Int) async throws {
+        try asset.verifyForLoad(current:current,now:Date())
+        let id = asset.song.videoId
+        guard NowPlaying.shared.playbackGeneration == intentGeneration,
+              NowPlaying.shared.videoId == id, NowPlaying.shared.playbackKind == .music,
+              current.catalogueID == id, canAllocateApoloBackend(replacingActive:true) else {
+            throw DeezerMediaAdmissionError.staleContext
+        }
         let song = asset.song
         await play(url:asset.url.absoluteString,title:song.title,artist:song.artistNamesDisplay,
                    videoId:id,duration:asset.observed.durationSeconds,artists:song.artists,

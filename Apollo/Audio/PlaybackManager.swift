@@ -160,10 +160,24 @@ actor PlaybackManager {
 
     /// Podcast RSS enclosures are already direct, public audio URLs.
     private func resolvePodcast(videoId: String, song fallbackSong: SongItem? = nil) async throws -> PlaybackResult {
-        guard let identifier = MusicCatalogID(storageKey: videoId),
-              identifier.source == .podcast,
-              let url = URL(string: identifier.rawValue) else {
+        guard let identifier = MusicCatalogID(storageKey:videoId), identifier.source == .podcast else {
             throw MusicCatalogError.unavailableTrack
+        }
+        let url: URL
+        var declaredMIME: String?
+        if videoId.hasPrefix("podcast:rss1:") {
+            guard let feedURL = PodcastRSSIdentity.episodeFeed(videoId),
+                  let feed = await PodcastRSSFeedLoader.shared.content(for:feedURL),
+                  let episode = PodcastRSSIdentity.match(videoId,episodes:feed.episodes) else {
+                throw MusicCatalogError.unavailableTrack
+            }
+            url = episode.audioURL
+            declaredMIME = episode.mimeType
+        } else {
+            guard let legacy = URL(string:identifier.rawValue), PodcastRSSIdentity.publicURL(legacy) else {
+                throw MusicCatalogError.unavailableTrack
+            }
+            url = legacy
         }
         guard let song = await songForResolve(videoId, fallback: fallbackSong) else {
             throw MusicCatalogError.unavailableTrack
@@ -180,7 +194,7 @@ actor PlaybackManager {
         return PlaybackResult(
             streamUrl: url.absoluteString,
             itag: 0,
-            mimeType: mime,
+            mimeType: declaredMIME ?? mime,
             bitrate: 0,
             audioQuality: "podcast-rss",
             videoId: videoId,
@@ -2074,6 +2088,11 @@ actor PlaybackManager {
                 Log.player.error("DEEZER_AUDIO rejected reason=invalid_or_unbound_identity gen=\(intentGeneration)")
                 throw MusicCatalogError.unavailableTrack
             }
+            if let local = await DownloadManager.shared.canonicalLocalURL(for:videoId) {
+                guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+                return try await DeezerAppAudioSelection.playDownloaded(requestedID:videoId,url:local,
+                    intentGeneration:intentGeneration)
+            }
             // The selected queue context owns exact addon/quality approval.
             // A global empty-addon check must not reject an approved addon.
             return try await DeezerAppAudioSelection.playSelected(requestedID:videoId,intentGeneration:intentGeneration) { carrier,song in
@@ -3069,6 +3088,21 @@ actor PlaybackManager {
             }
         }
         return song
+    }
+
+    /// Resolve only the already matched carrier of an explicitly authorized
+    /// canonical offline request. Do not resolve the Deezer ID itself.
+    func resolveCanonicalDownloadCarrier(_ carrier: CatalogueCarrierID,
+                                         song: SongItem) async throws -> PlaybackResult {
+        switch carrier {
+        case .youtube(let id):
+            var request = StreamResolveRequest.playback(videoId:id)
+            request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
+            return try await StreamFallback.resolveFirstValid(request,using:InnerTubeClient.apolloShared,providers:.apolloLive)
+        case .external(let identifier) where identifier.source == .jiosaavn:
+            return try await resolveJioSaavn(videoId:identifier.storageKey,song:song)
+        default: throw MusicCatalogError.unavailableTrack
+        }
     }
 
     /// Stable per-launch session id for PoToken minting.

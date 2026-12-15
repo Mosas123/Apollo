@@ -45,6 +45,17 @@ struct PodcastRSSParserChecks {
         precondition(feed.episodes[1].audioURL.absoluteString == "https://cdn.example.com/ep2.m4a")
         precondition(feed.episodes.allSatisfy { $0.audioURL.scheme == "https" })
 
+        let feedURL = URL(string:"https://cdn.example.com/rss.xml")!
+        let showID = PodcastRSSIdentity.showID(feedURL)!
+        precondition(PodcastRSSIdentity.feedURL(showID) == feedURL)
+        let episodeID = PodcastRSSIdentity.episodeID(feed:feedURL,episode:feed.episodes[0])!
+        precondition(PodcastRSSIdentity.episodeFeed(episodeID) == feedURL)
+        let changed = PodcastEpisode(title:"Renamed",guid:"ep-1",duration:3723,
+            publishedAt:nil,audioURL:URL(string:"https://cdn.example.com/new.mp3")!,mimeType:"audio/mpeg")
+        precondition(PodcastRSSIdentity.episodeID(feed:feedURL,episode:changed) == episodeID)
+        precondition(PodcastRSSIdentity.match(episodeID,episodes:[changed]) == changed)
+        precondition(PodcastRSSIdentity.match(episodeID,episodes:[changed,changed]) == nil)
+        precondition(PodcastRSSIdentity.episodeID(feed:feedURL,episode:feed.episodes[1]) != episodeID)
         precondition(PodcastRSSFeedLoader.parse(data: Data("not xml".utf8)) == nil)
         print("PodcastRSSParserChecks passed")
     }

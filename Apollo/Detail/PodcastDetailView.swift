@@ -56,6 +56,39 @@ final class PodcastDetailViewModel {
             return
         }
 
+        if browseId.hasPrefix("rss-show:") {
+            guard let feedURL = PodcastRSSIdentity.feedURL(browseId),
+                  let feed = await PodcastRSSFeedLoader.shared.content(for:feedURL) else {
+                error = MusicCatalogError.unavailableTrack
+                podcast = nil
+                isLoading = false
+                return
+            }
+            var seen = Set<String>()
+            let episodes = feed.episodes.compactMap { episode -> EpisodeItem? in
+                guard let id = PodcastRSSIdentity.episodeID(feed:feedURL,episode:episode),
+                      seen.insert(id).inserted else { return nil }
+                return EpisodeItem(videoId:id,title:episode.title,
+                    artists:[YTArtist(name:feed.title)],duration:episode.duration ?? 0,
+                    thumbnailUrl:feed.artworkURL?.absoluteString,publishDate:nil,
+                    descriptionText:nil,viewsText:nil)
+            }
+            let parsed = PodcastDetailInfo(title:feed.title,author:feed.author,
+                descriptionText:nil,thumbnailUrl:feed.artworkURL?.absoluteString,
+                browseId:browseId,isSubscribed:false,episodes:episodes)
+            podcast = parsed
+            isLoading = false
+            await refreshSubscribedState()
+            let fresh = await EpisodePlaybackStore.shared.syncKnownEpisodes(
+                episodes,podcastId:browseId,podcastName:feed.title)
+            if SettingsStore.shared.autoDownloadNewEpisodes {
+                for episode in fresh.prefix(10) {
+                    await DownloadManager.shared.download(song:PodcastEpisodeArtwork.song(episode,show:parsed.thumbnailUrl))
+                }
+            }
+            return
+        }
+
         // Qualified catalogue IDs are not valid InnerTube browse IDs.
         guard !browseId.contains(":") else {
             podcast = nil

@@ -81,6 +81,7 @@ final class DownloadManager: ObservableObject {
     private var currentPath: NWPath?
     private var isReloading = false
     private var cancelledDownloadIds: Set<String> = []
+    private var activeCanonicalDownloads: Set<String> = []
     private var lastReportedProgress: [String: Double] = [:]
     private var lastProgressTime: [String: CFTimeInterval] = [:]
     private var progressBoxes: [String: DownloadProgressBox] = [:]
@@ -304,6 +305,8 @@ final class DownloadManager: ObservableObject {
         }
 
         for (videoId, url) in scanned where rebuilt[videoId] == nil {
+            // A filename alone is not proof of an admitted canonical download.
+            guard !DeezerPlaybackBoundary.reserves(videoId) else { continue }
             let metadata = await songMetadata(for: videoId)
             let entity = DownloadedTrackEntity(
                 id: videoId,
@@ -388,6 +391,70 @@ final class DownloadManager: ObservableObject {
 
 extension DownloadManager {
 
+    /// The canonical path uses the existing finite admission/inspection
+    /// instead of sending a Deezer ID through legacy carrier resolution.
+    private func downloadCanonical(_ song: SongItem, allowLossless: Bool) async {
+        let id = song.videoId
+        guard !activeCanonicalDownloads.contains(id) else { return }
+        activeCanonicalDownloads.insert(id)
+        cancelledDownloadIds.remove(id)
+        downloads[id] = .preparing
+        defer { activeCanonicalDownloads.remove(id); clearProgress(for:id) }
+        if let _ = await canonicalLocalURL(for:id), !cancelledDownloadIds.contains(id) {
+            downloads[id] = .completed
+            return
+        }
+        guard !SettingsStore.shared.wifiOnlyDownloads || isOnWiFi else {
+            downloads[id] = .failed("Wi-Fi Only is enabled and you are not on Wi-Fi.")
+            return
+        }
+        var written: URL?
+        do {
+            let url = try await DeezerAppAudioSelection.downloadSelected(song,allowLossless:allowLossless,
+                owns:{ !Task.isCancelled && !self.cancelledDownloadIds.contains(id) &&
+                    (!SettingsStore.shared.wifiOnlyDownloads || self.isOnWiFi) },
+                destination:{ ext in
+                    guard self.ensureDirectories() else { throw DownloadError.invalidStreamURL }
+                    return await self.fileURL(for:song,fileExtension:ext)
+                },resolveIndependent:{ carrier,track in
+                    try await PlaybackManager.shared.resolveCanonicalDownloadCarrier(carrier,song:track)
+                })
+            written = url
+            try Task.checkCancellation()
+            guard !cancelledDownloadIds.contains(id) else { throw CancellationError() }
+            let entity = DownloadedTrackEntity(id:id,title:song.title,artist:song.artistNamesDisplay,
+                duration:song.duration,thumbnailUrl:song.thumbnailUrl,localPath:storedPath(for:url),
+                downloadedAt:Date())
+            try await DatabaseService.shared.insertOrReplace(entity)
+            if Task.isCancelled || cancelledDownloadIds.contains(id) {
+                _ = try? await DatabaseService.shared.delete(entity)
+                throw CancellationError()
+            }
+            tracksById[id] = entity
+            apply(tracksById)
+            downloads[id] = .completed
+        } catch {
+            if let written { try? fileManager.removeItem(at:written) }
+            downloads[id] = (Task.isCancelled || cancelledDownloadIds.contains(id) || error is CancellationError)
+                ? .notStarted : .failed(userFacingDownloadError(error))
+        }
+    }
+
+    /// Only a persisted exact canonical download may enter local playback.
+    /// No orphan adoption, path escape or symlink is accepted here.
+    func canonicalLocalURL(for id: String) async -> URL? {
+        guard DeezerPlaybackBoundary.trackID(id) != nil,
+              let entity = try? await DatabaseService.shared.fetchOne(DownloadedTrackEntity.self,key:id),
+              entity.id == id, let url = resolvedURL(for:entity),
+              url.deletingLastPathComponent().standardizedFileURL == downloadsDir.standardizedFileURL,
+              Self.videoId(from:url.lastPathComponent) == id,
+              DeezerOwnedAudioFormat(rawValue:url.pathExtension.lowercased()) != nil,
+              let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true,
+              (info.fileSize ?? 0) >= Self.minimumAudioBytes else { return nil }
+        return url
+    }
+
     /// Downloads a whole list with bounded concurrency (default 3) instead of
     /// spawning one unbounded task per track.
     func downloadAll(_ songs: [SongItem], maxConcurrent: Int = 3) async {
@@ -425,9 +492,13 @@ extension DownloadManager {
         preResolved: DownloadSource? = nil,
         retried: Bool = false
     ) async {
-        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: inputSong.videoId, catalogueID: inputSong.catalogID) else {
-            Log.downloadManager.error("Deezer catalogue playback is not enabled")
+        switch DeezerPlaybackBoundary.route(playbackID:inputSong.videoId,catalogueID:inputSong.catalogID) {
+        case .catalogueTrack:
+            guard inputSong.catalogID == inputSong.videoId else { return }
+            await downloadCanonical(inputSong,allowLossless:allowLosslessSource)
             return
+        case .other: break
+        default: return
         }
         let song = inputSong
         guard MusicPlaybackIdentity.isYouTube(song.videoId) || MusicPlaybackIdentity.isExternal(song.videoId) || MusicPlaybackIdentity.isLegacyPencari(song.videoId) else { return }
@@ -1127,6 +1198,7 @@ extension DownloadManager {
     }
 
     private func cancelAllActiveDownloads() {
+        cancelledDownloadIds.formUnion(activeCanonicalDownloads)
         for (videoId, state) in downloads {
             if case .downloading = state {
                 cancelledDownloadIds.insert(videoId)

@@ -83,7 +83,8 @@ def historical_source(file):
         actual = git("hash-object", file).decode().strip()
         streaming_pins = {
             "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "c3370020594b6d87356211d9c1931555f60d16c0",
-            "Apollo/Audio/PlayerController/PlayerController.swift": "596416ed0a7c0fe7082a8061e7b92bccf5820c02",
+            "Apollo/Audio/PlayerController/PlayerController.swift": "6ccd29462fa4eb89fbcd2db8414d7efd9261bed6",
+            "Apollo/Audio/PlaybackManager.swift": "a2b7fe636a8170ff32f776106912959d7c1ec3b6",
         }
         assert actual == streaming_pins.get(file, AUDIO_ONLY_PINNED[file]), f"Unexpected audio-only/streaming edit: {file}"
         if file in CLEANUP_PINNED:
@@ -91,7 +92,8 @@ def historical_source(file):
         return git("show", AUDIO_ONLY_BASE + ":" + file)
     if file in CLEANUP_PINNED:
         actual = git("hash-object", file).decode().strip()
-        assert actual == CLEANUP_PINNED[file], f"Unexpected cleanup edit: {file}"
+        offline_pins = {"Apollo/Services/DownloadManager.swift": "2929c3684655c9912baa114a4f619920c607d085"}
+        assert actual == offline_pins.get(file, CLEANUP_PINNED[file]), f"Unexpected cleanup edit: {file}"
         return git("show", CLEANUP_BASE + ":" + file)
     return Path(file).read_bytes()
 

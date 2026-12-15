@@ -61,6 +61,18 @@ enum LocalDiscoveryService {
     // MARK: - Podcasts
 
     static func podcasts(limit: Int = 8) async -> [YTItem] {
+        if let client = PodcastIndexClient.fromSettings(),
+           let feeds = try? await client.trending(max:limit + 4) {
+            var seen = Set<String>()
+            let shows: [YTItem] = feeds.compactMap { feed in
+                guard let title = feed.title, !title.isEmpty,
+                      let raw = feed.feedUrl, let url = URL(string:raw),
+                      let id = PodcastRSSIdentity.showID(url), seen.insert(id).inserted else { return nil }
+                return .podcast(PodcastItem(browseId:id,title:title,author:feed.displayAuthor,
+                                            thumbnailUrl:feed.artworkURL?.absoluteString))
+            }
+            if !shows.isEmpty { return Array(shows.prefix(limit)) }
+        }
         let names = await podcastNames(limit: limit + 4)
         var items: [YTItem] = []
         var seen = Set<String>()
