@@ -351,6 +351,20 @@ struct DeezerObservedAudio: Sendable, Equatable {
     let channels: Int
     let durationSeconds: Double
     let hasVerifiedAtmos: Bool
+
+    // Labels describe inspected source facts, not a provider's advertised
+    // quality or a claim of bit-perfect output after DSP.
+    var verifiedLosslessLabel: String? {
+        guard codec == .flac, let bits = bitDepth else { return nil }
+        if bits > 16 || sampleRateHz > 48_000 { return "FLAC · Hi-Res" }
+        if bits == 16 && sampleRateHz == 44_100 && channels == 2 { return "FLAC · CD" }
+        return "FLAC"
+    }
+
+    var verifiedQualityLabel: String {
+        if codec == .eac3 && hasVerifiedAtmos { return "Dolby Atmos" }
+        return verifiedLosslessLabel != nil ? "Lossless" : "Standard"
+    }
 }
 
 enum DeezerMediaAdmissionError: Error, Equatable {
@@ -956,13 +970,14 @@ final class DeezerAppAudioSelection {
             })
         guard owns(), selection.current() == context else { throw CancellationError() }
         let observed = handoff.admission.observed
+        guard let mimeType = handoff.stagedMIMEType else { throw DeezerOwnedAudioError.alreadyConsumed }
         try await PlayerController.shared.playOwnedCatalogue(handoff,current:context,intentGeneration:intentGeneration)
         guard owns(), selection.current() == context,
               let url = now.currentStreamURL else { throw CancellationError() }
         let lossless = observed.codec == .flac
         // This result is a transient local-renderer receipt, not a carrier
         // URL or cache entry; canonical queue identity is never replaced.
-        return PlaybackResult(streamUrl:url,itag:0,mimeType:lossless ? "audio/flac" : "audio/mp4",bitrate:0,
+        return PlaybackResult(streamUrl:url,itag:0,mimeType:mimeType,bitrate:0,
             audioQuality:lossless ? "lossless" : "standard",videoId:song.videoId,
             title:song.title,author:song.artistNamesDisplay,duration:song.duration,
             expiresInSeconds:0,clientName:"deezer-admitted",
@@ -1260,6 +1275,15 @@ enum DeezerInspectedSource {
 /// Keep the inspected file alive for the eventual playback consumer.
 enum DeezerOwnedAudioFormat: String, Sendable {
     case flac, m4a, aac, caf
+
+    var mimeType: String {
+        switch self {
+        case .flac: return "audio/flac"
+        case .m4a: return "audio/mp4"
+        case .aac: return "audio/aac"
+        case .caf: return "audio/x-caf"
+        }
+    }
 }
 
 enum DeezerOwnedAudioError: Error, Equatable {
@@ -1342,6 +1366,7 @@ final class DeezerOwnedAudioLease: @unchecked Sendable {
 final class DeezerOwnedAudioHandoff {
     let admission: DeezerAdmittedMedia
     private var lease: DeezerOwnedAudioLease?
+    var stagedMIMEType: String? { lease?.format.mimeType }
 
     fileprivate init(admission: DeezerAdmittedMedia, lease: DeezerOwnedAudioLease) {
         self.admission = admission
@@ -1384,12 +1409,7 @@ final class DeezerOwnedPlaybackAsset {
         self.lease = lease
         self.observed = observed
         self.admission = admission
-        switch lease.format {
-        case .flac: mimeType = "audio/flac"
-        case .m4a: mimeType = "audio/mp4"
-        case .aac: mimeType = "audio/aac"
-        case .caf: mimeType = "audio/x-caf"
-        }
+        mimeType = lease.format.mimeType
     }
 
     func verifyForLoad(current: CatalogueAddonResolutionContext, now: Date) throws {

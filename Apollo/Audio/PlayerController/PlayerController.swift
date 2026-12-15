@@ -348,11 +348,10 @@ extension PlayerController {
         }
         let asset = try handoff.consumePlaybackAsset(current:current,now:Date())
         let song = asset.song
-        let lossless = asset.observed.codec == .flac
         await play(url:asset.url.absoluteString,title:song.title,artist:song.artistNamesDisplay,
                    videoId:id,duration:asset.observed.durationSeconds,artists:song.artists,
-                   thumbnailUrl:song.thumbnailUrl,losslessLabel:lossless ? "FLAC" : nil,
-                   qualityLabel:lossless ? "Lossless" : "Standard",intentGeneration:intentGeneration,
+                   thumbnailUrl:song.thumbnailUrl,losslessLabel:asset.observed.verifiedLosslessLabel,
+                   qualityLabel:asset.observed.verifiedQualityLabel,intentGeneration:intentGeneration,
                    sourceMIMEType:asset.mimeType,bypassSponsorBlock:true,
                    ownedCatalogue:(asset,current))
         try Task.checkCancellation()

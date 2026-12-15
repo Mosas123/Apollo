@@ -1003,7 +1003,9 @@ final class HandoffRig {
                 let bytes = try generatedOwnedAAC()
                 let bound = try await DeezerMediaAdmission.inspectOwnedIndependent(p,bytes:bytes,format:.m4a,
                     current:{r.context},now:{r.now})
+                try check(bound.stagedMIMEType == "audio/mp4")
                 let asset = try bound.consumePlaybackAsset(current:r.context,now:r.now)
+                try check(bound.stagedMIMEType == nil)
                 try asset.verifyForLoad(current:r.context,now:r.now)
                 try check(asset.song.videoId == "deezer:track:9" && asset.mimeType == "audio/mp4" &&
                     asset.observed.codec == .aac)
@@ -1349,7 +1351,23 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerAuthorizedMediaTransportError.incomplete {}
             }
-            print("D3.4B + owned provider composition PASS: 101/101 cases")
+            try await test("verified quality badges and MIME preserve observed source format") {
+                try check(audio().verifiedLosslessLabel == "FLAC · CD")
+                try check(audio(rate:48000).verifiedLosslessLabel == "FLAC")
+                try check(audio(rate:96000,bits:24).verifiedLosslessLabel == "FLAC · Hi-Res")
+                try check(audio(rate:44100,bits:24).verifiedLosslessLabel == "FLAC · Hi-Res")
+                try check(audio(channels:1).verifiedLosslessLabel == "FLAC")
+                try check(audio(bits:nil).verifiedLosslessLabel == nil)
+                try check(audio(codec:.aac,bits:nil).verifiedQualityLabel == "Standard")
+                try check(audio(codec:.opus,rate:48000,bits:nil).verifiedLosslessLabel == nil)
+                try check(audio(codec:.eac3,rate:48000,bits:nil,atmos:true).verifiedQualityLabel == "Dolby Atmos")
+                try check(audio(codec:.eac3,rate:48000,bits:nil).verifiedQualityLabel == "Standard")
+                try check(DeezerOwnedAudioFormat.flac.mimeType == "audio/flac")
+                try check(DeezerOwnedAudioFormat.m4a.mimeType == "audio/mp4")
+                try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
+                try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
+            }
+            print("D3.4B + owned provider composition PASS: 102/102 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

@@ -54,7 +54,7 @@ AUDIO_ONLY_PINNED = {
     "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "f40326962479acbbb832ed3572d8a048f8e25a24",
     "Apollo/Audio/NowPlaying.swift": "68293ba0a86892138356d0a8c4d3f595663926db",
     "Apollo/Audio/PlaybackManager.swift": "9850970c99b56064c05879fa8176e75518c87fdd",
-    "Apollo/Audio/PlayerController/PlayerController.swift": "fa413ea6e7ba5d959a7f3fec9af9834b8a4d217f",
+    "Apollo/Audio/PlayerController/PlayerController.swift": "8c40a75afd157cd9ebd4dc40d6c3c1107ef487b2",
     "Apollo/ContentView.swift": "27402f86c09d11503758b4595e444ef5be22c27a",
 }
 
