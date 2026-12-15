@@ -1351,6 +1351,21 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerAuthorizedMediaTransportError.incomplete {}
             }
+            try await test("AAC staged MIME requires matching native container, not just codec") {
+                for (bytes,ext,correct,wrong) in [
+                    (m4aAAC,"m4a",DeezerOwnedAudioFormat.m4a,DeezerOwnedAudioFormat.aac),
+                    (adtsAAC,"aac",DeezerOwnedAudioFormat.aac,DeezerOwnedAudioFormat.m4a)
+                ] {
+                    try withAACFixture(bytes,ext:ext) { url in
+                        let observed = try DeezerLocalAACInspector.observe(url,expectedFormat:correct)
+                        try check(observed.codec == .aac)
+                        do {
+                            _ = try DeezerLocalAACInspector.observe(url,expectedFormat:wrong)
+                            throw HandoffLabError.assertion
+                        } catch DeezerLocalMediaInspectionError.unsupportedContainer {}
+                    }
+                }
+            }
             try await test("verified quality badges and MIME preserve observed source format") {
                 try check(audio().verifiedLosslessLabel == "FLAC · CD / HiFi")
                 try check(audio(rate:48000).verifiedLosslessLabel == "FLAC")
@@ -1367,7 +1382,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 102/102 cases")
+            print("D3.4B + owned provider composition PASS: 103/103 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

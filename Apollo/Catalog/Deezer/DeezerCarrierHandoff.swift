@@ -604,7 +604,7 @@ enum DeezerLocalFLACInspector {
 /// D5.3C.3B.5: inspect AAC via the native audio file parser and a bounded
 /// initial decode. Encoded AAC does not have a source PCM bit depth.
 enum DeezerLocalAACInspector {
-    static func observe(_ url: URL) throws -> DeezerObservedAudio {
+    static func observe(_ url: URL, expectedFormat: DeezerOwnedAudioFormat? = nil) throws -> DeezerObservedAudio {
         try Task.checkCancellation()
         guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else {
             throw DeezerLocalMediaInspectionError.notLocalRegularFile
@@ -615,6 +615,34 @@ enum DeezerLocalAACInspector {
         }
         guard let size = info.fileSize, (32...(256 * 1024 * 1024)).contains(size) else {
             throw DeezerLocalMediaInspectionError.sizeOutOfBounds
+        }
+        // The declared transport MIME is not proof of the container. Require
+        // the native file parser's actual file type before issuing an exact
+        // staged MIME receipt; AAC codec alone cannot distinguish M4A/ADTS.
+        if let expectedFormat {
+            var opened: AudioFileID?
+            let status = AudioFileOpenURL(url as CFURL, .readPermission, 0, &opened)
+            guard status == noErr, let opened else {
+                throw DeezerLocalMediaInspectionError.unsupportedContainer
+            }
+            defer { AudioFileClose(opened) }
+            var actual: AudioFileTypeID = 0
+            var propertySize = UInt32(MemoryLayout<AudioFileTypeID>.size)
+            guard AudioFileGetProperty(opened, kAudioFilePropertyFileFormat, &propertySize, &actual) == noErr,
+                  propertySize == UInt32(MemoryLayout<AudioFileTypeID>.size) else {
+                throw DeezerLocalMediaInspectionError.unsupportedContainer
+            }
+            switch expectedFormat {
+            case .m4a:
+                guard actual == kAudioFileM4AType || actual == kAudioFileMPEG4Type else {
+                    throw DeezerLocalMediaInspectionError.unsupportedContainer
+                }
+            case .aac:
+                guard actual == kAudioFileAAC_ADTSType else {
+                    throw DeezerLocalMediaInspectionError.unsupportedContainer
+                }
+            default: throw DeezerLocalMediaInspectionError.unsupportedContainer
+            }
         }
         let file = try AVAudioFile(forReading:url)
         let encoded = file.fileFormat
@@ -1354,7 +1382,7 @@ final class DeezerOwnedAudioLease: @unchecked Sendable {
         let result: DeezerObservedAudio
         switch format {
         case .flac: result = try DeezerLocalFLACInspector.observe(url)
-        case .m4a, .aac: result = try DeezerLocalAACInspector.observe(url)
+        case .m4a, .aac: result = try DeezerLocalAACInspector.observe(url,expectedFormat:format)
         case .caf: result = try DeezerLocalOpusInspector.observe(url)
         }
         try verify()
