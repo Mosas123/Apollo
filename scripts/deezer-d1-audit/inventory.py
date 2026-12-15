@@ -52,7 +52,7 @@ CLEANUP_PINNED = {
 AUDIO_ONLY_BASE = "f8854feef310611558bc37d5d0a8465a9b8c06c4"
 AUDIO_ONLY_PINNED = {
     "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "f40326962479acbbb832ed3572d8a048f8e25a24",
-    "Apollo/Audio/NowPlaying.swift": "a86eadc222dc788a52df488965bb2a57f6089e0e",
+    "Apollo/Audio/NowPlaying.swift": "68293ba0a86892138356d0a8c4d3f595663926db",
     "Apollo/Audio/PlaybackManager.swift": "9850970c99b56064c05879fa8176e75518c87fdd",
     "Apollo/Audio/PlayerController/PlayerController.swift": "fa413ea6e7ba5d959a7f3fec9af9834b8a4d217f",
     "Apollo/ContentView.swift": "27402f86c09d11503758b4595e444ef5be22c27a",
@@ -71,7 +71,7 @@ DETAIL_UI_PINNED = {
     "Apollo/Detail/PlaylistDetailView.swift": "6f5073853ba68c50b152d4e9e166a64663e70912",
     "Apollo/Services/LikeStore.swift": "63edd3f6186092e9214e3ef508fcd8fbcd655751",
     "Apollo/Catalog/Deezer/DeezerNavigation.swift": "9fcf72a78ee9b4002bf2f95346d4d259a3fa672a",
-    "scripts/deezer-d5-screens/NavigationLab.swift": "49d17bbfc2eff7244bfb9be15fef66a999a52522",
+    "scripts/deezer-d5-screens/NavigationLab.swift": "bab2b666d19af2c6f6c87643936b53b77246e24a",
 }
 
 def historical_source(file):

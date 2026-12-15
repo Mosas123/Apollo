@@ -105,6 +105,21 @@ import Foundation
             DeezerQueuePlaybackIntent(requestedID:"deezer:track:9",activeID:"deezer:track:9",selectedID:"deezer:track:9",
                 selectedCatalogueID:"deezer:track:10",generation:7,index:0) == nil
         }
-        print("D5.1C + main entry + queue intent PASS: 15/15 cases")
+        check("configuration failure holds only canonical selections") {
+            let id = "deezer:track:9"
+            return DeezerPlaybackConfigurationError.holdsSelection(
+                DeezerPlaybackConfigurationError.metadataScopeUnavailable,playbackID:id) &&
+                DeezerPlaybackConfigurationError.holdsSelection(
+                    DeezerPlaybackConfigurationError.noSourceForSelectedQuality,playbackID:id) &&
+                !DeezerPlaybackConfigurationError.holdsSelection(
+                    DeezerPlaybackConfigurationError.metadataScopeUnavailable,playbackID:"AAAAAAAAAAA") &&
+                !DeezerPlaybackConfigurationError.holdsSelection(
+                    DeezerPlaybackConfigurationError.noSourceForSelectedQuality,playbackID:"deezer:track:09") &&
+                !DeezerPlaybackConfigurationError.holdsSelection(
+                    CancellationError(),playbackID:id) &&
+                !DeezerPlaybackConfigurationError.holdsSelection(
+                    CatalogError.unsupported,playbackID:id)
+        }
+        print("D5.1C + main entry + queue intent PASS: 16/16 cases")
     }
 }

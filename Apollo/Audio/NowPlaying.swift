@@ -639,7 +639,9 @@ final class NowPlaying {
                 Log.nowPlaying.error("PLAY_INTENT failed gen=\(intent) \(EclipseResolutionDiagnostic.classify(failed).message)")
                 isPlaying = false
                 let canonical = DeezerPlaybackBoundary.trackID(song.videoId) != nil
-                handlePlaybackFailure(failedVideoId:song.videoId,unresolvedCatalogGeneration:canonical ? intent : nil)
+                handlePlaybackFailure(failedVideoId:song.videoId,
+                    unresolvedCatalogGeneration:canonical ? intent : nil,
+                    holdSelection:DeezerPlaybackConfigurationError.holdsSelection(failed,playbackID:song.videoId))
             } else if !wasCancelled {
                 consecutiveFailures = 0
             }
@@ -1089,7 +1091,8 @@ final class NowPlaying {
         handlePlaybackFailure(failedVideoId: videoId)
     }
 
-    private func handlePlaybackFailure(failedVideoId: String, unresolvedCatalogGeneration: Int? = nil) {
+    private func handlePlaybackFailure(failedVideoId: String, unresolvedCatalogGeneration: Int? = nil,
+                                       holdSelection: Bool = false) {
         // Before a catalogue carrier exists, the backend ID may still describe
         // the previous song. Own the pending selection by generation and row.
         let ownsFailure: Bool
@@ -1111,7 +1114,9 @@ final class NowPlaying {
         }
         consecutiveFailures += 1
         let mayRecover = PlayerController.shared.canRecoverAfterSourceFailure(selectionID: failedVideoId)
-        let canSkip = QueueAdvancePolicy.allowsSourceFailureSkip(
+        // A known configuration-wide failure cannot be fixed by moving to
+        // a different recording. Preserve normal per-track failure policy.
+        let canSkip = !holdSelection && QueueAdvancePolicy.allowsSourceFailureSkip(
             hasNext: hasNext,
             consecutiveFailures: consecutiveFailures,
             failureLimit: Self.maxConsecutiveFailures,

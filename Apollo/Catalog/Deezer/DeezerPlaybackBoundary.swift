@@ -1,5 +1,16 @@
 import Foundation
 
+/// Session/configuration failures do not describe a bad recording. Retain
+/// the selected row for explicit retry instead of walking the whole queue.
+enum DeezerPlaybackConfigurationError: Error, Equatable, Sendable {
+    case metadataScopeUnavailable
+    case noSourceForSelectedQuality
+
+    static func holdsSelection(_ error: any Error, playbackID: String) -> Bool {
+        DeezerPlaybackBoundary.trackID(playbackID) != nil && error is Self
+    }
+}
+
 /// A catalogue row is not a carrier. During the disabled catalogue rollout,
 /// even a row with an apparent carrier and Deezer provenance must not enter
 /// an old resolver. This guard does not authorize or resolve playback.

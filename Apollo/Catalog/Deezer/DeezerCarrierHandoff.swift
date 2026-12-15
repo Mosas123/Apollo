@@ -861,7 +861,7 @@ final class DeezerAppAudioSelection {
               now.playbackGeneration == intentGeneration else { throw CancellationError() }
         guard let catalogue = DeezerNativeTransport.sharedCatalogue else {
             Log.player.error("DEEZER_AUDIO unavailable reason=metadata_scope_not_enabled gen=\(intentGeneration)")
-            throw MusicCatalogError.unavailableTrack
+            throw DeezerPlaybackConfigurationError.metadataScopeUnavailable
         }
         let song = now.queueSongs[now.queueIndex]
         guard song.catalogID == requestedID,
@@ -884,7 +884,7 @@ final class DeezerAppAudioSelection {
         let ordered = try DeezerIndependentAudioPreparation.orderedSources(context)
         guard ordered.contains(where:{ scope.approvedHostsBySource[$0]?.isEmpty == false }) else {
             Log.player.error("DEEZER_AUDIO unavailable reason=no_approved_source_for_quality gen=\(intentGeneration)")
-            throw MusicCatalogError.unavailableTrack
+            throw DeezerPlaybackConfigurationError.noSourceForSelectedQuality
         }
         let handoff = try await selection.selectOwned(song,loader:.init(catalogue:catalogue),
             expected:context,ownsSelection:owns,
