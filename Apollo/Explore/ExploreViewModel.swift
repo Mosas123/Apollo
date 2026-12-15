@@ -29,8 +29,7 @@ final class ExploreViewModel {
 
     private var hasLoaded = false
 
-    // Explicit dependency for experimental composition; ordinary app callers
-    // still construct the unchanged legacy path. No live factory here.
+    // Inject the shared canonical catalogue. Without it, fail closed.
     private let deezerDiscovery: DeezerProgressiveDiscovery?
     private var deezerLoading = false
 
@@ -97,11 +96,5 @@ final class ExploreViewModel {
         }
     }
 
-    // MARK: - Moods
-
-    /// Legacy mood keys cannot be resolved through the canonical catalogue.
-    static func loadMoodDetail(_ mood: MoodItem) async -> [ExploreSection] {
-        return []
-    }
-
+    // Genre details are owned by the canonical screen composition.
 }

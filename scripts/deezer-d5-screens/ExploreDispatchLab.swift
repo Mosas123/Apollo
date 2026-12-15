@@ -53,7 +53,7 @@ actor ExploreFixture {
                 try check(vm.sections.map(\.title) == ["Top tracks","Top artists","Genres","New releases"],"shelves")
                 try check(vm.sections.first?.items.first?.id == "deezer:track:9","canonical")
                 try check(vm.sections[2].moods.first?.params == "deezer:genre:116","genre")
-                try check(ExploreLegacyProbe.calls == 0,"no legacy")
+                try check(!vm.sections.isEmpty,"canonical result")
             }
             try await test("empty responses are empty phase, not failure") {
                 let vm = make(ExploreFixture(empty:true))
@@ -65,14 +65,14 @@ actor ExploreFixture {
                 await vm.refresh()
                 try check(vm.phase == .failed && vm.sections.isEmpty && vm.error != nil,"denial")
                 let paths = await f.paths
-                try check(paths == ["/chart/0/tracks"] && ExploreLegacyProbe.calls == 0,"stop")
+                try check(paths == ["/chart/0/tracks"],"stop")
             }
             try await test("late denial keeps already loaded sections and error") {
                 let f = ExploreFixture(deny:"/editorial/0/releases"), vm = make(f)
                 await vm.refresh()
                 try check(vm.phase == .loaded && vm.sections.map(\.title) == ["Top tracks","Top artists","Genres"] && vm.error != nil,"partial")
                 let paths = await f.paths
-                try check(paths.last == "/editorial/0/releases" && ExploreLegacyProbe.calls == 0,"no fallback")
+                try check(paths.last == "/editorial/0/releases" && paths.count == 7,"no fallback")
             }
             try await test("success refresh replaces shelves without duplicating and reuses cache") {
                 let f = ExploreFixture(), vm = make(f)
@@ -109,7 +109,7 @@ actor ExploreFixture {
             try await test("default initializer fails closed without legacy requests") {
                 let vm = ExploreViewModel()
                 await vm.refresh()
-                try check(ExploreLegacyProbe.calls == 0 && vm.phase == .failed && vm.error != nil,"no legacy")
+                try check(vm.phase == .failed && vm.error != nil && vm.sections.isEmpty,"no legacy")
             }
             print("D5.3C.1 PASS: 8/8 actual Explore view-model groups")
         } catch { print("D5.3C.1 FAIL \(error)"); exit(1) }

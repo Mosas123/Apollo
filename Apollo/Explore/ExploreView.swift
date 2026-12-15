@@ -257,27 +257,21 @@ private struct MoodDetailView: View {
                 pendingRoute = nil
             }
         }
-        .task {
-            if DeezerPlaybackBoundary.reserves(mood.params) {
-                deezerFailed = false
-                guard let deezerDetails,
-                      let key = mood.params, DeezerScreenComposition.genreID(key) != nil else {
-                    deezerFailed = true
-                    return
-                }
-                do {
-                    let loaded = try await DeezerScreenComposition(client:deezerDetails.client).genre(mood)
-                    try Task.checkCancellation()
-                    sections = loaded
-                } catch is CancellationError {
-                } catch {
-                    if !Task.isCancelled { deezerFailed = true }
-                }
-            } else if deezerDetails != nil {
-                // No alternate catalogue fallback from an injected catalogue.
+        .task(id: mood.params) {
+            sections = nil
+            deezerFailed = false
+            guard let deezerDetails, let key = mood.params,
+                  DeezerScreenComposition.genreID(key) != nil else {
                 deezerFailed = true
-            } else {
-                sections = await ExploreViewModel.loadMoodDetail(mood)
+                return
+            }
+            do {
+                let loaded = try await DeezerScreenComposition(client:deezerDetails.client).genre(mood)
+                try Task.checkCancellation()
+                sections = loaded
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { deezerFailed = true }
             }
         }
     }

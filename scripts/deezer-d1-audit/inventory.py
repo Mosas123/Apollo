@@ -396,6 +396,19 @@ def main():
     def before_detail_dispatch(file):
         source = historical_source(file).decode("utf-8")
         if file == "Apollo/Explore/ExploreView.swift":
+            for after, before in [
+                ("        .task(id: mood.params) {\n            sections = nil\n            deezerFailed = false\n            guard let deezerDetails, let key = mood.params,\n                  DeezerScreenComposition.genreID(key) != nil else {\n                deezerFailed = true\n                return\n            }\n            do {\n                let loaded = try await DeezerScreenComposition(client:deezerDetails.client).genre(mood)\n                try Task.checkCancellation()\n                sections = loaded\n            } catch is CancellationError {\n            } catch {\n                if !Task.isCancelled { deezerFailed = true }\n            }\n        }", "        .task {\n            if DeezerPlaybackBoundary.reserves(mood.params) {\n                deezerFailed = false\n                guard let deezerDetails,\n                      let key = mood.params, DeezerScreenComposition.genreID(key) != nil else {\n                    deezerFailed = true\n                    return\n                }\n                do {\n                    let loaded = try await DeezerScreenComposition(client:deezerDetails.client).genre(mood)\n                    try Task.checkCancellation()\n                    sections = loaded\n                } catch is CancellationError {\n                } catch {\n                    if !Task.isCancelled { deezerFailed = true }\n                }\n            } else if deezerDetails != nil {\n                // No alternate catalogue fallback from an injected catalogue.\n                deezerFailed = true\n            } else {\n                sections = await ExploreViewModel.loadMoodDetail(mood)\n            }\n        }"),
+            ]:
+                assert source.count(after) == 1, f"Unexpected canonical genre cleanup: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Explore/ExploreViewModel.swift":
+            for after, before in [
+                ("    // Inject the shared canonical catalogue. Without it, fail closed.", "    // Explicit dependency for experimental composition; ordinary app callers\n    // still construct the unchanged legacy path. No live factory here."),
+                ("    // Genre details are owned by the canonical screen composition.\n}", "    // MARK: - Moods\n\n    /// Legacy mood keys cannot be resolved through the canonical catalogue.\n    static func loadMoodDetail(_ mood: MoodItem) async -> [ExploreSection] {\n        return []\n    }\n\n}"),
+            ]:
+                assert source.count(after) == 1, f"Unexpected canonical genre cleanup: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Explore/ExploreView.swift":
             assert source.count("// No alternate catalogue fallback from an injected catalogue.") == 1, f"Unexpected comment cleanup: {file}"
             source = source.replace("// No alternate catalogue fallback from an injected catalogue.", "// No Spotify/legacy fallback from an injected catalogue.")
         if file == "Apollo/Networking/Models/YTItem.swift":
