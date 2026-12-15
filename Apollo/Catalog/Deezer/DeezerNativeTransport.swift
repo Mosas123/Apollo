@@ -8,20 +8,58 @@ enum DeezerNativeTransportError: Error, Equatable {
     case invalidRequest, unexpectedResponse
 }
 
+/// Exact route families, separate from feature-level capability evidence.
+enum DeezerNativeEndpoint: String, CaseIterable, Hashable, Sendable {
+    case searchTracks = #"^/search/track$"#
+    case searchAlbums = #"^/search/album$"#
+    case searchArtists = #"^/search/artist$"#
+    case searchPlaylists = #"^/search/playlist$"#
+    case trackDetail = #"^/track/[1-9][0-9]*$"#
+    case albumDetail = #"^/album/[1-9][0-9]*$"#
+    case artistDetail = #"^/artist/[1-9][0-9]*$"#
+    case playlistDetail = #"^/playlist/[1-9][0-9]*$"#
+    case genreDetail = #"^/genre/[1-9][0-9]*$"#
+    case stationDetail = #"^/radio/[1-9][0-9]*$"#
+    case podcastDetail = #"^/podcast/[1-9][0-9]*$"#
+    case episodeDetail = #"^/episode/[1-9][0-9]*$"#
+    case isrcLookup = #"^/track/isrc:[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#
+    case upcLookup = #"^/album/upc:[0-9]{13}$"#
+    case chartTracks = #"^/chart/(0|[1-9][0-9]*)/tracks$"#
+    case chartAlbums = #"^/chart/(0|[1-9][0-9]*)/albums$"#
+    case chartArtists = #"^/chart/(0|[1-9][0-9]*)/artists$"#
+    case chartPlaylists = #"^/chart/(0|[1-9][0-9]*)/playlists$"#
+    case chartPodcasts = #"^/chart/(0|[1-9][0-9]*)/podcasts$"#
+    case genres = #"^/genre$"#
+    case editorials = #"^/editorial$"#
+    case genreArtists = #"^/genre/[1-9][0-9]*/artists$"#
+    case genreRadios = #"^/genre/[1-9][0-9]*/radios$"#
+    case editorialSelection = #"^/editorial/(0|[1-9][0-9]*)/selection$"#
+    case editorialReleases = #"^/editorial/(0|[1-9][0-9]*)/releases$"#
+    case editorialCharts = #"^/editorial/(0|[1-9][0-9]*)/charts$"#
+    case artistTop = #"^/artist/[1-9][0-9]*/top$"#
+    case artistAlbums = #"^/artist/[1-9][0-9]*/albums$"#
+    case artistRelated = #"^/artist/[1-9][0-9]*/related$"#
+    case artistPlaylists = #"^/artist/[1-9][0-9]*/playlists$"#
+    case artistRadio = #"^/artist/[1-9][0-9]*/radio$"#
+    case albumTracks = #"^/album/[1-9][0-9]*/tracks$"#
+    case playlistTracks = #"^/playlist/[1-9][0-9]*/tracks$"#
+    case stationTracks = #"^/radio/[1-9][0-9]*/tracks$"#
+    case podcastEpisodes = #"^/podcast/[1-9][0-9]*/episodes$"#
+
+    static func classify(_ path: String) -> Self? {
+        allCases.first { path.range(of:$0.rawValue,options:.regularExpression) != nil }
+    }
+}
+
 enum DeezerNativeTransportPolicy {
-    private static let paths = [
-        #"^/search/(track|album|artist|playlist)$"#,
-        #"^/(track|album|artist|playlist|genre|radio|podcast|episode)/[1-9][0-9]*$"#,
-        #"^/track/isrc:[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#,
-        #"^/album/upc:[0-9]{13}$"#,
-        #"^/chart/(0|[1-9][0-9]*)/(tracks|albums|artists|playlists|podcasts)$"#,
-        #"^/(genre|editorial)$"#,
-        #"^/genre/[1-9][0-9]*/(artists|radios)$"#,
-        #"^/editorial/(0|[1-9][0-9]*)/(selection|releases|charts)$"#,
-        #"^/artist/[1-9][0-9]*/(top|albums|related|playlists|radio)$"#,
-        #"^/(album|playlist|radio)/[1-9][0-9]*/tracks$"#,
-        #"^/podcast/[1-9][0-9]*/episodes$"#
-    ]
+    // Empty until documented provider scope is established. No runtime override.
+    static let approvedEndpoints: Set<DeezerNativeEndpoint> = []
+
+    static func validateScope(_ request: URLRequest, allowed: Set<DeezerNativeEndpoint>) throws {
+        try validate(request)
+        guard let path = request.url?.path, let endpoint = DeezerNativeEndpoint.classify(path),
+              allowed.contains(endpoint) else { throw CatalogError.unsupported }
+    }
 
     static func validate(_ request: URLRequest) throws {
         guard let url = request.url,
@@ -30,7 +68,7 @@ enum DeezerNativeTransportPolicy {
               parts.port == nil, parts.user == nil, parts.password == nil,
               parts.fragment == nil, parts.percentEncodedPath == parts.path,
               parts.path.utf8.count <= 128,
-              paths.contains(where: { parts.path.range(of:$0,options:.regularExpression) != nil }),
+              DeezerNativeEndpoint.classify(parts.path) != nil,
               request.httpMethod == "GET", request.httpBody == nil, request.httpBodyStream == nil,
               !request.httpShouldHandleCookies, request.timeoutInterval == 8,
               request.value(forHTTPHeaderField:"Accept") == "application/json",
@@ -94,14 +132,16 @@ private final class DeezerNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 enum DeezerNativeTransport {
-    /// No configurable bypass. This full-catalogue factory is deliberately
-    /// unavailable for every current build. A future provider-approved
-    /// contract must also narrow admission to its actual permitted scope.
+    /// No configurable bypass. A future provider-approved scope may contain
+    /// a subset of routes; every actual request must still pass that scope.
     static func liveExchange() throws -> DeezerTrackHTTPClient.Exchange {
-        guard DeezerCatalogueCapability.allCases.allSatisfy({
-            DeezerCataloguePolicy.allowsLiveAccess(to:$0)
-        }) else { throw CatalogError.unsupported }
-        return { request in try await perform(request) }
+        let allowed = DeezerNativeTransportPolicy.approvedEndpoints
+        guard !allowed.isEmpty else { throw CatalogError.unsupported }
+        return { request in
+            try DeezerNativeTransportPolicy.validateScope(request,allowed:allowed)
+            try Task.checkCancellation()
+            return try await perform(request)
+        }
     }
 
     private static func perform(_ request: URLRequest) async throws -> DeezerHTTPPayload {

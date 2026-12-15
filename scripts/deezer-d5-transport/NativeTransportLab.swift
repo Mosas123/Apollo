@@ -78,7 +78,67 @@ enum NativeLabError: Error { case assertion(String) }
                 do { try DeezerNativeTransportPolicy.checkAppend(currentCount:DeezerHTTPPolicy.maxBytes); throw NativeLabError.assertion("overflow") }
                 catch DeezerHTTPError.oversized {}
             }
-            print("D5.2A PASS: 10/10 cases")
+            try test("route approval is exact and cannot widen to sibling routes") {
+                let track = try DeezerPublicRoutes.search(.track,query:"A+B",window:DeezerPageWindow(limit:5))
+                try DeezerNativeTransportPolicy.validateScope(track,allowed:[.searchTracks])
+                for other in [try DeezerPublicRoutes.search(.album,query:"A+B",window:DeezerPageWindow(limit:5)),
+                              try DeezerPublicRoutes.detail(.track,id:9),
+                              try DeezerExactCode.isrc("USSM12503074").request()] {
+                    do { try DeezerNativeTransportPolicy.validateScope(other,allowed:[.searchTracks]); throw NativeLabError.assertion("scope widened") }
+                    catch CatalogError.unsupported {}
+                }
+                do { try DeezerNativeTransportPolicy.validateScope(track,allowed:[]); throw NativeLabError.assertion("empty scope") }
+                catch CatalogError.unsupported {}
+                try check(DeezerNativeTransportPolicy.approvedEndpoints.isEmpty,"production scope")
+            }
+            try test("all endpoint families are distinct and scope never bypasses request validation") {
+                let examples: [(DeezerNativeEndpoint,String)] = [
+                    (.searchTracks,"/search/track"),
+                    (.searchAlbums,"/search/album"),
+                    (.searchArtists,"/search/artist"),
+                    (.searchPlaylists,"/search/playlist"),
+                    (.trackDetail,"/track/9"),
+                    (.albumDetail,"/album/9"),
+                    (.artistDetail,"/artist/9"),
+                    (.playlistDetail,"/playlist/9"),
+                    (.genreDetail,"/genre/9"),
+                    (.stationDetail,"/radio/9"),
+                    (.podcastDetail,"/podcast/9"),
+                    (.episodeDetail,"/episode/9"),
+                    (.isrcLookup,"/track/isrc:USSM12503074"),
+                    (.upcLookup,"/album/upc:036000291452"),
+                    (.chartTracks,"/chart/0/tracks"),
+                    (.chartAlbums,"/chart/0/albums"),
+                    (.chartArtists,"/chart/0/artists"),
+                    (.chartPlaylists,"/chart/0/playlists"),
+                    (.chartPodcasts,"/chart/0/podcasts"),
+                    (.genres,"/genre"),
+                    (.editorials,"/editorial"),
+                    (.genreArtists,"/genre/9/artists"),
+                    (.genreRadios,"/genre/9/radios"),
+                    (.editorialSelection,"/editorial/0/selection"),
+                    (.editorialReleases,"/editorial/0/releases"),
+                    (.editorialCharts,"/editorial/0/charts"),
+                    (.artistTop,"/artist/9/top"),
+                    (.artistAlbums,"/artist/9/albums"),
+                    (.artistRelated,"/artist/9/related"),
+                    (.artistPlaylists,"/artist/9/playlists"),
+                    (.artistRadio,"/artist/9/radio"),
+                    (.albumTracks,"/album/9/tracks"),
+                    (.playlistTracks,"/playlist/9/tracks"),
+                    (.stationTracks,"/radio/9/tracks"),
+                    (.podcastEpisodes,"/podcast/9/episodes")
+                ]
+                try check(Set(examples.map { $0.0 }) == Set(DeezerNativeEndpoint.allCases),"all families")
+                for (endpoint,path) in examples {
+                    try check(DeezerNativeEndpoint.classify(path) == endpoint,"route classification")
+                }
+                var invalid = request
+                invalid.setValue("fixture",forHTTPHeaderField:"Authorization")
+                do { try DeezerNativeTransportPolicy.validateScope(invalid,allowed:[.searchTracks]); throw NativeLabError.assertion("invalid request") }
+                catch DeezerNativeTransportError.invalidRequest {}
+            }
+            print("D5.2A PASS: 12/12 cases")
         } catch { print("D5.2A FAIL \(error)"); exit(1) }
     }
 }
