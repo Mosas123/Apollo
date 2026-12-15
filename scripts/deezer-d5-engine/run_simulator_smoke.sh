@@ -57,21 +57,30 @@ try:
     if not booted:
         sim("boot", udid, timeout=90)
     sim("bootstatus", udid, "-b", timeout=180)
-    sim("install", udid, str(app), timeout=120)
-    container = pathlib.Path(sim("get_app_container", udid, bundle, "data").strip())
-    marker = container / "tmp" / "deezer-owned-engine-smoke.txt"
-    marker.unlink(missing_ok=True)
-    sim("launch", udid, bundle, "--deezer-owned-audio-smoke", timeout=60)
-    deadline = time.monotonic() + 45
-    while time.monotonic() < deadline:
-        if marker.is_file():
-            result = marker.read_text().strip()
-            print(result, flush=True)
-            assert result == "DEEZER_OWNED_ENGINE_SMOKE_PASS canonical_identity=1 clock_advanced=1 duration_verified=1", result
-            break
-        time.sleep(0.5)
-    else:
-        raise RuntimeError("Simulator smoke produced no fresh result within 45 seconds")
+    # CI simulator only. Give each launch a fresh app sandbox so the
+    # real queue cannot inherit a previous run's settings or history.
+    cases = [
+        ([], "DEEZER_OWNED_ENGINE_SMOKE_PASS canonical_identity=1 clock_advanced=1 duration_verified=1"),
+        (["--deezer-main-queue-smoke"], "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1"),
+    ]
+    for extra, expected in cases:
+        subprocess.run(["xcrun", "simctl", "terminate", udid, bundle], timeout=30, check=False)
+        subprocess.run(["xcrun", "simctl", "uninstall", udid, bundle], timeout=60, check=False)
+        sim("install", udid, str(app), timeout=120)
+        container = pathlib.Path(sim("get_app_container", udid, bundle, "data").strip())
+        marker = container / "tmp" / "deezer-owned-engine-smoke.txt"
+        marker.unlink(missing_ok=True)
+        sim("launch", udid, bundle, "--deezer-owned-audio-smoke", *extra, timeout=60)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if marker.is_file():
+                result = marker.read_text().strip()
+                print(result, flush=True)
+                assert result == expected, result
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError(f"Simulator smoke produced no fresh result: {extra}")
 finally:
     subprocess.run(["xcrun", "simctl", "terminate", udid, bundle], timeout=30, check=False)
     if not booted:

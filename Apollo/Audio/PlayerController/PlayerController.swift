@@ -465,6 +465,18 @@ extension PlayerController {
     @MainActor
     /// Dedicated caller for an already admitted local asset. The live
     /// catalogue remains disabled; no default provider or source is added.
+    /// Simulator diagnostic only: sample the actual dedicated renderer.
+    func ownedQueueSmokeSample() -> (id: String, position: Double, duration: Double, playing: Bool, paused: Bool)? {
+        guard DeezerOwnedEngineSmoke.isQueueRequested, apoloIsActive,
+              let backend = apoloBackend, backend.ownsCatalogueAsset,
+              let id = backend.currentExternalID else { return nil }
+        let playing: Bool
+        let paused: Bool
+        if case .playing = backend.state { playing = true } else { playing = false }
+        if case .paused = backend.state { paused = true } else { paused = false }
+        return (id,backend.currentTime,backend.duration,playing,paused)
+    }
+
     func playOwnedCatalogue(_ handoff: DeezerOwnedAudioHandoff,
                             current: CatalogueAddonResolutionContext,
                             intentGeneration: Int) async throws {

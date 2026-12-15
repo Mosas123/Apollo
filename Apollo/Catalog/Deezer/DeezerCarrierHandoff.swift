@@ -1282,7 +1282,7 @@ enum DeezerOwnedEngineSmoke {
     }
 
     enum Failure: Error {
-        case notEnabled, noPCMBuffer, identityChanged, clockDidNotAdvance
+        case notEnabled, noPCMBuffer, identityChanged, clockDidNotAdvance, pauseFailed, resumeFailed
     }
 
     static func queueFixtureSong(id: Int64) throws -> SongItem {
@@ -1341,8 +1341,91 @@ enum DeezerOwnedEngineSmoke {
             musicVideoType:nil,hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
     }
 
+    /// Exercise the real queue, resolution task and controller. Use the
+    /// renderer clock, not the UI timer or desired-playing flag as evidence.
+    static func runMainQueue() async throws -> String {
+        guard isQueueRequested else { throw Failure.notEnabled }
+        let settings = SettingsStore.shared
+        let oldVolume = settings.playerVolume
+        let oldPersist = settings.persistQueue
+        let oldAutoplay = settings.autoplaySimilar
+        settings.playerVolume = 0
+        settings.persistQueue = false
+        settings.autoplaySimilar = false
+        let now = NowPlaying.shared
+        let player = PlayerController.shared
+        defer {
+            player.setPaused(true,forceBackendCommand:true)
+            now.bumpPlaybackIntent()
+            settings.playerVolume = oldVolume
+            settings.persistQueue = oldPersist
+            settings.autoplaySimilar = oldAutoplay
+        }
+        let rows = try [queueFixtureSong(id:9),queueFixtureSong(id:10),queueFixtureSong(id:9)]
+        let keys = rows.map(\.videoId)
+        func waitForPlaying(index: Int, generation: Int, after: Double = 0) async throws -> Double {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by:.seconds(8))
+            while clock.now < deadline {
+                try Task.checkCancellation()
+                guard now.playbackGeneration == generation, now.queueIndex == index,
+                      now.queueSongs.map(\.videoId) == keys, now.videoId == keys[index] else {
+                    throw Failure.identityChanged
+                }
+                if !now.isResolvingNext, let sample = player.ownedQueueSmokeSample(),
+                   sample.id == keys[index], sample.playing,
+                   sample.position.isFinite, sample.position >= after + 0.25,
+                   sample.duration.isFinite, abs(sample.duration - 12) < 1 {
+                    return sample.position
+                }
+                try await Task.sleep(for:.milliseconds(100))
+            }
+            throw Failure.clockDidNotAdvance
+        }
+
+        now.setQueue(rows,startIndex:0,context:"Deezer synthetic queue smoke")
+        now.playCurrentSong(logContext:"deezerQueueSmoke")
+        let firstGeneration = now.playbackGeneration
+        _ = try await waitForPlaying(index:0,generation:firstGeneration)
+        player.setPaused(true,forceBackendCommand:true)
+        let clock = ContinuousClock()
+        let pauseDeadline = clock.now.advanced(by:.seconds(3))
+        var pausedPosition: Double?
+        while clock.now < pauseDeadline {
+            try Task.checkCancellation()
+            if let sample = player.ownedQueueSmokeSample(), sample.id == keys[0],
+               sample.paused, sample.position.isFinite {
+                pausedPosition = sample.position
+                break
+            }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard let pausedPosition else { throw Failure.pauseFailed }
+        try await Task.sleep(for:.milliseconds(500))
+        guard let paused = player.ownedQueueSmokeSample(), paused.paused,
+              paused.id == keys[0], abs(paused.position-pausedPosition) < 0.15,
+              now.playbackGeneration == firstGeneration else { throw Failure.pauseFailed }
+        player.setPaused(false,forceBackendCommand:true)
+        _ = try await waitForPlaying(index:0,generation:firstGeneration,after:paused.position)
+
+        now.playNext()
+        let nextGeneration = now.playbackGeneration
+        guard nextGeneration > firstGeneration else { throw Failure.identityChanged }
+        _ = try await waitForPlaying(index:1,generation:nextGeneration)
+        now.playNext()
+        let repeatedGeneration = now.playbackGeneration
+        guard repeatedGeneration > nextGeneration else { throw Failure.identityChanged }
+        _ = try await waitForPlaying(index:2,generation:repeatedGeneration)
+        now.playPrevious()
+        let previousGeneration = now.playbackGeneration
+        guard previousGeneration > repeatedGeneration else { throw Failure.identityChanged }
+        _ = try await waitForPlaying(index:1,generation:previousGeneration)
+        return "DEEZER_MAIN_QUEUE_SMOKE_PASS canonical_identity=1 clock_advanced=1 pause_resume=1 next_previous=1 repeated_position=1"
+    }
+
     static func run() async throws -> String {
         guard isRequested else { throw Failure.notEnabled }
+        if isQueueRequested { return try await runMainQueue() }
         let json = #"{"id":9,"title":"Apollo Local Test Tone","duration":12,"explicit_lyrics":false,"artist":{"id":2,"name":"Apollo Lab"},"album":{"id":7,"title":"Synthetic Fixtures"}}"#
         let detail = try DeezerDetailParser.parse(DeezerTrackDetail.self,data:Data(json.utf8),expectedID:9)
         let evidence = try DeezerRecordingEvidence(detail:detail,expectedID:9)
@@ -1441,7 +1524,10 @@ struct DeezerOwnedEngineSmokeView: View {
                     Log.player.info("\(status)")
                     print(status)
                 } catch {
-                    status = "DEEZER_OWNED_ENGINE_SMOKE_FAIL"
+                    status = DeezerOwnedEngineSmoke.isQueueRequested
+                        ? "DEEZER_MAIN_QUEUE_SMOKE_FAIL"
+                        : "DEEZER_OWNED_ENGINE_SMOKE_FAIL"
+                    Log.player.error("DEEZEER_SMOKE_FAILURE \(String(describing:error))")
                     Log.player.error("\(status)")
                     print(status)
                 }

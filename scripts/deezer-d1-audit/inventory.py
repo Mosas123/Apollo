@@ -134,7 +134,14 @@ def main():
     ]
     for file in sorted(GAPLESS_PATHS):
         current = Path(file).read_bytes()
+        if file == "Apollo/Audio/NowPlaying.swift":
+            raw = "        // The synthetic simulator queue has no remote artwork or metadata.\n        if DeezerOwnedEngineSmoke.isQueueRequested,\n           DeezerPlaybackBoundary.trackID(videoId) != nil {\n            artworkLoadTask?.cancel()\n            enrichTask?.cancel()\n            lastLoadedVideoId = videoId\n            return\n        }\n".encode()
+            assert current.count(raw) == 1, "Unexpected synthetic artwork isolation change"
+            current = current.replace(raw, b"")
         if file == "Apollo/Audio/PlayerController/PlayerController.swift":
+            raw = "    /// Simulator diagnostic only: sample the actual dedicated renderer.\n    func ownedQueueSmokeSample() -> (id: String, position: Double, duration: Double, playing: Bool, paused: Bool)? {\n        guard DeezerOwnedEngineSmoke.isQueueRequested, apoloIsActive,\n              let backend = apoloBackend, backend.ownsCatalogueAsset,\n              let id = backend.currentExternalID else { return nil }\n        let playing: Bool\n        let paused: Bool\n        if case .playing = backend.state { playing = true } else { playing = false }\n        if case .paused = backend.state { paused = true } else { paused = false }\n        return (id,backend.currentTime,backend.duration,playing,paused)\n    }\n\n".encode()
+            assert current.count(raw) == 1, "Unexpected simulator renderer diagnostic change"
+            current = current.replace(raw, b"")
             for after, before in controller_owned_replacements:
                 assert current.count(after.encode()) == 1, "Unexpected Deezer controller change"
                 current = current.replace(after.encode(), before.encode())

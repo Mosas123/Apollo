@@ -1417,6 +1417,14 @@ final class NowPlaying {
     private var loadedAt = Date()
 
     private func loadThumbnail(videoId: String, thumbnailUrl: String? = nil) {
+        // The synthetic simulator queue has no remote artwork or metadata.
+        if DeezerOwnedEngineSmoke.isQueueRequested,
+           DeezerPlaybackBoundary.trackID(videoId) != nil {
+            artworkLoadTask?.cancel()
+            enrichTask?.cancel()
+            lastLoadedVideoId = videoId
+            return
+        }
         guard videoId != lastLoadedVideoId else { return }
         lastLoadedVideoId = videoId
         resolvedArtworkVideoId = nil
