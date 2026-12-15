@@ -145,6 +145,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift scripts/deezer-d1-adapter/AdapterLab.swift -o "$RUNNER_TEMP/deezer-adapter"
       - name: Run offline Apollo adapter fixtures
         run: '"$RUNNER_TEMP/deezer-adapter"'
+      - name: Audit all application sources, resources and active build configuration
+        run: python3 scripts/deezer-d1-audit/zero_retired_catalogue.py
       - name: Audit working branch integration and S5 isolation
         run: python3 scripts/deezer-d1-audit/inventory.py
       - name: Compile standalone catalogue identity lab

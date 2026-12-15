@@ -29,7 +29,7 @@ import Foundation
             B.trackID("deezer:track:3457399831") == 3457399831
         }
         check("catalogue identity conflicts fail closed") {
-            ["deezer:track:10","spotify:track:abc","deezer:album:9",""].allSatisfy {
+            ["deezer:track:10","retired:track:abc","deezer:album:9",""].allSatisfy {
                 B.route(playbackID:"deezer:track:9",catalogueID:$0) == .unsupported
             }
         }
@@ -43,14 +43,14 @@ import Foundation
             B.route(playbackID:"AAAAAAAAAAA",catalogueID:"deezer:album:9") == .unsupported &&
             B.route(playbackID:"not-a-carrier",catalogueID:"deezer:track:9") == .unsupported
         }
-        check("existing Spotify and direct audio routes unchanged") {
-            ["spotify:track:abc","AAAAAAAAAAA","qobuz:9","addon:opaque","audius:9","jiosaavn:track",
+        check("boundary leaves unrelated direct audio routes unchanged") {
+            ["retired:track:abc","AAAAAAAAAAA","qobuz:9","addon:opaque","audius:9","jiosaavn:track",
              "pencari:9","podcast:episode","unknown:9",""].allSatisfy {
                 B.route(playbackID:$0) == .other && !B.blocksLegacyPlayback(playbackID:$0)
             }
         }
-        check("resolved Spotify provenance and unrelated identifiers unchanged") {
-            !B.blocksLegacyPlayback(playbackID:"AAAAAAAAAAA",catalogueID:"spotify:track:abc") &&
+        check("unrelated catalogue provenance and identifiers unchanged") {
+            !B.blocksLegacyPlayback(playbackID:"AAAAAAAAAAA",catalogueID:"retired:track:abc") &&
             !B.blocksLegacyPlayback(playbackID:"notdeezer:track:9") &&
             !B.blocksLegacyPlayback(playbackID:"deezerish:track:9")
         }

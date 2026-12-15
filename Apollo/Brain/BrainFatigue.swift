@@ -66,7 +66,7 @@ struct BrainFatigueMemory: Codable, Equatable, Sendable {
     }
 
     /// The keys a song is known by: its id, and its folded title + first
-    /// artist, so the same song from Spotify and from YouTube meet.
+    /// artist, so the same song from different sources can meet.
     static func keys(id: String, title: String, artist: String) -> [String] {
         var keys: [String] = []
         if !id.isEmpty { keys.append(id) }

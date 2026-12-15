@@ -286,49 +286,6 @@ extension TextMatch {
         return queries
     }
 
-    /// Spotify track credit entries are searched as whole names. This is
-    /// retrieval only: it never authorizes accepting a carrier.
-    static func spotifyCarrierSearchQueries(title: String, artists: [String], album: String?) -> [String] {
-        let title = queryTitle(title)
-        guard !title.isEmpty else { return [] }
-        var acts: [String] = []
-        for name in artists {
-            let key = normalize(name)
-            if !key.isEmpty, !acts.contains(key) { acts.append(key) }
-        }
-        // Keep title-only retrieval for old rows; the resolver still requires
-        // performer evidence before accepting a result.
-        guard let first = acts.first else { return [title] }
-        var queries = acts.prefix(3).map { "\(title) \($0)" }
-        if queries.count < 3, let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty {
-            let query = "\(title) \(first) \(album)"
-            if !queries.contains(query) { queries.append(query) }
-        }
-        return queries
-    }
-
-    /// Compare whole credit entries, not guessed group members. Catalogue
-    /// names retain their identity; only candidate channel labels are cleaned.
-    static func spotifyPerformerKey(_ name: String, carrier: Bool) -> String {
-        var text = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if carrier {
-            text = channelArtistName(text)
-            text = text.replacingOccurrences(of: #"\s+-\s*topic\s*$"#,
-                                              with: "", options: [.regularExpression, .caseInsensitive])
-            text = text.replacingOccurrences(of: #"\s+official artist channel\s*$"#,
-                                              with: "", options: [.regularExpression, .caseInsensitive])
-        }
-        return normalize(text)
-    }
-
-    static func spotifySharesPerformer(_ wanted: [String], _ candidates: [String]) -> Bool {
-        let keys = Set(wanted.map { spotifyPerformerKey($0, carrier: false) }.filter { !$0.isEmpty })
-        return candidates.contains {
-            let key = spotifyPerformerKey($0, carrier: true)
-            return !key.isEmpty && keys.contains(key)
-        }
-    }
-
     struct RecordingQuery {
         let title: String
         let artist: String

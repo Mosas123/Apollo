@@ -5,7 +5,7 @@ import Foundation
 struct RadioFrontierEntry: Equatable, Sendable {
     let id: String
     let weight: Int
-    /// A source (Spotify related, Deezer, ListenBrainz, YouTube) already
+    /// A source (Deezer related, ListenBrainz, YouTube) already
     /// links this artist to the seed's artist, so its songs would be "near".
     let linked: Bool
 }

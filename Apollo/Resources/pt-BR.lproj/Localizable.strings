@@ -133,7 +133,6 @@
 "Completing login…" = "Concluindo login…";
 "Configured" = "Configurado";
 "Connect external services to enhance your experience." = "Conecte outros serviços para ter mais recursos.";
-"Connect to enable Spotify Canvas" = "Conecte-se para ativar o Spotify Canvas";
 "Connect to enable scrobbling" = "Conecte-se para registrar suas reproduções";
 "Connect to show listening activity" = "Conecte-se para mostrar o que você está ouvindo";
 "Connected" = "Conectado";
@@ -493,7 +492,6 @@
 "Playlist" = "Playlist";
 "Playlist name" = "Nome da playlist";
 "Playlists" = "Playlists";
-"Plays the looping video behind the player artwork when Spotify has one for the track." = "Reproduz o vídeo em loop atrás da capa no player quando há um disponível no Spotify.";
 "Podcasts" = "Podcasts";
 "Podcasts (Podcast Index)" = "Podcasts (Podcast Index)";
 "Podcasts for you" = "Podcasts para você";
@@ -649,8 +647,6 @@
 "Spam or misleading" = "Spam ou conteúdo enganoso";
 "Speed Dial" = "Acesso rápido";
 "SponsorBlock" = "SponsorBlock";
-"Spotify Canvas" = "Spotify Canvas";
-"Spotify Login" = "Entrar no Spotify";
 "Standard (64–96 kbps)" = "Padrão (64–96 kbps)";
 "Start Radio" = "Iniciar rádio";
 "State Template" = "Modelo do estado";

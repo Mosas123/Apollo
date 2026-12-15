@@ -4,9 +4,6 @@ enum ArtworkQuality {
     static func pixelWidth(of url: URL?) -> Int {
         guard let url else { return 0 }
         let value = url.absoluteString.lowercased()
-        let host = url.host?.lowercased() ?? ""
-
-        if host.contains("scdn.co") { return 640 }
         if value.contains("maxresdefault") { return 1280 }
         if value.contains("sddefault") { return 640 }
         if value.contains("hqdefault") { return 480 }

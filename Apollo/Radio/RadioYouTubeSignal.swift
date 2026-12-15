@@ -2,7 +2,7 @@ import Foundation
 
 /// Co-listening neighbours of one song, from YouTube Music's own song radio
 /// (`RDAMVM`). Only names (title + artist) are used: the radio matches them
-/// in Spotify and nothing is ever played from YouTube, so no video can reach
+/// in the primary catalogue and nothing is ever played from YouTube, so no video can reach
 /// the queue. If YouTube changes or fails, the radio simply goes on without
 /// this signal.
 actor RadioYouTubeSignal {

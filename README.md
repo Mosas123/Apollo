@@ -5,7 +5,7 @@
 
   <p>
     A free and open source music and podcast player for iOS.<br />
-    SwiftUI iOS player - Spotify-powered catalogue - ApoloEngine / MPVKit playback
+    SwiftUI iOS player - Deezer music catalogue (development cutover) - ApoloEngine / MPVKit playback
   </p>
 
   <p>
@@ -45,9 +45,9 @@ Download the latest iOS `.ipa` from [Releases](https://github.com/Mosas123/Apoll
 
 ## Features
 
-- **Spotify-powered catalogue** for Home, Search, Explore, songs, albums, artists, playlists, likes, saves and follows; no account required.
+- **Deezer music catalogue (development cutover)** for Home, Search, Explore, songs, albums, artists, playlists, likes, saves and follows; no account required.
 - **Podcasts** with publisher RSS audio, YouTube fallback race, resumable progress, downloads and official show artwork.
-- **Song radio** that stays in the vibe of the song you start it from: a pool in three rings (same artist, similar artists, discoveries) from Spotify, Deezer and ListenBrainz, one artist-variety rule and an endless queue.
+- **Song radio** that stays in the vibe of the song you start it from: a pool in three rings (same artist, similar artists, discoveries) from Deezer and ListenBrainz, one artist-variety rule and an endless queue.
 - **Artwork & metadata pipeline** resolving Apple/Deezer 1000–1200 px covers, MusicBrainz genres, album artist inheritance and Unicode-safe matching, keeping rows, queue and player in sync.
 - **Import playlists** from Exportify/Soundiiz CSV into an editable local playlist.
 - **Hide explicit content** across Home, search, albums, playlists, artists and the local library.
@@ -91,9 +91,9 @@ The output is written to `build/Apollo.ipa`.
 
 ## Import Playlists
 
-Go to **Settings → Integrations → Import playlist** to import CSV files from [Exportify](https://exportify.app) (Spotify), Soundiiz, or any export with song title and artist columns. Apollo creates an editable local playlist, resolves Spotify Track URIs directly and matches the rest against its catalogue; nothing is uploaded.
+Go to **Settings → Integrations → Import playlist** to import a CSV with song title and artist columns. Album, duration and ISRC help identify recordings in Deezer; the file is read locally and metadata is queried against the catalogue.
 
-For Apple Music or YouTube Music, move the playlist to Spotify with a free transfer service first, then export it with Exportify. Exportify's "Export all" ZIP must be unzipped first — select one CSV per playlist.
+Export one CSV per playlist from your source service, unzipping any archive first. External audio URLs and identifiers are not trusted as playable tracks.
 
 ## Release 0.15.1 Highlights
 
@@ -110,7 +110,7 @@ See the full [0.15.1 release notes](docs/RELEASE_NOTES_0.15.1.md) for details.
 
 ## Known Limits
 
-- Spotify playlist covers max out at 640 px; Apollo uses a mosaic when at least two song covers are available.
+- Apollo uses a mosaic when at least two song covers are available.
 - SponsorBlock podcast skipping only applies when the audio carrier is YouTube; RSS ads use a different timeline.
 - Live radio artwork depends on the broadcaster's ICY/API metadata.
 

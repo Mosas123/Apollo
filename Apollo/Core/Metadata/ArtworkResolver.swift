@@ -6,7 +6,7 @@ import Foundation
 enum ArtworkSubject: Hashable, Sendable {
     case track(title: String, artist: String, album: String?, duration: Int?)
     case album(title: String, artist: String)
-    case artist(name: String, spotifyID: String?)
+    case artist(name: String, artistID: String?)
     case podcast(show: String)
 
     var cacheKey: String {
@@ -15,8 +15,8 @@ enum ArtworkSubject: Hashable, Sendable {
             return "track|\(TextMatch.normalizeTitle(title))|\(TextMatch.normalizeArtist(artist))|\(TextMatch.normalize(album ?? ""))|\(duration ?? 0)"
         case .album(let title, let artist):
             return "album|\(TextMatch.normalizeTitle(title))|\(TextMatch.normalizeArtist(artist))"
-        case .artist(let name, let spotifyID):
-            return "artist|\(TextMatch.normalizeArtist(name))|\(spotifyID ?? "")"
+        case .artist(let name, let artistID):
+            return "artist|\(TextMatch.normalizeArtist(name))|\(artistID ?? "")"
         case .podcast(let show):
             return "podcast|\(show.lowercased())"
         }
@@ -59,8 +59,8 @@ enum ArtworkResolver {
             url = artist.isEmpty
                 ? nil
                 : await MetadataResolver.albumArtwork(title: title, artist: artist)
-        case .artist(let name, let spotifyID):
-            url = await artistURL(name: name, spotifyID: spotifyID)
+        case .artist(let name, let artistID):
+            url = await artistURL(name: name, artistID: artistID)
         case .podcast(let show):
             url = await PodcastAudioResolver.shared.artwork(for: show)
         }
@@ -100,7 +100,7 @@ enum ArtworkResolver {
         return highRes(url)
     }
 
-    static func artistURL(name: String, spotifyID: String?) async -> URL? {
+    static func artistURL(name: String, artistID: String?) async -> URL? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let wanted = TextMatch.normalizeArtist(trimmed)
@@ -113,11 +113,11 @@ enum ArtworkResolver {
         }), let artwork = match.artworkURL {
             return highRes(artwork)
         }
-        if let spotifyID,
+        if let artistID,
            let resolved = await ArtistImageResolver.preferredImageURL(
                name: trimmed,
                youTubeURL: nil,
-               artistID: spotifyID,
+               artistID: artistID,
                referenceTracks: []
            ) {
             return highRes(resolved)

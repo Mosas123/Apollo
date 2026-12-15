@@ -6,7 +6,7 @@ struct PortableLibraryCSVChecks {
         let parser = PortableLibraryCSVImporter()
         let soundiiz = """
         title,artist,album,isrc,platform,trackId,duration,addedDate
-        "Hello, World","Artist ""A""","Album, One",US-AAA-23-00001,Spotify,track-1,201,2025-01-01
+        "Hello, World","Artist ""A""","Album, One",US-AAA-23-00001,RetiredService,track-1,201,2025-01-01
         Second Song,Another Artist,Other Album,US-AAA-23-00002,Qobuz,1099,180,2025-01-02
         """
         let first = try parser.parse(
@@ -33,13 +33,13 @@ struct PortableLibraryCSVChecks {
         precondition(first.sourceFileHash == again.sourceFileHash)
 
         let trackID = "123456789"
-        let exportify = """
+        let csv = """
         Platform;Track ID;Track Name;Artist Name(s);Album Name;ISRC
         Deezer;\(trackID);Blinding Lights;The Weeknd;After Hours;USUG11904206
         Deezer;\(trackID);Blinding Lights;The Weeknd;After Hours;USUG11904206
         """
         let second = try parser.parse(
-            data: Data(exportify.utf8), fileName: "Exportify.csv",
+            data: Data(csv.utf8), fileName: "Portable.csv",
             destinationAccountID: "profile-A"
         )
         precondition(second.rows.count == 2)

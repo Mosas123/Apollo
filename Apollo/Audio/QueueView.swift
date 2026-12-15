@@ -500,8 +500,7 @@ struct QueueView<ProgressSlider: View>: View {
             }
             let nextIndex = min(index, np.queueSongs.count - 1)
             np.queueIndex = nextIndex
-            // Handles Spotify catalogue ids instead of asking YouTube to
-            // resolve spotify:track:… as if it were a video.
+            // Handles canonical catalogue ids without treating them as video IDs.
             np.playCurrentSong(logContext: "queueRemove")
         } else {
             np.repairQueueIndex()

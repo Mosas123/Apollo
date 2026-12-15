@@ -24,8 +24,8 @@ ANCHORS = {
     "Apollo/Search/SearchViewModel.swift": ("fetchDeezerResults", "DeezerScreenComposition"),
     "Apollo/Home/HomeViewModel.swift": ("loadDeezer", "storeDeezerLocalSections"),
     "Apollo/Explore/ExploreViewModel.swift": ("fetchDeezer", "CatalogError.unsupported"),
-    "Apollo/Audio/PlaybackManager.swift": ("SpotifyCatalogID", "SpotifyAudioResolver"),
-    "Apollo/Services/DownloadManager.swift": ("SpotifyAudioResolver",),
+    "Apollo/Audio/PlaybackManager.swift": ("DeezerPlaybackBoundary.primaryRoute", "MusicPlaybackIdentity.isYouTube"),
+    "Apollo/Services/DownloadManager.swift": ("DeezerPlaybackBoundary.blocksLegacyPlayback", "MusicPlaybackIdentity.isExternal"),
     "Apollo/Core/LibrarySync/PlaylistImportService.swift": ("DeezerNativeTransport.sharedCatalogue", "DeezerLibraryTransactions.saveRecording"),
     "Apollo/Detail/AlbumDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
     "Apollo/Detail/ArtistDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
@@ -35,6 +35,24 @@ ANCHORS = {
 
 def git(*args):
     return subprocess.check_output(["git", *args])
+
+
+# Consolidated user-approved removal. These exact blobs are the only permitted
+# changes to the old guard reconstruction; unrelated gapless bytes remain checked.
+CLEANUP_BASE = "29a49d026a6c627d895f6fc2f66d50bac2f106fe"
+CLEANUP_PINNED = {
+    "Apollo/Audio/NowPlaying.swift": "c2629f80d00bcdc3c71aeb67aae4fc6c4977c163",
+    "Apollo/Audio/PlaybackManager.swift": "9302601f67a7aa52eab9c607be5e219a058bbfe5",
+    "Apollo/Audio/PlayerController/PlayerController.swift": "aed051aa448f3bd5ce520c21d24b6d086fb8b110",
+    "Apollo/Services/DownloadManager.swift": "e824f8ae441f1892d487f161bfa194412fc95270",
+}
+
+def historical_source(file):
+    if file in CLEANUP_PINNED:
+        actual = git("hash-object", file).decode().strip()
+        assert actual == CLEANUP_PINNED[file], f"Unexpected cleanup edit: {file}"
+        return git("show", CLEANUP_BASE + ":" + file)
+    return Path(file).read_bytes()
 
 def main():
     files = [p for p in git("ls-files", "-z", "--", "Apollo").decode().split("\0") if p.endswith(".swift")]
@@ -92,6 +110,62 @@ def main():
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
     )
     integration_files = {
+        ".github/workflows/station-policy-checks.yml",
+        "Apollo/Audio/Equalizer.swift",
+        "Apollo/Audio/QueueView.swift",
+        "Apollo/Brain/BrainFatigue.swift",
+        "Apollo/Catalog/Apple/AppleCatalogClient.swift",
+        "Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift",
+        "Apollo/Core/Metadata/ArtworkResolver.swift",
+        "Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift",
+        "Apollo/Core/Metadata/TextMatch.swift",
+        "Apollo/Core/Recommendations/TasteProfileStore.swift",
+        "Apollo/Database/DatabaseMigrations.swift",
+        "Apollo/Database/DatabaseService.swift",
+        "Apollo/Database/Entities/CatalogIdentityEntity.swift",
+        "Apollo/Radio/RadioCandidate.swift",
+        "Apollo/Radio/RadioFrontier.swift",
+        "Apollo/Radio/RadioSession.swift",
+        "Apollo/Radio/RadioSuggestions.swift",
+        "Apollo/Radio/RadioYouTubeSignal.swift",
+        "Apollo/Resources/en.lproj/Localizable.strings",
+        "Apollo/Resources/es.lproj/Localizable.strings",
+        "Apollo/Resources/fr.lproj/Localizable.strings",
+        "Apollo/Resources/pt-BR.lproj/Localizable.strings",
+        "Apollo/Resources/zh.lproj/Localizable.strings",
+        "Apollo/Settings/EqualizerView.swift",
+        "Apollo/Utilities/ArtworkQuality.swift",
+        "Apollo/Utilities/Notifications+App.swift",
+        "README.md",
+        "languages/en.json",
+        "languages/es.json",
+        "languages/fr.json",
+        "languages/pt-BR.json",
+        "languages/zh.json",
+        "scripts/deezer-d2-ui/ProjectionLab.swift",
+        "scripts/deezer-d5-library/LibraryTransactionsLab.swift",
+        "scripts/deezer-d5-screens/ExploreLegacyStubs.swift",
+        "tests/Brain/BrainChecks.swift",
+        "tests/Downloads/LocalAudioFilePolicyChecks.swift",
+        "tests/LibrarySync/MusicSyncPlannerChecks.swift",
+        "tests/Playback/QueueTerminalMetadataChecks.swift",
+        "Apollo/Audio/AudioProvider.swift",
+        "Apollo/Catalog/CatalogEnrichmentWorker.swift",
+        "Apollo/Catalog/Spotify/SpotifyAnonymousSession.swift",
+        "Apollo/Catalog/Spotify/SpotifyAudioResolver.swift",
+        "Apollo/Catalog/Spotify/SpotifyCatalogMapper.swift",
+        "Apollo/Catalog/Spotify/SpotifyPathfinderClient.swift",
+        "Apollo/Catalog/Spotify/SpotifyTOTP.swift",
+        "tests/Metadata/SpotifyCarrierCacheChecks.swift",
+        "tests/Metadata/SpotifyFallbackChecks.swift",
+        "tests/Metadata/SpotifyResolverA1Checks.swift",
+        "tests/Metadata/SpotifyResolverBaselineChecks.swift",
+        "tests/Metadata/SpotifyResolverProductionChecks.swift",
+        "tests/Metadata/SpotifySharedLookupChecks.swift",
+        "scripts/deezer-d3-routing/PlaybackBoundaryLab.swift",
+        "scripts/deezer-d4-library/LibraryIdentityLab.swift",
+        "scripts/deezer-d4-library/LibrarySnapshotLab.swift",
+        "scripts/deezer-d5-screens/NavigationLab.swift",
         "Apollo/ContentView.swift",
         "Apollo/ApolloApp.swift",
         "Apollo/Catalog/Deezer/DeezerCataloguePolicy.swift",
@@ -187,7 +261,7 @@ def main():
         ("        let asset = try handoff.consumePlaybackAsset(current:current,now:now)\n        try await loadOwnedCatalogueAsset(asset,current:current,now:now)\n    }\n\n    func loadOwnedCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset,\n                                 current: CatalogueAddonResolutionContext, now: Date) async throws {\n        guard ownedCatalogueAsset == nil, currentExternalID == nil else {\n            throw DeezerOwnedAudioError.alreadyConsumed\n        }\n        try asset.claimForRenderer(current:current,now:now)\n        ownedCatalogueAsset = asset", "        guard ownedCatalogueAsset == nil, currentExternalID == nil else {\n            throw DeezerOwnedAudioError.alreadyConsumed\n        }\n        let asset = try handoff.consumePlaybackAsset(current:current,now:now)\n        try asset.verifyForLoad(current:current,now:now)\n        ownedCatalogueAsset = asset"),
     ]
     for file in sorted(GAPLESS_PATHS):
-        current = Path(file).read_bytes()
+        current = historical_source(file)
         if file == "Apollo/Audio/NowPlaying.swift":
             raw = "        // The synthetic simulator queue has no remote artwork or metadata.\n        if DeezerOwnedEngineSmoke.isQueueRequested,\n           DeezerPlaybackBoundary.trackID(videoId) != nil {\n            artworkLoadTask?.cancel()\n            enrichTask?.cancel()\n            lastLoadedVideoId = videoId\n            return\n        }\n".encode()
             assert current.count(raw) == 1, "Unexpected synthetic artwork isolation change"
@@ -320,7 +394,7 @@ def main():
         ]
     }
     def before_detail_dispatch(file):
-        source = Path(file).read_text(encoding="utf-8")
+        source = historical_source(file).decode("utf-8")
         if file == "Apollo/Detail/AlbumDetailView.swift":
             for after, before, count in [
                 ("        let url = DeezerNavigation.shareURL(album.browseId,kind:.album) {\n            guard !album.browseId.contains(\":\") else { return nil }\n            return URL(string:\"https://music.youtube.com/browse/\\(album.browseId)\")\n        }", "        let url = SpotifyCatalogID.shareURL(for: album.browseId)\n            ?? URL(string: \"https://music.youtube.com/browse/\\(album.browseId)\")", 1),

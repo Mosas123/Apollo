@@ -77,7 +77,7 @@ enum SnapshotLabError: Error { case assertion }
                 try rejects(.oversized) { _ = try P.decode(Data(repeating:0,count:P.maxBytes+1)) }
             }
             try test("legacy tracks never silently migrate or alias") {
-                do { _ = try P.make(songs:[song("spotify:track:abc")],playlists:[],memberships:[]); throw SnapshotLabError.assertion }
+                do { _ = try P.make(songs:[song("retired:track:abc")],playlists:[],memberships:[]); throw SnapshotLabError.assertion }
                 catch DeezerLibraryIdentityError.invalidIdentity {}
                 try rejects(.invalidRow) { _ = try P.preview(snapshot(),existingCanonicalSongIDs:["addon:opaque"],existingPlaylistIDs:[]) }
             }

@@ -30,7 +30,7 @@ import Foundation
         }
         check("other provider share behavior stays unchanged") {
             var count = 0
-            let result = N.shareURL("spotify:album:abc",kind:.album) {
+            let result = N.shareURL("retired:album:abc",kind:.album) {
                 count += 1; return URL(string:"https://example.invalid")
             }
             return result?.host == "example.invalid" && count == 1
@@ -57,7 +57,7 @@ import Foundation
         }
         check("existing music routes unaffected") {
             !N.blocksItem(.song(song("AAAAAAAAAAA"))) &&
-            !N.blocksItem(.song(song("spotify:track:abc"))) &&
+            !N.blocksItem(.song(song("retired:track:abc"))) &&
             !N.blocksItem(.playlist(.init(id:"local-list",title:"List",author:nil,thumbnailUrl:nil,songCount:nil)))
         }
         check("main entry classifies canonical ID before legacy local lookup") {

@@ -80,7 +80,7 @@ enum LibraryLabError: Error { case assertion }
             try test("legacy or different canonical rows cannot be merged") {
                 let e = try evidence()
                 var old = try DeezerLibraryIdentity.songRow(from:e,now:now)
-                for id in ["spotify:track:abc","AAAAAAAAAAA","addon:opaque","deezer:track:10","deezer:track:09"] {
+                for id in ["retired:track:abc","AAAAAAAAAAA","addon:opaque","deezer:track:10","deezer:track:09"] {
                     old.id = id
                     try rejects(.conflictingStoredRow) { _ = try DeezerLibraryIdentity.songRow(from:e,existing:old,now:now) }
                 }
@@ -105,7 +105,7 @@ enum LibraryLabError: Error { case assertion }
             }
             try test("seed rejects noncanonical and negative duration") {
                 var row = try DeezerLibraryIdentity.songRow(from:evidence(),now:now)
-                for id in ["deezer:album:9","deezer:track:0","spotify:track:abc","addon:opaque"] {
+                for id in ["deezer:album:9","deezer:track:0","retired:track:abc","addon:opaque"] {
                     row.id = id
                     try rejects(.invalidIdentity) { _ = try DeezerLibraryIdentity.seed(from:row) }
                 }

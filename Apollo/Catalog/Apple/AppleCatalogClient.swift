@@ -1,8 +1,8 @@
 import Foundation
 
-/// iTunes/Apple catalogue lookup used only to enrich fields Spotify may omit:
+/// iTunes/Apple catalogue lookup used only to enrich missing catalogue fields:
 /// high-resolution artwork, genre and release date. It never provides audio and
-/// never replaces Spotify's artist list.
+/// never replaces the primary artist list.
 enum AppleCatalogEntity: String, Sendable {
     case song
     case album

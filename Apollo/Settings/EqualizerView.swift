@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// A Spotify-style equalizer: a line graph across 10 band frequencies whose
+/// A graphic equalizer: a line graph across 10 band frequencies whose
 /// points can be dragged up/down (±12 dB), plus a horizontal preset strip.
 struct EqualizerView: View {
     @Environment(\.settingsStore) private var settings

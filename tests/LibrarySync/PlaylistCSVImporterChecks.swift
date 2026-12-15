@@ -3,13 +3,13 @@ import Foundation
 @main
 struct PlaylistCSVImporterChecks {
     static func main() throws {
-        let exportify = """
+        let csv = """
         Track URI,Track Name,Artist Name(s),Album Name,Album Image URL,Track Duration (ms),Explicit?,ISRC
-        spotify:track:abc123,"Song, One","Artist A","Album One",https://i.scdn.co/image/a,234000,true,USABC1234567
-        https://open.spotify.com/track/def456,Song Two,Artist B,Album Two,,180500,false,
+        external:track:abc123,"Song, One","Artist A","Album One",https://example.invalid/image/a,234000,true,USABC1234567
+        https://example.invalid/track/def456,Song Two,Artist B,Album Two,,180500,false,
         """
         let file = try PlaylistCSVImporter().parse(
-            data: Data(exportify.utf8),
+            data: Data(csv.utf8),
             fileName: "My Mix.csv"
         )
         precondition(file.name == "My Mix")

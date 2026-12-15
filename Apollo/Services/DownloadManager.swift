@@ -429,16 +429,8 @@ extension DownloadManager {
             Log.downloadManager.error("Deezer catalogue playback is not enabled")
             return
         }
-        let song: SongItem
-        if SpotifyCatalogID.isSpotify(inputSong.videoId) {
-            guard let resolved = await SpotifyAudioResolver.shared.resolve(inputSong) else {
-                Log.downloadManager.error("No audio match for Spotify track \(inputSong.videoId)")
-                return
-            }
-            song = resolved
-        } else {
-            song = inputSong
-        }
+        let song = inputSong
+        guard MusicPlaybackIdentity.isYouTube(song.videoId) || MusicPlaybackIdentity.isExternal(song.videoId) || MusicPlaybackIdentity.isLegacyPencari(song.videoId) else { return }
         let videoId = song.videoId
         if case .downloading = downloads[videoId] {
             Log.downloadManager.debug("Download already in progress for \(videoId)")

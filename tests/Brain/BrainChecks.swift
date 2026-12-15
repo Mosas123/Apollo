@@ -41,7 +41,7 @@ struct BrainChecks {
 
     static func surfacesAreClassified() {
         precondition(BrainSurface.classify(context: "Quick picks play all", tabIndex: 0) == .home)
-        precondition(BrainSurface.classify(context: "spotify search", tabIndex: 2) == .search, "the label wins over the tab")
+        precondition(BrainSurface.classify(context: "catalogue search", tabIndex: 2) == .search, "the label wins over the tab")
         precondition(BrainSurface.classify(context: "Playing from album Data", tabIndex: 3) == .album)
         precondition(BrainSurface.classify(context: "Library songs shuffle", tabIndex: 0) == .library)
         precondition(BrainSurface.classify(context: "History play", tabIndex: 0) == .library)
@@ -372,12 +372,12 @@ struct BrainChecks {
         precondition(BrainFatigueMemory.fold("Tití Me Preguntó (Remix)") == "titi me pregunto")
         precondition(BrainFatigueMemory.fold("  HUMBLE.  [Explicit]") == "humble")
         precondition(BrainFatigueMemory.fold("") == "")
-        let spotify = BrainFatigueMemory.keys(id: "spotify:1", title: "Tití Me Preguntó", artist: "Bad Bunny")
+        let canonical = BrainFatigueMemory.keys(id: "deezer:track:1", title: "Tití Me Preguntó", artist: "Bad Bunny")
         let youtube = BrainFatigueMemory.keys(
             id: "yt123", title: "TITÍ ME PREGUNTÓ (Official Video)", artist: "Bad Bunny"
         )
-        precondition(spotify.count == 2 && spotify[0] == "spotify:1")
-        precondition(spotify[1] == youtube[1], "the same song from two sources meets by title and artist")
+        precondition(canonical.count == 2 && canonical[0] == "deezer:track:1")
+        precondition(canonical[1] == youtube[1], "the same song from two sources meets by title and artist")
         precondition(BrainFatigueMemory.keys(id: "", title: "", artist: "x").isEmpty)
 
         let items = ["a", "b", "c", "d", "e"]
@@ -404,9 +404,9 @@ struct BrainChecks {
         precondition(!blocks.toggleArtist(key: "", name: "nobody"), "no key, no block")
 
         // A song is blocked under every key, so another source's copy is too.
-        let spotify = BrainFatigueMemory.keys(id: "sp:1", title: "IA", artist: "Clarent")
+        let canonical = BrainFatigueMemory.keys(id: "deezer:track:1", title: "IA", artist: "Clarent")
         let youtube = BrainFatigueMemory.keys(id: "yt:9", title: "IA (Official Video)", artist: "Clarent")
-        precondition(blocks.toggleSong(keys: spotify, name: "IA — Clarent"))
+        precondition(blocks.toggleSong(keys: canonical, name: "IA — Clarent"))
         precondition(blocks.isSongBlocked(youtube), "the same song from YouTube is blocked too")
         precondition(blocks.blocks(artistKeys: ["clarent"], songKeys: youtube))
         precondition(!blocks.blocks(artistKeys: ["clarent"], songKeys: ["yt:other"]), "the artist's other songs stay")
@@ -418,7 +418,7 @@ struct BrainChecks {
 
         // Undo: toggling again unblocks, from any of the song's keys.
         precondition(!blocks.toggleSong(keys: youtube, name: "IA — Clarent"))
-        precondition(!blocks.isSongBlocked(spotify))
+        precondition(!blocks.isSongBlocked(canonical))
         precondition(!blocks.toggleArtist(key: "anuel aa", name: "Anuel AA"))
         precondition(blocks.isEmpty && blocks.blockedSongs.isEmpty && blocks.artistNames.isEmpty)
 

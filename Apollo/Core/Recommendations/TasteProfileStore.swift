@@ -3,7 +3,7 @@ import Foundation
 /// On-device taste profile learned from listening, likes and skips since the
 /// first use: artist and genre weights plus skip counts. Persisted locally (no
 /// account, nothing uploaded) so the app can suggest songs, artists and
-/// podcasts even when the AI is off — Apple Music / Spotify's learn-on-device
+/// podcasts even when the AI is off — a music player's learn-on-device
 /// idea.
 @MainActor
 final class TasteProfileStore {

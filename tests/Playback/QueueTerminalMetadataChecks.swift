@@ -12,7 +12,7 @@ struct QueueTerminalMetadataChecks {
         sut.artist = "Old artist"
         sut.albumTitle = "Old album"
         sut.publishedArtwork = ("previous", "old cover")
-        sut.queueSongs = [Row(videoId: "spotify:failed", title: "Failed", artists: [Artist(name: "New artist")], album: nil)]
+        sut.queueSongs = [Row(videoId: "deezer:track:42", title: "Failed", artists: [Artist(name: "New artist")], album: nil)]
         sut.hasFailedCatalogueSelection = true
         precondition(sut.displayTitle == "Failed")
         precondition(sut.displayArtist == "New artist")
@@ -20,11 +20,11 @@ struct QueueTerminalMetadataChecks {
         precondition(sut.currentMetadata?.artworkURL == nil)
         precondition(sut.currentMetadata?.source == nil)
         precondition(sut.metadataSnapshot(for: "previous") == nil)
-        precondition(sut.metadataSnapshot(for: "spotify:failed")?.videoId == "spotify:failed")
+        precondition(sut.metadataSnapshot(for: "deezer:track:42")?.videoId == "deezer:track:42")
         sut.hasFailedCatalogueSelection = false
         precondition(sut.displayTitle == "Previous")
         precondition(sut.metadataSnapshot(for: "previous")?.artworkURL == "old cover")
-        precondition(sut.metadataSnapshot(for: "spotify:failed") == nil)
+        precondition(sut.metadataSnapshot(for: "deezer:track:42") == nil)
         print("QUEUE_TERMINAL_METADATA_PASS cases=10")
     }
 }

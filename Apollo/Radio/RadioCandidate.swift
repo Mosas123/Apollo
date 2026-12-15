@@ -46,7 +46,7 @@ struct RadioCandidate: Equatable, Sendable {
 /// YouTube Music co-listening is a confirming signal only.
 enum RadioCoListeningPolicy {
     /// A co-listened song may join the pool only when its artist is the
-    /// seed's or one another source (Spotify, Deezer, ListenBrainz) already
+    /// seed's or one another source (Deezer, ListenBrainz) already
     /// links to the seed. Songs already in the pool are always marked.
     static func isLinked(_ artist: String, seedArtist: String, linkedArtists: Set<String>) -> Bool {
         guard !artist.isEmpty else { return false }
@@ -97,7 +97,7 @@ enum RadioArtistCredits {
 
 /// Vibe score of a candidate: ring base, a small decay by rank inside its
 /// source, and a bonus when several independent sources link its artist to
-/// the seed (Spotify, Deezer, ListenBrainz…).
+/// the seed (Deezer, ListenBrainz…).
 enum RadioVibePolicy {
     static let consensusStep = 0.07
     static let consensusCap = 0.21

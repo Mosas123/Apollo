@@ -25,6 +25,7 @@ enum TransactionLabError: Error { case assertion(String) }
         m.registerMigration("v10",migrate:DatabaseMigrations.v10)
         m.registerMigration("v11",migrate:DatabaseMigrations.v11)
         m.registerMigration("v12",migrate:DatabaseMigrations.v12)
+        m.registerMigration("v13",migrate:DatabaseMigrations.v13)
         try m.migrate(queue)
         return queue
     }
@@ -58,7 +59,7 @@ enum TransactionLabError: Error { case assertion(String) }
     }
     static func main() {
         do {
-            try test("actual schema v1-v12 restore and ordered membership") {
+            try test("actual schema v1-v13 restore and ordered membership") {
                 let q = try database()
                 let r = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
                 try check(r.insertedSongs == 2 && r.insertedPlaylists == 1 && r.insertedMemberships == 2,"counts")
@@ -71,6 +72,17 @@ enum TransactionLabError: Error { case assertion(String) }
                     try check(ids == ["deezer:track:9","deezer:track:10"],"order")
                 }
             }
+            try test("identity cache rebuild preserves existing library rows") {
+                let q = try database()
+                try q.write { db in
+                    try existing("deezer:track:9").insert(db)
+                    try db.execute(sql:"ALTER TABLE catalog_identity ADD COLUMN retired_provider_id TEXT")
+                    try DatabaseMigrations.v13(db)
+                    let columns = try db.columns(in:"catalog_identity").map(\.name)
+                    try check(!columns.contains("retired_provider_id") && columns.contains("updated_at"),"clean schema")
+                    try check(try SongEntity.fetchOne(db,key:"deezer:track:9") != nil,"library untouched")
+                }
+            }
             try test("repeated restoration is a no-op") {
                 let q = try database()
                 _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
@@ -79,7 +91,7 @@ enum TransactionLabError: Error { case assertion(String) }
             }
             try test("existing canonical and unrelated songs unchanged") {
                 let q = try database()
-                let a = existing("deezer:track:9"), b = existing("spotify:track:abc")
+                let a = existing("deezer:track:9"), b = existing("retired:track:abc")
                 try q.write { db in try a.insert(db); try b.insert(db) }
                 _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
                 try q.read { db in
@@ -179,7 +191,7 @@ enum TransactionLabError: Error { case assertion(String) }
             try test("selected song only excludes unrelated songs and collections") {
                 let q = try database()
                 _ = try q.write { try DeezerLibraryTransactions.restore(snapshot(),in:$0,now:now) }
-                try q.write { try existing("spotify:track:abc").insert($0) }
+                try q.write { try existing("retired:track:abc").insert($0) }
                 let data = try q.read { try DeezerLibraryExport.data(songIDs:["deezer:track:9"],playlistIDs:[],in:$0) }
                 let s = try DeezerLibrarySnapshotPolicy.decode(data)
                 try check(s.songs.map(\.id) == ["deezer:track:9"] && s.playlists.isEmpty && s.memberships.isEmpty,"scope")
@@ -236,7 +248,7 @@ enum TransactionLabError: Error { case assertion(String) }
                 do { _ = try q.read { try DeezerLibraryExport.data(songIDs:["deezer:track:9"],playlistIDs:[],in:$0) }
                     throw TransactionLabError.assertion("episode")
                 } catch DeezerLibraryIdentityError.invalidIdentity {}
-                for id in ["deezer:track:09","spotify:track:abc","AAAAAAAAAAA"] {
+                for id in ["deezer:track:09","retired:track:abc","AAAAAAAAAAA"] {
                     do { _ = try q.read { try DeezerLibraryExport.data(songIDs:[id],playlistIDs:[],in:$0) }
                         throw TransactionLabError.assertion("malformed")
                     } catch DeezerLibraryExportError.invalidSelection {}
@@ -297,7 +309,7 @@ enum TransactionLabError: Error { case assertion(String) }
             }
             try test("positive actions require exact evidence and canonical identity") {
                 let q = try database(), e = try evidence()
-                for (key,ev) in [("deezer:track:9",nil as DeezerRecordingEvidence?),("deezer:track:10",e),("spotify:track:9",e)] {
+                for (key,ev) in [("deezer:track:9",nil as DeezerRecordingEvidence?),("deezer:track:10",e),("retired:track:9",e)] {
                     do {
                         _ = try q.write { try DeezerLibraryTransactions.apply(.favorite(true),key:key,evidence:ev,in:$0,now:now) }
                         throw TransactionLabError.assertion("accepted")

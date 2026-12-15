@@ -43,8 +43,8 @@ func expectInvalid(_ run: () throws -> Void) throws {
                 try check(a.year == 2025 && !a.isAudiobook && p.author == "Curator", "metadata")
             }
             try test("mixed or foreign source rejected") {
-                try expectInvalid { _ = try DeezerCatalogueUIMapper.song(from: track(source: .spotify)) }
-                try expectInvalid { _ = try DeezerCatalogueUIMapper.song(from: track(id: "spotify:track:42")) }
+                try expectInvalid { _ = try DeezerCatalogueUIMapper.song(from: track(source: .apple)) }
+                try expectInvalid { _ = try DeezerCatalogueUIMapper.song(from: track(id: "other:track:42")) }
             }
             try test("wrong entity types and malformed IDs rejected") {
                 for id in ["deezer:album:42","deezer:track:0","deezer:track:01","deezer:track:9223372036854775808","deezer:track:42:1"] {

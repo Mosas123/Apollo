@@ -8,7 +8,6 @@ on:
       - "tests/Brain/**"
       - "scripts/test-brain.sh"
       - "Apollo/Core/Metadata/TextMatch.swift"
-      - "Apollo/Catalog/Spotify/SpotifyAudioResolver.swift"
       - "tests/Metadata/AudioCarrierMatchChecks.swift"
       - "scripts/test-audio-match.sh"
       - "ApolloTube/ApolloTube/Sync/ArtistCredits.swift"

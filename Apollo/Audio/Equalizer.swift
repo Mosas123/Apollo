@@ -10,7 +10,7 @@ import Foundation
 /// A fixed set of 10 band center frequencies used by the equalizer.
 let equalizerFrequencies: [Double] = [60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000]
 
-/// Gain bounds in dB, matching Spotify's ±12 dB range.
+/// Gain bounds in dB, matching standard's ±12 dB range.
 let equalizerMinGain: Double = -12
 let equalizerMaxGain: Double = 12
 

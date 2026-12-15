@@ -1262,7 +1262,7 @@ final class RadioSession {
         let session = generation
         stats.youTube = .waiting
         Task {
-            // A Spotify seed gets its YouTube carrier while it starts playing.
+            // Wait briefly for an available video identity.
             var videoID: String?
             for _ in 0..<12 {
                 guard session == generation, isActive else { return }

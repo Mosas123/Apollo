@@ -1792,20 +1792,7 @@ actor PlaybackManager {
         for (offsetIndex, song) in upcomingSongs.enumerated() {
             guard !Task.isCancelled else { return }
             guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { continue }
-            let resolvedId: String
-            if SpotifyCatalogID.isSpotify(song.videoId) {
-                let cached = await MainActor.run { SpotifyAudioResolver.shared.cached(song.videoId) }
-                if let cached {
-                    resolvedId = cached.videoId
-                } else {
-                    guard let resolved = await SpotifyAudioResolver.shared.resolve(song) else {
-                        continue
-                    }
-                    resolvedId = resolved.videoId
-                }
-            } else {
-                resolvedId = song.videoId
-            }
+            let resolvedId = song.videoId
             let stillOwned = await MainActor.run {
                 PlaybackPrefetchPolicy.ownsSelection(
                     expectedID: videoId, expectedGeneration: selection.1,
@@ -2896,13 +2883,13 @@ actor PlaybackManager {
     }
 
     /// Lightly warms top visible Search songs without hitting lossless add-on `/stream`
-    /// endpoints (preserves TorBox/addon cache politeness while eliminating cold Spotify/YouTube/JioSaavn delays on tap).
+    /// endpoints (preserves TorBox/addon cache politeness while eliminating cold YouTube/JioSaavn delays on tap).
     func warmSearchCandidates(_ songs: [SongItem]) async {
         await warmCandidateList(songs, includeAddonAAC: false, warmAllStreams: false, maxStreamWarms: 3)
     }
 
-    /// Warms top visible Home screen songs: resolves Spotify IDs for the first
-    /// 8 tracks and pre-warms 320 kbps sources (plus local `.m4a` pre-buffers)
+    /// Warms up to 8 visible Home tracks and pre-warms 320 kbps sources
+    /// (plus local `.m4a` pre-buffers)
     /// when High mode is active so first cold Home taps start directly in High.
     func warmHomeCandidates(_ songs: [SongItem]) async {
         let mode = SettingsStore.shared.activeStreamingMode
@@ -2924,13 +2911,10 @@ actor PlaybackManager {
         let tailSongs = Array(topSongs.dropFirst(4))
 
         // Always warm #1-#4 first so top visible cards never wait behind #5-#8;
-        // #5-#8 run Spotify ID lookup only (Search) or full stream warm (Home High).
+        // #5-#8 are warmed only when full stream warming is enabled.
         let tailTask = Task<[(String, PlaybackResult)?], Never> { [self] in
             guard !tailSongs.isEmpty else { return [] }
-            if !warmAllStreams {
-                await self.warmSpotifyOnly(tailSongs)
-                return []
-            }
+            guard warmAllStreams else { return [] }
             return await self.warmStreamSlice(tailSongs, includeAddonAAC: includeAddonAAC)
         }
 
@@ -2953,9 +2937,9 @@ actor PlaybackManager {
         await withTaskGroup(of: (Int, (String, PlaybackResult)?).self) { group in
             for (index, song) in songs.enumerated() {
                 group.addTask {
-                    guard let resolved = await Self.resolveSpotifyCandidate(song),
-                          !Task.isCancelled,
-                          allowLossyWarm else { return (index, nil) }
+                    guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:song.videoId,catalogueID:song.catalogID),
+                          !Task.isCancelled, allowLossyWarm else { return (index,nil) }
+                    let resolved = song
                     guard let lossy = await self.warmHeadStreams(
                         for: resolved,
                         includeAddonAAC: includeAddonAAC
@@ -2971,27 +2955,7 @@ actor PlaybackManager {
         return results
     }
 
-    private func warmSpotifyOnly(_ songs: [SongItem]) async {
-        guard !songs.isEmpty else { return }
-        await withTaskGroup(of: Void.self) { group in
-            for song in songs {
-                group.addTask {
-                    _ = await Self.resolveSpotifyCandidate(song)
-                }
-            }
-        }
-    }
-
-    private nonisolated static func resolveSpotifyCandidate(_ song: SongItem) async -> SongItem? {
-        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { return nil }
-        guard SpotifyCatalogID.isSpotify(song.videoId) else { return song }
-        if let cached = await MainActor.run(body: {
-            SpotifyAudioResolver.shared.cached(song.videoId)
-        }) {
-            return cached
-        }
-        return await SpotifyAudioResolver.shared.resolve(song)
-    }
+    // Stream warming accepts only existing carrier rows.
 
     private func warmHeadStreams(
         for song: SongItem,
@@ -3199,19 +3163,8 @@ actor PlaybackManager {
             }
             return try await resolveAudius(videoId: videoId, song: song)
         }
-        if SpotifyCatalogID.isSpotify(videoId) {
-            guard let sourceSong = await songForResolve(videoId, fallback: song),
-                  let resolved = await SpotifyAudioResolver.shared.resolve(sourceSong) else {
-                throw MusicCatalogError.unavailableTrack
-            }
-            return try await resolve(
-                videoId: resolved.videoId,
-                preferredFormat: preferredFormat,
-                forDownload: forDownload,
-                downloadQuality: downloadQuality,
-                song: resolved
-            )
-        }
+        // Unknown qualified IDs are not video IDs.
+        guard MusicPlaybackIdentity.isYouTube(videoId) else { throw MusicCatalogError.unavailableTrack }
         if !forDownload, preferredFormat == nil, let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)) {
             return cached
         }

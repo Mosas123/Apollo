@@ -51,7 +51,7 @@ private struct DeezerStationSnapshot: Sendable {
 }
 
 /// Reuse the typed public catalogue, its exact endpoint scope and shared cache.
-/// No Spotify fallback and no direct unscoped Deezer requests.
+/// No alternate catalogue fallback and no direct unscoped Deezer requests.
 private struct DeezerStationSource: Sendable {
     func snapshot(artistID: String) async throws -> DeezerStationSnapshot {
         guard let client = DeezerNativeTransport.sharedCatalogue,

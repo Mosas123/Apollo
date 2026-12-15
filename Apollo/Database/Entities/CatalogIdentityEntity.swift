@@ -15,7 +15,6 @@ struct CatalogIdentityEntity: Codable, Hashable, FetchableRecord, PersistableRec
     var artworkURL: String?
     var genre: String?
     var releaseDate: String?
-    var spotifyID: String?
     var youtubeID: String?
     var updatedAt: Date
 
@@ -28,7 +27,6 @@ struct CatalogIdentityEntity: Codable, Hashable, FetchableRecord, PersistableRec
         case durationMS = "duration_ms"
         case artworkURL = "artwork_url"
         case releaseDate = "release_date"
-        case spotifyID = "spotify_id"
         case youtubeID = "youtube_id"
         case updatedAt = "updated_at"
     }

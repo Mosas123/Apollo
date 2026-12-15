@@ -298,13 +298,11 @@ enum DatabaseMigrations {
                 t.column("artwork_url", .text)
                 t.column("genre", .text)
                 t.column("release_date", .text)
-                t.column("spotify_id", .text)
                 t.column("youtube_id", .text)
                 t.column("updated_at", .text).notNull()
             }
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_catalog_identity_isrc ON catalog_identity(isrc)")
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_catalog_identity_mbid ON catalog_identity(mbid)")
-            try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_catalog_identity_spotify ON catalog_identity(spotify_id)")
             try db.execute(sql: "CREATE INDEX IF NOT EXISTS idx_catalog_identity_youtube ON catalog_identity(youtube_id)")
         }
     }
@@ -341,4 +339,13 @@ enum DatabaseMigrations {
             try db.execute(sql: DatabaseSchema.addSongExplicitColumn)
         }
     }
+
+    // Derived identity cache only; no library, settings or downloaded files.
+    static let v13: @Sendable (Database) throws -> Void = logged("v13") { db in
+        if try db.tableExists("catalog_identity") {
+            try db.drop(table:"catalog_identity")
+        }
+        try v10(db)
+    }
+
 }

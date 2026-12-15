@@ -3,7 +3,6 @@ import Foundation
 /// A provider-independent catalogue object. Playback never uses these ids
 /// directly: an audio provider resolves them to a stream later.
 enum CatalogSource: String, Codable, Hashable, Sendable {
-    case spotify
     case deezer
     case youtube
     case addon
@@ -114,7 +113,7 @@ extension CatalogError: LocalizedError {
         case .authentication:
             return "The catalogue session expired. Try again."
         case .graphQL:
-            return "Spotify is not responding right now. Try again."
+            return "The music catalogue is not responding right now. Try again."
         }
     }
 }

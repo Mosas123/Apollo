@@ -9,7 +9,7 @@ struct MusicBrainzTagCandidate: Hashable, Sendable {
 
 enum MusicBrainzTagPolicy {
     static let ignored: Set<String> = [
-        "seen live", "favorite", "favourites", "spotify", "owned",
+        "seen live", "favorite", "favourites", "owned",
         "albums i own", "under 2000 listeners"
     ]
 
