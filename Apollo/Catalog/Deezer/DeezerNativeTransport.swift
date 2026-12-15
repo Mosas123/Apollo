@@ -52,8 +52,22 @@ enum DeezerNativeEndpoint: String, CaseIterable, Hashable, Sendable {
 }
 
 enum DeezerNativeTransportPolicy {
-    // Empty until documented provider scope is established. No runtime override.
+    // Shipping scope remains empty until documented provider approval.
     static let approvedEndpoints: Set<DeezerNativeEndpoint> = []
+
+    // Explicit private development build only, after applicable terms have
+    // been accepted and the intended development access is permitted.
+    // These are candidate public read-only music routes, NOT a grant of access.
+    static let publicDevelopmentEndpoints: Set<DeezerNativeEndpoint> = [
+        .searchTracks, .searchAlbums, .searchArtists, .searchPlaylists,
+        .trackDetail, .albumDetail, .artistDetail, .playlistDetail,
+        .isrcLookup, .upcLookup,
+        .chartTracks, .chartAlbums, .chartArtists, .chartPlaylists,
+        .genres, .genreDetail, .genreArtists,
+        .editorials, .editorialSelection, .editorialReleases, .editorialCharts,
+        .artistTop, .artistAlbums, .artistRelated, .artistPlaylists,
+        .albumTracks, .playlistTracks
+    ]
 
     static func validateScope(_ request: URLRequest, allowed: Set<DeezerNativeEndpoint>) throws {
         try validate(request)
@@ -132,15 +146,48 @@ private final class DeezerNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 enum DeezerNativeTransport {
-    /// No configurable bypass. A future provider-approved scope may contain
-    /// a subset of routes; every actual request must still pass that scope.
+    /// The existing app root uses this factory. The explicit private
+    /// development build never changes the shipping approval or audio gates.
     static func liveExchange() throws -> DeezerTrackHTTPClient.Exchange {
+        #if DEBUG && DEEZER_PUBLIC_METADATA_DEVELOPMENT
+        let allowed = DeezerNativeTransportPolicy.publicDevelopmentEndpoints
+        #else
         let allowed = DeezerNativeTransportPolicy.approvedEndpoints
+        #endif
         guard !allowed.isEmpty else { throw CatalogError.unsupported }
+        let scope = ScopedExchange(allowed:allowed)
         return { request in
+            try await scope.send(request)
+        }
+    }
+
+    /// Retain a session-wide refusal. A denial is not an invitation to retry
+    /// through another identity, URL, provider, or transport.
+    private actor ScopedExchange {
+        let allowed: Set<DeezerNativeEndpoint>
+        private var stopped = false
+
+        init(allowed: Set<DeezerNativeEndpoint>) { self.allowed = allowed }
+
+        func send(_ request: URLRequest) async throws -> DeezerHTTPPayload {
+            guard !stopped else { throw CatalogError.unsupported }
             try DeezerNativeTransportPolicy.validateScope(request,allowed:allowed)
             try Task.checkCancellation()
-            return try await perform(request)
+            do {
+                let payload = try await DeezerNativeTransport.perform(request)
+                if let json = try? JSONSerialization.jsonObject(with:payload.body) as? [String:Any],
+                   let error = json["error"] as? [String:Any],
+                   let code = error["code"] as? Int,
+                   [4, 200, 300].contains(code) {
+                    stopped = true
+                    throw CatalogError.unsupported
+                }
+                guard !stopped else { throw CatalogError.unsupported }
+                return payload
+            } catch DeezerHTTPError.http(let status) where [401,403,429].contains(status) {
+                stopped = true
+                throw DeezerHTTPError.http(status)
+            }
         }
     }
 
