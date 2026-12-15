@@ -482,11 +482,5 @@ public enum StreamFallback: Sendable {
         throw StreamError.noStreamUrl
     }
 
-    /// mpv EDL for separate DASH tracks.
-    public static func combineVideoAndAudio(videoURL: String, audioURL: String, duration: Int?) -> String {
-        let lengthParam = duration.map { ",length=\($0)" } ?? ""
-        let video = "%\(videoURL.utf8.count)%\(videoURL)\(lengthParam)"
-        let audio = "%\(audioURL.utf8.count)%\(audioURL)\(lengthParam)"
-        return "edl://!new_stream;!no_clip;!no_chapters;\(video);!new_stream;!no_clip;!no_chapters;\(audio)"
-    }
+
 }

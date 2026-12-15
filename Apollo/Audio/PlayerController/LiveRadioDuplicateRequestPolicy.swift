@@ -8,7 +8,6 @@ enum LiveRadioDuplicateRequestPolicy {
         var stationID: String?
         var streamURL: URL?
         var apoloActive: Bool
-        var apoloRadioEnabled: Bool
         var isLoadingOrPlaying: Bool
         var desiredPlaying: Bool
         var isInterrupted: Bool
@@ -17,12 +16,9 @@ enum LiveRadioDuplicateRequestPolicy {
     static func shouldSuppress(
         requestedID: String?,
         requestedURL: URL,
-        bypassApolo: Bool,
         active: ActiveSession
     ) -> Bool {
-        guard !bypassApolo,
-              active.apoloRadioEnabled,
-              active.apoloActive,
+        guard active.apoloActive,
               active.isLoadingOrPlaying,
               active.desiredPlaying,
               !active.isInterrupted,

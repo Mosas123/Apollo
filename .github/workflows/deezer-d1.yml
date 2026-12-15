@@ -147,6 +147,8 @@ jobs:
         run: '"$RUNNER_TEMP/deezer-adapter"'
       - name: Audit all application sources, resources and active build configuration
         run: python3 scripts/deezer-d1-audit/zero_retired_catalogue.py
+      - name: Audit audio-only source graph
+        run: python3 scripts/deezer-d1-audit/audio_only.py
       - name: Audit working branch integration and S5 isolation
         run: python3 scripts/deezer-d1-audit/inventory.py
       - name: Compile standalone catalogue identity lab

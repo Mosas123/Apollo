@@ -230,6 +230,9 @@ if [ ! -d "$DD_APP_PATH" ]; then
 fi
 
 # S9.3.8 integration validation: compile/link the app, never package it.
+# Inspect the actual linked app before signing/packaging or compile-only exit.
+(cd "$WORKING_LOCATION" && python3 scripts/deezer-d1-audit/audio_only.py "$DD_APP_PATH")
+
 if [ "${APOLLO_COMPILE_ONLY:-0}" = "1" ]; then
     echo "APOLLO_INTEGRATION_COMPILE_PASS"
     exit 0

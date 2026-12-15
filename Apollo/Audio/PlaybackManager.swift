@@ -419,7 +419,6 @@ actor PlaybackManager {
     /// so retry a few times before giving up; a missing successor turns the
     /// next EOF into a reload.
     private func scheduleGaplessPrepare(after videoId: String) {
-        guard SettingsStore.shared.apoloBetaEnabled else { return }
         gaplessPrepareTask?.cancel()
         gaplessPrepareTask = Task { [weak self] in
             guard let self else { return }
@@ -1381,7 +1380,7 @@ actor PlaybackManager {
 
     /// Cheap reachability check: Range request, 200/206, audio-ish content type.
     /// Verifies the stream and returns the **final** URL (after redirects), so
-    /// mpv doesn't pay the 307/302 hop again when playback starts.
+    /// the renderer doesn't pay the 307/302 hop again when playback starts.
     private static func verifiedStreamURL(_ urlString: String) async -> URL? {
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
@@ -2823,7 +2822,11 @@ actor PlaybackManager {
         let playbackURL = prebufferedURL?.absoluteString
             ?? proxyInfo?.url.absoluteString
             ?? audioResult.streamUrl
-        let bypassApoloForExtensionlessM4A = prebufferedURL == nil && needsLocalM4A
+        // An extensionless source that requires staging must not be sent
+        // to a different decoder when staging fails.
+        if prebufferedURL == nil, needsLocalM4A, proxyInfo == nil {
+            throw MusicCatalogError.unavailableTrack
+        }
         PlaybackPerf.step(
             generation: intentGeneration,
             "dispatchToPlayerController",
@@ -2845,7 +2848,6 @@ actor PlaybackManager {
             thumbnailUrl: queueSong?.thumbnailUrl,
             losslessLabel: Self.losslessLabel(audioResult),
             qualityLabel: Self.qualityLabel(audioResult),
-            bypassApolo: bypassApoloForExtensionlessM4A,
             intentGeneration: intentGeneration,
             sourceMIMEType: audioResult.mimeType,
             isAtmos: audioResult.audioQuality.lowercased().contains("atmos"),
@@ -2868,16 +2870,9 @@ actor PlaybackManager {
             np.currentResult = audioResult
         }
         scheduleGaplessPrepare(after: videoId)
-        let rowType = queueSong?.musicVideoType
-        Task {
-            await publishVideoAvailability(
-                // Video mode still belongs to the user's original YouTube ID.
-                // Only the audio stream is substituted with its album recording.
-                result: result,
-                videoId: videoId,
-                rowType: rowType,
-                intentGeneration: intentGeneration
-            )
+        await MainActor.run {
+            guard NowPlaying.shared.playbackGeneration == intentGeneration else { return }
+            NowPlaying.shared.updateVideoAvailability(musicVideoType: result.musicVideoType ?? queueSong?.musicVideoType)
         }
         return audioResult
     }
@@ -3055,78 +3050,6 @@ actor PlaybackManager {
             }
         }
         return song
-    }
-
-    /// Publishes video availability for a resolve result. The row type wins
-    /// (resolve responses often omit it); unknown rows fall back to an
-    /// authoritative lookup inside the shared availability check.
-    private func publishVideoAvailability(
-        result: PlaybackResult,
-        videoId: String,
-        rowType: String?,
-        intentGeneration: Int
-    ) async {
-        guard await isCurrentIntent(intentGeneration) else { return }
-        let type = result.musicVideoType ?? rowType
-        let hasVideo = await VideoAvailability.shared.hasVideo(
-            videoId: videoId, rowType: rowType, result: result, using: InnerTubeClient.apolloShared
-        )
-        await MainActor.run {
-            guard NowPlaying.shared.playbackGeneration == intentGeneration else { return }
-            NowPlaying.shared.updateVideoAvailability(musicVideoType: type, hasVideo: hasVideo)
-        }
-    }
-
-    /// Resolves a playable video stream URL for video mode. Prefers a muxed
-    /// (audio+video) stream; when the video offers none, falls back to an EDL
-    /// that combines a DASH video-only stream with a separate audio stream.
-    func resolveVideoStream(videoId: String) async throws -> String {
-        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId) else { throw MusicCatalogError.unavailableTrack }
-        var request = StreamResolveRequest(videoId: videoId)
-        request.options.audioQuality = SettingsStore.shared.effectiveAudioQuality
-        switch try await StreamFallback.resolveVideo(
-            request,
-            using: InnerTubeClient.apolloShared,
-            providers: .apolloLive
-        ) {
-        case .muxed(let url):
-            return url
-        case .split(let videoURL, let audioURL, let duration):
-            return StreamFallback.combineVideoAndAudio(
-                videoURL: videoURL,
-                audioURL: audioURL,
-                duration: duration
-            )
-        case .hls(let url):
-            return url
-        }
-    }
-
-    /// Returns the muxed/video stream URL for video mode, preferring the cached one.
-    func resolveMuxedURL(videoId: String) async throws -> String {
-        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId) else { throw MusicCatalogError.unavailableTrack }
-        if let cached = await StreamCache.shared.get(videoId: videoId, context: StreamCache.Context(audioQuality: SettingsStore.shared.effectiveAudioQuality, sessionScope: await InnerTubeClient.apolloShared.streamSessionSnapshot().scope)),
-           let muxed = cached.muxedStreamUrl {
-            return muxed
-        }
-        return try await resolveVideoStream(videoId: videoId)
-    }
-
-    func resolveVideoOnlyURL(videoId: String) async throws -> String {
-        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: videoId) else { throw MusicCatalogError.unavailableTrack }
-        let request = StreamResolveRequest(videoId: videoId)
-        switch try await StreamFallback.resolveVideo(
-            request,
-            using: InnerTubeClient.apolloShared,
-            providers: .apolloLive
-        ) {
-        case .muxed(let url):
-            return url
-        case .split(let videoURL, _, _):
-            return videoURL
-        case .hls(let url):
-            return url
-        }
     }
 
     /// Stable per-launch session id for PoToken minting.

@@ -20,7 +20,6 @@ struct QueueView<ProgressSlider: View>: View {
     @Binding var isEditingSlider: Bool
     let pendingRoute: Binding<DetailRoute?>
     @ViewBuilder var progressSlider: () -> ProgressSlider
-    var isVideoMode: Bool = false
 
     @State private var showSongMenu = false
 
@@ -37,12 +36,7 @@ struct QueueView<ProgressSlider: View>: View {
                       isHorizontal,
                       value.translation.width > 80 else { return }
                 withAnimation(.easeInOut(duration: 0.3)) {
-                    if isVideoMode {
-                        np.isVideoMode = false
-                        showQueue = false
-                    } else {
-                        showQueue = false
-                    }
+                    showQueue = false
                 }
             }
     }
@@ -51,11 +45,9 @@ struct QueueView<ProgressSlider: View>: View {
 
     private var queueContent: some View {
         VStack(spacing: 0) {
-            if !isVideoMode {
-                queueHeader
-                    .padding(.horizontal, 20)
-                playbackPillsRow
-            }
+            queueHeader
+                .padding(.horizontal, 20)
+            playbackPillsRow
 
             queueListHeaderRow
 
@@ -100,9 +92,11 @@ struct QueueView<ProgressSlider: View>: View {
                 }
             }
 
-            if isVideoMode {
-                playbackPillsRow
-                PlayerTransportAirPlayFooter(
+            VStack(spacing: 16) {
+                progressSlider()
+                    .padding(.top, 16)
+
+                PlaybackControlsRow(
                     isPlaying: np.isPlaying,
                     hasPrevious: np.hasPrevious,
                     hasNext: np.hasNext,
@@ -110,28 +104,14 @@ struct QueueView<ProgressSlider: View>: View {
                     onPlayPause: { player.togglePlayPause() },
                     onNext: { np.playNext() }
                 )
-            } else {
-                VStack(spacing: 16) {
-                    progressSlider()
-                        .padding(.top, 16)
+                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: np.isPlaying)
 
-                    PlaybackControlsRow(
-                        isPlaying: np.isPlaying,
-                        hasPrevious: np.hasPrevious,
-                        hasNext: np.hasNext,
-                        onPrevious: { np.playPrevious() },
-                        onPlayPause: { player.togglePlayPause() },
-                        onNext: { np.playNext() }
-                    )
-                    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: np.isPlaying)
-
-                    SecondaryActionsRow(
-                        showQueue: $showQueue,
-                        isRepeatOn: $isRepeatOn
-                    )
-                }
-                .padding(.bottom, 16)
+                SecondaryActionsRow(
+                    showQueue: $showQueue,
+                    isRepeatOn: $isRepeatOn
+                )
             }
+            .padding(.bottom, 16)
         }
     }
 

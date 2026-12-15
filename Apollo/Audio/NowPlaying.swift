@@ -37,7 +37,7 @@ enum PlaybackKind: Sendable {
     case radio
 }
 
-/// Real-time station state, independent of finite song progress or mpv/Apolo.
+/// Real-time station state, independent of finite song progress or ApoloEngine.
 enum RadioPlaybackStatus: Equatable, Sendable {
     case connecting
     case live
@@ -90,7 +90,7 @@ final class NowPlaying {
     private var displayedArtworkVideoId: String?
     var isPlaying = false
     /// Displays the actual engine, including automatic beta fallback.
-    var activePlaybackEngine = "MPVKit"
+    var activePlaybackEngine = "ApoloEngine"
     /// True while the current stream is lossless (FLAC / Qobuz CD). Drives the
     /// player's "Lossless" badge.
     var isLosslessStream = false
@@ -129,9 +129,6 @@ final class NowPlaying {
     var isShuffleOn = false
     var isRepeatOn = false
 
-    var hasVideo: Bool = false
-    var isVideoMode: Bool = false
-    var isVideoReady: Bool = false
     var musicVideoType: String?
 
     /// True while the queue is an AI "Surprise me" session; the AI refills the
@@ -203,7 +200,7 @@ final class NowPlaying {
     private var pendingResumePosition: TimeInterval?
     private var pendingResumeAt: Date?
     /// Short-lived position from a failed Apolo stream, used only if a fresh
-    /// resolution for the same track is needed after the mpv fallback.
+    /// resolution for the same track is needed after a playback failure.
     @ObservationIgnored private var interruptedPlayback: InterruptedPlaybackPosition?
     /// An episode resume request is tied to the queue intent, not a fixed
     /// timer or the player ID (which is assigned before audio is ready).
@@ -225,7 +222,7 @@ final class NowPlaying {
 
     // MARK: - Persistent queue
 
-    /// Keep the last audible position across an Apolo -> mpv -> re-resolve
+    /// Keep the last audible position across an Apolo source re-resolution
     /// recovery, without allowing it to resume a different song or a later
     /// user-initiated play.
     func rememberInterruptedPlayback(_ position: TimeInterval, for videoId: String?) {
@@ -242,7 +239,7 @@ final class NowPlaying {
 
     /// Save a podcast's persisted position while the correct episode is
     /// selected. It will be consumed only at the next actual source load,
-    /// before either Apolo or MPVKit starts playback.
+    /// before Apolo starts playback.
     func requestPodcastResumePosition(_ position: TimeInterval, for videoId: String) {
         guard self.videoId == videoId, playbackKind == .podcast,
               position.isFinite, position > 10,
@@ -714,9 +711,6 @@ final class NowPlaying {
         radioArtworkRetryKey = nil
         radioArtworkRetryAfter = nil
         self.radioPlaybackStatus = .connecting
-        self.hasVideo = false
-        self.isVideoMode = false
-        self.isVideoReady = false
         startTimer()
         loadThumbnail(videoId: videoId, thumbnailUrl: thumbnailUrl)
         preloadNextTrack()
@@ -803,18 +797,9 @@ final class NowPlaying {
         BrainSignals.shared.record(.play, song: song)
     }
 
-    /// Records video availability: the watchable-video verdict comes from
-    /// the shared availability check (row type preferred, authoritative
-    /// lookup as fallback); this only stores it alongside the type and
-    /// pre-warms when there is one to show.
-    func updateVideoAvailability(musicVideoType: String? = nil, hasVideo: Bool = false) {
-        if let musicVideoType {
-            self.musicVideoType = musicVideoType
-        }
-        self.hasVideo = hasVideo
-        if hasVideo {
-            PlayerController.shared.preloadVideoURL()
-        }
+    /// Retain recording type metadata for podcast and audio matching only.
+    func updateVideoAvailability(musicVideoType: String? = nil) {
+        if let musicVideoType { self.musicVideoType = musicVideoType }
     }
 
     /// Pre-warms artwork for the previous and upcoming songs so swiping the
@@ -1098,7 +1083,7 @@ final class NowPlaying {
     /// One bad song (resolve failed, expired stream, region block) must not kill
     /// the session: skip past it, but stop after a few consecutive failures so a
     /// systemic outage doesn't hammer YouTube or loop forever.
-    /// Called by the player when a stream resolved but mpv couldn't start it.
+    /// Called by the player when a stream resolved but the renderer couldn't start it.
     func reportPlaybackFailure(videoId: String) {
         guard !hasFailedCatalogueSelection, self.videoId == videoId else { return }
         handlePlaybackFailure(failedVideoId: videoId)
@@ -1229,7 +1214,7 @@ final class NowPlaying {
                     videoId: ticket.videoId, intent: ticket.generation,
                     addonRecoveryQuality: ticket.quality, addonRecoveryTicket: ticket
                 )
-                // MPV loadfile returns before FILE_LOADED. Wait for alignment
+                // A source dispatch may return before the renderer starts. Wait for alignment
                 // rather than treating an accepted command as a completed load.
                 let clock = ContinuousClock()
                 let deadline = clock.now.advanced(by: .seconds(15))
@@ -1265,7 +1250,6 @@ final class NowPlaying {
             Log.nowPlaying.info("PLAYBACK_INTENT source recovery withheld gen=\(playbackGeneration)")
             return
         }
-        PlayerController.shared.handleVideoStreamFailure()
         if let recoveryQuality {
             recoverAddonFailure(videoId: videoId, quality: recoveryQuality)
             return
@@ -1301,7 +1285,7 @@ final class NowPlaying {
                     addonRecoveryQuality: recoveryQuality
                 )
                 // A resolved URL is not proof of audible playback. Keep the
-                // 30-second cooldown so an Apolo -> mpv -> resolve failure
+                // 30-second cooldown so an Apolo -> resolve failure
                 // cannot immediately retry the same broken stream forever.
             } catch is CancellationError {
                 return
@@ -1325,7 +1309,7 @@ final class NowPlaying {
     /// *different* track never keeps the previous artist.
     private var artistVideoId: String?
     /// When the current track started loading. Used to drop a spurious EOF that
-    /// mpv can report for the previous file right after a new load (this made a
+    /// the renderer can report for the previous file right after a new load (this made a
     /// freshly started song skip to the next one after ~1 second).
     private var loadedAt = Date()
 
@@ -1820,9 +1804,9 @@ final class NowPlaying {
                 ? PlayerController.shared.currentTime
                 : 0
         }
-        // `duration` arrives via mpv property events and
+        // `duration` arrives via renderer state and
         // `updateNowPlayingProgress`; polling it every tick doubled the
-        // synchronous mpv reads on the main actor.
+        // synchronous renderer reads on the main actor.
         progressTick += 1
         if progressTick % 20 == 0, isPlaying,
            playbackKind != .radio, let videoId {

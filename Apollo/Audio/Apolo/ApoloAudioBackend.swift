@@ -2,11 +2,10 @@ import Foundation
 import os
 import ApoloEngine
 
-/// First-stage audio backend for the Apollo music-only beta.
+/// Audio playback adapter for Apollo.
 ///
 /// This adapter deliberately does NOT register system media commands or own
-/// AVAudioSession: Apollo already owns both. The application will route sources
-/// to it in a separate PR after the mixed FFmpeg/MPVKit build is validated.
+/// AVAudioSession: Apollo already owns both.
 @MainActor
 final class ApoloAudioBackend {
     private struct SeekSignalState: Sendable {
@@ -138,7 +137,7 @@ final class ApoloAudioBackend {
     /// Actual application adapter for an already authorized, inspected
     /// local asset. The normal controller must provide a dedicated fresh
     /// backend and own selection generation, audio session and failure.
-    /// This method never chooses another source or falls back to MPV.
+    /// This method never chooses another source.
     func loadOwnedCatalogue(_ handoff: DeezerOwnedAudioHandoff,
                             current: CatalogueAddonResolutionContext, now: Date) async throws {
         let asset = try handoff.consumePlaybackAsset(current:current,now:now)

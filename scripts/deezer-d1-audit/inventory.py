@@ -47,7 +47,24 @@ CLEANUP_PINNED = {
     "Apollo/Services/DownloadManager.swift": "e824f8ae441f1892d487f161bfa194412fc95270",
 }
 
+# Audio-only cutover: exact reviewed source blobs. Re-run the historical
+# reconstruction from the previous checkpoint, not from the new renderer.
+AUDIO_ONLY_BASE = "f8854feef310611558bc37d5d0a8465a9b8c06c4"
+AUDIO_ONLY_PINNED = {
+    "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "6b91e8defabd7e1429a5761a5902f0b795c8da5c",
+    "Apollo/Audio/NowPlaying.swift": "a86eadc222dc788a52df488965bb2a57f6089e0e",
+    "Apollo/Audio/PlaybackManager.swift": "98366cfaa136be3b36f5d6ce0f38fd0fac4f85d9",
+    "Apollo/Audio/PlayerController/PlayerController.swift": "4a397c3e472dde6ae90090e98100b7a35f24e595",
+    "Apollo/ContentView.swift": "27402f86c09d11503758b4595e444ef5be22c27a",
+}
+
 def historical_source(file):
+    if file in AUDIO_ONLY_PINNED:
+        actual = git("hash-object", file).decode().strip()
+        assert actual == AUDIO_ONLY_PINNED[file], f"Unexpected audio-only edit: {file}"
+        if file in CLEANUP_PINNED:
+            return git("show", CLEANUP_BASE + ":" + file)
+        return git("show", AUDIO_ONLY_BASE + ":" + file)
     if file in CLEANUP_PINNED:
         actual = git("hash-object", file).decode().strip()
         assert actual == CLEANUP_PINNED[file], f"Unexpected cleanup edit: {file}"
@@ -110,6 +127,19 @@ def main():
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
     )
     integration_files = {
+        "Apollo.xcodeproj/project.pbxproj",
+        "Apollo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+        "Apollo/Audio/FullPlayerView.swift",
+        "Apollo/Audio/VideoPlayerView.swift",
+        "Apollo/Audio/PlayerController/LiveRadioDuplicateRequestPolicy.swift",
+        "Apollo/Features/Radio/RadioView.swift",
+        "Apollo/Settings/PlayerSettingsView.swift",
+        "Apollo/Settings/SettingsStore.swift",
+        "Apollo/Utilities/Log.swift",
+        "ApolloTube/ApolloTube/Streaming/StreamFallback.swift",
+        "ApolloTube/Tests/ApolloTubeTests/Streaming/StreamFallbackTests.swift",
+        "ApolloTube/Tests/ApolloTubeTests/Streaming/StreamingCoverageTests.swift",
+        "tests/Playback/LiveRadioDuplicateRequestChecks.swift",
         "build_ipa.sh",
         ".github/workflows/portable-library-csv-checks.yml",
         ".github/workflows/station-policy-checks.yml",
@@ -594,7 +624,7 @@ def main():
         assert source == git("show", BASE + ":" + file).decode(), f"Non-Deezer edit since S5: {file}"
     # Exact simulator smoke root additions only; reconstruct the untouched
     # normal launch. The engine and four pinned gapless files stay frozen.
-    content_root = Path("Apollo/ContentView.swift").read_text()
+    content_root = historical_source("Apollo/ContentView.swift").decode("utf-8")
     for after, before in [
         ("    @Namespace private var playerArtworkNamespace\n    private let deezerSession: DeezerCatalogueScreenSession?\n\n    init(deezerSession: DeezerCatalogueScreenSession? = nil) {\n        self.deezerSession = deezerSession\n    }\n\n    var body: some View {", "    @Namespace private var playerArtworkNamespace\n\n    var body: some View {"),
         ("                HomeScreenView(deezerDiscovery:deezerSession.map { DeezerProgressiveDiscovery(client:$0.client) })", "                HomeScreenView()"),

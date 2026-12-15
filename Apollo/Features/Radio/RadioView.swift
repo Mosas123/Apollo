@@ -214,14 +214,8 @@ struct RadioView: View {
             Log.player.info("RADIO_UI selection stationId=\(station.stationuuid)")
             NowPlaying.shared.bumpPlaybackIntent()
             let generation = NowPlaying.shared.playbackGeneration
-            // Apolo needs to know whether the station is HLS, ICY or an
-            // exotic container; probing is only worth it on the Apolo beta.
-            let hint: String?
-            if SettingsStore.shared.apoloRadioBetaEnabled {
-                hint = await RadioTransportResolver.shared.hint(for: station)
-            } else {
-                hint = station.apoloMIMEHint
-            }
+            // Classify the station for the single live audio renderer.
+            let hint = await RadioTransportResolver.shared.hint(for: station)
             // The user may have picked another station while we probed.
             guard generation == NowPlaying.shared.playbackGeneration else { return }
             await PlayerController.shared.play(

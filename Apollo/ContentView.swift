@@ -175,7 +175,7 @@ struct ContentView: View {
         collapseFallbackTask = nil
         sheet.isCollapsing = false
         sheet.dragOffset = 0
-        sheet.hasExpandedArtwork = !nowPlaying.isVideoMode
+        sheet.hasExpandedArtwork = true
         withAnimation(.smooth(duration: 0.3)) {
             sheet.isExpanded = true
         }

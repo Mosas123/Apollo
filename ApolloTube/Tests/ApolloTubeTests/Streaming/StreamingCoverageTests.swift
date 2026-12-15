@@ -203,12 +203,6 @@ struct StreamingCoverageTests {
         #expect(DurationCache.isPending("p1") == false)
     }
 
-    @Test("EDL without duration omits length")
-    func edlNoDuration() {
-        let edl = StreamFallback.combineVideoAndAudio(videoURL: "v", audioURL: "a", duration: nil)
-        #expect(edl.contains("length") == false)
-        #expect(edl.hasPrefix("edl://"))
-    }
 
     @Test("VideoStream cases carry URLs")
     func videoStream() {

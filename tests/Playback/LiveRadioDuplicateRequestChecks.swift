@@ -20,7 +20,6 @@ struct LiveRadioDuplicateRequestChecks {
             stationID: rtlID,
             streamURL: rtlURL,
             apoloActive: true,
-            apoloRadioEnabled: true,
             isLoadingOrPlaying: true,
             desiredPlaying: true,
             isInterrupted: false
@@ -29,13 +28,11 @@ struct LiveRadioDuplicateRequestChecks {
         func ignored(
             _ session: Session,
             requestedID: String? = nil,
-            requestedURL: URL? = nil,
-            bypassApolo: Bool = false
+            requestedURL: URL? = nil
         ) -> Bool {
             LiveRadioDuplicateRequestPolicy.shouldSuppress(
                 requestedID: requestedID ?? rtlID,
                 requestedURL: requestedURL ?? rtlURL,
-                bypassApolo: bypassApolo,
                 active: session
             )
         }
@@ -48,7 +45,6 @@ struct LiveRadioDuplicateRequestChecks {
             stationID: baseline.stationID,
             streamURL: baseline.streamURL,
             apoloActive: false,
-            apoloRadioEnabled: true,
             isLoadingOrPlaying: true,
             desiredPlaying: true,
             isInterrupted: false
@@ -56,7 +52,6 @@ struct LiveRadioDuplicateRequestChecks {
         expect(!ignored(session), "First station load proceeds")
         expect(!ignored(baseline, requestedID: otherID), "Selecting a new station proceeds")
         expect(!ignored(baseline, requestedURL: alternateURL), "Refreshing expired HLS URL proceeds")
-        expect(!ignored(baseline, bypassApolo: true), "Explicit MPV fallback is not blocked")
         expect(!ignored(baseline, requestedID: "youtube-song"), "Music must not be suppressed")
 
         // Mutable copies keep the test independent of AVFoundation and allow
@@ -71,9 +66,6 @@ struct LiveRadioDuplicateRequestChecks {
         session.streamURL = alternateURL
         expect(!ignored(session), "New current stream must not suppress")
         session = baseline
-        session.apoloRadioEnabled = false
-        expect(!ignored(session), "Disabling radio beta allows engine switch")
-        session = baseline
         session.isLoadingOrPlaying = false
         expect(!ignored(session), "Paused/idle/failed phase permits explicit retry")
         session = baseline
@@ -84,7 +76,7 @@ struct LiveRadioDuplicateRequestChecks {
         expect(!ignored(session), "User selection during interruption is not dropped")
         session = baseline
         session.apoloActive = false
-        expect(!ignored(session), "MPV active path must be unaffected")
+        expect(!ignored(session), "Inactive renderer must permit a load")
         let differentStream = URL(string: "https://radio.example/other.m3u8")!
         expect(!ignored(baseline, requestedURL: differentStream), "Different stream URL under same ID must proceed")
 

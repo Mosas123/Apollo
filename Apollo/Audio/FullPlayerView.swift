@@ -68,9 +68,7 @@ struct FullPlayerView: View {
             let isDocking = sheet.isCollapsing
 
             ZStack {
-                if np.isVideoMode && np.hasVideo {
-                    Color.black
-                } else if settings.playerBackgroundStyle == .solid {
+                if settings.playerBackgroundStyle == .solid {
                     Color.black
                 } else {
                     LinearGradient(
@@ -107,10 +105,6 @@ struct FullPlayerView: View {
                             progressSlider: { progressSlider(horizontalPadding: horizontalPadding) }
                         )
                         .padding(.bottom, bottomInset)
-                        .transition(.opacity)
-                    } else if np.isVideoMode && np.hasVideo {
-                        musicVideoContent
-                            .padding(.bottom, bottomInset)
                         .transition(.opacity)
                     } else if showQueue {
                         QueueView(
@@ -239,7 +233,6 @@ struct FullPlayerView: View {
             .onChange(of: np.videoId) { _, _ in
                 editingProgress = 0
                 isEditingSlider = false
-                np.isVideoMode = false
                 showLyrics = false
                 showQueue = false
                 preloadLyrics()
@@ -272,7 +265,7 @@ struct FullPlayerView: View {
     }
 
     private var showsMainArtwork: Bool {
-        !showLyrics && !showQueue && !np.isVideoMode
+        !showLyrics && !showQueue
     }
 
     // MARK: - Go to album/artist
@@ -424,7 +417,7 @@ struct FullPlayerView: View {
 
     private var activeScrollFrame: CGRect {
         if showLyrics { return sheet.lyricsScrollFrame }
-        if showQueue || (np.isVideoMode && np.hasVideo) { return sheet.queueScrollFrame }
+        if showQueue { return sheet.queueScrollFrame }
         return .zero
     }
 
@@ -569,13 +562,10 @@ struct FullPlayerView: View {
                         .tracking(1.2)
                         .foregroundStyle(.white.opacity(0.6))
                 }
-                if (settings.apoloBetaEnabled && np.playbackKind == .music)
-                    || (settings.apoloRadioBetaEnabled && np.playbackKind == .radio) {
-                    Text(np.activePlaybackEngine.uppercased())
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.7)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
+                Text(np.activePlaybackEngine.uppercased())
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.6))
                 PlayerTitleBlock(
                     title: np.displayTitle,
                     artist: playerArtistLine,
@@ -598,88 +588,10 @@ struct FullPlayerView: View {
         }
     }
 
-    private var musicVideoContent: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        np.isVideoMode = false
-                        showQueue = false
-                    }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.48), in: Circle())
-                }
-                .accessibilityLabel("Return to artwork player")
-
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
-
-            musicVideoStage
-
-            QueueView(
-                showQueue: $showQueue,
-                isShuffleOn: $np.isShuffleOn,
-                isRepeatOn: $np.isRepeatOn,
-                editingProgress: $editingProgress,
-                isEditingSlider: $isEditingSlider,
-                pendingRoute: $pendingRoute,
-                progressSlider: { progressSlider(horizontalPadding: 32) },
-                isVideoMode: true
-            )
-            .frame(maxHeight: .infinity)
-        }
-    }
-
-    private var musicVideoStage: some View {
-        artwork
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .frame(maxWidth: .infinity)
-            .clipped()
-    }
-
-    @ViewBuilder
     private var artwork: some View {
-        Group {
-            if np.isVideoMode, np.hasVideo, !settings.apoloBetaEnabled {
-                ZStack {
-                    VideoPlayerView()
-                        .mask {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .white, location: 0.12),
-                                    .init(color: .white, location: 0.95),
-                                    .init(color: .clear, location: 1)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                    if !np.isVideoReady {
-                        artworkImage
-                            .transition(.opacity)
-                    }
-                }
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .animation(.easeOut(duration: 0.2), value: np.isVideoReady)
-            } else {
-                artworkImage
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard np.hasVideo, !settings.apoloBetaEnabled else { return }
-                        showQueue = true
-                        player.setVideoMode()
-                    }
-            }
-        }
-        .offset(x: artworkEntryOffset)
-        .gesture(artworkSwipe)
+        artworkImage
+            .offset(x: artworkEntryOffset)
+            .gesture(artworkSwipe)
     }
 
     /// Song artwork (or placeholder), filling its container.

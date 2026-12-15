@@ -49,18 +49,6 @@ struct StreamFallbackTests {
         #expect(download.policy.preferAAC == true)
     }
 
-    @Test("mpv EDL escapes URLs by length")
-    func edl() {
-        let edl = StreamFallback.combineVideoAndAudio(
-            videoURL: "https://example/v?a=1;b=2",
-            audioURL: "https://example/a",
-            duration: 213
-        )
-        #expect(edl.hasPrefix("edl://"))
-        #expect(edl.contains("https://example/v?a=1;b=2"))
-        #expect(edl.contains("https://example/a"))
-        #expect(edl.contains(",length=213"))
-    }
 
     @Test("resolveFormatURL passes direct URLs, throws without cipher providers")
     func formatURL() async {

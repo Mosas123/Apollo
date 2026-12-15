@@ -19,28 +19,9 @@ struct PlayerSettingsView: View {
 
         List {
             Section {
-                SettingsToggleRow(
-                    "ApoloEngine Beta (Music)",
-                    icon: "waveform.path",
-                    isOn: $settings.apoloBetaEnabled
-                )
-                SettingsToggleRow(
-                    "ApoloEngine Beta (Podcasts)",
-                    icon: "mic",
-                    isOn: $settings.apoloPodcastsBetaEnabled
-                )
-                SettingsToggleRow(
-                    "ApoloEngine Beta (Live Radio)",
-                    icon: "dot.radiowaves.left.and.right",
-                    isOn: $settings.apoloRadioBetaEnabled
-                )
-            } header: {
-                Text("Experimental Playback")
+                LabeledContent("Playback engine", value: "ApoloEngine")
             } footer: {
-                Text(LocalizedStringKey(
-                    "Music, Podcasts and Live Radio have independent beta switches. Changes apply to the next selection. Podcasts keep their saved position and use " +
-                        "finite audio playback; live radio uses Apolo's continuous transport. MPVKit remains the fallback if Apolo cannot load a source."
-                ))
+                Text("Music, podcasts and live radio use ApoloEngine.")
             }
 
             Section {
@@ -58,14 +39,8 @@ struct PlayerSettingsView: View {
                 ) {
                     AudioQualitySettingsView()
                 }
-                SettingsNavigationRow("Equalizer", icon: "slider.vertical.3") {
-                    EqualizerView()
-                }
-                SettingsToggleRow(
-                    "Sound Check",
-                    icon: "checkmark.circle",
-                    isOn: $settings.audioNormalization
-                )
+                LabeledContent("Equalizer", value: "Unavailable")
+                LabeledContent("Sound Check", value: "Unavailable")
                 SettingsNavigationRow(
                     "Song Transitions",
                     icon: "arrow.right.arrow.left",
