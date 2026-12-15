@@ -879,7 +879,71 @@ final class HandoffRig {
                         probe:{ _,_ in throw HandoffLabError.assertion })
                 }
             }
-            print("D3.4B + D5.3C.3B.1-B.10 PASS: 77/77 cases")
+            try await test("JioSaavn exact authorized result keeps canonical identity and unknown provider expiry") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                let result = jioResult()
+                let bound = try await DeezerMediaAdmission.inspectResolvedJioSaavn(p,current:{r.context},now:{r.now},
+                    resolve:{ id in try check(id.storageKey == result.videoId); return result },
+                    probe:{ t,s in
+                        try check(s == result)
+                        return receipt(t,observed:audio(codec:.aac,bits:nil),expiry:r.now.addingTimeInterval(60))
+                    })
+                let actual = try bound.consume(current:r.context,now:r.now) { song,s,a in
+                    try check(song.catalogID == "deezer:track:9" && a.codec == .aac && a.bitDepth == nil)
+                    return s
+                }
+                try check(actual == result && bound.admission.expiresAt == r.now.addingTimeInterval(15))
+                do {
+                    let _: Void = try bound.consume(current:r.context,now:r.now) { _,_,_ in throw HandoffLabError.assertion }
+                    throw HandoffLabError.assertion
+                } catch DeezerBoundStreamError.alreadyConsumed {}
+            }
+            try await test("JioSaavn cannot substitute another provider or track ID") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                for id in ["jiosaavn:other","AAAAAAAAAAA","qobuz:track9"] {
+                    try await jioRejected(.wrongCarrier) {
+                        _ = try await DeezerMediaAdmission.inspectResolvedJioSaavn(p,current:{r.context},now:{r.now},
+                            resolve:{ _ in jioResult(id:id) },probe:{ _,_ in throw HandoffLabError.assertion })
+                    }
+                }
+            }
+            try await test("JioSaavn rejects unsupported media and invalid descriptor") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                for result in [jioResult(mime:"audio/mpeg"),jioResult(mime:"audio/flac"),
+                               jioResult(client:"addon"),jioResult(url:"http://example.invalid/audio"),
+                               jioResult(duration:180),jioResult(lifetime:-1),jioResult(video:true)] {
+                    try await jioRejected(.invalidResult) {
+                        _ = try await DeezerMediaAdmission.inspectResolvedJioSaavn(p,current:{r.context},now:{r.now},
+                            resolve:{ _ in result },probe:{ _,_ in throw HandoffLabError.assertion })
+                    }
+                }
+            }
+            try await test("JioSaavn AAC declaration cannot admit non-AAC observation") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                for a in [audio(codec:.opus,rate:48000,bits:nil),audio()] {
+                    try await mediaRejected(.qualityMismatch) {
+                        _ = try await DeezerMediaAdmission.inspectResolvedJioSaavn(p,current:{r.context},now:{r.now},
+                            resolve:{ _ in jioResult() },probe:{ t,_ in
+                                receipt(t,observed:a,expiry:r.now.addingTimeInterval(60))
+                            })
+                    }
+                }
+            }
+            try await test("JioSaavn positive provider expiry and changed selection reject late response") {
+                let r = try HandoffRig(), p = try await jioPreparation(r)
+                var clock = r.now
+                try await mediaRejected(.expired) {
+                    _ = try await DeezerMediaAdmission.inspectResolvedJioSaavn(p,current:{r.context},now:{clock},
+                        resolve:{ _ in clock = clock.addingTimeInterval(2); return jioResult(lifetime:2) },
+                        probe:{ _,_ in throw HandoffLabError.assertion })
+                }
+                try await mediaRejected(.staleContext) {
+                    _ = try await DeezerMediaAdmission.inspectResolvedJioSaavn(p,current:{r.context},now:{r.now},
+                        resolve:{ _ in r.change(generation:true); return jioResult() },
+                        probe:{ _,_ in throw HandoffLabError.assertion })
+                }
+            }
+            print("D3.4B + D5.3C.3B.1-B.11 PASS: 82/82 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
@@ -1020,5 +1084,32 @@ private extension CarrierHandoffLab {
                                        _ body: @MainActor () async throws -> Void) async throws {
         do { try await body(); throw HandoffLabError.assertion }
         catch let e as DeezerApolloTubeOfferError { try check(e == expected) }
+    }
+}
+
+
+private extension CarrierHandoffLab {
+    @MainActor static func jioPreparation(_ r: HandoffRig) async throws -> DeezerIndependentCandidateHandoff {
+        let fixture = PreparationFixture()
+        r.change(mode:.high)
+        return try await fixture.preparation.prepare(selected:r.selected,source:.jioSaavn,
+            expected:r.context,current:{r.context},search:{ _,_ in
+                [candidate(id:"jiosaavn:track9",kind:.declaredAudio)]
+            })
+    }
+
+    @MainActor static func jioResult(id: String = "jiosaavn:track9",
+                                    mime: String = "audio/mp4", client: String = "jiosaavn",
+                                    url: String = "https://example.invalid/audio",
+                                    duration: Int = 240, lifetime: Int = 0, video: Bool = false) -> PlaybackResult {
+        .init(streamUrl:url,itag:0,mimeType:mime,bitrate:320000,audioQuality:"jiosaavn-320",
+              videoId:id,title:nil,author:nil,duration:duration,expiresInSeconds:lifetime,clientName:client,
+              musicVideoType:nil,hasVideoContent:video,muxedStreamUrl:nil,loudnessDb:nil)
+    }
+
+    @MainActor static func jioRejected(_ expected: DeezerJioSaavnOfferError,
+                                      _ body: @MainActor () async throws -> Void) async throws {
+        do { try await body(); throw HandoffLabError.assertion }
+        catch let e as DeezerJioSaavnOfferError { try check(e == expected) }
     }
 }

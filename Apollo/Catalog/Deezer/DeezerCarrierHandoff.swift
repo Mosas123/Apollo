@@ -934,7 +934,7 @@ enum DeezerApolloTubeOfferError: Error, Equatable {
 }
 
 @MainActor
-final class DeezerInspectedApolloTubeOffer {
+final class DeezerInspectedIndependentOffer {
     let admission: DeezerAdmittedMedia
     private var result: PlaybackResult?
 
@@ -962,7 +962,7 @@ extension DeezerMediaAdmission {
         now: @MainActor () -> Date,
         resolve: @MainActor (String) async throws -> PlaybackResult,
         probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
-    ) async throws -> DeezerInspectedApolloTubeOffer {
+    ) async throws -> DeezerInspectedIndependentOffer {
         try Task.checkCancellation()
         guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
         guard case .youtube(let id) = prepared.carrier.carrierID,
@@ -1009,6 +1009,66 @@ extension DeezerMediaAdmission {
                     throw DeezerApolloTubeOfferError.inconsistentCodec
                 }
                 return receipt
+            }
+        try admission.revalidate(current:current(),now:now())
+        return .init(admission:admission,result:result)
+    }
+}
+
+
+/// D5.3C.3B.11: consume an existing, authorized JioSaavn PlaybackResult.
+/// No provider access, decryption, credential handling, stream acquisition
+/// or fallback is implemented. Zero expiry means unknown, not infinite.
+enum DeezerJioSaavnOfferError: Error, Equatable {
+    case wrongCarrier, invalidResult
+}
+
+extension DeezerMediaAdmission {
+    static func inspectResolvedJioSaavn(
+        _ prepared: DeezerIndependentCandidateHandoff,
+        current: @MainActor () -> CatalogueAddonResolutionContext,
+        now: @MainActor () -> Date,
+        resolve: @MainActor (MusicCatalogID) async throws -> PlaybackResult,
+        probe: @MainActor (DeezerMediaProbeTicket, PlaybackResult) async throws -> DeezerMediaProbeReceipt
+    ) async throws -> DeezerInspectedIndependentOffer {
+        try Task.checkCancellation()
+        guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
+        guard case .external(let id) = prepared.carrier.carrierID, id.source == .jiosaavn,
+              prepared.context.mode == .auto || prepared.context.mode == .high,
+              !prepared.context.policy.allowAtmos else {
+            throw DeezerJioSaavnOfferError.wrongCarrier
+        }
+        let start = now()
+        guard start.timeIntervalSinceReferenceDate.isFinite else { throw DeezerMediaAdmissionError.expired }
+        let result = try await resolve(id)
+        try Task.checkCancellation()
+        guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
+        guard result.videoId == id.storageKey else { throw DeezerJioSaavnOfferError.wrongCarrier }
+        let mime = result.mimeType.split(separator:";",maxSplits:1).first?
+            .trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard result.clientName == "jiosaavn", result.addonConfigurationRevision == nil,
+              result.musicVideoType == nil, !result.hasVideoContent, result.muxedStreamUrl == nil,
+              result.itag == 0, result.bitrate > 0, (0...86400).contains(result.expiresInSeconds),
+              mime == "audio/aac" || mime == "audio/mp4",
+              let url = URLComponents(string:result.streamUrl), url.scheme == "https",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, url.fragment == nil
+        else { throw DeezerJioSaavnOfferError.invalidResult }
+        if let duration = result.duration {
+            guard duration > 0, prepared.catalogueSong.duration > 0,
+                  abs(Double(duration) - Double(prepared.catalogueSong.duration)) <= Double(max(5,prepared.catalogueSong.duration / 30))
+            else { throw DeezerJioSaavnOfferError.invalidResult }
+        }
+        let expiry: Date? = result.expiresInSeconds > 0
+            ? start.addingTimeInterval(Double(result.expiresInSeconds)) : nil
+        let end = now()
+        guard end.timeIntervalSinceReferenceDate.isFinite, end >= start,
+              expiry.map({ end < $0 }) ?? true else { throw DeezerMediaAdmissionError.expired }
+        // Existing JioSaavn results declare 320 kbps, but neither the
+        // declaration nor an AAC observation verifies actual bitrate.
+        let admission = try await inspect(song:prepared.catalogueSong,carrier:prepared.carrier.carrierID,
+            attempt:prepared.attemptID,expected:prepared.context,declaredRank:nil,
+            sourceExpiry:expiry,current:current,now:now) { ticket in
+                try await probe(ticket,result)
             }
         try admission.revalidate(current:current(),now:now())
         return .init(admission:admission,result:result)
