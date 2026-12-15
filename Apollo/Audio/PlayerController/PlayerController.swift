@@ -363,6 +363,32 @@ extension PlayerController {
         }
     }
 
+    func playStreamingCatalogue(_ candidate: DeezerScopedStreamCandidate,
+                                current: CatalogueAddonResolutionContext,
+                                intentGeneration: Int) async throws {
+        try candidate.revalidate(current:current,now:Date())
+        let song = candidate.song
+        guard NowPlaying.shared.playbackGeneration == intentGeneration,
+              NowPlaying.shared.videoId == song.videoId,
+              NowPlaying.shared.playbackKind == .music,
+              current.catalogueID == song.videoId,
+              canAllocateApoloBackend(replacingActive:true) else {
+            throw DeezerMediaAdmissionError.staleContext
+        }
+        await play(url:candidate.url.absoluteString,title:song.title,artist:song.artistNamesDisplay,
+                   videoId:song.videoId,duration:Double(song.duration),artists:song.artists,
+                   thumbnailUrl:song.thumbnailUrl,intentGeneration:intentGeneration,
+                   sourceMIMEType:candidate.mimeType,bypassSponsorBlock:true,
+                   streamingCatalogue:(candidate,current))
+        try Task.checkCancellation()
+        guard NowPlaying.shared.playbackGeneration == intentGeneration,
+              NowPlaying.shared.videoId == song.videoId, apoloIsActive,
+              apoloBackend?.ownsStreamingCatalogue(candidate) == true,
+              apoloBackend?.currentExternalID == song.videoId else {
+            throw DeezerMediaAdmissionError.staleContext
+        }
+    }
+
     func play(
         url: String,
         title: String? = nil,
@@ -381,10 +407,20 @@ extension PlayerController {
         bypassSponsorBlock: Bool = false,
         addonRecoveryTicket: AddonRecoveryTicket? = nil,
         expectedScope: StreamCache.SessionScope? = nil,
-        ownedCatalogue: (DeezerOwnedPlaybackAsset, CatalogueAddonResolutionContext)? = nil
+        ownedCatalogue: (DeezerOwnedPlaybackAsset, CatalogueAddonResolutionContext)? = nil,
+        streamingCatalogue: (DeezerScopedStreamCandidate, CatalogueAddonResolutionContext)? = nil
     ) async {
         guard !Task.isCancelled else { return }
-        if let ownedCatalogue {
+        guard ownedCatalogue == nil || streamingCatalogue == nil else { return }
+        if let streamingCatalogue {
+            guard expectedScope == nil, addonRecoveryTicket == nil,
+                  intentGeneration == NowPlaying.shared.playbackGeneration,
+                  NowPlaying.shared.playbackKind == .music,
+                  videoId == streamingCatalogue.0.song.videoId,
+                  NowPlaying.shared.videoId == videoId,
+                  url == streamingCatalogue.0.url.absoluteString,
+                  canAllocateApoloBackend(replacingActive:true) else { return }
+        } else if let ownedCatalogue {
             guard expectedScope == nil, addonRecoveryTicket == nil,
                   intentGeneration == NowPlaying.shared.playbackGeneration,
                   NowPlaying.shared.playbackKind == .music,
@@ -569,12 +605,12 @@ extension PlayerController {
                 isAtmos: isAtmos,
                 isLiveRadio: isLiveRadio,
                 selectionGeneration: traceGeneration,
-                ownedCatalogue:ownedCatalogue
+                ownedCatalogue:ownedCatalogue,streamingCatalogue:streamingCatalogue
             )
             return
         }
         // No alternate renderer. Report only a current selection failure.
-        if ownedCatalogue != nil { return }
+        if ownedCatalogue != nil || streamingCatalogue != nil { return }
         finishAudioFailure(videoId: videoId)
     }
 
@@ -2069,7 +2105,8 @@ extension PlayerController {
         isAtmos: Bool = false,
         isLiveRadio: Bool = false,
         selectionGeneration: Int? = nil,
-        ownedCatalogue: (DeezerOwnedPlaybackAsset, CatalogueAddonResolutionContext)? = nil
+        ownedCatalogue: (DeezerOwnedPlaybackAsset, CatalogueAddonResolutionContext)? = nil,
+        streamingCatalogue: (DeezerScopedStreamCandidate, CatalogueAddonResolutionContext)? = nil
     ) async {
         let oldId = sharedState.withLock { $0.currentVideoId }
         let isNewSong = oldId != nil && oldId != videoId
@@ -2129,7 +2166,7 @@ extension PlayerController {
         }
 
         let backend: ApoloAudioBackend
-        if ownedCatalogue == nil, let existing = apoloBackend {
+        if ownedCatalogue == nil, streamingCatalogue == nil, let existing = apoloBackend {
             backend = existing
         } else {
             backend = ApoloAudioBackend()
@@ -2161,7 +2198,7 @@ extension PlayerController {
         // This dedicated renderer has no prepared successor. Only the app
         // queue may change its selection; never publish engine-advance
         // callbacks from the isolated owned-asset route.
-        if ownedCatalogue != nil { backend.onTrackChange = nil }
+        if ownedCatalogue != nil || streamingCatalogue != nil { backend.onTrackChange = nil }
         applyEqualizer(to: backend)
         backend.volume = Float(max(0, min(1, SettingsStore.shared.playerVolume)))
         let apoloBegan = Date()
@@ -2197,6 +2234,8 @@ extension PlayerController {
                 )
             } else if let (asset, context) = ownedCatalogue {
                 try await backend.loadOwnedCatalogueAsset(asset,current:context,now:Date())
+            } else if let (candidate, context) = streamingCatalogue {
+                try await backend.loadStreamingCatalogue(candidate,current:context,now:Date())
             } else {
                 try await backend.load(
                     audioURL: url,
@@ -2207,7 +2246,7 @@ extension PlayerController {
                     externalID: videoId
                 )
             }
-            if ownedCatalogue != nil,
+            if ownedCatalogue != nil || streamingCatalogue != nil,
                (Task.isCancelled || NowPlaying.shared.videoId != videoId ||
                 selectionGeneration != NowPlaying.shared.playbackGeneration) {
                 if apoloIsActive, apoloGeneration == generation, apoloBackend === backend {
@@ -2319,7 +2358,7 @@ extension PlayerController {
                 "APOLO_BETA active kind=\(isLiveRadio ? "radio" : "audio") videoId=\(videoId ?? "nil")"
             )
         } catch {
-            if ownedCatalogue != nil,
+            if ownedCatalogue != nil || streamingCatalogue != nil,
                (Task.isCancelled || NowPlaying.shared.videoId != videoId ||
                 selectionGeneration != NowPlaying.shared.playbackGeneration) {
                 if apoloIsActive, apoloGeneration == generation, apoloBackend === backend {

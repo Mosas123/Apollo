@@ -1239,6 +1239,33 @@ final class HandoffRig {
                     try stream.revalidate(current:r.context,now:r.now)
                 }
             }
+            try await test("standard renderer claim requires separate direct scope and is single use") {
+                let r = try HandoffRig()
+                r.change(mode:.high)
+                let fixture = PreparationFixture()
+                let p = try await fixture.preparation.prepare(selected:r.selected,source:.apolloTube,
+                    expected:r.context,current:{r.context},search:{_,_ in [candidate()]})
+                let prepared = DeezerPreparedAudioSelection.independent(.apolloTube,p)
+                let finite = DeezerSourceTransportScope(approvedHostsBySource:[.apolloTube:["example.invalid"]])
+                let direct = finite.intersecting(.init(approvedHostsBySource:[.apolloTube:["example.invalid","other.example.invalid"]]))
+                try check(direct.approvedHostsBySource == [.apolloTube:["example.invalid"]])
+                let candidate = try await prepared.prepareStreamingCandidate(scope:finite,
+                    current:{r.context},now:{r.now},resolveIndependent:{_ in tubeResult()})
+                // tubePreparation sets the standard mode; inspect it before claiming.
+                try check(r.context.mode == .high || r.context.mode == .off)
+                try candidate.claimStandardRenderer(scope:direct,current:r.context,now:r.now)
+                do {
+                    try candidate.claimStandardRenderer(scope:direct,current:r.context,now:r.now)
+                    throw HandoffLabError.assertion
+                } catch DeezerOwnedAudioError.alreadyConsumed {}
+                let denied = try await prepared.prepareStreamingCandidate(scope:finite,
+                    current:{r.context},now:{r.now},resolveIndependent:{_ in tubeResult()})
+                do {
+                    try denied.claimStandardRenderer(scope:finite.intersecting(.init(approvedHostsBySource:[:])),
+                        current:r.context,now:r.now)
+                    throw HandoffLabError.assertion
+                } catch DeezerAuthorizedMediaTransportError.outsideScope {}
+            }
             try await test("streaming candidate keeps provider and initial host guards") {
                 let r = try HandoffRig(), p = try await tubePreparation(r)
                 let prepared = DeezerPreparedAudioSelection.independent(.apolloTube,p)
@@ -1503,7 +1530,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 108/108 cases")
+            print("D3.4B + owned provider composition PASS: 109/109 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

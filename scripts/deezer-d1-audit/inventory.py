@@ -81,18 +81,11 @@ def historical_source(file):
         return git("show", DETAIL_UI_BASE + ":" + file)
     if file in AUDIO_ONLY_PINNED:
         actual = git("hash-object", file).decode().strip()
-        if file == "Apollo/Audio/Apolo/ApoloAudioBackend.swift":
-            # R3 user-approved finite remote prefetch configuration only.
-            # Compare the entire source against the previous exact blob
-            # with precisely one initializer replacement; retain all
-            # historical gapless reconstruction and other audio-only pins.
-            prior = git("cat-file", "blob", AUDIO_ONLY_PINNED[file])
-            before = "        managesSystemMediaControls: false,\n        managesAudioSession: false\n".encode()
-            after = "        managesSystemMediaControls: false,\n        managesAudioSession: false,\n        prefetchRemoteRanges: true,\n        expandedRemotePrefetch: true\n".encode()
-            assert prior.count(before) == 1, "Unexpected prefetch initializer baseline"
-            assert Path(file).read_bytes() == prior.replace(before, after), "Unexpected backend edit beyond R3 prefetch"
-        else:
-            assert actual == AUDIO_ONLY_PINNED[file], f"Unexpected audio-only edit: {file}"
+        streaming_pins = {
+            "Apollo/Audio/Apolo/ApoloAudioBackend.swift": "c3370020594b6d87356211d9c1931555f60d16c0",
+            "Apollo/Audio/PlayerController/PlayerController.swift": "596416ed0a7c0fe7082a8061e7b92bccf5820c02",
+        }
+        assert actual == streaming_pins.get(file, AUDIO_ONLY_PINNED[file]), f"Unexpected audio-only/streaming edit: {file}"
         if file in CLEANUP_PINNED:
             return git("show", CLEANUP_BASE + ":" + file)
         return git("show", AUDIO_ONLY_BASE + ":" + file)

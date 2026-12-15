@@ -24,7 +24,11 @@ final class ApoloAudioBackend {
     // playback, stop and any pending operations. Never reuse this slot for
     // a second asset; the controller must retire this backend as a unit.
     private var ownedCatalogueAsset: DeezerOwnedPlaybackAsset?
-    var ownsCatalogueAsset: Bool { ownedCatalogueAsset != nil }
+    private var streamingCatalogueCandidate: DeezerScopedStreamCandidate?
+    var ownsCatalogueAsset: Bool { ownedCatalogueAsset != nil || streamingCatalogueCandidate != nil }
+    func ownsStreamingCatalogue(_ candidate: DeezerScopedStreamCandidate) -> Bool {
+        streamingCatalogueCandidate === candidate
+    }
     func ownsCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset) -> Bool {
         ownedCatalogueAsset === asset
     }
@@ -156,7 +160,7 @@ final class ApoloAudioBackend {
 
     func loadOwnedCatalogueAsset(_ asset: DeezerOwnedPlaybackAsset,
                                  current: CatalogueAddonResolutionContext, now: Date) async throws {
-        guard ownedCatalogueAsset == nil, currentExternalID == nil else {
+        guard !ownsCatalogueAsset, currentExternalID == nil else {
             throw DeezerOwnedAudioError.alreadyConsumed
         }
         try asset.claimForRenderer(current:current,now:now)
@@ -166,6 +170,26 @@ final class ApoloAudioBackend {
                        sourceMIMEType:asset.mimeType,externalID:asset.song.videoId)
         try Task.checkCancellation()
         guard currentExternalID == asset.song.videoId else {
+            throw DeezerMediaAdmissionError.staleContext
+        }
+    }
+
+    /// Standard streaming route: retain exact canonical identity and let
+    /// the existing engine open the authorized provider URL itself.
+    func loadStreamingCatalogue(_ candidate: DeezerScopedStreamCandidate,
+                                current: CatalogueAddonResolutionContext, now: Date) async throws {
+        guard !ownsCatalogueAsset, currentExternalID == nil else {
+            throw DeezerOwnedAudioError.alreadyConsumed
+        }
+        try candidate.claimStandardRenderer(
+            scope:DeezerSourceTransportScope.configuredDirectProduction(enabledKeys:current.enabledKeys),
+            current:current,now:now)
+        streamingCatalogueCandidate = candidate
+        try await load(audioURL:candidate.url,title:candidate.song.title,
+                       artist:candidate.song.artistNamesDisplay,album:candidate.song.album,
+                       sourceMIMEType:candidate.mimeType,externalID:candidate.song.videoId)
+        try Task.checkCancellation()
+        guard currentExternalID == candidate.song.videoId else {
             throw DeezerMediaAdmissionError.staleContext
         }
     }
