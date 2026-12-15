@@ -16,7 +16,9 @@ final class ApoloAudioBackend {
 
     private let engine = ApoloEngine(
         managesSystemMediaControls: false,
-        managesAudioSession: false
+        managesAudioSession: false,
+        prefetchRemoteRanges: true,
+        expandedRemotePrefetch: true
     )
     // Dedicated catalogue backend retains its admitted file through load,
     // playback, stop and any pending operations. Never reuse this slot for
