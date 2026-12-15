@@ -1371,6 +1371,35 @@ extension DownloadManager {
         }
     }
 
+    /// A bounded, local-only Opus prefix decode for canonical offline
+    /// admission. Reuse the existing cancellable FFmpeg bridge; the original
+    /// WebM/Ogg remains the playback asset and no network protocol is enabled.
+    func verifyLocalOpusPrefix(url: URL, webm: Bool) async throws -> Int {
+        guard url.isFileURL, url.pathExtension.lowercased() == (webm ? "webm" : "ogg") else {
+            throw DeezerLocalMediaInspectionError.unsupportedContainer
+        }
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw DeezerLocalMediaInspectionError.notLocalRegularFile
+        }
+        let directory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try fileManager.createDirectory(at:directory,withIntermediateDirectories:false,
+            attributes:[.posixPermissions:0o700])
+        defer { try? fileManager.removeItem(at:directory) }
+        let output = directory.appendingPathComponent("prefix.f32")
+        let args = ["-nostdin","-v","error","-xerror","-protocol_whitelist","file,pipe",
+            "-f",webm ? "matroska" : "ogg","-i",url.path,
+            "-map","0:a:0","-vn","-sn","-dn","-t","0.12",
+            "-c:a","pcm_f32le","-f","f32le","-fs","1048576",output.path]
+        try await runFFmpeg(arguments:args)
+        try Task.checkCancellation()
+        guard let bytes = try output.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              (1...1_048_576).contains(bytes) else {
+            throw DeezerLocalMediaInspectionError.noDecodedAudio
+        }
+        return bytes
+    }
+
     /// Runs FFmpeg off the main actor via the async API; optionally reports size
     /// stats. Cancelling the calling task also cancels the FFmpeg session.
     private func runFFmpeg(

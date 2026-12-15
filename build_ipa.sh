@@ -7,16 +7,10 @@ WORKING_LOCATION="$(pwd)"
 echo "Generating iOS localization files..."
 python3 "$WORKING_LOCATION/scripts/generate_localizations.py"
 
-# FFmpegKit and MPVKit both ship ffmpeg libraries whose framework names differ
-# only by case (Libavcodec.framework vs libavcodec.framework). The iOS installer
-# (and isideload's re-signing pipeline, which extracts the IPA onto a
-# case-INSENSITIVE Mac volume) merges those two folders, corrupting the FFmpegKit
-# framework and producing "missing its bundle executable" at install time
-#
-# Fix: rename FFmpegKit's 7 colliding frameworks to an `fk_` prefix so they stay
-# distinct from MPVKit's `Lib*` frameworks even on a case-insensitive filesystem.
-# This renames the xcframework folder, the inner framework, the binary, the
-# Info.plist CFBundleExecutable, and every cross install-name reference
+# Preserve the current project's isolated FFmpegKit framework namespace for
+# offline processing. The checked-in project and existing build cache expect
+# the fk_ names; rename the xcframework, framework executable, bundle manifest
+# and install-name references together.
 rename_ffmpegkit_frameworks() {
     local xcf="$FFMPEG_KIT_XCF"
     local prefix="fk_"
@@ -89,11 +83,7 @@ sanitize_framework_binaries() {
 
 APPLICATION_NAME=Apollo
 PROJECT_NAME=Apollo
-# MPVKit and FFmpegKit both ship ffmpeg libraries whose framework names differ
-# only by case (Libavcodec.framework vs libavcodec.framework). On the default
-# case-INSENSITIVE macOS volume those collapse into one directory and the wrong
-# binary wins the merge, breaking the link. Build derived data on a case-SENSITIVE
-# volume so the two framework sets stay distinct
+# Retain the established isolated build volume and derived-data location.
 CASE_SENSITIVE_VOL="$HOME/Library/Caches/ApolloBuild.sparseimage"
 CASE_SENSITIVE_MOUNT="/Volumes/ApolloBuild"
 if [ ! -f "$CASE_SENSITIVE_VOL" ]; then
@@ -107,9 +97,7 @@ fi
 
 BUILD_DIR="$WORKING_LOCATION/build"
 DERIVED_DATA_PATH="$CASE_SENSITIVE_MOUNT/DerivedDataApp"
-# Assemble the .app and IPA on the case-sensitive volume so the distinct
-# libavcodec.framework (FFmpegKit) and Libavcodec.framework (MPVKit) directories
-# never collapse into one, and so the capitalized installer copies stay separate
+# Keep app staging on the same isolated build volume.
 STAGE_DIR="$CASE_SENSITIVE_MOUNT/stage"
 OUTPUT_APP_PATH="$STAGE_DIR/$APPLICATION_NAME.app"
 PAYLOAD_DIR="$STAGE_DIR/Payload"
@@ -164,7 +152,7 @@ if [ ! -f "$FFMPEG_KIT_XCF/fk_libavcodec.xcframework/ios-arm64/fk_libavcodec.fra
     cp -R "$FFMPEG_KIT_DIR/prebuilt/bundle-apple-xcframework-ios-12.1" "$FFMPEG_KIT_XCF"
 fi
 
-# Rename FFmpegKit frameworks away from MPVKit's case-only-different names
+# Use the current project's isolated FFmpegKit framework names
 # Idempotent: only runs while the pristine lowercase xcframeworks are present
 if [ -d "$FFMPEG_KIT_XCF/libavcodec.xcframework" ]; then
     rename_ffmpegkit_frameworks
@@ -210,6 +198,14 @@ if [ "${APOLLO_DEEZER_METADATA_BETA:-0}" = "1" ]; then
     echo 'APOLLO_DEEZER_METADATA_BETA: opt-in read-only metadata; no live audio grant'
 fi
 
+# Only a supplied, reviewed configuration file may enable source scopes.
+# No credentials, signed URLs or private manifest strings belong in this file.
+SCOPE_ARGS=()
+if [ -n "${APOLLO_APPROVED_SCOPE_PLIST:-}" ]; then
+    SCOPE_ARGS+=(--scope "$APOLLO_APPROVED_SCOPE_PLIST")
+fi
+python3 "$WORKING_LOCATION/scripts/deezer-d1-audit/configure_scope.py" ${SCOPE_ARGS[@]+"${SCOPE_ARGS[@]}"}
+
 # shellcheck disable=SC2086
 # Empty arrays + `set -u` explode on macOS bash 3.2; expand only when populated.
 xcodebuild -project "$WORKING_LOCATION/$PROJECT_NAME.xcodeproj" \
@@ -228,6 +224,11 @@ if [ ! -d "$DD_APP_PATH" ]; then
     echo "Error: built app not found at $DD_APP_PATH"
     exit 1
 fi
+
+# Apply to the unsigned build product before binary audit or packaging.
+# No-input builds remove stale scope keys left by previous incremental builds.
+python3 "$WORKING_LOCATION/scripts/deezer-d1-audit/configure_scope.py" \
+    --app-plist "$DD_APP_PATH/Info.plist" ${SCOPE_ARGS[@]+"${SCOPE_ARGS[@]}"}
 
 # S9.3.8 integration validation: compile/link the app, never package it.
 # Inspect the actual linked app before signing/packaging or compile-only exit.

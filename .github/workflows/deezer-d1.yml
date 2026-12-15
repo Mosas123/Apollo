@@ -309,6 +309,10 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerScreenComposition.swift Apollo/Networking/Models/HomePage.swift Apollo/Catalog/Deezer/DeezerProgressiveDiscovery.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift "$RUNNER_TEMP/ExploreViewModelActual.swift" scripts/deezer-d5-screens/ExploreLegacyStubs.swift scripts/deezer-d5-screens/ExploreDispatchLab.swift -o "$RUNNER_TEMP/deezer-explore-dispatch"
       - name: Run actual Explore dispatch fixtures
         run: '"$RUNNER_TEMP/deezer-explore-dispatch"'
+      - name: Verify explicit provider scope configuration and build script
+        run: |
+          python3 scripts/deezer-d1-audit/configure_scope.py --self-test
+          bash -n build_ipa.sh
       - name: Verify RSS identity and parser
         run: |
           swiftc -swift-version 6 -warnings-as-errors Apollo/Core/Podcast/PodcastRSSFeed.swift tests/Podcast/PodcastRSSParserChecks.swift -o "$RUNNER_TEMP/rss-checks"

@@ -91,7 +91,7 @@ CLOSING_PINS = {
     "Apollo/Home/HomeViewModel.swift": "391ef237751ef22b693d1e16791a3b4d936ecafa",
     "Apollo/Services/LocalAudioFilePolicy.swift": "a5f748caa2bb104e12c37fa012a884acb7629f39",
     "tests/Downloads/LocalAudioFilePolicyChecks.swift": "630492c4514f7288d547abb02b0cb3c04b65175d",
-    "Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift": "5c00726d3dcd0bd89b956956425620bedb3335eb",
+    "Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift": "248fe8e692382a170cc31d5ca1a12c992d30307b",
     "Apollo/Database/DatabaseMigrations.swift": "b37b63ec4807d1cd41106aab9f630681c88b08ef",
     "Apollo/Database/DatabaseService.swift": "6fa4061c6ca8e0b25cb72a90cdd9cec5fd40487a",
     "scripts/deezer-d5-library/LibraryTransactionsLab.swift": "170c462469bcc15a157e234f0a0bc84a46f587e2",
@@ -122,7 +122,7 @@ def historical_source(file):
         return git("show", AUDIO_ONLY_BASE + ":" + file)
     if file in CLEANUP_PINNED:
         actual = git("hash-object", file).decode().strip()
-        offline_pins = {"Apollo/Services/DownloadManager.swift": "42e1f312249ffc3da8e793b740b6be3ca5258368"}
+        offline_pins = {"Apollo/Services/DownloadManager.swift": "61f0ffdd113966bd9a36301d07d892d337ac06c4"}
         assert actual == offline_pins.get(file, CLEANUP_PINNED[file]), f"Unexpected cleanup edit: {file}"
         return git("show", CLEANUP_BASE + ":" + file)
     return Path(file).read_bytes()

@@ -1017,7 +1017,7 @@ final class HandoffRig {
                 try bound.persistOffline(to:destination,current:r.context,now:r.now)
                 let persisted = try Data(contentsOf:destination)
                 try check(persisted == bytes)
-                let asset = try DeezerOwnedPlaybackAsset.downloaded(song:r.selected,url:destination,
+                let asset = try await DeezerOwnedPlaybackAsset.downloaded(song:r.selected,url:destination,
                     current:r.context,now:Date())
                 try check(asset.song.videoId == r.selected.videoId && asset.observed.codec == .aac)
                 try asset.claimForRenderer(current:r.context,now:Date())
@@ -1132,8 +1132,10 @@ final class HandoffRig {
                         throw HandoffLabError.assertion
                     } catch DeezerAuthorizedMediaTransportError.outsideScope {}
                 }
+                let opus = try DeezerAuthorizedMediaTransport.prepare(.independent(tubeResult()),approvedHosts:["example.invalid"])
+                try check(opus.format == .webm)
                 do {
-                    _ = try DeezerAuthorizedMediaTransport.prepare(.independent(tubeResult()),approvedHosts:["example.invalid"])
+                    _ = try DeezerAuthorizedMediaTransport.prepare(.independent(tubeResult(mime:"video/mp4")),approvedHosts:["example.invalid"])
                     throw HandoffLabError.assertion
                 } catch DeezerAuthorizedMediaTransportError.unsupportedFormat {}
             }
@@ -1610,7 +1612,24 @@ final class HandoffRig {
                     approvedHosts:["example.invalid"])
                 try check(media.format == .mp3)
             }
-            print("D3.4B + owned provider composition PASS: 114/114 cases")
+            try await test("owned Opus containers require bounded actual PCM prefix evidence") {
+                let tracks = [DeezerDemuxTrackFacts(index:0,codec:"opus",sampleRateHz:48000,channels:2,isJOCProfile:false)]
+                for (container,mime,format) in [("matroska,webm","audio/webm",DeezerOwnedAudioFormat.webm),
+                                                ("ogg","application/ogg",DeezerOwnedAudioFormat.ogg)] {
+                    let evidence = try DeezerEngineDemuxPolicy.project(container:container,duration:120,tracks:tracks)
+                    let observed = try DeezerEngineDemuxPolicy.observedOpus(evidence,decodedPCMBytes:4800 * 8)
+                    try check(observed.codec == .opus && observed.bitDepth == nil && observed.durationSeconds == 120)
+                    let actualFormat = try DeezerAuthorizedMediaTransport.format(for:mime)
+                    try check(actualFormat == format)
+                    for invalid in [0,1,8,1_048_577] {
+                        do {
+                            _ = try DeezerEngineDemuxPolicy.observedOpus(evidence,decodedPCMBytes:invalid)
+                            throw HandoffLabError.assertion
+                        } catch DeezerLocalMediaInspectionError.noDecodedAudio {}
+                    }
+                }
+            }
+            print("D3.4B + owned provider composition PASS: 115/115 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }

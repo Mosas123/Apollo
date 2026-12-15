@@ -796,6 +796,26 @@ enum DeezerEngineDemuxPolicy {
                      channels:t.channels,durationSeconds:duration,hasJOCProfile:t.isJOCProfile)
     }
 
+    /// Local decode evidence is required, not merely an accepted MIME or
+    /// successful demux. Float32 PCM has four bytes per channel per frame.
+    static func observedOpus(_ evidence: DeezerDemuxEvidence,
+                            decodedPCMBytes: Int) throws -> DeezerObservedAudio {
+        guard evidence.codec == .opus, evidence.sampleRateHz == 48_000,
+              ["matroska,webm","ogg"].contains(evidence.container),
+              (1...32).contains(evidence.channels) else {
+            throw DeezerLocalMediaInspectionError.inconsistentFormat
+        }
+        let stride = evidence.channels * 4
+        guard decodedPCMBytes > 0, decodedPCMBytes <= 1_048_576,
+              decodedPCMBytes % stride == 0,
+              (120...8_192).contains(decodedPCMBytes / stride) else {
+            throw DeezerLocalMediaInspectionError.noDecodedAudio
+        }
+        return .init(codec:.opus,sampleRateHz:evidence.sampleRateHz,bitDepth:nil,
+            channels:evidence.channels,durationSeconds:evidence.durationSeconds,
+            hasVerifiedAtmos:false)
+    }
+
     /// Optional corroboration of independently observed decoded facts. Never
     /// upgrade Atmos, infer bit depth or manufacture observations from demux.
     static func corroborate(_ demux: DeezerDemuxEvidence,
@@ -1045,7 +1065,9 @@ final class DeezerAppAudioSelection {
         let selection = DeezerAppAudioSelection()
         let context = try selection.begin(song)
         defer { selection.invalidate() }
-        let asset = try DeezerOwnedPlaybackAsset.downloaded(song:song,url:url,current:context,now:Date())
+        let asset = try await DeezerOwnedPlaybackAsset.downloaded(song:song,url:url,current:context,now:Date())
+        guard !Task.isCancelled, now.playbackGeneration == intentGeneration,
+              now.videoId == requestedID, selection.current() == context else { throw CancellationError() }
         try await PlayerController.shared.playCatalogueAsset(asset,current:context,intentGeneration:intentGeneration)
         guard !Task.isCancelled, now.playbackGeneration == intentGeneration,
               now.videoId == requestedID, let activeURL = now.currentStreamURL else { throw CancellationError() }
@@ -1479,7 +1501,7 @@ enum DeezerInspectedSource {
 /// Local owned media only: caller supplies authorized bytes, not a URL.
 /// Keep the inspected file alive for the eventual playback consumer.
 enum DeezerOwnedAudioFormat: String, Sendable {
-    case flac, m4a, aac, caf, mp3
+    case flac, m4a, aac, caf, mp3, webm, ogg
 
     var mimeType: String {
         switch self {
@@ -1488,6 +1510,8 @@ enum DeezerOwnedAudioFormat: String, Sendable {
         case .aac: return "audio/aac"
         case .caf: return "audio/x-caf"
         case .mp3: return "audio/mpeg"
+        case .webm: return "audio/webm"
+        case .ogg: return "audio/ogg"
         }
     }
 }
@@ -1586,9 +1610,33 @@ final class DeezerOwnedAudioLease: @unchecked Sendable {
         case .flac: result = try DeezerLocalFLACInspector.observe(url)
         case .m4a, .aac, .mp3: result = try DeezerLocalAACInspector.observe(url,expectedFormat:format)
         case .caf: result = try DeezerLocalOpusInspector.observe(url)
+        case .webm, .ogg: throw DeezerLocalMediaInspectionError.unsupportedContainer
         }
         try verify()
         return result
+    }
+
+    /// Reuse the app's existing local FFmpeg inspection path for containers
+    /// not handled by AVAudioFile. Preserve the exact original bytes; never
+    /// re-encode the saved file or open another remote URL.
+    @MainActor
+    fileprivate func observeForAdmission() async throws -> DeezerObservedAudio {
+        guard format == .webm || format == .ogg else { return try observe() }
+        #if canImport(ApoloEngine) && canImport(ffmpegkit)
+        try verify()
+        let evidence = try DeezerEngineLocalDemux.inspect(url)
+        guard evidence.codec == .opus, evidence.sampleRateHz == 48_000,
+              evidence.container == (format == .webm ? "matroska,webm" : "ogg") else {
+            throw DeezerLocalMediaInspectionError.inconsistentFormat
+        }
+        let bytes = try await DownloadManager.shared.verifyLocalOpusPrefix(
+            url:url,webm:format == .webm)
+        try Task.checkCancellation()
+        try verify()
+        return try DeezerEngineDemuxPolicy.observedOpus(evidence,decodedPCMBytes:bytes)
+        #else
+        throw DeezerLocalMediaInspectionError.unsupportedContainer
+        #endif
     }
 }
 
@@ -1659,7 +1707,7 @@ final class DeezerOwnedPlaybackAsset {
     /// and sandbox path. Snapshot it into the existing read-only renderer
     /// lease; do not fabricate an online carrier or admission receipt.
     static func downloaded(song: SongItem,url: URL,current: CatalogueAddonResolutionContext,
-                           now: Date) throws -> DeezerOwnedPlaybackAsset {
+                           now: Date) async throws -> DeezerOwnedPlaybackAsset {
         try Task.checkCancellation()
         guard url.isFileURL, current.catalogueID == song.videoId, song.catalogID == song.videoId,
               DeezerPlaybackBoundary.trackID(song.videoId) != nil,
@@ -1675,7 +1723,7 @@ final class DeezerOwnedPlaybackAsset {
         defer { try? file.close() }
         while let chunk = try file.read(upToCount:64 * 1024), !chunk.isEmpty { try writer.append(chunk) }
         let lease = try writer.finish(expected:Int64(size))
-        let observed = try lease.observe()
+        let observed = try await lease.observeForAdmission()
         guard song.duration > 0,
               abs(observed.durationSeconds - Double(song.duration)) <= Double(max(5,song.duration / 30))
         else { throw DeezerMediaAdmissionError.durationMismatch }
@@ -1823,6 +1871,8 @@ enum DeezerAuthorizedMediaTransport {
         case "audio/aac", "audio/aacp": return .aac
         case "audio/x-caf": return .caf
         case "audio/mpeg", "audio/mp3": return .mp3
+        case "audio/webm": return .webm
+        case "audio/ogg", "application/ogg": return .ogg
         default: throw DeezerAuthorizedMediaTransportError.unsupportedFormat
         }
     }
@@ -2074,7 +2124,7 @@ private final class DeezerOwnedSourceStaging {
         let payload = try await acquire(descriptor)
         try Task.checkCancellation()
         let asset = try payload.makeLease()
-        let observed = try asset.observe()
+        let observed = try await asset.observeForAdmission()
         lease = asset
         return .init(probeID:ticket.probeID,attemptID:ticket.attemptID,carrierID:ticket.carrierID,
                      observed:observed,expiresAt:now().addingTimeInterval(15))
@@ -2507,7 +2557,7 @@ extension DeezerMediaAdmission {
         guard current() == prepared.context else { throw DeezerMediaAdmissionError.staleContext }
         let asset = try DeezerOwnedAudioLease(bytes:bytes,format:format)
         let admission = try await inspect(prepared,current:current,now:now) { ticket in
-            let observed = try asset.observe()
+            let observed = try await asset.observeForAdmission()
             return .init(probeID:ticket.probeID,attemptID:ticket.attemptID,carrierID:ticket.carrierID,
                          observed:observed,expiresAt:now().addingTimeInterval(15))
         }
