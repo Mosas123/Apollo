@@ -17,8 +17,17 @@ integration=Path("Apollo/SponsorBlock/SponsorBlockIntegration.swift").read_text(
 manager=Path("Apollo/Audio/PlaybackManager.swift").read_text()
 policy=Path("Apollo/SponsorBlock/SponsorBlockSkipPolicy.swift").read_text()
 assert "SponsorBlockSkipPolicy.allowsSource(clientName: source.clientName)" in integration
-assert "bypassSponsorBlock: externalSource" in manager
-assert "SponsorBlockSkipPolicy.allowsSource(clientName: audioResult.clientName)" in manager
+# Canonical catalogue IDs and third-party streams must both bypass YouTube
+# intro timestamps; retain the original source, identity and episode guards.
+assert "let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil" in manager
+bypass = manager.split("bypassSponsorBlock: ", 1)[1].split(",\n", 1)[0]
+assert "".join(bypass.split()) == (
+    "canonical||externalSource"
+    "||!SponsorBlockSkipPolicy.allowsSource(clientName:audioResult.clientName)"
+    "||audioResult.videoId!=videoId"
+    "||queueSong?.contentKind==.episode"
+    "||queueSong?.contentKind==.podcast"
+), "SponsorBlock intro bypass lost a provenance guard"
 assert "source.streamUrl == nowPlaying.currentStreamURL" in integration
 assert "source.videoId == id" in integration
 assert '"addon"' not in policy.split("static func allowsSource")[1].split("default:")[0]
