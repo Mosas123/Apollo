@@ -503,6 +503,9 @@ actor PlaybackManager {
         expectedCurrent: String,
         next: SongItem
     ) async -> (result: PlaybackResult, cached: Bool)? {
+        // A cached carrier is not proof of a Deezer recording. Until the
+        // dedicated path is enabled, never prepare it through legacy gapless.
+        guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:next.videoId,catalogueID:next.catalogID) else { return nil }
         func stillCurrent() async -> Bool {
             await MainActor.run {
                 NowPlaying.shared.videoId == expectedCurrent
@@ -2059,6 +2062,22 @@ actor PlaybackManager {
             guard await MainActor.run(body: { NowPlaying.shared.ownsAddonRecovery(ticket) }) else {
                 throw CancellationError()
             }
+        }
+        // Dispatch the exact selected row before local files, cache or any
+        // legacy provider. A catalogue identity is not a playback carrier.
+        let catalogueRoute = await MainActor.run {
+            let now = NowPlaying.shared
+            let selected = now.queueSongs.indices.contains(now.queueIndex)
+                ? now.queueSongs[now.queueIndex] : nil
+            return DeezerPlaybackBoundary.primaryRoute(requestedID:videoId,
+                activeID:now.videoId, selectedID:selected?.videoId,
+                selectedCatalogueID:selected?.catalogID)
+        }
+        guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+        if catalogueRoute != .other {
+            // Dedicated Deezer entry remains fail-closed until authorized
+            // source and same-media admission can drive the main player.
+            throw MusicCatalogError.unavailableTrack
         }
         // Instant local downloads replace outgoing playback directly in `play()`.
         let localStart = PlaybackPerf.now()

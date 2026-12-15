@@ -60,6 +60,26 @@ import Foundation
             !N.blocksItem(.song(song("spotify:track:abc"))) &&
             !N.blocksItem(.playlist(.init(id:"local-list",title:"List",author:nil,thumbnailUrl:nil,songCount:nil)))
         }
-        print("D5.1C PASS: 10/10 cases")
+        check("main entry classifies canonical ID before legacy local lookup") {
+            DeezerPlaybackBoundary.primaryRoute(requestedID:"deezer:track:9",activeID:nil,
+                selectedID:nil,selectedCatalogueID:nil) == .catalogueTrack(9) &&
+            DeezerPlaybackBoundary.primaryRoute(requestedID:"deezer:track:09",activeID:nil,
+                selectedID:nil,selectedCatalogueID:nil) == .unsupported
+        }
+        check("main entry uses exact active selection provenance") {
+            DeezerPlaybackBoundary.primaryRoute(requestedID:"AAAAAAAAAAA",activeID:"AAAAAAAAAAA",
+                selectedID:"AAAAAAAAAAA",selectedCatalogueID:"deezer:track:9") == .pendingCarrier(9) &&
+            DeezerPlaybackBoundary.primaryRoute(requestedID:"deezer:track:9",activeID:"deezer:track:9",
+                selectedID:"deezer:track:9",selectedCatalogueID:"deezer:track:10") == .unsupported
+        }
+        check("unrelated active or stale queue does not contaminate legacy playback") {
+            DeezerPlaybackBoundary.primaryRoute(requestedID:"AAAAAAAAAAA",activeID:"BBBBBBBBBBB",
+                selectedID:"AAAAAAAAAAA",selectedCatalogueID:"deezer:track:9") == .other &&
+            DeezerPlaybackBoundary.primaryRoute(requestedID:"AAAAAAAAAAA",activeID:"AAAAAAAAAAA",
+                selectedID:"BBBBBBBBBBB",selectedCatalogueID:"deezer:track:9") == .other &&
+            DeezerPlaybackBoundary.primaryRoute(requestedID:"AAAAAAAAAAA",activeID:"AAAAAAAAAAA",
+                selectedID:"AAAAAAAAAAA",selectedCatalogueID:nil) == .other
+        }
+        print("D5.1C + main entry PASS: 13/13 cases")
     }
 }

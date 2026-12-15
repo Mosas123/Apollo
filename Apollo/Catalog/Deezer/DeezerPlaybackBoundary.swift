@@ -40,6 +40,17 @@ enum DeezerPlaybackBoundary {
         return .other
     }
 
+    /// Classify the current queue position, not the first occurrence of
+    /// a carrier ID elsewhere in the queue. Do not apply stale queue
+    /// provenance to radio or another unrelated playback request.
+    static func primaryRoute(requestedID: String, activeID: String?,
+                             selectedID: String?, selectedCatalogueID: String?) -> Route {
+        guard activeID == requestedID, selectedID == requestedID else {
+            return route(playbackID:requestedID)
+        }
+        return route(playbackID:requestedID,catalogueID:selectedCatalogueID)
+    }
+
     /// All Deezer-provenance routes are blocked until the authorized
     /// composition, actual audio verification and full-target QA are ready.
     /// Existing non-Deezer paths deliberately retain their current behavior.
