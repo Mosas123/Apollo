@@ -997,19 +997,30 @@ final class DeezerAppAudioSelection {
             guard owns(), selection.current() == context else { throw CancellationError() }
             return try await resolveIndependent(id,song)
         }
-        if context.mode == .off || context.mode == .high {
-            let direct = DeezerSourceTransportScope.configuredDirectProduction(enabledKeys:context.enabledKeys)
-            guard ordered.contains(where:{ direct.approvedHostsBySource[$0]?.isEmpty == false }) else {
+        let direct = DeezerSourceTransportScope.configuredDirectProduction(enabledKeys:context.enabledKeys)
+        let selectionScope = (context.mode == .off || context.mode == .high) ? direct : scope
+        guard ordered.contains(where:{ selectionScope.approvedHostsBySource[$0]?.isEmpty == false }) else {
+            Log.player.error("DEEZER_AUDIO unavailable reason=no_direct_transport_contract gen=\(intentGeneration)")
+            throw DeezerPlaybackConfigurationError.noSourceForSelectedQuality
+        }
+        @MainActor func activeContext() -> CatalogueAddonResolutionContext {
+            if !owns() { selection.invalidate() }
+            return selection.current()
+        }
+        let preparation = DeezerIndependentAudioPreparation(loader:.init(catalogue:catalogue))
+        let prepared = try await preparation.selectPreparedFromProviders(
+            selected:song,expected:context,current:activeContext,now:{ Date() },
+            allowedSources:Set(selectionScope.approvedHostsBySource.filter { !$0.value.isEmpty }.keys),
+            searchApolloTube:searchTube,searchJioSaavn:searchJio,searchAddon:searchInstalled,
+            resolveAddon:{ try await selection.resolveSelectedAddon($0) })
+        guard owns(), selection.current() == context else { throw CancellationError() }
+        if prepared.usesStandardStreaming {
+            guard direct.approvedHostsBySource[prepared.selectedSource]?.isEmpty == false else {
                 Log.player.error("DEEZER_AUDIO unavailable reason=no_direct_transport_contract gen=\(intentGeneration)")
                 throw DeezerPlaybackConfigurationError.noSourceForSelectedQuality
             }
-            let candidate = try await DeezerIndependentAudioPreparation(loader:.init(catalogue:catalogue))
-                .selectStreamingFromProviders(selected:song,expected:context,current:{
-                    if !owns() { selection.invalidate() }
-                    return selection.current()
-                },now:{ Date() },scope:direct,searchApolloTube:searchTube,searchJioSaavn:searchJio,
-                    searchAddon:searchInstalled,resolveIndependent:resolveCarrier,
-                    resolveAddon:{ try await selection.resolveSelectedAddon($0) })
+            let candidate = try await prepared.prepareStreamingCandidate(scope:direct,
+                current:activeContext,now:{ Date() },resolveIndependent:resolveCarrier)
             guard owns(), selection.current() == context else { throw CancellationError() }
             try await PlayerController.shared.playStreamingCatalogue(candidate,current:context,intentGeneration:intentGeneration)
             guard owns(), selection.current() == context,
@@ -1020,9 +1031,13 @@ final class DeezerAppAudioSelection {
                 duration:song.duration,expiresInSeconds:0,clientName:"deezer-streaming",
                 musicVideoType:nil,hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
         }
-        let handoff = try await selection.selectOwned(song,loader:.init(catalogue:catalogue),
-            expected:context,ownsSelection:owns,searchApolloTube:searchTube,searchJioSaavn:searchJio,
-            searchAddon:searchInstalled,resolveIndependent:resolveCarrier)
+        // Reuse the exact prepared recording/offer for the temporary strict
+        // quality route; never repeat discovery or downgrade the chosen tier.
+        let handoff = try await preparation.consumePreparedOwned(prepared,selected:song,
+            expected:context,current:activeContext,now:{ Date() },
+            resolveIndependent:resolveCarrier,acquire:{ source,descriptor in
+                try await scope.acquire(source:source,descriptor:descriptor)
+            })
         guard owns(), selection.current() == context else { throw CancellationError() }
         let observed = handoff.admission.observed
         guard let mimeType = handoff.stagedMIMEType else { throw DeezerOwnedAudioError.alreadyConsumed }
@@ -1933,6 +1948,24 @@ enum DeezerAutomaticSourceError: Error, Equatable {
 enum DeezerPreparedAudioSelection {
     case addon(DeezerAutomaticSource, DeezerPreparedCarrierHandoff)
     case independent(DeezerAutomaticSource, DeezerIndependentCandidateHandoff)
+
+    var selectedSource: DeezerAutomaticSource {
+        switch self {
+        case .addon(let source,_), .independent(let source,_): return source
+        }
+    }
+
+    /// Auto preserves the selected provider's tier: only a standard offer
+    /// may use the standard direct path. Advanced offers are never silently
+    /// converted to lossy to avoid the remaining strict-quality gate.
+    @MainActor var usesStandardStreaming: Bool {
+        switch self {
+        case .addon(_,let p):
+            return DeezerScopedStreamCandidate.permitsStandard(mode:p.context.mode,rank:p.qualityRank)
+        case .independent(_,let p):
+            return DeezerScopedStreamCandidate.permitsStandard(mode:p.context.mode,rank:nil)
+        }
+    }
 }
 
 /// Provisional streaming handoff. Deliberately not a media admission receipt:
@@ -1968,15 +2001,20 @@ final class DeezerScopedStreamCandidate {
         self.expiresAt = expiresAt
     }
 
-    /// Standard-mode direct handoff, with no claim of verified decoded
-    /// format. Strict quality modes keep their existing admission route.
+    static func permitsStandard(mode: MusicQualityMode, rank: Int?) -> Bool {
+        guard mode == .off || mode == .high || mode == .auto else { return false }
+        return rank.map { (1...2).contains($0) } ?? true
+    }
+
+    /// Standard-mode direct handoff, including an Auto standard offer,
+    /// with no claim of verified decoded format. Strict quality modes and
+    /// advanced Auto offers keep their existing admission route.
     func claimStandardRenderer(scope: DeezerSourceTransportScope,
                                current: CatalogueAddonResolutionContext, now: Date) throws {
         guard !claimedForRenderer else { throw DeezerOwnedAudioError.alreadyConsumed }
         claimedForRenderer = true
         try revalidate(current:current,now:now)
-        guard current.mode == .off || current.mode == .high,
-              declaredRank.map({ $0 <= 2 }) ?? true,
+        guard Self.permitsStandard(mode:current.mode,rank:declaredRank),
               let type = mimeType.split(separator:";",maxSplits:1).first?
                   .trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),
               ["audio/mp4","audio/x-m4a","audio/aac","audio/aacp","audio/webm","audio/ogg","application/ogg","audio/opus","audio/mpeg","audio/x-caf"].contains(type)
@@ -2182,7 +2220,7 @@ extension DeezerIndependentAudioPreparation {
             resolveIndependent:resolveIndependent,acquire:acquire)
     }
 
-    private func consumePreparedOwned(
+    fileprivate func consumePreparedOwned(
         _ prepared: DeezerPreparedAudioSelection,
         selected: SongItem, expected: CatalogueAddonResolutionContext,
         current: @MainActor () -> CatalogueAddonResolutionContext,

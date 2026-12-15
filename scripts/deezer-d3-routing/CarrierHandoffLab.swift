@@ -1265,6 +1265,29 @@ final class HandoffRig {
                     throw HandoffLabError.assertion
                 } catch DeezerAuthorizedMediaTransportError.outsideScope {}
             }
+            try await test("Auto standard selection streams without weakening strict quality") {
+                let r = try HandoffRig(), p = try await tubePreparation(r)
+                let prepared = DeezerPreparedAudioSelection.independent(.apolloTube,p)
+                let scope = DeezerSourceTransportScope(approvedHostsBySource:[.apolloTube:["example.invalid"]])
+                try check(r.context.mode == .auto && prepared.usesStandardStreaming &&
+                    prepared.selectedSource == .apolloTube)
+                let stream = try await prepared.prepareStreamingCandidate(scope:scope,
+                    current:{r.context},now:{r.now},resolveIndependent:{_ in tubeResult()})
+                try stream.claimStandardRenderer(scope:scope,current:r.context,now:r.now)
+                for rank in [1,2] {
+                    try check(DeezerScopedStreamCandidate.permitsStandard(mode:.auto,rank:rank))
+                }
+                for rank in [-1,0,3,4,5] {
+                    try check(!DeezerScopedStreamCandidate.permitsStandard(mode:.auto,rank:rank))
+                }
+                for mode in [MusicQualityMode.cd,.lossless] {
+                    try check(!DeezerScopedStreamCandidate.permitsStandard(mode:mode,rank:1))
+                    try check(!DeezerScopedStreamCandidate.permitsStandard(mode:mode,rank:nil))
+                }
+                r.change(mode:.cd)
+                let addon = try r.prepare(await r.resolve())
+                try check(!DeezerPreparedAudioSelection.addon(.addon("a"),addon).usesStandardStreaming)
+            }
             try await test("streaming candidate keeps provider and initial host guards") {
                 let r = try HandoffRig(), p = try await tubePreparation(r)
                 let prepared = DeezerPreparedAudioSelection.independent(.apolloTube,p)
@@ -1529,7 +1552,7 @@ final class HandoffRig {
                 try check(DeezerOwnedAudioFormat.aac.mimeType == "audio/aac")
                 try check(DeezerOwnedAudioFormat.caf.mimeType == "audio/x-caf")
             }
-            print("D3.4B + owned provider composition PASS: 109/109 cases")
+            print("D3.4B + owned provider composition PASS: 110/110 cases")
         } catch { print("D3.4B FAIL \(error)"); exit(1) }
     }
 }
