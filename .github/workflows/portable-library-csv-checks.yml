@@ -1,6 +1,14 @@
 name: Portable Library CSV Checks
 
 on:
+  push:
+    branches: [deezer-new-way]
+    paths:
+      - "Apollo/Core/LibrarySync/LibraryImportPlanner.swift"
+      - "Apollo/Core/LibrarySync/PortableLibraryCSVImporter.swift"
+      - "tests/LibrarySync/PortableLibraryCSVChecks.swift"
+      - "scripts/test-portable-library-csv.sh"
+      - ".github/workflows/portable-library-csv-checks.yml"
   pull_request:
     paths:
       - "Apollo/Core/LibrarySync/**"
