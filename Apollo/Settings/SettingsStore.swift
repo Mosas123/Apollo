@@ -277,7 +277,7 @@ final class SettingsStore: @unchecked Sendable {
                 musicQualityMode = .high
                 preferHiRes = false
             case .lossless:
-                musicQualityMode = .auto
+                musicQualityMode = .lossless
                 preferHiRes = false
             case .hiRes:
                 musicQualityMode = .lossless
@@ -326,14 +326,16 @@ final class SettingsStore: @unchecked Sendable {
 
     /// Tier in effect for this playback; cellular overrides 5G & Wi-Fi.
     var activeStreamingTier: StreamingTier {
-        NetworkStatus.shared.isCellular ? cellularStreaming : wifiStreamingTier
+        let selected = NetworkStatus.shared.isCellular ? cellularStreaming : wifiStreamingTier
+        return !losslessEnabled && selected.requiresLossless ? .highQuality : selected
     }
 
     var activeStreamingMode: MusicQualityMode {
         switch activeStreamingTier {
         case .highEfficiency, .highQuality: return .high
-        case .lossless: return .auto
-        case .hiRes: return .lossless
+        // CD/HiFi needs the lossless provider path too. Auto accepts lossy
+        // offers; Hi-Res remains a separate opt-in below, as does Atmos.
+        case .lossless, .hiRes: return .lossless
         }
     }
 

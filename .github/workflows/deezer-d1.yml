@@ -216,6 +216,8 @@ jobs:
         run: bash scripts/test-audio-match.sh
       - name: Run existing S5 independent addon quality checks
         run: bash scripts/test-addon-quality-policy.sh
+      - name: Verify actual streaming tier selection (Wi-Fi and cellular)
+        run: python3 scripts/deezer-d3-routing/streaming_settings_lab.py
       - name: Run existing studio audio selection checks
         run: |
           swiftc Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift tests/Playback/StudioAudioMatchChecks.swift -o "$RUNNER_TEMP/studio-audio-match-checks"

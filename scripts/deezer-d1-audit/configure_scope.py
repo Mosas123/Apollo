@@ -43,7 +43,9 @@ def validate(raw):
     require(isinstance(routes, list) and all(isinstance(r, str) for r in routes)
             and len(routes) == len(set(routes)) and set(routes) <= ROUTES,
             "invalid metadata route list")
-    values = {METADATA: routes}
+    # A missing metadata restriction uses the fixed read-only client policy.
+    # An explicitly empty restriction must survive and disable all routes.
+    values = {METADATA: routes if METADATA in raw else None}
     for key in (FINITE, DIRECT, OFFLINE):
         sources = raw.get(key, {})
         require(isinstance(sources, dict) and len(sources) <= 10, "invalid source map")
@@ -57,8 +59,8 @@ def validate(raw):
     for key in (DIRECT, OFFLINE):
         for name, hosts in values[key].items():
             require(set(hosts) <= set(values[FINITE].get(name, [])), "scope exceeds finite host approval")
-    require(not values[FINITE] or "trackDetail" in routes,
-            "audio configured without trackDetail metadata scope")
+    require(not values[FINITE] or METADATA not in raw or "trackDetail" in routes,
+            "audio configured with a metadata restriction excluding trackDetail")
     return values
 
 def apply_scope(app_plist, scope):
@@ -67,7 +69,7 @@ def apply_scope(app_plist, scope):
     require(isinstance(app, dict), "invalid app plist")
     for key in KEYS:
         app.pop(key, None)
-        if scope[key]:
+        if scope[key] or (key == METADATA and scope[key] is not None):
             app[key] = scope[key]
     fd, temp = tempfile.mkstemp(prefix=".apollo-scope-", dir=app_plist.parent)
     try:
@@ -90,7 +92,7 @@ def self_test():
         {METADATA:["trackDetail"], FINITE:{"apolloTube":["127.0.0.1"]}},
         {METADATA:["trackDetail"], FINITE:{"apolloTube":["media.example.com"]},
          DIRECT:{"apolloTube":["other.example.com"]}},
-        {FINITE:{"apolloTube":["media.example.com"]}},
+        {METADATA:[], FINITE:{"apolloTube":["media.example.com"]}},
     ):
         try:
             validate(raw)
@@ -103,6 +105,11 @@ def self_test():
         apply_scope(path, scope)
         actual = plistlib.loads(path.read_bytes())
         assert actual[DIRECT] == valid[DIRECT] and actual["CFBundleName"] == "Apollo"
+        apply_scope(path, validate({FINITE:{"apolloTube":["media.example.com"]}}))
+        actual = plistlib.loads(path.read_bytes())
+        assert METADATA not in actual and FINITE in actual
+        apply_scope(path, validate({METADATA:[]}))
+        assert plistlib.loads(path.read_bytes())[METADATA] == []
         apply_scope(path, validate({}))
         assert plistlib.loads(path.read_bytes()) == {"CFBundleName":"Apollo"}
     print("APPROVED_SCOPE_CONFIG_PASS")

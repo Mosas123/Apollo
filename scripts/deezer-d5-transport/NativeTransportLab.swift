@@ -13,9 +13,10 @@ enum NativeLabError: Error { case assertion(String) }
         do {
             let request = try DeezerPublicRoutes.search(.track,query:"A+B",window:DeezerPageWindow(offset:2,limit:5))
             let url = request.url!
-            try test("live native factory remains disabled") {
-                do { _ = try DeezerNativeTransport.liveExchange(); throw NativeLabError.assertion("live") }
-                catch CatalogError.unsupported {}
+            try test("public read-only factory needs no manual metadata scope; no request sent") {
+                _ = try DeezerNativeTransport.liveExchange()
+                try check(DeezerNativeTransport.activeEndpoints == DeezerNativeTransportPolicy.publicDevelopmentEndpoints,
+                    "default route contract")
             }
             try test("canonical existing search and detail requests admitted by shape only") {
                 for kind in DeezerSearchKind.allCases {
@@ -89,12 +90,18 @@ enum NativeLabError: Error { case assertion(String) }
                 }
                 do { try DeezerNativeTransportPolicy.validateScope(track,allowed:[]); throw NativeLabError.assertion("empty scope") }
                 catch CatalogError.unsupported {}
-                try check(DeezerNativeTransportPolicy.approvedEndpoints.isEmpty,"unconfigured executable scope")
+                try check(DeezerNativeTransportPolicy.effectiveEndpoints(nil) == DeezerNativeTransportPolicy.publicDevelopmentEndpoints,
+                    "fixed default metadata route policy")
+                try check(DeezerNativeTransportPolicy.effectiveEndpoints(["trackDetail"]) == [.trackDetail],
+                    "explicit narrowing")
+                try check(DeezerNativeTransportPolicy.effectiveEndpoints("bad").isEmpty,"malformed restriction fails closed")
+                try check(DeezerNativeTransportPolicy.effectiveEndpoints([String]()).isEmpty,"empty explicit restriction fails closed")
                 try check(!DeezerNativeTransportPolicy.permitsRecordingEvidence([]),"empty scope cannot resolve recording")
                 try check(!DeezerNativeTransportPolicy.permitsRecordingEvidence([.searchTracks,.isrcLookup]),"search and ISRC scope are insufficient")
                 try check(DeezerNativeTransportPolicy.permitsRecordingEvidence([.trackDetail]),"exact detail scope")
                 try check(DeezerNativeTransportPolicy.permitsRecordingEvidence([.searchTracks,.trackDetail]),"search plus exact detail")
-                try check(DeezerNativeTransport.activeEndpoints.isEmpty,"unconfigured effective scope")
+                try check(DeezerNativeTransport.activeEndpoints.contains(.trackDetail),"default exact track route")
+                try check(!DeezerNativeTransport.activeEndpoints.contains(.episodeDetail),"no expansion of public route contract")
                 try check(DeezerNativeTransportPolicy.configuredEndpoints(["searchTracks","trackDetail"]) == [.searchTracks,.trackDetail],"explicit route subset")
                 for names in [["searchTracks","searchTracks"],["trackDetail","unknown"],["podcastDetail"],["/track/9"],["*"]] {
                     try check(DeezerNativeTransportPolicy.configuredEndpoints(names).isEmpty,"invalid config fails closed")
