@@ -10,6 +10,13 @@ import Nuke
 import SwiftUI
 import UIKit
 
+private func artistDetailShareURL(_ key: String) -> URL? {
+    DeezerNavigation.shareURL(key,kind:.artist) {
+        guard !key.contains(":") else { return nil }
+        return URL(string:"https://music.youtube.com/channel/\(key)")
+    }
+}
+
 // MARK: - View Model
 
 @MainActor
@@ -38,22 +45,11 @@ final class ArtistDetailViewModel {
             return
         }
 
-        if SpotifyCatalogID.isSpotify(browseId) {
-            do {
-                let id = SpotifyCatalogID.rawID(browseId) ?? browseId
-                var parsed = try await SpotifyDetailService.shared.artistDetail(id: id)
-                if let saved = try? await DatabaseService.shared.fetchOne(
-                    ArtistEntity.self,
-                    key: browseId
-                ) {
-                    parsed.isSubscribed = saved.bookmarkedAt != nil
-                }
-                artist = parsed
-                isLoading = false
-            } catch {
-                self.error = error
-                isLoading = false
-            }
+        // Qualified catalogue IDs are not valid InnerTube browse IDs.
+        guard !browseId.contains(":") else {
+            artist = nil
+            error = CatalogError.unsupported
+            isLoading = false
             return
         }
 
@@ -433,7 +429,7 @@ struct ArtistDetailView: View {
             Spacer(minLength: 0)
 
             if let artist = viewModel.artist,
-               let url = SpotifyCatalogID.shareURL(for: artist.browseId) ?? URL(string: "https://music.youtube.com/channel/\(artist.browseId)") {
+               let url = artistDetailShareURL(artist.browseId) {
                 HStack(spacing: 0) {
                     ShareLink(item: url) {
                         Image(systemName: "square.and.arrow.up")
@@ -463,7 +459,7 @@ struct ArtistDetailView: View {
     private var topBarMenuButton: some View {
         Menu {
             if let artist = viewModel.artist,
-               let url = SpotifyCatalogID.shareURL(for: artist.browseId) ?? URL(string: "https://music.youtube.com/channel/\(artist.browseId)") {
+               let url = artistDetailShareURL(artist.browseId) {
                 ShareLink(item: url) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
@@ -500,7 +496,7 @@ struct ArtistDetailView: View {
 
     private func copyArtistLink() {
         guard let artist = viewModel.artist,
-              let url = SpotifyCatalogID.shareURL(for: artist.browseId) ?? URL(string: "https://music.youtube.com/channel/\(artist.browseId)") else { return }
+              let url = artistDetailShareURL(artist.browseId) else { return }
         UIPasteboard.general.string = url.absoluteString
         linkCopied = true
         linkResetTask?.cancel()

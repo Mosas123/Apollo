@@ -27,9 +27,9 @@ ANCHORS = {
     "Apollo/Audio/PlaybackManager.swift": ("SpotifyCatalogID", "SpotifyAudioResolver"),
     "Apollo/Services/DownloadManager.swift": ("SpotifyAudioResolver",),
     "Apollo/Core/LibrarySync/PlaylistImportService.swift": ("SpotifyCatalogID",),
-    "Apollo/Detail/AlbumDetailView.swift": ("SpotifyDetailService",),
-    "Apollo/Detail/ArtistDetailView.swift": ("SpotifyDetailService",),
-    "Apollo/Detail/PlaylistDetailView.swift": ("SpotifyDetailService",),
+    "Apollo/Detail/AlbumDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
+    "Apollo/Detail/ArtistDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
+    "Apollo/Detail/PlaylistDetailView.swift": ("DeezerPlaybackBoundary.reserves", "CatalogError.unsupported"),
     "Apollo/Radio/RadioPoolBuilder.swift": ("DeezerNativeTransport.sharedCatalogue", "DeezerStationSource", "DeezerCatalogueUIMapper"),
 }
 
@@ -76,6 +76,10 @@ def main():
         for legacy in ("SpotifyHomeService", "SpotifyStationSource", "SpotifyStationSnapshot"):
             assert not re.search(r"\b" + legacy + r"\b", source), f"Removed provider referenced: {file}: {legacy}"
     print("PASS obsolete home and station providers removed")
+    assert not Path("Apollo/Catalog/Spotify/SpotifyDetailService.swift").exists(), "Deleted detail provider returned"
+    for file in files:
+        assert not re.search(r"\bSpotifyDetailService\b", Path(file).read_text(encoding="utf-8")), f"Deleted detail provider referenced: {file}"
+    print("PASS obsolete detail provider removed")
     changed = git("diff", "--name-only", "-z", BASE, "HEAD").decode().split("\0")
     allowed = (
         "scripts/deezer", "docs/DEEZER_", ".github/workflows/deezer-",
@@ -127,6 +131,7 @@ def main():
         "Apollo/Catalog/CatalogEnricher.swift",
         "Apollo/Catalog/CatalogIdentity.swift",
         "Apollo/Radio/RadioPoolBuilder.swift",
+        "Apollo/Catalog/Spotify/SpotifyDetailService.swift",
         "Apollo/Core/Metadata/ArtistImageResolver.swift",
         "Apollo/Catalog/Spotify/SpotifyHomeService.swift",
         "Apollo/Radio/SpotifyStationSource.swift",
@@ -299,6 +304,50 @@ def main():
     }
     def before_detail_dispatch(file):
         source = Path(file).read_text(encoding="utf-8")
+        if file == "Apollo/Detail/AlbumDetailView.swift":
+            for after, before, count in [
+                ("        let url = DeezerNavigation.shareURL(album.browseId,kind:.album) {\n            guard !album.browseId.contains(\":\") else { return nil }\n            return URL(string:\"https://music.youtube.com/browse/\\(album.browseId)\")\n        }", "        let url = SpotifyCatalogID.shareURL(for: album.browseId)\n            ?? URL(string: \"https://music.youtube.com/browse/\\(album.browseId)\")", 1),
+                ("        DeezerNavigation.shareURL(album.browseId,kind:.album) {\n            guard !album.browseId.contains(\":\") else { return nil }\n            return URL(string:\"https://music.youtube.com/browse/\\(album.browseId)\")\n        }", "        SpotifyCatalogID.shareURL(for: album.browseId)\n            ?? URL(string: \"https://music.youtube.com/browse/\\(album.browseId)\")", 1),
+                ("        // Qualified catalogue IDs are not valid InnerTube browse IDs.\n        guard !browseId.contains(\":\") else {\n            album = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n", "        if SpotifyCatalogID.isAudiobook(browseId) || SpotifyCatalogID.isSpotify(browseId) {\n            do {\n                let id = SpotifyCatalogID.rawID(browseId) ?? browseId\n                album = SpotifyCatalogID.isAudiobook(browseId)\n                    ? try await SpotifyDetailService.shared.audiobookDetail(id: id)\n                    : try await SpotifyDetailService.shared.albumDetail(id: id)\n                isLoading = false\n                await refreshSavedState()\n            } catch {\n                Log.albumDetailViewModel.error(\"Spotify album failed: \\(error)\")\n                self.error = error\n                isLoading = false\n            }\n            return\n        }\n", 1),
+            ]:
+                assert source.count(after) == count, f"Unexpected detail/share cutover: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Detail/ArtistDetailView.swift":
+            for after, before, count in [
+                ("artistDetailShareURL(artist.browseId)", "SpotifyCatalogID.shareURL(for: artist.browseId) ?? URL(string: \"https://music.youtube.com/channel/\\(artist.browseId)\")", 3),
+                ("private func artistDetailShareURL(_ key: String) -> URL? {\n    DeezerNavigation.shareURL(key,kind:.artist) {\n        guard !key.contains(\":\") else { return nil }\n        return URL(string:\"https://music.youtube.com/channel/\\(key)\")\n    }\n}\n\n// MARK: - View Model\n", "// MARK: - View Model\n", 1),
+                ("        // Qualified catalogue IDs are not valid InnerTube browse IDs.\n        guard !browseId.contains(\":\") else {\n            artist = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n", "        if SpotifyCatalogID.isSpotify(browseId) {\n            do {\n                let id = SpotifyCatalogID.rawID(browseId) ?? browseId\n                var parsed = try await SpotifyDetailService.shared.artistDetail(id: id)\n                if let saved = try? await DatabaseService.shared.fetchOne(\n                    ArtistEntity.self,\n                    key: browseId\n                ) {\n                    parsed.isSubscribed = saved.bookmarkedAt != nil\n                }\n                artist = parsed\n                isLoading = false\n            } catch {\n                self.error = error\n                isLoading = false\n            }\n            return\n        }\n", 1),
+            ]:
+                assert source.count(after) == count, f"Unexpected detail/share cutover: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Detail/PlaylistDetailView.swift":
+            for after, before, count in [
+                ("        // Qualified catalogue IDs are not valid InnerTube browse IDs.\n        guard !playlistId.contains(\":\") else {\n            playlist = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n", "        if SpotifyCatalogID.isSpotify(playlistId) {\n            do {\n                let id = SpotifyCatalogID.rawID(playlistId) ?? playlistId\n                playlist = try await SpotifyDetailService.shared.playlistDetail(id: id)\n                isLoading = false\n            } catch {\n                self.error = error\n                isLoading = false\n            }\n            return\n        }\n", 1),
+            ]:
+                assert source.count(after) == count, f"Unexpected detail/share cutover: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Detail/PodcastDetailView.swift":
+            for after, before, count in [
+                ("        guard !podcast.browseId.contains(\":\"), let url = URL(string: \"https://music.youtube.com/browse/\\(podcast.browseId)\") else { return }", "        guard let url = SpotifyCatalogID.shareURL(for: podcast.browseId) ?? URL(string: \"https://music.youtube.com/browse/\\(podcast.browseId)\") else { return }", 1),
+                ("        // Qualified catalogue IDs are not valid InnerTube browse IDs.\n        guard !browseId.contains(\":\") else {\n            podcast = nil\n            error = CatalogError.unsupported\n            isLoading = false\n            return\n        }\n", "        if SpotifyCatalogID.isPodcast(browseId) {\n            do {\n                let id = SpotifyCatalogID.rawID(browseId) ?? browseId\n                let parsed = try await SpotifyDetailService.shared.podcastDetail(id: id)\n                podcast = parsed\n                isLoading = false\n                Task {\n                    if let artwork = await PodcastAudioResolver.shared.artwork(for: parsed.title),\n                       ArtworkQuality.pixelWidth(of: URL(string: parsed.thumbnailUrl ?? \"\")) < 1000 {\n                        podcast?.thumbnailUrl = artwork.absoluteString\n                    }\n                }\n                await refreshSubscribedState()\n                let fresh = await EpisodePlaybackStore.shared.syncKnownEpisodes(\n                    parsed.episodes,\n                    podcastId: browseId,\n                    podcastName: parsed.title\n                )\n                if SettingsStore.shared.autoDownloadNewEpisodes, !fresh.isEmpty {\n                    for episode in fresh.prefix(10) {\n                        await DownloadManager.shared.download(\n                            song: PodcastEpisodeArtwork.song(episode, show: parsed.thumbnailUrl)\n                        )\n                    }\n                }\n            } catch {\n                self.error = error\n                isLoading = false\n            }\n            return\n        }\n", 1),
+            ]:
+                assert source.count(after) == count, f"Unexpected detail/share cutover: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Components/AlbumContextMenu.swift":
+            for after, before, count in [
+                ("        guard !album.browseId.contains(\":\") else { return nil }", "        if let spotify = SpotifyCatalogID.shareURL(for: album.browseId) {\n            return spotify\n        }", 1),
+                ("        guard !album.browseId.contains(\":\") else { return [] }", "        if SpotifyCatalogID.isSpotify(album.browseId) {\n            let id = SpotifyCatalogID.rawID(album.browseId) ?? album.browseId\n            return (try? await SpotifyDetailService.shared.albumDetail(id: id).songs) ?? []\n        }", 1),
+            ]:
+                assert source.count(after) == count, f"Unexpected detail/share cutover: {file}"
+                source = source.replace(after, before)
+        if file == "Apollo/Networking/Models/YTItem.swift":
+            for after, before, count in [
+                ("            guard !p.id.contains(\":\") else { return nil }", "            if let spotify = SpotifyCatalogID.shareURL(for: p.id) {\n                return spotify.absoluteString\n            }", 1),
+                ("            guard !a.browseId.contains(\":\") else { return nil }", "            if let spotify = SpotifyCatalogID.shareURL(for: a.browseId) {\n                return spotify.absoluteString\n            }", 2),
+                ("        guard !videoId.contains(\":\") else { return \"\" }", "        if let spotify = SpotifyCatalogID.shareURL(for: videoId) {\n            return spotify.absoluteString\n        }", 2),
+            ]:
+                assert source.count(after) == count, f"Unexpected detail/share cutover: {file}"
+                source = source.replace(after, before)
         if file == "Apollo/Home/HomeViewModel.swift":
             for after, before in [
                 ("// Nonmusic discovery needs its own provider.", "// Nonmusic discovery needs its own provider. Never use Spotify here."),

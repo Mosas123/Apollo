@@ -589,9 +589,7 @@ extension SongItem {
         if DeezerNavigation.blocksSong(self) {
             return DeezerNavigation.songShareURL(self)?.absoluteString ?? ""
         }
-        if let spotify = SpotifyCatalogID.shareURL(for: videoId) {
-            return spotify.absoluteString
-        }
+        guard !videoId.contains(":") else { return "" }
         return "https://music.youtube.com/watch?v=\(videoId)"
     }
 
@@ -614,9 +612,7 @@ extension SongItem {
 
 extension EpisodeItem {
     var webUrl: String {
-        if let spotify = SpotifyCatalogID.shareURL(for: videoId) {
-            return spotify.absoluteString
-        }
+        guard !videoId.contains(":") else { return "" }
         return "https://music.youtube.com/watch?v=\(videoId)"
     }
 }
@@ -643,20 +639,14 @@ extension YTItem {
         case .song(let s): return s.webUrl
         case .episode(let e): return e.webUrl
         case .album(let a):
-            if let spotify = SpotifyCatalogID.shareURL(for: a.browseId) {
-                return spotify.absoluteString
-            }
+            guard !a.browseId.contains(":") else { return nil }
             guard let pid = a.playlistId else { return nil }
             return "https://music.youtube.com/playlist?list=\(pid)"
         case .artist(let a):
-            if let spotify = SpotifyCatalogID.shareURL(for: a.browseId) {
-                return spotify.absoluteString
-            }
+            guard !a.browseId.contains(":") else { return nil }
             return "https://music.youtube.com/channel/\(a.browseId)"
         case .playlist(let p):
-            if let spotify = SpotifyCatalogID.shareURL(for: p.id) {
-                return spotify.absoluteString
-            }
+            guard !p.id.contains(":") else { return nil }
             return "https://music.youtube.com/playlist?list=\(p.id)"
         case .podcast:
             return nil

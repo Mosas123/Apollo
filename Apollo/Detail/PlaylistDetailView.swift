@@ -55,15 +55,11 @@ final class PlaylistDetailViewModel {
             return
         }
 
-        if SpotifyCatalogID.isSpotify(playlistId) {
-            do {
-                let id = SpotifyCatalogID.rawID(playlistId) ?? playlistId
-                playlist = try await SpotifyDetailService.shared.playlistDetail(id: id)
-                isLoading = false
-            } catch {
-                self.error = error
-                isLoading = false
-            }
+        // Qualified catalogue IDs are not valid InnerTube browse IDs.
+        guard !playlistId.contains(":") else {
+            playlist = nil
+            error = CatalogError.unsupported
+            isLoading = false
             return
         }
 

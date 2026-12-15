@@ -56,35 +56,11 @@ final class PodcastDetailViewModel {
             return
         }
 
-        if SpotifyCatalogID.isPodcast(browseId) {
-            do {
-                let id = SpotifyCatalogID.rawID(browseId) ?? browseId
-                let parsed = try await SpotifyDetailService.shared.podcastDetail(id: id)
-                podcast = parsed
-                isLoading = false
-                Task {
-                    if let artwork = await PodcastAudioResolver.shared.artwork(for: parsed.title),
-                       ArtworkQuality.pixelWidth(of: URL(string: parsed.thumbnailUrl ?? "")) < 1000 {
-                        podcast?.thumbnailUrl = artwork.absoluteString
-                    }
-                }
-                await refreshSubscribedState()
-                let fresh = await EpisodePlaybackStore.shared.syncKnownEpisodes(
-                    parsed.episodes,
-                    podcastId: browseId,
-                    podcastName: parsed.title
-                )
-                if SettingsStore.shared.autoDownloadNewEpisodes, !fresh.isEmpty {
-                    for episode in fresh.prefix(10) {
-                        await DownloadManager.shared.download(
-                            song: PodcastEpisodeArtwork.song(episode, show: parsed.thumbnailUrl)
-                        )
-                    }
-                }
-            } catch {
-                self.error = error
-                isLoading = false
-            }
+        // Qualified catalogue IDs are not valid InnerTube browse IDs.
+        guard !browseId.contains(":") else {
+            podcast = nil
+            error = CatalogError.unsupported
+            isLoading = false
             return
         }
 
@@ -773,7 +749,7 @@ struct PodcastMoreSheet: View {
     }
 
     private func share() {
-        guard let url = SpotifyCatalogID.shareURL(for: podcast.browseId) ?? URL(string: "https://music.youtube.com/browse/\(podcast.browseId)") else { return }
+        guard !podcast.browseId.contains(":"), let url = URL(string: "https://music.youtube.com/browse/\(podcast.browseId)") else { return }
         presentShareSheet(items: [url])
         dismiss()
     }

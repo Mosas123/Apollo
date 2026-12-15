@@ -5,10 +5,7 @@ import SwiftUI
 enum AlbumActions {
     static func songs(for album: AlbumItem) async -> [SongItem] {
         guard !DeezerPlaybackBoundary.reserves(album.browseId) else { return [] }
-        if SpotifyCatalogID.isSpotify(album.browseId) {
-            let id = SpotifyCatalogID.rawID(album.browseId) ?? album.browseId
-            return (try? await SpotifyDetailService.shared.albumDetail(id: id).songs) ?? []
-        }
+        guard !album.browseId.contains(":") else { return [] }
         guard let json = try? await InnerTubeClient.apolloShared.browse(browseId: album.browseId).value else {
             return []
         }
@@ -77,9 +74,7 @@ enum AlbumActions {
         if DeezerPlaybackBoundary.reserves(album.browseId) {
             return DeezerNavigation.shareURL(album.browseId, kind: .album)
         }
-        if let spotify = SpotifyCatalogID.shareURL(for: album.browseId) {
-            return spotify
-        }
+        guard !album.browseId.contains(":") else { return nil }
         if let playlistId = album.playlistId, !playlistId.isEmpty {
             return URL(string: "https://music.youtube.com/playlist?list=\(playlistId)")
         }

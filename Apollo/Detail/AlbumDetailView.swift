@@ -39,19 +39,11 @@ final class AlbumDetailViewModel {
             return
         }
 
-        if SpotifyCatalogID.isAudiobook(browseId) || SpotifyCatalogID.isSpotify(browseId) {
-            do {
-                let id = SpotifyCatalogID.rawID(browseId) ?? browseId
-                album = SpotifyCatalogID.isAudiobook(browseId)
-                    ? try await SpotifyDetailService.shared.audiobookDetail(id: id)
-                    : try await SpotifyDetailService.shared.albumDetail(id: id)
-                isLoading = false
-                await refreshSavedState()
-            } catch {
-                Log.albumDetailViewModel.error("Spotify album failed: \(error)")
-                self.error = error
-                isLoading = false
-            }
+        // Qualified catalogue IDs are not valid InnerTube browse IDs.
+        guard !browseId.contains(":") else {
+            album = nil
+            error = CatalogError.unsupported
+            isLoading = false
             return
         }
 
@@ -433,8 +425,10 @@ struct AlbumDetailView: View {
     }
 
     private static func shareURL(for album: AlbumDetailInfo) -> URL? {
-        SpotifyCatalogID.shareURL(for: album.browseId)
-            ?? URL(string: "https://music.youtube.com/browse/\(album.browseId)")
+        DeezerNavigation.shareURL(album.browseId,kind:.album) {
+            guard !album.browseId.contains(":") else { return nil }
+            return URL(string:"https://music.youtube.com/browse/\(album.browseId)")
+        }
     }
 
     private var albumTopBar: some View {
@@ -832,8 +826,10 @@ struct AlbumMoreSheet: View {
     }
 
     private func share() {
-        let url = SpotifyCatalogID.shareURL(for: album.browseId)
-            ?? URL(string: "https://music.youtube.com/browse/\(album.browseId)")
+        let url = DeezerNavigation.shareURL(album.browseId,kind:.album) {
+            guard !album.browseId.contains(":") else { return nil }
+            return URL(string:"https://music.youtube.com/browse/\(album.browseId)")
+        }
         guard let url else { return }
         presentShareSheet(items: [url])
         dismiss()
