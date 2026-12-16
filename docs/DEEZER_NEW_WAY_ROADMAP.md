@@ -114,3 +114,8 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - [ ] R5.5 CI de corpus de 130 pares + suites de adaptadores + compilación iOS sin IPA; revisar deriva y falsos positivos/negativos antes de prueba física.
 - [ ] Validación física autorizada posterior (Drácula, JACKBOYS 2019, salsa, Home, reproducción/precarga/descargas); no IPA en esta ronda.
 - R4 evidencia #174: Deezer usa IDs distintos 249619382 (2019) y 81764332 (2025). Resolver discografía por evidencia, no alias por nombre; fuera de esta revisión R5.
+
+### R5.5 CI #177 — resultado parcial
+- [x] Corpus centralizado 130 pares y 27 controles de release/proveedor; Jio 18 y carrier handoff verdes.
+- [ ] QA007 laboratorio de fallback: firma del stub desactualizada (timeout), corregida en pruebas; revalidar PM13/PM11.
+- [ ] Compilación iOS de #177 y prueba física; no se autoriza IPA.

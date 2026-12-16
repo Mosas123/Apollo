@@ -107,8 +107,12 @@ actor PlaybackManager {
         cancelAfterFLAC = cancel; changeModeAfterFLAC = changeMode
     }
     func resolutionKey(videoId: String, forDownload: Bool) -> String { videoId }
-    func sharedResolution(key: String, operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult) async throws -> PlaybackResult {
-        try await operation(self)
+    private(set) var requestedTimeout: Duration?
+    func sharedResolution(key: String, timeout: Duration? = nil, operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult) async throws -> PlaybackResult {
+        // This deterministic harness tests routing, not wall-clock expiry.
+        // Retain the actual timeout argument for the contract assertion below.
+        requestedTimeout = timeout
+        return try await operation(self)
     }
     func cachedUpgrade(videoId: String) async -> (result: PlaybackResult, age: TimeInterval)? { nil }
     static func isLosslessResult(_ result: PlaybackResult) -> Bool { result.audioQuality == "addon-cd" }
@@ -157,6 +161,8 @@ actor PlaybackManager {
         } catch DeezerPlaybackUnavailableError.noSourceForSelectedQuality {
             precondition(expectedQuality == nil && mode.prefersLossless && !download)
         }
+        let timeout = await playback.requestedTimeout
+        precondition(timeout == (download ? nil : Duration.seconds(45)), "unexpected canonical resolution timeout")
         let actual = await playback.calls
         precondition(actual == expected, "calls: " + actual.joined(separator: ","))
         precondition(SettingsStore.shared.activeStreamingMode == mode)
