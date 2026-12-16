@@ -63,7 +63,8 @@ struct SpeedDialEntry: Codable, Hashable, FetchableRecord, MutablePersistableRec
             thumbnailUrl: thumbnailUrl,
             isExplicit: false,
             playlistId: nil,
-            likeStatus: nil
+            likeStatus: nil,
+            catalogID: DeezerPlaybackBoundary.trackID(videoId) != nil ? videoId : nil
         )
     }
 }

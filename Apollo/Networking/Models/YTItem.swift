@@ -691,6 +691,12 @@ extension SongItem {
         // Dropping it could make an intentional video selection look like a
         // song and trigger an inappropriate album-audio substitution.
         self.isVideo = entity.isVideo ? true : nil
+        // The persisted key already is the canonical Deezer track identity.
+        // Restore it, but never infer provenance from labels or a carrier ID.
+        if !entity.isEpisode, !entity.isUploaded, !entity.isVideo,
+           DeezerPlaybackBoundary.trackID(entity.id) != nil {
+            self.catalogID = entity.id
+        }
     }
 
     init(entity: DownloadedTrackEntity) {
@@ -707,6 +713,9 @@ extension SongItem {
         self.isExplicit = false
         self.playlistId = nil
         self.likeStatus = nil
+        if DeezerPlaybackBoundary.trackID(entity.id) != nil {
+            self.catalogID = entity.id
+        }
     }
 }
 
