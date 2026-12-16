@@ -519,6 +519,52 @@ jobs:
           jio celia 'Celia Cruz La Negra Tiene Tumbao'
           "$RUNNER_TEMP/pm06" "$dir"
 
+  pm07-jio-projection:
+    name: PM-07 preserve Jio recording metadata (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm07-jio]')
+    runs-on: macos-15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Compile isolated Jio metadata projection and matching guards
+        run: |
+          set -euo pipefail
+          git show 623bbe0ce4a733926cf10ccc0bd16922cbe9867b:Apollo/Core/Metadata/TextMatch.swift > "$RUNNER_TEMP/TextMatch.swift"
+          lab=scripts/deezer-d3-routing/pm01
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library "$RUNNER_TEMP/TextMatch.swift" "$lab/EvidencePrototype.swift" "$lab/ContextualPrototype.swift" "$lab/PMJioProjectionLab.swift" -o "$RUNNER_TEMP/pm07"
+          "$RUNNER_TEMP/pm07"
+      - name: Three public metadata search responses (no audio)
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/pm07.XXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          fetch() {
+            local out="$1"
+            shift
+            local status
+            if status=$(curl --silent --show-error --proto '=https' --connect-timeout 4 --max-time 8 --max-filesize 2000000 --user-agent 'Apollo metadata validation (com.cl0udly.Apollo)' --header 'Accept: application/json' --output "$out.tmp" --write-out '%{http_code}' "$@"); then
+              echo "PM07_HTTP sample=$(basename "$out") status=$status"
+              if [[ "$status" == 200 ]]; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi
+            else
+              rm -f "$out.tmp"
+              echo "PM07_HTTP sample=$(basename "$out") transport_unavailable"
+            fi
+          }
+          jio() {
+            fetch "$dir/jio-$1.json" --get 'https://www.jiosaavn.com/api.php' --data-urlencode '__call=search.getResults' --data-urlencode '_format=json' --data-urlencode '_marker=0' --data-urlencode 'api_version=4' --data-urlencode 'ctx=android' --data-urlencode "q=$2" --data-urlencode 'p=1' --data-urlencode 'n=10'
+            sleep 1.2
+          }
+          jio dracula 'Tame Impala Dracula JENNIE'
+          jio fania 'Fania All Stars El Rey de la Puntualidad'
+          jio celia 'Celia Cruz La Negra Tiene Tumbao'
+          "$RUNNER_TEMP/pm07" "$dir"
+
   pm01b-integration:
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')
