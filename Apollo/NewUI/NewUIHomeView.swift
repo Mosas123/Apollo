@@ -103,6 +103,12 @@ struct NewUIHomeView: View {
             shortcutTile(title: "Recently played", subtitle: newUIPlural(recent.count, "song"), icon: "clock.fill", tint: Color(hex: 0x34D399)) {
                 path.append(.history)
             }
+            shortcutTile(title: "Radio", subtitle: "Live stations", icon: "dot.radiowaves.left.and.right", tint: Color(hex: 0xF59E0B)) {
+                path.append(.radio)
+            }
+            shortcutTile(title: "Explore", subtitle: "Charts & moods", icon: "flame.fill", tint: Color(hex: 0xFB7185)) {
+                path.append(.explore)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

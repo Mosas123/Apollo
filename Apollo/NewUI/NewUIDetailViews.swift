@@ -23,6 +23,10 @@ struct NewUIDestinationView: View {
             NewUILikedSongsView(session: session)
         case .library(let filter):
             NewUILibraryFilterView(filter: filter, session: session)
+        case .radio:
+            NewUIRadioView()
+        case .explore:
+            NewUIExploreView(session: session)
         }
     }
 }

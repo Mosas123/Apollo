@@ -26,6 +26,8 @@ enum NewUIRoute: Hashable {
     case downloads
     case history
     case library(NewUILibraryFilter)
+    case radio
+    case explore
 }
 
 struct NewUIAlbumContent: Sendable {
@@ -78,9 +80,13 @@ struct NewUICatalogShelf: Identifiable, Sendable {
 @MainActor
 enum NewUIData {
     static func cards(section: HomePage.Section) -> NewUICatalogShelf {
+        shelf(title: section.title, items: section.items)
+    }
+
+    static func shelf(title: String, items: [YTItem]) -> NewUICatalogShelf {
         var songs: [SongItem] = []
         var cards: [NewUIMediaCard] = []
-        for item in section.items {
+        for item in items {
             switch item {
             case .song(let song):
                 songs.append(song)
@@ -98,7 +104,7 @@ enum NewUIData {
                 continue
             }
         }
-        return NewUICatalogShelf(id: section.title, title: section.title, songs: songs, cards: cards)
+        return NewUICatalogShelf(id: title, title: title, songs: songs, cards: cards)
     }
 
     static func bundle(sections: [SearchSection]) -> NewUISearchBundle {

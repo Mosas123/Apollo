@@ -207,7 +207,27 @@ struct NewUIFullPlayerView: View {
         } label: {
             Label("Lyrics", systemImage: "quote.bubble")
         }
+        Menu {
+            ForEach([SleepOption(minutes: 15), SleepOption(minutes: 30), SleepOption(minutes: 45), SleepOption(minutes: 60)]) { option in
+                Button(option.title) {
+                    nowPlaying.scheduleSleepTimer(minutes: Double(option.minutes))
+                }
+            }
+            if nowPlaying.sleepTimerEndsAt != nil {
+                Divider()
+                Button("Turn Off", role: .destructive) {
+                    nowPlaying.cancelSleepTimer()
+                }
+            }
+        } label: {
+            Label("Sleep Timer", systemImage: "moon")
+        }
         if let song {
+            Button {
+                shareSong(song)
+            } label: {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
             Button {
                 insertNext(song)
             } label: {
@@ -452,89 +472,221 @@ struct NewUIFullPlayerView: View {
     }
 }
 
+private struct SleepOption: Identifiable, Hashable {
+    let minutes: Int
+    var id: Int { minutes }
+    var title: String { minutes == 60 ? "1 hour" : "\(minutes) minutes" }
+}
+
 struct NewUIQueueSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var nowPlaying = NowPlaying.shared
+    @State private var editMode: EditMode = .inactive
 
     private var song: SongItem? {
         let queue = nowPlaying.queueSongs
         return queue.indices.contains(nowPlaying.queueIndex) ? queue[nowPlaying.queueIndex] : nil
     }
 
-    var body: some View {
-        ZStack {
-            Mono.black.ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Up next")
-                            .mono(.headlineSmall)
-                            .foregroundStyle(Mono.text)
-                        Text(newUIPlural(max(nowPlaying.queueSongs.count - nowPlaying.queueIndex - 1, 0), "track"))
-                            .mono(.bodySmall)
-                            .foregroundStyle(Mono.muted)
-                    }
-                    Spacer()
-                    NewUIIconButton(icon: "xmark", size: 16) { dismiss() }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 10)
-
-                if nowPlaying.queueSongs.isEmpty {
-                    NewUIMessageState(icon: "music.note.list", title: "Queue is empty", message: "Play a song to start a queue.")
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            if let song {
-                                Text("Now playing")
-                                    .mono(.labelSmall)
-                                    .foregroundStyle(Mono.faint)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 20)
-                                    .padding(.top, 6)
-                                    .padding(.bottom, 4)
-                                NewUITrackRow(
-                                    song: song,
-                                    index: nil,
-                                    isCurrent: true,
-                                    isPlaying: nowPlaying.isPlaying,
-                                    onTap: { dismiss() }
-                                )
-                            }
-                            let upcoming = upcomingItems
-                            if !upcoming.isEmpty {
-                                Text("Next")
-                                    .mono(.labelSmall)
-                                    .foregroundStyle(Mono.faint)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 20)
-                                    .padding(.top, 14)
-                                    .padding(.bottom, 4)
-                                ForEach(upcoming, id: \.offset) { item in
-                                    NewUITrackRow(
-                                        song: item.song,
-                                        index: nil,
-                                        showArtwork: true,
-                                        onTap: {
-                                            nowPlaying.queueIndex = item.offset
-                                            nowPlaying.playCurrentSong(logContext: "NewUI queue")
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        .padding(.bottom, 24)
-                    }
-                }
-            }
-        }
-    }
-
     private var upcomingItems: [(offset: Int, song: SongItem)] {
         let start = nowPlaying.queueIndex + 1
         guard nowPlaying.queueSongs.indices.contains(start) else { return [] }
         return (start..<nowPlaying.queueSongs.count).map { ($0, nowPlaying.queueSongs[$0]) }
+    }
+
+    var body: some View {
+        ZStack {
+            Mono.black.ignoresSafeArea()
+            VStack(spacing: 0) {
+                header
+                if nowPlaying.queueSongs.isEmpty {
+                    NewUIMessageState(icon: "music.note.list", title: "Queue is empty", message: "Play a song to start a queue.")
+                    Spacer()
+                } else {
+                    queueList
+                }
+            }
+        }
+        .onDisappear { editMode = .inactive }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Up next")
+                    .mono(.headlineSmall)
+                    .foregroundStyle(Mono.text)
+                Text(subtitle)
+                    .mono(.bodySmall)
+                    .foregroundStyle(Mono.muted)
+            }
+            Spacer(minLength: 8)
+            if !upcomingItems.isEmpty {
+                Button(editMode.isEditing ? "Done" : "Edit") {
+                    withAnimation(.spring(ratio: 0.85, stiffness: 420)) {
+                        editMode = editMode.isEditing ? .inactive : .active
+                    }
+                }
+                .mono(.labelLarge)
+                .foregroundStyle(Mono.text)
+                .padding(.horizontal, 8)
+                .frame(height: 44)
+            }
+            Menu {
+                Menu("Sleep Timer") {
+                    Button("15 minutes") { nowPlaying.scheduleSleepTimer(minutes: 15) }
+                    Button("30 minutes") { nowPlaying.scheduleSleepTimer(minutes: 30) }
+                    Button("45 minutes") { nowPlaying.scheduleSleepTimer(minutes: 45) }
+                    Button("1 hour") { nowPlaying.scheduleSleepTimer(minutes: 60) }
+                    if nowPlaying.sleepTimerEndsAt != nil {
+                        Divider()
+                        Button("Turn Off", role: .destructive) { nowPlaying.cancelSleepTimer() }
+                    }
+                }
+                if !upcomingItems.isEmpty {
+                    Divider()
+                    Button("Clear Up Next", role: .destructive) {
+                        clearUpNext()
+                    }
+                }
+            } label: {
+                Image(systemName: nowPlaying.sleepTimerEndsAt != nil ? "moon.fill" : "ellipsis.circle")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Mono.text)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Queue options")
+            NewUIIconButton(icon: "xmark", size: 16) { dismiss() }
+                .accessibilityLabel("Close queue")
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+    }
+
+    private var subtitle: String {
+        var parts = [newUIPlural(max(nowPlaying.queueSongs.count - nowPlaying.queueIndex - 1, 0), "track")]
+        if let ends = nowPlaying.sleepTimerEndsAt {
+            parts.append("sleep at \(shortTime(ends))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func shortTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    private var queueList: some View {
+        List {
+            if let song {
+                Section {
+                    row(song: song, index: nil, isCurrent: true, onTap: { dismiss() })
+                } header: {
+                    sectionHeader("Now playing")
+                }
+            }
+            let upcoming = upcomingItems
+            if !upcoming.isEmpty {
+                Section {
+                    ForEach(upcoming, id: \.offset) { item in
+                        row(song: item.song, index: nil, isCurrent: false, onTap: {
+                            nowPlaying.queueIndex = item.offset
+                            nowPlaying.playCurrentSong(logContext: "NewUI queue")
+                        })
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                withAnimation(.spring(ratio: 0.85, stiffness: 420)) {
+                                    removeSong(at: item.offset)
+                                }
+                            } label: {
+                                Label("Remove", systemImage: "trash")
+                            }
+                        }
+                    }
+                    .onMove { source, destination in
+                        let start = nowPlaying.queueIndex + 1
+                        let mapped = IndexSet(source.map { $0 + start })
+                        nowPlaying.moveQueueSongs(from: mapped, to: destination + start)
+                    }
+                    .onDelete { offsets in
+                        let start = nowPlaying.queueIndex + 1
+                        for offset in offsets.sorted(by: >) {
+                            removeSong(at: start + offset)
+                        }
+                    }
+                } header: {
+                    sectionHeader("Next")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.editMode, $editMode)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .mono(.labelSmall)
+            .foregroundStyle(Mono.faint)
+            .textCase(nil)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Mono.black)
+    }
+
+    private func row(song: SongItem, index: Int?, isCurrent: Bool, onTap: @escaping () -> Void) -> some View {
+        NewUITrackRow(
+            song: song,
+            index: index,
+            isCurrent: isCurrent,
+            isPlaying: nowPlaying.isPlaying,
+            onTap: onTap
+        )
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Mono.black)
+        .listRowSeparator(.hidden)
+    }
+
+    private func removeSong(at index: Int) {
+        guard nowPlaying.queueSongs.indices.contains(index) else { return }
+        let wasCurrent = index == nowPlaying.queueIndex
+        let removedVideoId = nowPlaying.queueSongs[index].videoId
+        nowPlaying.queueSongs.remove(at: index)
+        if wasCurrent {
+            if nowPlaying.queueSongs.isEmpty {
+                nowPlaying.queueIndex = 0
+                nowPlaying.isPlaying = false
+                nowPlaying.persistQueueState()
+                Task { @MainActor in PlayerController.shared.setPaused(true) }
+                return
+            }
+            let nextIndex = min(index, nowPlaying.queueSongs.count - 1)
+            nowPlaying.queueIndex = nextIndex
+            nowPlaying.playCurrentSong(logContext: "queueRemove")
+        } else {
+            nowPlaying.repairQueueIndex()
+        }
+        nowPlaying.persistQueueState()
+        if !wasCurrent && removedVideoId == nowPlaying.videoId {
+            nowPlaying.repairQueueIndex()
+        }
+        if upcomingItems.isEmpty { editMode = .inactive }
+    }
+
+    private func clearUpNext() {
+        guard !upcomingItems.isEmpty else { return }
+        let start = nowPlaying.queueIndex + 1
+        nowPlaying.queueSongs.removeSubrange(start..<nowPlaying.queueSongs.count)
+        nowPlaying.repairQueueIndex()
+        nowPlaying.persistQueueState()
+        editMode = .inactive
     }
 }
