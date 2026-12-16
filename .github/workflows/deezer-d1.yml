@@ -256,6 +256,10 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-routing/CarrierHandoffLab.swift -o "$RUNNER_TEMP/deezer-carrier-handoff"
       - name: Run offline canonical identity and transient carrier fixtures
         run: '"$RUNNER_TEMP/deezer-carrier-handoff"'
+      - name: Verify real parser retains structured collaboration credits
+        run: python3 scripts/deezer-d3-routing/catalogue_credit_parser_lab.py
+      - name: Verify bounded canonical Jio candidate retry and legacy isolation
+        run: python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
       - name: Compile canonical library identity against actual song entity
         run: |
           python3 scripts/deezer-d4-library/extract_entities.py "$RUNNER_TEMP/SongEntityDeclaration.swift"

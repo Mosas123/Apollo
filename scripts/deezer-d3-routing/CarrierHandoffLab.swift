@@ -38,12 +38,73 @@ import Foundation
         let otherGuest = song("GGGGGGGGGGG",title:"Dracula (feat. Other)",artist:"Tame Impala")
         let live = song("HHHHHHHHHHH",title:"Dracula (Live) (feat. JENNIE)",artist:"Tame Impala")
         check("collaboration query preserves the full credit before simplified fallback",
-              DeezerCarrierHandoff.searchQueries(for:collaboration) == ["Tame Impala Dracula (with JENNIE)", "Tame Impala Dracula"])
+              DeezerCarrierHandoff.searchQueries(for:collaboration) == ["Tame Impala Dracula (with JENNIE)", "Tame Impala Dracula JENNIE", "Tame Impala Dracula"])
         check("same featured credit accepted, solo, other guest and live rejected",
               DeezerCarrierHandoff.matches(collaboration,feature) &&
               !DeezerCarrierHandoff.matches(collaboration,solo) &&
               !DeezerCarrierHandoff.matches(collaboration,otherGuest) &&
               !DeezerCarrierHandoff.matches(collaboration,live))
+        // Real public title representation (official Columbia art-track);
+        // only the credited metadata shape is reproduced, not network audio.
+        var canonical = collaboration
+        canonical.isrc = nil
+        canonical.album = "Dracula (with JENNIE)"
+        canonical.duration = 209
+        var credited = song("IIIIIIIIIII",title:"Dracula",artist:"Tame Impala",duration:209)
+        credited.artists.append(YTArtist(name:"JENNIE",id:nil))
+        credited.album = "Dracula"
+        credited.isrc = nil
+        var uncredited = credited
+        uncredited.artists = [YTArtist(name:"Tame Impala",id:nil)]
+        var guestMismatch = credited
+        guestMismatch.artists = [YTArtist(name:"Tame Impala",id:nil),YTArtist(name:"Other",id:nil)]
+        var wrongRelease = credited; wrongRelease.album = "Unrelated compilation"
+        var wrongDuration = credited; wrongDuration.duration = 280
+        var wrongVersion = credited; wrongVersion.title = "Dracula (Live)"
+        var noTiming = credited; noTiming.duration = 0
+        var joined = credited; joined.artists = [YTArtist(name:"Tame Impala & JENNIE",id:nil)]
+        var unexpectedGuest = credited; unexpectedGuest.title = "Dracula (feat. Other)"
+        var promotional = credited; promotional.title = "Dracula (feat. JENNIE) (Official Audio)"
+        var wrongPromotional = credited; wrongPromotional.title = "Dracula (feat. Other) (Official Audio)"
+        var selectedSolo = canonical; selectedSolo.title = "Dracula"; selectedSolo.album = "Dracula"
+        check("legacy single-credit predicate reproduces the observed false negative",
+              !TextMatch.verifiedAudioSource(wantedTitle:canonical.title,wantedArtist:"Tame Impala",
+                wantedAlbum:canonical.album,wantedDuration:canonical.duration,
+                candidateTitle:credited.title,candidateArtist:"Tame Impala",
+                candidateAlbum:credited.album,candidateDuration:credited.duration))
+        check("official title represented by structured guest credits and exact self-titled release alias",
+              DeezerCarrierHandoff.matches(canonical,credited) && DeezerCarrierHandoff.matches(canonical,joined) &&
+              DeezerCarrierHandoff.matches(canonical,promotional))
+        check("reject wrong guest, solo, duration, version, conflicting release and unknown timing",
+              [uncredited,guestMismatch,wrongRelease,wrongDuration,wrongVersion,noTiming,unexpectedGuest,wrongPromotional].allSatisfy {
+                  !DeezerCarrierHandoff.matches(canonical,$0)
+              } && !DeezerCarrierHandoff.matches(selectedSolo,credited))
+        check("diagnostic differentiates rejection stages",
+              DeezerCarrierHandoff.rejection(canonical,uncredited) == "performer" &&
+              DeezerCarrierHandoff.rejection(canonical,wrongRelease) == "release" &&
+              DeezerCarrierHandoff.rejection(canonical,wrongDuration) == "duration" &&
+              DeezerCarrierHandoff.rejection(canonical,wrongVersion) == "version")
+        var sameTitleWrongGuest = feature
+        sameTitleWrongGuest.title = "Dracula (feat. Other)"
+        var requestedFeat = collaboration; requestedFeat.title = "Dracula (feat. JENNIE)"
+        check("different featured guests without with marker rejected",
+              !DeezerCarrierHandoff.matches(requestedFeat,sameTitleWrongGuest))
+        func jio(_ artist: String, title: String = "Dracula", duration: Int = 209) -> MusicCatalogTrack {
+            MusicCatalogTrack(id:.init(source:.jiosaavn,rawValue:"fixture"),title:title,artist:artist,
+                 durationSeconds:duration,artworkURL:nil,permalinkURL:nil,isStreamable:true)
+        }
+        check("Jio combined credits exact; solo and different guest rejected",
+              DeezerCarrierHandoff.jioRejection(canonical,jio("Tame Impala, JENNIE")) == nil &&
+              DeezerCarrierHandoff.jioRejection(canonical,jio("Tame Impala")) == "performer" &&
+              DeezerCarrierHandoff.jioRejection(canonical,jio("Tame Impala, Other")) == "performer")
+        check("atomic band not split into false solo credit",
+              TextMatch.catalogueAudioRejection(wantedTitle:"Track",wantedArtists:["Earth, Wind & Fire"],
+                  wantedAlbum:nil,wantedDuration:200,candidateTitle:"Track",
+                  candidateArtists:["Earth"],candidateAlbum:nil,candidateDuration:200) == .performer)
+        check("original mix does not silently become a different remix",
+              TextMatch.catalogueAudioRejection(wantedTitle:"Sanctum of the Stars (Original Mix)",wantedArtists:["Global Influence"],
+                  wantedAlbum:nil,wantedDuration:400,candidateTitle:"Sanctum of the Stars (UCast Remix)",
+                  candidateArtists:["Global Influence"],candidateAlbum:nil,candidateDuration:400) == .version)
         let original = result(a.videoId)
         let bound = DeezerCarrierHandoff.bindYouTube(original,carrier:a,selected:selected)
         check("original audio URL and canonical queue ID preserved",

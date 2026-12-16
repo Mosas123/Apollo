@@ -6,29 +6,54 @@ import ApolloTube
 /// A catalogue recording stays the queue/library identity. Only the provider
 /// ID is sent to ApolloTube; playback uses the same result as other songs.
 enum DeezerCarrierHandoff {
-    static func matches(_ selected: SongItem, _ candidate: SongItem) -> Bool {
+    static func rejection(_ selected: SongItem, _ candidate: SongItem) -> String? {
         guard DeezerPlaybackBoundary.trackID(selected.videoId) != nil,
               selected.catalogID == selected.videoId,
               selected.contentKind == nil || selected.contentKind == .music,
               selected.recordingPreference != .musicVideo,
               let id = CatalogueCarrierID(playbackID: candidate.videoId),
-              case .youtube = id,
-              candidate.isVideo != true,
-              !MusicRecordingSelectionPolicy.isVideoRecording(candidate.musicVideoType),
-              let artist = selected.artists.first?.name,
-              MusicVersionPolicy.isCompatible(candidateTitle: candidate.title, requestedExplicit: selected.isExplicit)
-        else { return false }
+              case .youtube = id else { return "identity" }
+        guard candidate.isVideo != true,
+              !MusicRecordingSelectionPolicy.isVideoRecording(candidate.musicVideoType) else { return "video" }
+        guard MusicVersionPolicy.isCompatible(candidateTitle: candidate.title, requestedExplicit: selected.isExplicit) else { return "explicit" }
         if let wanted = selected.isrc, let observed = candidate.isrc,
            !wanted.isEmpty, !observed.isEmpty,
            wanted.replacingOccurrences(of: "-", with: "").uppercased() != observed.replacingOccurrences(of: "-", with: "").uppercased() {
-            return false
+            return "isrc"
         }
-        return candidate.artists.contains { credit in
-            TextMatch.verifiedAudioSource(wantedTitle: selected.title, wantedArtist: artist,
-                wantedAlbum: selected.album, wantedDuration: selected.duration,
-                candidateTitle: candidate.title, candidateArtist: credit.name,
-                candidateAlbum: candidate.album, candidateDuration: candidate.duration)
+        return TextMatch.catalogueAudioRejection(
+            wantedTitle: selected.title, wantedArtists: selected.artists.map(\.name),
+            wantedAlbum: selected.album, wantedDuration: selected.duration,
+            candidateTitle: candidate.title, candidateArtists: candidate.artists.map(\.name),
+            candidateAlbum: candidate.album, candidateDuration: candidate.duration)?.rawValue
+    }
+
+    static func matches(_ selected: SongItem, _ candidate: SongItem) -> Bool {
+        rejection(selected, candidate) == nil
+    }
+
+    /// Fixed reason codes only; no URL, credentials,
+    /// provider installation information, or raw response bodies.
+    static func rejectionSummary(for selected: SongItem, rows: [SongItem]) -> String {
+        var counts: [String: Int] = [:]
+        for row in rows {
+            if let reason = rejection(selected, row) { counts[reason, default: 0] += 1 }
         }
+        return counts.keys.sorted().map { "\($0):\(counts[$0, default: 0])" }.joined(separator: ",")
+    }
+
+    static func jioRejection(_ selected: SongItem, _ candidate: MusicCatalogTrack) -> String? {
+        guard candidate.isStreamable, candidate.id.source == .jiosaavn else { return "unavailable" }
+        guard MusicVersionPolicy.isCompatible(candidateTitle: candidate.title, requestedExplicit: selected.isExplicit) else { return "explicit" }
+        if let a = selected.isrc, let b = candidate.isrc, !a.isEmpty, !b.isEmpty,
+           a.replacingOccurrences(of: "-", with: "").uppercased() != b.replacingOccurrences(of: "-", with: "").uppercased() {
+            return "isrc"
+        }
+        return TextMatch.catalogueAudioRejection(
+            wantedTitle: selected.title, wantedArtists: selected.artists.map(\.name),
+            wantedAlbum: selected.album, wantedDuration: selected.duration,
+            candidateTitle: candidate.title, candidateArtists: [candidate.artist],
+            candidateAlbum: nil, candidateDuration: candidate.durationSeconds)?.rawValue
     }
 
     static func searchQueries(for selected: SongItem) -> [String] {
@@ -36,9 +61,13 @@ enum DeezerCarrierHandoff {
         // Matching still uses the unchanged canonical selection, not the query.
         let artist = selected.artists.first?.name ?? ""
         var seen = Set<String>()
-        return [selected.title, TextMatch.queryTitle(selected.title)].map { title in
+        var queries = [selected.title, TextMatch.queryTitle(selected.title)].map { title in
             [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
-        }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
+        if let credited = TextMatch.catalogueCollaborationQuery(title: selected.title, artists: selected.artists.map(\.name)) {
+            queries.insert(credited, at: min(1, queries.count))
+        }
+        return queries.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     static func candidates(for selected: SongItem, rows: [SongItem]) -> [SongItem] {

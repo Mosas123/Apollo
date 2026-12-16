@@ -918,15 +918,49 @@ actor PlaybackManager {
         let artist = song.artists.first?.name ?? ""
         let query = artist.isEmpty ? title : "\(artist) \(title)"
         let client = JioSaavnClient()
-        guard let tracks = try? await client.search(query: query, limit: 8),
-              let best = Self.bestCatalogMatch(
-                   tracks, title: title, artist: artist, duration: song.duration
-               ),
-              best.isStreamable,
-              let url = try? await client.resolveStreamURL(for: best.id.rawValue),
-              let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
-            return nil
+        let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil && song.catalogID == videoId
+        // Preserve the legacy single-candidate path. Canonical playback can
+        // try a second independently verified recording when the first URL fails.
+        let queries = canonical ? Array(DeezerCarrierHandoff.searchQueries(for: song).prefix(2)) : [query]
+        var attempted = Set<MusicCatalogID>()
+        var resolvedURL: URL?
+        for term in queries {
+            guard !Task.isCancelled, attempted.count < (canonical ? 2 : 1) else { break }
+            let tracks: [MusicCatalogTrack]
+            do { tracks = try await client.search(query: term, limit: 8) }
+            catch {
+                if canonical { Log.player.info("CATALOGUE_AUDIO jioSearch id=\(videoId) failed") }
+                continue
+            }
+            let verified: [MusicCatalogTrack]
+            if canonical {
+                var reasons: [String: Int] = [:]
+                verified = tracks.filter { track in
+                    if let reason = DeezerCarrierHandoff.jioRejection(song, track) {
+                        reasons[reason, default: 0] += 1
+                        return false
+                    }
+                    return true
+                }
+                let rejected = reasons.keys.sorted().map { "\($0):\(reasons[$0, default: 0])" }.joined(separator: ",")
+                Log.player.info("CATALOGUE_AUDIO jioSearch id=\(videoId) rows=\(tracks.count) verified=\(verified.count) rejected=\(rejected)")
+            } else {
+                verified = Self.bestCatalogMatch(tracks, title: title, artist: artist, duration: song.duration).map { [$0] } ?? []
+            }
+            for candidate in verified where attempted.count < (canonical ? 2 : 1) && attempted.insert(candidate.id).inserted {
+                guard !Task.isCancelled else { return nil }
+                guard candidate.isStreamable,
+                      let url = try? await client.resolveStreamURL(for: candidate.id.rawValue),
+                      let final = await Self.verifiedStreamURL(url.absoluteString) else {
+                    if canonical { Log.player.info("CATALOGUE_AUDIO jioCarrier id=\(videoId) unavailable") }
+                    continue
+                }
+                resolvedURL = final
+                break
+            }
+            if resolvedURL != nil { break }
         }
+        guard !Task.isCancelled, let finalURL = resolvedURL else { return nil }
         rememberSourceName("JioSaavn", for: videoId)
         let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
@@ -3260,14 +3294,22 @@ actor PlaybackManager {
             for query in DeezerCarrierHandoff.searchQueries(for:song) {
                 try Task.checkCancellation()
                 guard attempted.count < 5 else { break }
-                let response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
+                let response: TubeJSON
+                do {
+                    response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    try Task.checkCancellation()
+                    Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) requestFailed")
+                    continue
+                }
                 try Task.checkCancellation()
                 let rows = SearchParser.parseSearchResults(from:response.value).flatMap(\.items).compactMap { item -> SongItem? in
                     if case .song(let track) = item { return track }
                     return nil
                 }
                 let carriers = DeezerCarrierHandoff.candidates(for:song,rows:rows)
-                Log.player.info("CATALOGUE_AUDIO youtubeSearch rows=\(rows.count) verified=\(carriers.count)")
+                Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) rows=\(rows.count) verified=\(carriers.count) rejected=\(DeezerCarrierHandoff.rejectionSummary(for:song,rows:rows))")
                 for carrier in carriers where attempted.count < 5 && attempted.insert(carrier.videoId).inserted {
                     try Task.checkCancellation()
                     do {

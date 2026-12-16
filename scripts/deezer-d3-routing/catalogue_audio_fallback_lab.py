@@ -46,13 +46,13 @@ struct PlaybackResult: Sendable, Equatable {
     var clientName: String
     var audioQuality: String
 }
+struct TubeJSON: Sendable { let value: [SongItem] }
 actor InnerTubeClient {
     static let apolloShared = InnerTubeClient()
     private let scope = Scope()
     enum Client: Sendable { case webRemix }
-    struct Response: Sendable { let value: [SongItem] }
     func streamSessionSnapshot() async -> Snapshot { .init(scope: scope) }
-    func search(query: String, client: Client) async throws -> Response {
+    func search(query: String, client: Client) async throws -> TubeJSON {
         .init(value: [.init(videoId: "AAAAAAAAAAA")])
     }
 }
@@ -76,6 +76,7 @@ enum DeezerCarrierHandoff {
     static func audioURL(_ result: PlaybackResult) -> URL? { URL(string: "https://example.invalid/audio") }
     static func searchQueries(for song: SongItem) -> [String] { ["fixture"] }
     static func candidates(for song: SongItem, rows: [SongItem]) -> [SongItem] { rows }
+    static func rejectionSummary(for song: SongItem, rows: [SongItem]) -> String { "" }
     static func bindYouTube(_ result: PlaybackResult, carrier: SongItem, selected: SongItem) -> PlaybackResult? {
         var bound = result; bound.videoId = selected.videoId; return bound
     }

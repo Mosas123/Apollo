@@ -51,11 +51,33 @@ enum AddonSourceResolver {
         let isExplicit: Bool
         let isrc: String?
         let queries: [String]
+        let canonicalArtists: [String]?
+        let canonicalID: String?
+    }
+
+    private static func canonicalCreditCacheScope(_ criteria: Criteria) -> String {
+        guard let artists = criteria.canonicalArtists else { return "" }
+        // Length-prefixed components prevent joined-credit collisions.
+        return "|canonical-v2:" + artists.map { name in
+            "\(name.utf8.count):\(name)"
+        }.joined(separator: "|")
     }
 
     /// Every addon entry point (search, album cache, lossless and AAC) must
     /// pass the same identity test before a URL or quality tier is considered.
+    private static func canonicalRejection(_ track: AddonTrack, for criteria: Criteria) -> String? {
+        guard EclipseRecordingIdentity.allowsCandidate(wanted: criteria.isrc, candidate: track.isrc) else { return "isrc" }
+        guard MusicVersionPolicy.isCompatible(candidateTitle: track.title, requestedExplicit: criteria.isExplicit) else { return "explicit" }
+        guard let artists = criteria.canonicalArtists else { return "identity" }
+        return TextMatch.catalogueAudioRejection(
+            wantedTitle: criteria.title, wantedArtists: artists,
+            wantedAlbum: criteria.album, wantedDuration: criteria.duration,
+            candidateTitle: track.title, candidateArtists: [track.artist ?? ""],
+            candidateAlbum: track.album, candidateDuration: track.durationSeconds)?.rawValue
+    }
+
     private static func verified(_ track: AddonTrack, for criteria: Criteria) -> Bool {
+        if criteria.canonicalArtists != nil { return canonicalRejection(track, for: criteria) == nil }
         guard EclipseRecordingIdentity.allowsCandidate(wanted: criteria.isrc, candidate: track.isrc),
               MusicVersionPolicy.isCompatible(
             candidateTitle: track.title,
@@ -98,7 +120,7 @@ enum AddonSourceResolver {
             requireCD: requireCD,
             preferAtmos: preferAtmos,
             preferHiRes: preferHiRes
-        ) + "|config:" + String(revision)
+        ) + "|config:" + String(revision) + Self.canonicalCreditCacheScope(criteria)
         let policy = AddonStreamQualityPolicy(
             mode: requireCD ? .cd : .lossless,
             preferHiRes: preferHiRes, preferAtmos: preferAtmos
@@ -182,7 +204,10 @@ enum AddonSourceResolver {
             duration: song.duration > 0 ? song.duration : nil,
             isExplicit: song.isExplicit,
             isrc: EclipseRecordingIdentity.normalizedISRC(song.isrc),
-            queries: queries
+            queries: queries,
+            canonicalArtists: song.videoId.hasPrefix("deezer:track:") && song.catalogID == song.videoId
+                ? song.artists.map(\.name) : nil,
+            canonicalID: song.videoId.hasPrefix("deezer:track:") && song.catalogID == song.videoId ? song.videoId : nil
         )
     }
 
@@ -263,7 +288,7 @@ enum AddonSourceResolver {
             requireCD: false,
             preferAtmos: false,
             preferHiRes: false
-        ) + "|aac320|config:" + String(revision)
+        ) + "|aac320|config:" + String(revision) + Self.canonicalCreditCacheScope(criteria)
         if let cached = await AddonMatchCache.shared.get(cacheKey),
            installations.contains(where: { $0.key == cached.track.installationKey }),
            Self.verified(cached.track, for: criteria),
@@ -354,11 +379,22 @@ enum AddonSourceResolver {
         }
         guard !Task.isCancelled else { return nil }
         let unique = dedupe(fallback, preferAtmos: false, preferHiRes: false, wantedISRC: criteria.isrc)
-        guard let top = unique.max(by: {
+        if criteria.canonicalArtists == nil {
+            guard let top = unique.max(by: {
+                score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
+                    < score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
+            }) else { return nil }
+            return await resolveLossy(top, in: client, priority: priority)
+        }
+        let ranked = unique.sorted {
             score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
-                < score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
-        }) else { return nil }
-        return await resolveLossy(top, in: client, priority: priority)
+                > score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
+        }
+        for track in ranked.prefix(2) {
+            guard !Task.isCancelled else { return nil }
+            if let match = await resolveLossy(track, in: client, priority: priority) { return match }
+        }
+        return nil
     }
 
     private static func resolveLossy(
@@ -529,12 +565,28 @@ enum AddonSourceResolver {
         preferAtmos: Bool,
         preferHiRes: Bool
     ) async -> [AddonTrack] {
-        guard let found = try? await client.search(query, limit: 20) else { return [] }
-        return found.filter { track in
-            if track.isAtmosOnly, !preferAtmos { return false }
-            if track.isHiRes, !preferHiRes { return false }
+        guard let found = try? await client.search(query, limit: 20) else {
+            if let id = criteria.canonicalID { Log.player.info("CATALOGUE_AUDIO addonSearch id=\(id) failed") }
+            return []
+        }
+        var reasons: [String: Int] = [:]
+        let accepted = found.filter { track in
+            if track.isAtmosOnly, !preferAtmos { reasons["quality", default: 0] += 1; return false }
+            if track.isHiRes, !preferHiRes { reasons["quality", default: 0] += 1; return false }
+            if criteria.canonicalArtists != nil {
+                if let reason = Self.canonicalRejection(track, for: criteria) {
+                    reasons[reason, default: 0] += 1
+                    return false
+                }
+                return true
+            }
             return Self.verified(track, for: criteria)
         }
+        if let id = criteria.canonicalID {
+            let rejected = reasons.keys.sorted().map { "\($0):\(reasons[$0, default: 0])" }.joined(separator: ",")
+            Log.player.info("CATALOGUE_AUDIO addonSearch id=\(id) rows=\(found.count) verified=\(accepted.count) rejected=\(rejected)")
+        }
+        return accepted
     }
 
     /// Exact route: find the album and list its tracks, preferring the exact

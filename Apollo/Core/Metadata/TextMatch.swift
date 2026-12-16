@@ -404,6 +404,116 @@ extension TextMatch {
         return releaseVerified
     }
 
+    // Canonical catalogue playback: title and performer evidence are separate.
+    // Do not use fuzzy similarity, strip meaningful edition markers, or infer
+    // a guest merely because a candidate's title has the same base.
+    enum CatalogueMatchRejection: String, Error, Sendable {
+        case title, version, performer, release, duration, missingEvidence
+    }
+
+    private static func catalogueCreditKey(_ value: String) -> String {
+        normalize(channelArtistName(value).replacingOccurrences(
+            of: #"\s+[-–—]\s*topic\s*$"#, with: "", options: [.regularExpression, .caseInsensitive]))
+    }
+
+    private static func catalogueTitleParts(_ raw: String) -> (base: String, guest: String?) {
+        // Remove promotional suffixes without stripping featured credits.
+        let label = #"(?:official(?:\s+music)?\s+(?:video|audio)|v[ií]deo\s+oficial|audio\s+oficial|lyric\s+video|lyrics?|letra|visuali[sz]er)"#
+        let value = raw.replacingOccurrences(of: #"\s*[\[(]\s*"# + label + #"\s*[\])]"#,
+            with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"\s+(?:[-–—|]\s*)?"# + label + #"\s*$"#,
+                with: "", options: [.regularExpression, .caseInsensitive])
+        let patterns = [
+            #"(?i)\s*[\[(]\s*(?:with|feat\.?|ft\.?|featuring)\s+([^\])]+)\s*[\])]\s*$"#,
+            #"(?i)\s+(?:feat\.?|ft\.?|featuring)\s+(.+)$"#
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
+                  let whole = Range(match.range, in: value),
+                  let guest = Range(match.range(at: 1), in: value) else { continue }
+            let base = String(value[..<whole.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = String(value[guest]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !normalize(base).isEmpty, !catalogueCreditKey(name).isEmpty { return (base, name) }
+        }
+        // An unparsed credit must not disappear through recordingTitle().
+        return (value.trimmingCharacters(in: .whitespacesAndNewlines), nil)
+    }
+
+    /// Extra query for the exact collaboration; the simplified title alone
+    /// can surface the solo release. Preserve existing query order otherwise.
+    static func catalogueCollaborationQuery(title: String, artists: [String]) -> String? {
+        let parts = catalogueTitleParts(title)
+        guard let guest = parts.guest, let first = artists.first, !first.isEmpty else { return nil }
+        return [first, parts.base, guest].joined(separator: " ")
+    }
+
+    /// Resolve joined provider credits ONLY when every fragment is an expected
+    /// atomic performer. Never split the expected name "Earth, Wind & Fire".
+    private static func catalogueObservedCredits(_ values: [String], expected: Set<String>) -> Set<String>? {
+        var result = Set<String>()
+        for value in values {
+            let key = catalogueCreditKey(value)
+            guard !key.isEmpty else { continue }
+            if expected.contains(key) { result.insert(key); continue }
+            let fragments = value.replacingOccurrences(
+                of: #"(?i)\s+(?:featuring|feat\.?|ft\.?|&|and|x)\s+|,"#,
+                with: "|", options: .regularExpression
+            ).components(separatedBy: "|").map(catalogueCreditKey)
+            guard fragments.count > 1, fragments.allSatisfy({ !$0.isEmpty && expected.contains($0) }) else { return nil }
+            result.formUnion(fragments)
+        }
+        return result
+    }
+
+    static func catalogueAudioRejection(
+        wantedTitle: String, wantedArtists: [String], wantedAlbum: String?, wantedDuration: Int?,
+        candidateTitle: String, candidateArtists: [String], candidateAlbum: String?, candidateDuration: Int?
+    ) -> CatalogueMatchRejection? {
+        let wanted = catalogueTitleParts(wantedTitle), candidate = catalogueTitleParts(candidateTitle)
+        guard versionsCompatible(wanted.base, candidate.base) else { return .version }
+        let base = normalize(wanted.base)
+        guard !base.isEmpty, base == normalize(candidate.base) else { return .title }
+
+        guard let first = wantedArtists.first, !catalogueCreditKey(first).isEmpty else { return .missingEvidence }
+        let primary = catalogueCreditKey(first)
+        var expected = Set(wantedArtists.map(catalogueCreditKey).filter { !$0.isEmpty })
+        if let guest = wanted.guest {
+            // If the catalogue already supplies separate guests, recognize the
+            // joined title credit only against those known atomic names.
+            if catalogueObservedCredits([guest], expected: expected) == nil {
+                expected.insert(catalogueCreditKey(guest))
+            }
+        }
+        guard let credited = catalogueObservedCredits(candidateArtists, expected: expected),
+              credited.contains(primary) else { return .performer }
+        var observed = credited
+        if let guest = candidate.guest {
+            guard let titleCredits = catalogueObservedCredits([guest], expected: expected) else { return .performer }
+            observed.formUnion(titleCredits)
+        }
+        guard observed == expected else { return .performer }
+
+        let wRelease = normalize(wantedAlbum ?? ""), cRelease = normalize(candidateAlbum ?? "")
+        let exactRelease = !wRelease.isEmpty && wRelease == cRelease
+        let timingKnown = (wantedDuration ?? 0) > 0 && (candidateDuration ?? 0) > 0
+        if let w = wantedDuration, w > 0, let c = candidateDuration, c > 0,
+           abs(c - w) > max(8, w / 30) { return .duration }
+        if !wRelease.isEmpty, !cRelease.isEmpty, !exactRelease {
+            // A self-titled single may repeat the collaboration in the release
+            // name on only one catalogue. Allow ONLY that exact base-title
+            // alias, with the full collaboration and positive timing proof.
+            let w = catalogueTitleParts(wantedAlbum ?? ""), c = catalogueTitleParts(candidateAlbum ?? "")
+            guard expected.count > 1, timingKnown,
+                  normalize(w.base) == base, normalize(c.base) == base,
+                  w.guest != nil || c.guest != nil,
+                  [w.guest, c.guest].compactMap({ $0 }).allSatisfy({
+                      catalogueObservedCredits([$0], expected: expected) != nil
+                  }) else { return .release }
+        }
+        return timingKnown || exactRelease ? nil : .missingEvidence
+    }
+
     /// A carrier (a YouTube upload, say) may only stand in for a catalogue
     /// track when they share a performer. Every credited act counts on both
     /// sides ("Quevedo, Linton" vs "Quevedo - Topic"); the same title by

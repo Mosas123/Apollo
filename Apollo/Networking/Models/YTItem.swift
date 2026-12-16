@@ -373,16 +373,7 @@ struct SongItem: Codable, Hashable {
         // Only the performer segment contains credits. Later segments describe
         // the release or statistics, even if their text looks like a name.
         // A linked artist counts even when its name looks like a number (311).
-        let linkedArtists = Set(runs.filter(ArtistCredits.isArtistLink).compactMap { run in
-            (run["text"] as? String)?.trimmingCharacters(in: .whitespaces)
-        })
-        let artistSegment = segments.first { segment in
-            segment.contains { ArtistCredits.isArtistName($0) || linkedArtists.contains($0) }
-        } ?? []
-        let credits = ArtistCredits.parse(runs: runs)
-        artists = credits.filter { credit in
-            artistSegment.contains { ArtistCredits.cleanedName($0) == credit.name }
-        }.map { YTArtist(name: $0.name, id: $0.browseId) }
+        artists = cataloguePerformerCredits(runs).map { YTArtist(name: $0.name, id: $0.browseId) }
         let thumbnailUrl = extractResponsiveThumbnail(renderer)
         let stats = extractItemStats(from: segments)
         let rowType = VideoAvailability.rowMusicVideoType(renderer)
@@ -835,8 +826,25 @@ private func flexTextRuns(_ flexColumns: [[String: Any]], index: Int) -> [[Strin
     return runs
 }
 
-private func splitRunsBySeparator(_ runs: [[String: Any]]) -> [[String]] {
-    let separators: Set<String> = ["•", "·", ",", "&", "and", "feat.", "ft.", "featuring"]
+private func cataloguePerformerCredits(_ runs: [[String: Any]]) -> [ArtistCredit] {
+    let linkedArtists = Set(runs.filter(ArtistCredits.isArtistLink).compactMap { run in
+        (run["text"] as? String)?.trimmingCharacters(in: .whitespaces)
+    })
+    let performerSegments = splitRunsBySeparator(runs, separators: ["•", "·"])
+    let artistSegment = performerSegments.first { segment in
+        segment.contains { ArtistCredits.isArtistName($0) || linkedArtists.contains($0) }
+    } ?? []
+    return ArtistCredits.parse(runs: runs).filter { credit in
+        artistSegment.contains { ArtistCredits.cleanedName($0) == credit.name } ||
+            (credit.browseId != nil && runs.contains { run in
+                ArtistCredits.isArtistLink(run) &&
+                (run["text"] as? String).map(ArtistCredits.cleanedName) == credit.name
+            })
+    }
+}
+
+private func splitRunsBySeparator(_ runs: [[String: Any]],
+                                  separators: Set<String> = ["•", "·", ",", "&", "and", "feat.", "ft.", "featuring"]) -> [[String]] {
     var segments: [[String]] = []
     var current: [String] = []
     for run in runs {
