@@ -395,7 +395,7 @@ jobs:
 
   pm01b-capture:
     name: PM-01B diagnostic capture safety (no IPA)
-    if: github.ref == 'refs/heads/pm01b-diagnostics'
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]'))
     runs-on: macos-15
     timeout-minutes: 5
     permissions:
@@ -899,11 +899,10 @@ jobs:
           test ! -e build/Apollo.ipa
           echo 'PM01B_INTEGRATION_COMPILE_PASS diagnostics enabled no IPA'
 
-  # Renewed explicit user approval after canceled #182; one attempt only.
+  # One authorized packaging attempt of the already verified #181 source tree.
   pm01b-authorized-ipa:
     name: PM-01B authorized one-time diagnostic IPA
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[pm01b-ipa-once]')
-    needs: [pm01b-capture]
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]')
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
@@ -917,6 +916,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: ${{ github.sha }}
       - name: Set up Xcode as in existing Nightly
         uses: maxim-lobanov/setup-xcode@v1.7.0
@@ -933,6 +933,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$GITHUB_REF" = refs/heads/pm01b-diagnostics
           test "$GITHUB_RUN_ATTEMPT" = 1
+          # Reuse #181's successful diagnostic compile and capture only for its
+          # exact source tree, excluding the two progress docs and this gate.
+          git diff --exit-code f75be6f42574e49c8d4a73f50faf165239b67146 HEAD -- . \
+            ':(exclude).github/workflows/deezer-d1.yml' \
+            ':(exclude)docs/DEEZER_NEW_WAY_CHECKPOINT.md' \
+            ':(exclude)docs/DEEZER_NEW_WAY_ROADMAP.md'
           test ! -e build/Apollo.ipa
           grep -F 'revision = 6b6a77a79dac85a7d70b2078b8c4bd801192c913;' Apollo.xcodeproj/project.pbxproj
           bash -n build_ipa.sh

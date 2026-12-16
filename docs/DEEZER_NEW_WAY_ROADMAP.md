@@ -132,3 +132,5 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - [ ] Artifact verificado / instalar y probar reproducción física; precarga de audio Deezer diferida.
 
 - #182 cancelada sin artefacto; segundo intento omitió IPA por protección. Mosa autoriza un nuevo push de empaquetado único, sin cambiar código ni pin.
+
+- #183 no generó IPA. Empaquetado directo limitado estrictamente al árbol de código verificado en #181; conserva guard de un intento, comprobación de pin y artefacto. 
