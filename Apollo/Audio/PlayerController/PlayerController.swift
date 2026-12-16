@@ -230,6 +230,25 @@ final class PlayerController {
         return active == selected
     }
 
+    /// The currently requested catalogue track owns a loaded decoder only
+    /// after its own load (including ABA selections) has completed.
+    func hasLoadedCatalogueSelection(id: String, generation: Int) -> Bool {
+        let (active, pending) = sharedState.withLock {
+            ($0.currentVideoId, $0.pendingVideoId)
+        }
+        return CatalogueSelectionTransition.hasLoadedSelection(id: id, generation: generation,
+            activeID: active, pendingID: pending, startedID: lastStartedSelectionVideoId,
+            startedGeneration: lastStartedSelectionGeneration, backendActive: apoloIsActive)
+    }
+
+    /// Called synchronously by the queue before a catalogue metadata change.
+    /// This is not user Pause; the new generation may still start normally.
+    func prepareCatalogueSelection() {
+        guard currentVideoId != nil || pendingVideoId != nil else { return }
+        setPaused(true, forceBackendCommand: true, systemRecovery: true)
+        setVolumeOverride(nil)
+    }
+
     var currentTime: TimeInterval {
         guard isBackendAlignedWithSelection else { return 0 }
         let rawPos = apoloBackend?.currentTime ?? 0
@@ -736,6 +755,16 @@ extension PlayerController {
         if !paused && apoloAudioInterruptionActive {
             wasPlayingBeforeInterruption = true
             traceRecovery("playDeferredUntilInterruptionEnds")
+            return
+        }
+        let selection = NowPlaying.shared
+        if !paused, selection.isResolvingNext, let id = selection.videoId,
+           DeezerPlaybackBoundary.trackID(id) != nil,
+           !hasLoadedCatalogueSelection(id: id, generation: selection.playbackGeneration) {
+            // Keep the user's desired Play for the pending selection but
+            // never resume the previous decoder while it resolves.
+            selection.isPlaying = false
+            updateNowPlayingProgress()
             return
         }
         if !paused, !systemRecovery, NowPlaying.shared.retryAddonFailureExplicitly() {
@@ -1472,7 +1501,8 @@ extension PlayerController {
             info[MPNowPlayingInfoPropertyPlaybackQueueCount] = np.queueSongs.count
             nowPlayingInfo = info
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-            MPNowPlayingInfoCenter.default().playbackState = np.isPlaying ? .playing : .paused
+            MPNowPlayingInfoCenter.default().playbackState = DeezerPlaybackBoundary.trackID(np.videoId) != nil
+                ? .paused : (np.isPlaying ? .playing : .paused)
             return
         }
         guard apoloIsActive, let backend = apoloBackend else { return }
@@ -2072,7 +2102,10 @@ extension PlayerController {
             apoloBackend = backend
         }
         backend.onTrackChange = { [weak self] track in
-            guard let self, let videoId = track.externalID else { return }
+            guard let self, let videoId = track.externalID,
+                  self.apoloGeneration == generation,
+                  NowPlaying.shared.videoId == self.currentVideoId,
+                  !(NowPlaying.shared.isResolvingNext && DeezerPlaybackBoundary.trackID(NowPlaying.shared.videoId) != nil) else { return }
             self.sharedState.withLock {
                 $0.currentVideoId = videoId
                 $0.pendingVideoId = nil

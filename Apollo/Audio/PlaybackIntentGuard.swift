@@ -22,6 +22,22 @@ enum PlaybackIntentGuard {
 }
 
 
+/// A catalogue selection may be requested before any matching carrier is loaded.
+enum CatalogueSelectionTransition {
+    static func hasLoadedSelection(id: String, generation: Int, activeID: String?,
+                                   pendingID: String?, startedID: String?,
+                                   startedGeneration: Int?, backendActive: Bool) -> Bool {
+        backendActive && pendingID == nil && activeID == id
+            && PlaybackIntentGuard.owns(expectedGeneration: generation,
+                expectedVideoId: id, generation: startedGeneration ?? -1, videoId: startedID)
+    }
+
+    static func holdsCancelledSelection(canonical: Bool, ownsIntent: Bool,
+                                        loadedSelection: Bool) -> Bool {
+        canonical && ownsIntent && !loadedSelection
+    }
+}
+
 /// Manual queue navigation is a fresh playback intent, even while a previous
 /// song's source is still resolving. Generation + track ownership fences
 /// prevent the stale resolver from publishing after a skip. Only an automatic

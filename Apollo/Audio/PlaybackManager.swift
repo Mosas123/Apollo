@@ -2122,7 +2122,7 @@ actor PlaybackManager {
         await MainActor.run {
             guard !Task.isCancelled,
                   NowPlaying.shared.playbackGeneration == intentGeneration,
-                  NowPlaying.shared.isPlaying,
+                  (NowPlaying.shared.isPlaying || (DeezerPlaybackBoundary.trackID(incomingVideoId) != nil && PlayerController.shared.playState.value == .playing)),
                   let previous = PlayerController.shared.currentVideoId,
                   previous != incomingVideoId else { return }
             // Internal cross-track pause must not impersonate an explicit user Pause.

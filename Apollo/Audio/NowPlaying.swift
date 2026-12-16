@@ -582,7 +582,19 @@ final class NowPlaying {
                 + "gen=\(intent) index=\(queueIndex)"
         )
         let uiStart = PlaybackPerf.now()
+        let canonicalSelection = DeezerPlaybackBoundary.trackID(song.videoId) != nil
+        if canonicalSelection {
+            // Fence the outgoing audio before publishing the new selection,
+            // even if the new resolver exits before reaching its pause call.
+            PlayerController.shared.prepareCatalogueSelection()
+            beginTransition(to: song.videoId)
+        }
         update(with: song)
+        if canonicalSelection {
+            // The requested track is not playing until its own carrier loads.
+            isPlaying = false
+            PlayerController.shared.setNowPlayingMetadata()
+        }
         persistQueueState()
         PlaybackPerf.step(
             generation: intent,
@@ -642,7 +654,21 @@ final class NowPlaying {
                 handlePlaybackFailure(failedVideoId:song.videoId,
                     unresolvedCatalogGeneration:canonical ? intent : nil,
                     holdSelection:DeezerPlaybackUnavailableError.holdsSelection(failed,playbackID:song.videoId))
-            } else if !wasCancelled {
+            } else if wasCancelled {
+                // Only the still-owned selection reaches this branch. A
+                // provider cancellation before load must be explicitly
+                // retryable, not leave Play targeting an obsolete decoder.
+                if CatalogueSelectionTransition.holdsCancelledSelection(
+                    canonical: canonicalSelection, ownsIntent: PlaybackIntentGuard.owns(
+                        expectedGeneration: intent, expectedVideoId: song.videoId,
+                        generation: playbackGeneration, videoId: videoId),
+                    loadedSelection: PlayerController.shared.hasLoadedCatalogueSelection(
+                        id: song.videoId, generation: intent)) {
+                    Log.nowPlaying.info("PLAY_INTENT current catalogue cancellation held gen=\(intent)")
+                    handlePlaybackFailure(failedVideoId: song.videoId,
+                        unresolvedCatalogGeneration: intent, holdSelection: true)
+                }
+            } else {
                 consecutiveFailures = 0
             }
         }
