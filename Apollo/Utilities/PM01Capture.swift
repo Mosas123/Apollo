@@ -7,11 +7,14 @@ enum PM01Capture {
         "3818963601","3949592941","4173612782","4173612762","4285683222",
         "99664958","3603704","16244795","562910722","42192641","4762499",
         "4235647142","4050901431","4126793791","4356709082","4293649942",
-        "4058034531","4385829311","62380987","4960835","4443525121"
+        "4058034531","4385829311","62380987","4960835","4443525121",
+        // Reproduced on build 168: JACKBOYS (7), salsa failures (6), stalled Lloraras.
+        "841897042","841897052","841897062","841897072","841897092","841897102","841897112",
+        "64501104","686071602","686087472","13192526","686087482","687809822","429988262"
     ].map { "deezer:track:" + $0 })
 
     enum Provider: String, Codable, Sendable { case youtube, jio, addon }
-    enum Stage: String, Codable, Sendable { case search, identity, album, albumCache, lookup, carrier, cache }
+    enum Stage: String, Codable, Sendable { case search, identity, album, albumCache, lookup, carrier, cache, handoff }
     enum Phase: String, Codable, Sendable { case raw, parsed, outcome }
     enum Status: String, Codable, Sendable {
         case returned, requestFailed, cancelled, noResult, eligible, rejected, unavailable, bound, cacheHit, selected

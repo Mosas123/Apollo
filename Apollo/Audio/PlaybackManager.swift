@@ -1122,14 +1122,39 @@ actor PlaybackManager {
         guard let song = await enrichedLookupSong(for: videoId, provided: providedSong) else {
             return nil
         }
-        guard let match = await AddonSourceResolver.bestLossyMatch(for: song, priority: priority),
-              case .url(let url) = match.stream.kind,
-              let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
+#if PM01_CAPTURE
+        let handoff = PM01Capture.trace(videoId, .addon, .handoff)
+#endif
+        guard let match = await AddonSourceResolver.bestLossyMatch(for: song, priority: priority) else {
+#if PM01_CAPTURE
+            PM01Capture.emit(handoff, .outcome, Task.isCancelled ? .cancelled : .noResult,
+                             source: PM01Capture.song(song, source: true))
+#endif
+            return nil
+        }
+        guard case .url(let url) = match.stream.kind else {
+#if PM01_CAPTURE
+            PM01Capture.emit(handoff, .outcome, .rejected,
+                             rows: [.init(0, PM01Capture.addon(match.track), reason: "nonURLCarrier")])
+#endif
+            return nil
+        }
+        guard let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
+#if PM01_CAPTURE
+            PM01Capture.emit(handoff, .outcome, Task.isCancelled ? .cancelled : .unavailable,
+                             rows: [.init(0, PM01Capture.addon(match.track), reason: "urlVerificationFailed")])
+#endif
             return nil
         }
         let sourceName = await addonName(for: match.track.installationKey)
         let duration = song.duration > 0 ? song.duration : (match.track.durationSeconds ?? 0)
-        guard let lifetime = Self.addonRemainingLifetime(match.stream) else { return nil }
+        guard let lifetime = Self.addonRemainingLifetime(match.stream) else {
+#if PM01_CAPTURE
+            PM01Capture.emit(handoff, .outcome, .unavailable,
+                             rows: [.init(0, PM01Capture.addon(match.track), reason: "expiredCarrier")])
+#endif
+            return nil
+        }
         let result = PlaybackResult(
             streamUrl: finalURL.absoluteString,
             itag: 0,
@@ -1150,7 +1175,18 @@ actor PlaybackManager {
         )
         let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !Task.isCancelled, revision == currentRevision,
-              permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode) else { return nil }
+              permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode) else {
+#if PM01_CAPTURE
+            PM01Capture.emit(handoff, .outcome, Task.isCancelled ? .cancelled : .rejected,
+                             rows: [.init(0, PM01Capture.addon(match.track), reason: "configurationOrIntentChanged")])
+#endif
+            return nil
+        }
+#if PM01_CAPTURE
+        PM01Capture.emit(handoff, .outcome, .bound,
+                         source: PM01Capture.song(song, source: true),
+                         rows: [.init(0, PM01Capture.addon(match.track))])
+#endif
         if let sourceName { rememberSourceName(sourceName, for: videoId) }
         // A late FLAC result may already have populated the upgrade cache.
         // Never replace it with the lower tier requested after a FLAC miss.

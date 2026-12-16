@@ -467,6 +467,21 @@ jobs:
       - name: Bounded public JACKBOYS catalogue evidence
         run: python3 scripts/deezer-d5-screens/jackboys_discography_probe.py
 
+  pm01b-incident-recordings:
+    name: R4 and R5 exact incident catalogue evidence (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r5-incidents]')
+    runs-on: macos-15
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Probe exact public metadata for observed recording and release IDs
+        run: python3 scripts/deezer-d5-screens/incident_recordings_probe.py
+
   pm01b-real-replay:
     name: PM-01B real incident replay (offline, no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-replay]')

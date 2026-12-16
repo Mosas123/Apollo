@@ -459,22 +459,22 @@ enum AddonSourceResolver {
         in client: MusicAddonClient,
         priority: EclipseStreamGate.Priority
     ) async -> Match? {
-        guard !Task.isCancelled,
-              let stream = try? await client.resolveStream(
+        guard !Task.isCancelled else { return nil }
+        let stream = try? await client.resolveStream(
                   type: track.type,
                   id: track.id,
                   preferAtmos: false,
                   quality: .high,
                   allowHiRes: false,
                   priority: priority
-              ),
-              !Task.isCancelled,
-              AddonStreamQualityPolicy.acceptsHighFallback(stream)
-        else {
+              )
+        guard let stream, !Task.isCancelled,
+              AddonStreamQualityPolicy.acceptsHighFallback(stream) else {
 #if PM01_CAPTURE
             if let trace = PM01Capture.current {
                 PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
-                                 rows: [.init(0, PM01Capture.addon(track))])
+                                 rows: [.init(0, PM01Capture.addon(track), reason:
+                                    Task.isCancelled ? "cancelled" : (stream == nil ? "streamUnavailable" : "qualityRejected"))])
             }
 #endif
             return nil
@@ -796,7 +796,7 @@ enum AddonSourceResolver {
                 mode: requireCD ? .cd : .lossless,
                 preferHiRes: preferHiRes, preferAtmos: preferAtmos
             )
-            guard let stream = try? await client.resolveStream(
+            let stream = try? await client.resolveStream(
                       type: track.type,
                       id: track.id,
                       preferAtmos: policy.allowAtmos,
@@ -804,12 +804,13 @@ enum AddonSourceResolver {
                       allowHiRes: policy.allowHiRes,
                       requireLossless: true,
                       priority: priority
-                  ),
-                  !Task.isCancelled, !stream.isEncrypted, policy.accepts(stream) else {
+                  )
+            guard let stream, !Task.isCancelled, !stream.isEncrypted, policy.accepts(stream) else {
 #if PM01_CAPTURE
                 if let trace = PM01Capture.current {
                     PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
-                                     rows: [.init(0, PM01Capture.addon(track))])
+                                     rows: [.init(0, PM01Capture.addon(track), reason:
+                                        Task.isCancelled ? "cancelled" : (stream == nil ? "streamUnavailable" : "qualityOrEncryptionRejected"))])
                 }
 #endif
                 continue

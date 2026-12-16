@@ -3,8 +3,12 @@ import Foundation
 @main
 struct PM01CaptureChecks {
     static func main() throws {
-        precondition(PM01Capture.cohort.count == 21)
+        precondition(PM01Capture.cohort.count == 35)
         precondition(PM01Capture.trace("deezer:track:3818963601", .youtube, .search) != nil)
+        for id in ["841897042","841897052","841897062","841897072","841897092","841897102","841897112",
+                   "64501104","686071602","686087472","13192526","686087482","687809822","429988262"] {
+            precondition(PM01Capture.trace("deezer:track:" + id, .addon, .handoff) != nil)
+        }
         precondition(PM01Capture.trace("deezer:track:42", .youtube, .search) == nil)
         precondition(PM01Capture.trace(nil, .addon, .search) == nil)
         precondition(PM01Capture.text("https://example.com?token=secret") == nil)
@@ -58,6 +62,6 @@ struct PM01CaptureChecks {
         restricted.submit(other)
         restricted.flushForTesting()
         precondition(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unauthorized.jsonl").path))
-        print("PM01_CAPTURE_CHECKS_PASS cohort=21 localOnly=true cap=true sanitized=true")
+        print("PM01_CAPTURE_CHECKS_PASS cohort=35 localOnly=true cap=true sanitized=true")
     }
 }

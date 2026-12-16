@@ -38,7 +38,9 @@ def fetch(path, **params):
             raise ValueError("response too large")
         root = json.loads(data)
         if not isinstance(root, dict) or "error" in root:
-            print("R4_PROBE unavailable", path, "API error")
+            err = root.get("error") if isinstance(root, dict) else None
+            code = err.get("code") if isinstance(err, dict) else None
+            print("R4_PROBE unavailable", path, "API error", code if type(code) is int else "unknown")
             return None
         return root
     except (OSError, ValueError, urllib.error.URLError):
