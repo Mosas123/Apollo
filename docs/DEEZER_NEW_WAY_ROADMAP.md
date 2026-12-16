@@ -13,15 +13,15 @@
 2. **Simplificación solicitada:** retirada de configuración manual, handoff propietario/aislado, transferencia previa completa como requisito, resolutores duplicados y build especial. La canción de Deezer conserva su ID y pasa por los resolutores y reproductor existentes.
 3. **Validación — COMPLETA:** [#145 SUCCESS](https://github.com/Mosas123/Apollo/actions/runs/49638355596), commit `850f2c31`: parser/auditorías, matching/identidad/calidad y persistencia GRDB en verde; compilación/enlace iOS sin IPA en verde. #144 falló por entradas obsoletas del laboratorio; corregido en #145. No repetir compilaciones ni laboratorios completados.
 4. **Una IPA normal — autorizada:** Nightly [#1142](https://github.com/Mosas123/Apollo/actions/runs/49644641311) falló antes de compilar; corregida la comprobación estática de SponsorBlock. Nightly [#1143](https://github.com/Mosas123/Apollo/actions/runs/49646808147) SUCCESS y probada en iPhone. Seis reportes QA-001–006 registrados en checkpoint. Prueba física: reproducción real ApolloTube/Jio/addons, CD/HiFi/Hi-Res, cola/seek, pistas que se saltaban, descargas y biblioteca. El hecho de que compile no demuestra que suene.
-5. **Corrección de los seis QA — autorizada:** investigar logs y vídeos, corregir únicamente los defectos confirmados y candidatos de causa respaldados por código. Una revisión consolidada, CI existente sin IPA; luego una sola IPA cuando Mosa autorice. Validar los seis casos físicamente antes de cerrarlos.
+5. **Corrección de los seis QA y QA-007 — autorizada:** investigar logs y vídeos, corregir únicamente los defectos confirmados y candidatos de causa respaldados por código. Una revisión consolidada, CI existente sin IPA; luego una sola IPA cuando Mosa autorice. CI #146 verde para los seis primeros fixes; QA-007 añade la corrección focalizada del fallback Lossless → AAC 320 (addon/JioSaavn) → mejor audio disponible ApolloTube, sin cambiar descargas. Validar los siete casos físicamente antes de cerrarlos.
 6. **Cerrar** con la evidencia del iPhone. No reabrir los laboratorios de motor ni introducir cambios de alcance.
 
-Estado actual: 1–4 completados para la revisión de #1143; paso 5 en curso. Validación CI y física de la ronda QA pendiente. No se considera cerrado el playback físico ni se autoriza otra IPA todavía.
+Estado actual: 1–4 completados para la revisión de #1143; paso 5 en curso. QA-001–006 CI #146 verde; QA-007 y validación física de la ronda pendiente. No se considera cerrado el playback físico ni se autoriza otra IPA todavía.
 
 ## Backlog posterior al merge de Deezer a main — autorizado para planificación, no para ejecución actual
 
 ### PM-01 — Auditoría y robustecimiento del matching de grabaciones (todos los proveedores existentes)
-**Inicio:** únicamente después de cerrar la integración de Deezer, validar QA-001–006 y confirmar el merge de `deezer-new-way` a `main`. No ampliar la ronda de seis fixes ni generar otra IPA por este backlog sin autorización.
+**Inicio:** únicamente después de cerrar la integración de Deezer, validar QA-001–007 y confirmar el merge de `deezer-new-way` a `main`. No ampliar la ronda de siete fixes ni generar otra IPA por este backlog sin autorización.
 
 Objetivo: resolver de forma consistente las diferencias de identificación entre catálogos y fuentes de audio, sin sustituir una grabación por otra. Reutilizar el matching, las políticas de identidad y los resolutores existentes de ApolloTube, JioSaavn y addons; Deezer conserva la identidad canónica. No modificar ApoloEngine, ApoloFF, gapless, UI, configuración de fuentes ni política de calidad.
 

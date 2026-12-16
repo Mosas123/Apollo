@@ -563,8 +563,8 @@ actor PlaybackManager {
 
     private var activeUpgradeSwaps: Set<String> = []
 
-    /// Lossy sources (YouTube/JioSaavn/AAC) are allowed unless the user asked
-    /// for FLAC explicitly (CD or Best FLAC).
+    /// Legacy fast-start policy. The canonical Deezer online route separately
+    /// permits the next quality tier after an unsuccessful FLAC search.
     private var lossySourcesAllowed: Bool {
         let mode = SettingsStore.shared.activeStreamingMode
         return mode != .cd && mode != .lossless
@@ -958,8 +958,10 @@ actor PlaybackManager {
     private func resolveLossyBest(
         videoId: String,
         song providedSong: SongItem? = nil,
-        priority: EclipseStreamGate.Priority = .normal
+        priority: EclipseStreamGate.Priority = .normal,
+        losslessFallbackMode: MusicQualityMode? = nil
     ) async -> PlaybackResult? {
+        guard !Task.isCancelled else { return nil }
         if let warmed = searchWarmLossyCache[videoId],
            PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(warmed.at), ttl: min(300, upgradeTTL(for: warmed.result))) {
             return warmed.result
@@ -972,11 +974,18 @@ actor PlaybackManager {
             return await resolveJioSaavnFallback(videoId: videoId, song: providedSong)
         }
         return await withTaskGroup(of: PlaybackResult?.self) { group in
-            group.addTask { await self.resolveAddonAAC(videoId: videoId, song: providedSong, priority: priority) }
+            group.addTask {
+                await self.resolveAddonAAC(videoId: videoId, song: providedSong, priority: priority,
+                                           losslessFallbackMode: losslessFallbackMode)
+            }
             group.addTask { await self.resolveJioSaavnFallback(videoId: videoId, song: providedSong) }
             var best: PlaybackResult?
             for await candidate in group {
                 guard let candidate else { continue }
+                if losslessFallbackMode != nil,
+                   (candidate.videoId != videoId || DeezerCarrierHandoff.audioURL(candidate) == nil) {
+                    continue
+                }
                 best = candidate
                 break
             }
@@ -999,13 +1008,26 @@ actor PlaybackManager {
         return await awaitWithBudget(task, seconds: seconds)
     }
 
+    /// The selected FLAC tier is a preference for canonical online playback.
+    /// Only the caller that has already attempted FLAC may opt into AAC here.
+    private func permitsAddonAAC(videoId: String, losslessFallbackMode: MusicQualityMode?) -> Bool {
+        guard SettingsStore.shared.hasMusicAddons else { return false }
+        if let mode = losslessFallbackMode {
+            return mode.prefersLossless && SettingsStore.shared.activeStreamingMode == mode
+                && DeezerPlaybackBoundary.trackID(videoId) != nil
+        }
+        return allowsFastLossyStart && prefers320FastStart
+    }
+
     /// AAC 320 fallback from the add-ons.
     private func resolveAddonAAC(
         videoId: String,
         song providedSong: SongItem? = nil,
-        priority: EclipseStreamGate.Priority = .normal
+        priority: EclipseStreamGate.Priority = .normal,
+        losslessFallbackMode: MusicQualityMode? = nil
     ) async -> PlaybackResult? {
-        guard SettingsStore.shared.hasMusicAddons, allowsFastLossyStart, prefers320FastStart else { return nil }
+        guard !Task.isCancelled,
+              permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode) else { return nil }
         let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !MusicPlaybackIdentity.isExternal(videoId),
               !MusicPlaybackIdentity.isLegacyPencari(videoId) else { return nil }
@@ -1042,8 +1064,10 @@ actor PlaybackManager {
         )
         let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !Task.isCancelled, revision == currentRevision,
-              SettingsStore.shared.hasMusicAddons, allowsFastLossyStart, prefers320FastStart else { return nil }
-        cacheUpgradeResult(result, for: videoId)
+              permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode) else { return nil }
+        // A late FLAC result may already have populated the upgrade cache.
+        // Never replace it with the lower tier requested after a FLAC miss.
+        if losslessFallbackMode == nil { cacheUpgradeResult(result, for: videoId) }
         if DeezerPlaybackBoundary.trackID(videoId) == nil,
            MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
             url: finalURL,
@@ -3199,15 +3223,30 @@ actor PlaybackManager {
                         return lossless
                     }
                 }
+                // Prefer the selected FLAC tier; a miss must not silence the
+                // recording when a verified lower-quality source exists.
+                try Task.checkCancellation()
+                guard mode == SettingsStore.shared.activeStreamingMode,
+                      hiRes == SettingsStore.shared.activeStreamingPreferHiRes,
+                      atmos == SettingsStore.shared.preferAtmos,
+                      audioQuality == SettingsStore.shared.effectiveAudioQuality else { throw CancellationError() }
                 if mode.prefersLossless {
-                    Log.player.info("CATALOGUE_AUDIO noSourceForSelectedQuality mode=\(mode.rawValue)")
-                    throw DeezerPlaybackUnavailableError.noSourceForSelectedQuality
+                    Log.player.info("CATALOGUE_AUDIO losslessMiss tryingHigh mode=\(mode.rawValue)")
                 }
                 if mode != .off,
-                   let lossy = await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:.urgent),
+                   let lossy = await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:.urgent,
+                       losslessFallbackMode:mode.prefersLossless ? mode : nil),
+                   lossy.videoId == song.videoId,
                    DeezerCarrierHandoff.audioURL(lossy) != nil {
+                    try Task.checkCancellation()
+                    Log.player.info("CATALOGUE_AUDIO highSource client=\(lossy.clientName) quality=\(lossy.audioQuality)")
                     return lossy
                 }
+                try Task.checkCancellation()
+                guard mode == SettingsStore.shared.activeStreamingMode,
+                      hiRes == SettingsStore.shared.activeStreamingPreferHiRes,
+                      atmos == SettingsStore.shared.preferAtmos,
+                      audioQuality == SettingsStore.shared.effectiveAudioQuality else { throw CancellationError() }
                 if let cached = await StreamCache.shared.get(videoId:song.videoId,context:context),
                    cached.videoId == song.videoId, DeezerCarrierHandoff.audioURL(cached) != nil {
                     Log.player.info("CATALOGUE_AUDIO youtubeCache hit")
@@ -3232,9 +3271,14 @@ actor PlaybackManager {
                 for carrier in carriers where attempted.count < 5 && attempted.insert(carrier.videoId).inserted {
                     try Task.checkCancellation()
                     do {
+                        // Best available YouTube audio, including lower tiers,
+                        // after FLAC and High have both missed. No repeated
+                        // provider chain per bitrate; FormatSelector .auto
+                        // selects the best existing audio-quality rank.
+                        let carrierQuality: AudioQuality = !forDownload && mode.prefersLossless ? .auto : audioQuality
                         let resolved = try await manager.resolveFromNetwork(videoId:carrier.videoId,
                             preferredFormat:nil,forDownload:forDownload,
-                            downloadQuality:downloadQuality ?? SettingsStore.shared.downloadQuality,audioQuality:audioQuality)
+                            downloadQuality:downloadQuality ?? SettingsStore.shared.downloadQuality,audioQuality:carrierQuality)
                         if let bound = DeezerCarrierHandoff.bindYouTube(resolved,carrier:carrier,selected:song) {
                             if !forDownload {
                                 await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
@@ -3247,6 +3291,11 @@ actor PlaybackManager {
                 }
             }
             Log.player.info("CATALOGUE_AUDIO noVerifiedSource mode=\(mode.rawValue) attempted=\(attempted.count)")
+            // Preserve the selected row for explicit retry only after all
+            // permitted quality tiers were exhausted, not at the first miss.
+            if !forDownload && mode.prefersLossless {
+                throw DeezerPlaybackUnavailableError.noSourceForSelectedQuality
+            }
             throw MusicCatalogError.unavailableTrack
         }
         try Task.checkCancellation()
