@@ -1003,3 +1003,6 @@ Keep the original roadmap as the primary navigation: Home/Search/Explore → per
 
 ## 2026-12-16 — Autorización explícita de una única IPA PM-01B/PM13
 - Usuario confirma «Si hazlo» después de #166 verde. Activar una sola vez el job existente de IPA diagnóstica en pm01b-diagnostics; el código de aplicación es idéntico al SHA compilado 5897d0eba02e02e7a24f2c2b802dc933d428af56 (sólo checkpoint y comentario CI posteriores). Sin cambios en producción, engine, UI ni política de matching. Validar artefacto único, build, SHA256 y marcadores de captura. No reintentar empaquetado ni generar otra IPA sin autorización adicional. Prueba física pendiente: reproducción, coincidencia, calidad/fallback escalonado, saltos, descargas, navegación y biblioteca, exportar captura/log tras incidentes. Cuatro pares de créditos no corroborados siguen abiertos.
+
+## 2026-12-16 — #167 no produjo IPA
+- #167 / 49736208350, SHA 88ab163f448a80ad6d4ee312d5a6615623b8b048: intento 1 cancelado antes de ejecutar pasos (captura y job IPA cancelados sin pasos); intento 2 SUCCESS sólo captura, empaquetado omitido por guard run_attempt == 1. Artefactos 0. No hay IPA para instalar. La compilación #166 sigue válida. No reactivar ni modificar guard sin nueva autorización explícita; solicitar nueva ejecución única, sin cambios de app/engine/producción.
