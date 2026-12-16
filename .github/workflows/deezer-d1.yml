@@ -470,6 +470,55 @@ jobs:
           fi
           "$RUNNER_TEMP/pm04" "$RUNNER_TEMP/release-a.json" "$RUNNER_TEMP/release-b.json"
 
+  pm06-provider-evidence:
+    name: PM-06 real provider metadata audit and fallback regression (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm06-provider]')
+    runs-on: macos-15
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Offline actual metadata parser audit
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/MusicSources/JioSaavnClient.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-routing/pm01/PMProviderEvidenceLab.swift -o "$RUNNER_TEMP/pm06"
+          "$RUNNER_TEMP/pm06"
+      - name: Actual canonical fallback regression with deterministic carriers
+        run: python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+      - name: Public metadata only (four Deezer details, three Jio searches)
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/pm06.XXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          fetch() {
+            local out="$1"
+            shift
+            local status
+            if status=$(curl --silent --show-error --proto '=https' --connect-timeout 4 --max-time 8 --max-filesize 2000000 --user-agent 'Apollo metadata validation (com.cl0udly.Apollo)' --header 'Accept: application/json' --output "$out.tmp" --write-out '%{http_code}' "$@"); then
+              echo "PM06_HTTP sample=$(basename "$out") status=$status"
+              if [[ "$status" == 200 ]]; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi
+            else
+              rm -f "$out.tmp"
+              echo "PM06_HTTP sample=$(basename "$out") transport_unavailable"
+            fi
+          }
+          for id in 3818963601 42192641 4762499 16244795; do
+            fetch "$dir/deezer-$id.json" "https://api.deezer.com/track/$id"
+            sleep 1.2
+          done
+          jio() {
+            fetch "$dir/jio-$1.json" --get 'https://www.jiosaavn.com/api.php' --data-urlencode '__call=search.getResults' --data-urlencode '_format=json' --data-urlencode '_marker=0' --data-urlencode 'api_version=4' --data-urlencode 'ctx=android' --data-urlencode "q=$2" --data-urlencode 'p=1' --data-urlencode 'n=10'
+            sleep 1.2
+          }
+          jio dracula 'Tame Impala Dracula JENNIE'
+          jio fania 'Fania All Stars El Rey de la Puntualidad'
+          jio celia 'Celia Cruz La Negra Tiene Tumbao'
+          "$RUNNER_TEMP/pm06" "$dir"
+
   pm01b-integration:
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')
