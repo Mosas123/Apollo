@@ -1,0 +1,2143 @@
+[
+  {
+    "id": "dracula-structured",
+    "group": "collaboration",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Dracula",
+          "artists": [
+            "Tame Impala"
+          ],
+          "album": "Dracula",
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Known solo is distinct"
+      },
+      {
+        "track": {
+          "title": "Dracula",
+          "artists": [
+            "Tame Impala",
+            "JENNIE"
+          ],
+          "album": "Dracula",
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Public official art-track title/credits shape, duration/release fixture"
+      },
+      {
+        "track": {
+          "title": "Dracula (feat. Other)",
+          "artists": [
+            "Tame Impala"
+          ],
+          "album": "Dracula",
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Different guest"
+      }
+    ],
+    "note": "Inspired by public Columbia upload 6KjVYeQ9SRw; no captured provider response."
+  },
+  {
+    "id": "dracula-joined",
+    "group": "collaboration",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Dracula",
+          "artists": [
+            "Tame Impala & JENNIE"
+          ],
+          "album": "Dracula",
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Equivalent joined artist metadata"
+      }
+    ],
+    "note": "Synthetic formatting mutation."
+  },
+  {
+    "id": "dracula-guest-unknown",
+    "group": "collaboration",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Dracula",
+          "artists": [
+            "Tame Impala"
+          ],
+          "album": null,
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "Cannot infer missing guest from short title"
+      }
+    ],
+    "note": "Unresolved evidence."
+  },
+  {
+    "id": "dracula-explicit-guest-title",
+    "group": "collaboration",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Dracula (feat. JENNIE)",
+          "artists": [
+            "Tame Impala"
+          ],
+          "album": "Dracula (with JENNIE)",
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Guest in title"
+      }
+    ],
+    "note": "Equivalent representation."
+  },
+  {
+    "id": "dracula-extra-guest",
+    "group": "collaboration",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Dracula",
+          "artists": [
+            "Tame Impala",
+            "JENNIE",
+            "Other"
+          ],
+          "album": "Dracula",
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Extra performer in fixture"
+      }
+    ],
+    "note": "Counterexample."
+  },
+  {
+    "id": "dracula-reversed-order",
+    "group": "collaboration",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Dracula",
+          "artists": [
+            "JENNIE",
+            "Tame Impala"
+          ],
+          "album": "Dracula",
+          "duration": 209,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Both credited performers"
+      }
+    ],
+    "note": "Credit order may vary."
+  },
+  {
+    "id": "atomic-band",
+    "group": "artist",
+    "source": {
+      "title": "September",
+      "artists": [
+        "Earth, Wind & Fire"
+      ],
+      "album": "The Best",
+      "duration": 215,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "September",
+          "artists": [
+            "Earth"
+          ],
+          "album": "The Best",
+          "duration": 215,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Atomic band not Earth solo"
+      },
+      {
+        "track": {
+          "title": "September",
+          "artists": [
+            "Earth, Wind & Fire"
+          ],
+          "album": "The Best",
+          "duration": 215,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Exact band"
+      }
+    ],
+    "note": "Synthetic metadata, not original recording measurement."
+  },
+  {
+    "id": "tyler",
+    "group": "artist",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Tyler, The Creator"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Tyler"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Name fragment"
+      },
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Tyler, The Creator"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Exact atomic name"
+      }
+    ],
+    "note": "Synthetic title."
+  },
+  {
+    "id": "with-title",
+    "group": "title",
+    "source": {
+      "title": "Dancing With Myself",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Dancing",
+          "artists": [
+            "Artist",
+            "Myself"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Unbracketed 'with' is title content"
+      },
+      {
+        "track": {
+          "title": "Dancing With Myself",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Exact title"
+      }
+    ],
+    "note": "Synthetic pairing."
+  },
+  {
+    "id": "unknown-bracket",
+    "group": "title",
+    "source": {
+      "title": "Song (Part II)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song (Part I)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Different part"
+      },
+      {
+        "track": {
+          "title": "Song (Part II)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Exact part"
+      }
+    ],
+    "note": "Preserve unknown qualifier."
+  },
+  {
+    "id": "diacritics",
+    "group": "title",
+    "source": {
+      "title": "Corazón",
+      "artists": [
+        "Beyoncé"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Corazon",
+          "artists": [
+            "Beyonce"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Orthographic equivalence"
+      }
+    ],
+    "note": "Artificial example."
+  },
+  {
+    "id": "same-word-order",
+    "group": "title",
+    "source": {
+      "title": "One Two Three",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Three Two One",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Reordered title fixture"
+      }
+    ],
+    "note": "No equivalence evidence."
+  },
+  {
+    "id": "same-artist-near-title",
+    "group": "title",
+    "source": {
+      "title": "Blue Moon",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Blue Room",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Similar title is not same"
+      }
+    ],
+    "note": "Hard negative."
+  },
+  {
+    "id": "deluxe-album",
+    "group": "release",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album (Deluxe Edition)",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same recording on deluxe in fixture"
+      }
+    ],
+    "note": "Edition alias with corroboration."
+  },
+  {
+    "id": "compilation-isrc",
+    "group": "release",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Greatest Hits",
+          "duration": 211,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Known equal ISRC and other identity facts"
+      }
+    ],
+    "note": "Synthetic code only."
+  },
+  {
+    "id": "compilation-no-id",
+    "group": "release",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Greatest Hits",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "No evidence for equivalence beyond metadata"
+      }
+    ],
+    "note": "Do not force a decision."
+  },
+  {
+    "id": "same-isrc-other-artist",
+    "group": "identifier",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Else"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Contradictory artist despite identifier"
+      }
+    ],
+    "note": "Adversarial identifier collision."
+  },
+  {
+    "id": "different-isrc",
+    "group": "identifier",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503075",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Distinct fixture recording code"
+      }
+    ],
+    "note": "No verified crosswalk."
+  },
+  {
+    "id": "invalid-isrc",
+    "group": "identifier",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "123456789012",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Other Album",
+          "duration": 210,
+          "isrc": "123456789012",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "Invalid code is not proof"
+      }
+    ],
+    "note": "Reject invalid identifier as evidence."
+  },
+  {
+    "id": "same-isrc-format",
+    "group": "identifier",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "US-SM1-25-03074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Other Album",
+          "duration": 211,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same valid code formatted differently"
+      }
+    ],
+    "note": "Synthetic identifiers."
+  },
+  {
+    "id": "version-live",
+    "group": "version",
+    "source": {
+      "title": "Song (Live)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Live)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-instrumental",
+    "group": "version",
+    "source": {
+      "title": "Song (Instrumental)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Instrumental)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-acoustic",
+    "group": "version",
+    "source": {
+      "title": "Song (Acoustic)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Acoustic)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-karaoke",
+    "group": "version",
+    "source": {
+      "title": "Song (Karaoke)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Karaoke)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-demo",
+    "group": "version",
+    "source": {
+      "title": "Song (Demo)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Demo)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-slowed",
+    "group": "version",
+    "source": {
+      "title": "Song (Slowed)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Slowed)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-sped-up",
+    "group": "version",
+    "source": {
+      "title": "Song (Sped Up)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Sped Up)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-radio-edit",
+    "group": "version",
+    "source": {
+      "title": "Song (Radio Edit)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song (Extended)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Radio Edit)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-club-mix",
+    "group": "version",
+    "source": {
+      "title": "Song (Club Mix)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song (Dub)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Club Mix)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-remix",
+    "group": "version",
+    "source": {
+      "title": "Song (Remix)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Remix)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-mixed",
+    "group": "version",
+    "source": {
+      "title": "Song (Mixed)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Mixed)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-edit",
+    "group": "version",
+    "source": {
+      "title": "Song (Edit)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Edit)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "version-cover",
+    "group": "version",
+    "source": {
+      "title": "Song (Cover)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Incompatible recording version"
+      },
+      {
+        "track": {
+          "title": "Song (Cover)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same version label fixture"
+      }
+    ],
+    "note": "Synthetic adversarial comparison."
+  },
+  {
+    "id": "remixer-conflict",
+    "group": "version",
+    "source": {
+      "title": "Song (DJ A Remix)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song (DJ B Remix)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Different remixer"
+      },
+      {
+        "track": {
+          "title": "Song (DJ A Remix)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same specified remixer"
+      }
+    ],
+    "note": "Synthetic."
+  },
+  {
+    "id": "remixer-unknown",
+    "group": "version",
+    "source": {
+      "title": "Song (DJ A Remix)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song (Remix)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "Remixer not identified"
+      }
+    ],
+    "note": "Cannot infer."
+  },
+  {
+    "id": "sanctum-mix",
+    "group": "version",
+    "source": {
+      "title": "Sanctum of the Stars (Original Mix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum of the Stars",
+      "duration": 430,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Sanctum of the Stars (UCast Remix)",
+          "artists": [
+            "Global Influence"
+          ],
+          "album": "Sanctum of the Stars",
+          "duration": 430,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Different release mix"
+      },
+      {
+        "track": {
+          "title": "Sanctum of the Stars",
+          "artists": [
+            "Global Influence"
+          ],
+          "album": "Sanctum of the Stars",
+          "duration": 430,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "No independent identity proof"
+      }
+    ],
+    "note": "Title variants publicly documented; duration synthetic, no captured provider row."
+  },
+  {
+    "id": "original-mix-id",
+    "group": "version",
+    "source": {
+      "title": "Song (Original Mix)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Code and metadata corroborate neutral label"
+      }
+    ],
+    "note": "Synthetic."
+  },
+  {
+    "id": "remaster-required",
+    "group": "version",
+    "source": {
+      "title": "Song (2011 Remaster)",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song (2020 Remaster)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Requested master different despite same recording code"
+      },
+      {
+        "track": {
+          "title": "Song (2011 Remaster)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Requested master retained"
+      }
+    ],
+    "note": "Strict requested edition preference."
+  },
+  {
+    "id": "explicit-vs-clean",
+    "group": "content",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Known clean version despite code"
+      },
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503074",
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Explicit version"
+      }
+    ],
+    "note": "Structured explicit mismatch."
+  },
+  {
+    "id": "clean-suffix",
+    "group": "content",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song (Clean)",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Conflicting label"
+      },
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": true,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Correct explicit"
+      }
+    ],
+    "note": "Text and field evidence."
+  },
+  {
+    "id": "explicit-unknown",
+    "group": "content",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": true,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": null,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "Explicit status unavailable"
+      }
+    ],
+    "note": "No automatic promotion."
+  },
+  {
+    "id": "video",
+    "group": "content",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "video"
+        },
+        "truth": "different",
+        "note": "Video carrier disallowed"
+      },
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Studio audio"
+      }
+    ],
+    "note": "Audio-only rule."
+  },
+  {
+    "id": "unknown-media",
+    "group": "content",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "unknown"
+        },
+        "truth": "unknown",
+        "note": "No positive media evidence"
+      }
+    ],
+    "note": "May require network validation."
+  },
+  {
+    "id": "duration-2s",
+    "group": "timing",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 212,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Small timing variation"
+      }
+    ],
+    "note": "Synthetic."
+  },
+  {
+    "id": "duration-18s",
+    "group": "timing",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 228,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Materially different length despite ID"
+      }
+    ],
+    "note": "Adversarial."
+  },
+  {
+    "id": "missing-evidence",
+    "group": "timing",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": null,
+      "duration": null,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": null,
+          "duration": null,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "Timing and release both absent"
+      }
+    ],
+    "note": "Abstention."
+  },
+  {
+    "id": "album-only",
+    "group": "timing",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": null,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "Missing duration, no identifier"
+      }
+    ],
+    "note": "Do not grant confidence for missing data."
+  },
+  {
+    "id": "missing-time-id",
+    "group": "timing",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": null,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same code, full matching album/credits"
+      }
+    ],
+    "note": "Fixture with independently labeled match."
+  },
+  {
+    "id": "missing-artist",
+    "group": "artist",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "unknown",
+        "note": "No credits"
+      }
+    ],
+    "note": "Abstention."
+  },
+  {
+    "id": "ambiguous-identical",
+    "group": "ambiguity",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Fixture says correct but metadata indistinguishable"
+      },
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Deceptive identical metadata, independent fixture label"
+      }
+    ],
+    "note": "No matcher can distinguish; abstain."
+  },
+  {
+    "id": "equivalent-ids",
+    "group": "ambiguity",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": "USSM12503074",
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 210,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Same code proof"
+      },
+      {
+        "track": {
+          "title": "Song",
+          "artists": [
+            "Artist"
+          ],
+          "album": "Album",
+          "duration": 211,
+          "isrc": "USSM12503074",
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "same",
+        "note": "Alternate same recording"
+      }
+    ],
+    "note": "Both verified equivalent."
+  },
+  {
+    "id": "no-results",
+    "group": "retrieval",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [],
+    "note": "Zero candidates: no claim about source availability."
+  },
+  {
+    "id": "all-wrong",
+    "group": "retrieval",
+    "source": {
+      "title": "Song",
+      "artists": [
+        "Artist"
+      ],
+      "album": "Album",
+      "duration": 210,
+      "isrc": null,
+      "explicit": false,
+      "kind": "studio"
+    },
+    "candidates": [
+      {
+        "track": {
+          "title": "Unrelated",
+          "artists": [
+            "Other"
+          ],
+          "album": "Other",
+          "duration": 210,
+          "isrc": null,
+          "explicit": false,
+          "kind": "studio"
+        },
+        "truth": "different",
+        "note": "Invalid row"
+      }
+    ],
+    "note": "No verified carrier."
+  }
+]

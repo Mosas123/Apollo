@@ -260,6 +260,8 @@ jobs:
         run: python3 scripts/deezer-d3-routing/catalogue_credit_parser_lab.py
       - name: Verify bounded canonical Jio candidate retry and legacy isolation
         run: python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
+      - name: PM-01 isolated three-model matching comparison (pinned baseline)
+        run: bash scripts/deezer-d3-routing/pm01/run.sh
       - name: Compile canonical library identity against actual song entity
         run: |
           python3 scripts/deezer-d4-library/extract_entities.py "$RUNNER_TEMP/SongEntityDeclaration.swift"

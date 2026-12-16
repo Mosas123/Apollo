@@ -1,0 +1,18 @@
+# PM-01A — isolated three-model comparison
+Status: experimental, never referenced by Apollo targets. No network, audio, IPA or production source edits.
+
+## Models
+- B0: actual canonical YouTube metadata admission and ordering from pinned SHA 623bbe0ce4a733926cf10ccc0bd16922cbe9867b (#148); reads baseline files via git archive, extracts the real SongItem declarations using that revision's existing extractor. Not the entire provider resolver, transport or decoder. The baseline's missing duration projects to 0 and unknown explicit projects to false as the model cannot represent unknown in that field; M1 lacks media and explicit fields entirely. These limitations are real differences in input representation and must be reported.
+- M1: exact Swift section from Mosa's Arquitectura_Completa_de_Matching_para_Apollo.txt (only file header added). Compare its actual parser, score/acceptance and selection, including the original ambiguous comparator; do not silently correct the experiment.
+- M2: independent deterministic evidence prototype. Separate known contradictions, insufficient proof, and positive corroboration. No fuzzy acceptance, no uncalibrated probabilities, no score threshold chosen to win this corpus. Provisional timing/edition/credits gates; these are hypotheses to test, not production rules. Exact confirmed ISRC with corroboration defines equivalent carriers; otherwise tied evidence tiers abstain.
+
+## Corpus
+53 synthetic metadata scenarios, 79 candidate pairs: 36 labeled same, 33 different, 10 unknown. Labels expressed as independent scenario assumptions (including deceptive identical metadata); not computed from model output. Two title shapes inspired by public sources: [Columbia's Dracula](https://www.youtube.com/watch?v=6KjVYeQ9SRw), [Global Influence on Beatport](https://www.beatport.com/artist/global-influence/203348). Other metadata, IDs, durations and variants are fixtures. None are captured app responses; not a held-out representative sample. Same/different rows are ground truth *within the fictional case*. Unknown is neither true nor false and is tracked separately.
+
+Missing actual observations: #1144 IDs 3818963601, 3949592941, 4173612782, 4173612762, 4285683222, 99664958, 3603704, 16244795, 562910722; QA-007 42192641, 4762499. Do not invent titles or provider responses. Capture legitimately available candidate metadata with user-approved diagnostics and independent labels later; no secrets or signed URLs. Separate retrieval and selection measurements.
+
+## Execution
+`bash scripts/deezer-d3-routing/pm01/run.sh` on a checkout with the pinned commit and Swift 6. Existing CI parser step executes the same command. All inputs are fixed and no URL is contacted by the lab. The report includes pair TP/FP/FN/TN (known truth only), unknown acceptance, inconclusive, query correct/wrong/unknown/missed/abstention, reverse-order sensitivity and matching-only elapsed p50/p95 (includes evaluation + selection; tiny synthetic fixture, not network or phone latency). Do not treat a successful process as a winner or global accuracy. Different carriers with the same truth may change selected index without being a wrong recording.
+
+## Next phase
+Interpret the actual run, preserve misses and unsafe acceptances, then expand independent captured corpus and split by recording/artist to calibrate likelihood, margin and thresholds. Include addon and Jio-specific production baselines and actual provider retrieval before claiming cross-provider performance. Validate real physical audio on authorized IPA only after a separate implementation decision. No production matcher, resolver, quality, UI, engine, gapless or download changes in this experiment.
