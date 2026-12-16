@@ -117,3 +117,31 @@ enum RadioVibePolicy {
         return min(max(base(for: ring) - decay + consensus - distance, 0), 1)
     }
 }
+
+
+/// Radio is a discovery queue, not a search for alternative uploads of its
+/// seed. Inputs are the existing normalized titles/artist and title segments.
+enum RadioRecordingPolicy {
+    static func unrequestedUtilityTrack(title: String, seedTitle: String) -> Bool {
+        let text = " " + title + " ", seed = " " + seedTitle + " "
+        return [" type beat ", " karaoke "].contains { text.contains($0) && !seed.contains($0) }
+    }
+
+    static func repeatsSeed(title: String, segments: [String], seedTitle: String, seedArtist: String) -> Bool {
+        guard !seedTitle.isEmpty else { return false }
+        if title == seedTitle || segments.contains(seedTitle) { return true }
+        // "Dame Hombro Bulin 47" (also bracketed remix variants) is a
+        // repost shape. Do not reject arbitrary titles containing "Kids".
+        let artist = seedArtist.replacingOccurrences(of:" ",with:"")
+        guard !artist.isEmpty else { return false }
+        if title.hasPrefix(seedTitle + " ") {
+            let suffix = String(title.dropFirst(seedTitle.count + 1)).replacingOccurrences(of:" ",with:"")
+            if suffix == artist { return true }
+        }
+        if title.hasSuffix(" " + seedTitle) {
+            let prefix = String(title.dropLast(seedTitle.count + 1)).replacingOccurrences(of:" ",with:"")
+            if prefix == artist { return true }
+        }
+        return false
+    }
+}

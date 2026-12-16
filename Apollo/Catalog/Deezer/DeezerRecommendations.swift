@@ -73,3 +73,79 @@ struct DeezerRecommendations: Sendable {
         return result
     }
 }
+
+
+/// Independent, bounded artist-radio sources. A failed secondary route must
+/// never discard a valid radio page. Use the shared catalogue/cache only.
+struct DeezerArtistRadioSources: Sendable {
+    struct Snapshot: Sendable {
+        var radio: [DeezerDetailTrackRow] = []
+        var top: [DeezerSearchTrack] = []
+        var related: [DeezerArtistSearchItem] = []
+        var radioAvailable = false
+        var relatedAvailable = false
+        var radioStatus = "notRequested"
+        var topStatus = "notRequested"
+        var relatedStatus = "notRequested"
+    }
+
+    let client: DeezerUnifiedCatalogue
+
+    func load(artistID: Int64, includeRadio: Bool = true) async -> Snapshot {
+        var result = Snapshot()
+        guard artistID > 0, let window = try? DeezerPageWindow(limit:20) else { return result }
+        if includeRadio, !Task.isCancelled {
+            do {
+                guard case .radioTracks(let page) = try await request(.artistRadio(id:artistID), window:window),
+                      page.seed == .artist(artistID) else { throw CatalogError.invalidResponse }
+                result.radio = page.items
+                result.radioAvailable = true
+                result.radioStatus = "ok:\(page.items.count)"
+            } catch { result.radioStatus = Self.status(error) }
+        }
+        if !Task.isCancelled {
+            do {
+                guard case .tracks(let page) = try await request(.artistTop(id:artistID), window:window) else {
+                    throw CatalogError.invalidResponse
+                }
+                // Only tracks actually credited to the selected artist.
+                result.top = page.items.filter { $0.artist.id == artistID }
+                result.topStatus = "ok:\(result.top.count)"
+            } catch { result.topStatus = Self.status(error) }
+        }
+        if !Task.isCancelled {
+            do {
+                guard case .artists(let page) = try await request(.artistRelated(id:artistID), window:window) else {
+                    throw CatalogError.invalidResponse
+                }
+                result.related = page.items.filter { $0.id != artistID }
+                result.relatedAvailable = true
+                result.relatedStatus = "ok:\(result.related.count)"
+            } catch { result.relatedStatus = Self.status(error) }
+        }
+        return result
+    }
+
+    private func request(_ route: DeezerDiscoveryRoute, window: DeezerPageWindow) async throws -> DeezerUnifiedResult {
+        // Shared admission is fail-fast when other app requests occupy it.
+        // One bounded retry for contention only; never retry API denials.
+        do { return try await client.discover(route,window:window) }
+        catch DeezerSearchCacheError.busy {
+            try await Task.sleep(for:.milliseconds(150))
+            return try await client.discover(route,window:window)
+        } catch DeezerSearchCacheError.duplicateInFlight {
+            try await Task.sleep(for:.milliseconds(150))
+            return try await client.discover(route,window:window)
+        }
+    }
+
+    private static func status(_ error: Error) -> String {
+        if error is CancellationError { return "cancelled" }
+        if let error = error as? DeezerSearchCacheError { return "admission:\(error)" }
+        if let error = error as? DeezerHTTPError { return "http:\(error)" }
+        if let error = error as? DeezerCatalogPageError { return "api:\(error)" }
+        if let error = error as? DeezerSearchParseError { return "parse:\(error)" }
+        if let error = error as? DeezerDetailError { return "detail:\(error)" }
+        return "failed:\(type(of:error))"
+    }
+}

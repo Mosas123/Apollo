@@ -140,3 +140,12 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - [x] Orden de preferencia: ISRC igual > ausente/inválido > contradictorio elegible; ranking y deduplicación respetanlo. Sin exigir mismo álbum ni cambiar búsquedas, calidad, motor o precarga.
 - [ ] Preflight corpus 130 + pruebas Jio, addons, carrier/fallback; una sola IPA autorizada, con preflight en el mismo job antes de empaquetar.
 - [ ] Validar físicamente CARTAGENA, Drácula, JACKBOYS y salsa. No confirmar audio solo por elegibilidad de metadatos.
+
+### Radio nativa Deezer — reemplazo del fallback (16 dic 2026)
+- [x] Evidencia beta #185: la estación de Dame Hombro (ID 4336396762) cayó en búsqueda por título y artista; Kids repitió la ruta. API pública verificada en vivo: /artist/11020536/radio?limit=20 devuelve 20 recomendaciones de Bulin 47 y artistas afines.
+- [x] Usar radio Deezer como fuente principal de metadatos; top y relacionados independientes, respetar IDs y créditos del proveedor, sin exigir éxito de detalle de artista.
+- [x] Conservar Radio V2, personalización, energía/género, ListenBrainz y expansión; eliminar búsquedas por título como fallback de descubrimiento. Fallback de artistas confirmados: top por ID; si no hay evidencia, cola corta/vacía, no recomendaciones inventadas.
+- [x] Filtrar repeticiones del seed y reuploads evidentes; deduplicar por ID y título/artista; no vetar remixes de canciones distintas solo por su versión. Añadir RADIO_SOURCES/RADIO_NATIVE_ACCEPT/RADIO_PICK para diagnóstico.
+- [ ] Preflight offline de rutas, fallos parciales, proyección, Radio V2, corpus/regresiones de audio; una IPA autorizada, un solo push al terminar.
+- [ ] Prueba real en iPhone: Dame Hombro, Kids, cambio de radio, cola inicial y refills; no confundir metadatos sugeridos con audio verificado.
+- ISRC exclusivamente en ranking sigue pendiente de una revisión independiente; no cambia en esta ronda Radio.

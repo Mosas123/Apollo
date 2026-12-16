@@ -15,6 +15,7 @@ struct SplitMix64: RandomNumberGenerator {
 @main
 struct RadioV2Checks {
     static func main() {
+        recordingDiscoveryPolicy()
         diagnosticsReport()
         youTubeOnlyConfirmsAndGenreHolds()
         openingRotates()
@@ -58,6 +59,23 @@ struct RadioV2Checks {
         saferOpeningAndSmootherJumps()
         recommendEngine()
         print("RadioV2Checks passed")
+    }
+
+    static func recordingDiscoveryPolicy() {
+        func repeatSeed(_ title: String, _ segments: [String] = []) -> Bool {
+            RadioRecordingPolicy.repeatsSeed(title:title,segments:segments,seedTitle:"dame hombro",seedArtist:"bulin 47")
+        }
+        precondition(repeatSeed("dame hombro"))
+        precondition(repeatSeed("dame hombro bulin 47"))
+        precondition(repeatSeed("dame hombro bulin47"))
+        precondition(repeatSeed("la mas peluche dame hombro",["la mas peluche","dame hombro"]))
+        precondition(!repeatSeed("prapra") && !repeatSeed("mueve la cadera"))
+        precondition(!RadioRecordingPolicy.repeatsSeed(title:"kids in america",segments:[],seedTitle:"kids",seedArtist:"mgmt"))
+        precondition(RadioRecordingPolicy.unrequestedUtilityTrack(title:"la falacia pista de dembow type beat",seedTitle:"dame hombro"))
+        precondition(RadioRecordingPolicy.unrequestedUtilityTrack(title:"song karaoke version",seedTitle:"dame hombro"))
+        precondition(!RadioRecordingPolicy.unrequestedUtilityTrack(title:"song karaoke version",seedTitle:"other karaoke song"))
+        precondition(!RadioRecordingPolicy.unrequestedUtilityTrack(title:"alta gama remix",seedTitle:"dame hombro"))
+        print("RADIO_RECORDING_POLICY_PASS")
     }
 
     /// 15 artists per ring, 12 tracks each: 540 candidates.

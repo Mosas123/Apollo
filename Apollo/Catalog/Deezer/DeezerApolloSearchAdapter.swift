@@ -38,6 +38,20 @@ enum DeezerApolloMapper {
                             isExplicit: t.explicitLyrics ?? true)
     }
 
+    /// Radio rows may be sparse; an absent artist must not be guessed from
+    /// the station seed. Preserve the track's own catalogue identity.
+    static func radioTrack(_ row: DeezerDetailTrackRow) -> CatalogTrack? {
+        guard row.valid, let artist = row.artist else { return nil }
+        let album = row.album.map {
+            CatalogAlbumRef(id:id(.album,$0.id),title:$0.title,
+                            artworkURL:artwork($0.coverXL) ?? artwork($0.coverBig))
+        }
+        return CatalogTrack(id:id(.track,row.id),source:.deezer,title:row.title,
+                            artists:[Self.artist(artist)],album:album,
+                            durationMS:(row.duration ?? 0)*1000,isrc:normalizedISRC(row.isrc),
+                            artworkURL:album?.artworkURL,externalURL:nil,isExplicit:row.explicitLyrics ?? true)
+    }
+
     static func album(_ a: DeezerAlbumSearchItem) -> CatalogAlbum {
         CatalogAlbum(id: id(.album, a.id), source: .deezer, title: a.title,
                      artists: a.artist.map { [artist($0)] } ?? [],

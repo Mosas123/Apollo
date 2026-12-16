@@ -822,7 +822,14 @@ final class RadioSession {
             Task { await RadioMemoryStore.shared.recordOpening(opening, seed: seedKey) }
         }
         trace("RADIO_QUEUE installed picks=\(picks.count) pool=\(candidates.count)")
+        traceRadioPicks(picks, phase:"initial")
         expandIfNeeded()
+    }
+
+    private func traceRadioPicks(_ picks: [SongItem], phase: String) {
+        for song in picks {
+            trace("RADIO_PICK phase=\(phase) id=\(RadioKeys.key(song)) title=\(song.title) artist=\(song.artists.first?.name ?? "") reason=\(song.stationReason ?? "")")
+        }
     }
 
     /// Keeps 5–8 songs ahead. Local and instant: no network here.
@@ -835,6 +842,7 @@ final class RadioSession {
             syncPicker(with: nowPlaying.queueSongs)
             let picks = pickSongs(needed)
             if !picks.isEmpty {
+                traceRadioPicks(picks, phase:"refill")
                 nowPlaying.queueSongs.append(contentsOf: picks)
                 nowPlaying.queueDidChange()
                 nowPlaying.persistQueueState()
@@ -1241,12 +1249,17 @@ final class RadioSession {
 
     /// `depth`: hops from the seed of the songs this pool brings.
     private func absorb(_ pool: RadioPool, depth: Int = 0) {
+        var titles = Set(songs.values.map(RadioKeys.titleKey))
+        if let seed { titles.insert(RadioKeys.titleKey(seed)) }
         for candidate in pool.candidates where songs[candidate.key] == nil {
+            guard let song = pool.songs[candidate.key],
+                  seed.map({ !RadioKeys.repeatsSeed(song,seed:$0) }) ?? true,
+                  titles.insert(RadioKeys.titleKey(song)).inserted else { continue }
             candidates.append(candidate)
             ringByKey[candidate.key] = candidate.ring
             depthByKey[candidate.key] = depth
+            songs[candidate.key] = song
         }
-        songs.merge(pool.songs) { current, _ in current }
         if !pool.coListenedKeys.isEmpty {
             for index in candidates.indices where pool.coListenedKeys.contains(candidates[index].key) {
                 candidates[index].coListened = true

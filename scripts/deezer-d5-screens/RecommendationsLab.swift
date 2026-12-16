@@ -22,6 +22,28 @@ actor RecommendationFixture {
         return .init(status:200,mimeType:"application/json",body:Data(body.utf8))
     }
 }
+actor ArtistRadioFixture {
+    private(set) var paths: [String] = []
+    let deny: Set<String>
+    init(deny: Set<String> = []) { self.deny = deny }
+    func exchange(_ request: URLRequest) throws -> DeezerHTTPPayload {
+        let path = request.url?.path ?? ""
+        paths.append(path)
+        if deny.contains(path) { return .init(status:403,mimeType:"application/json",body:Data("{}".utf8)) }
+        let body: String
+        switch path {
+        case "/artist/2/radio":
+            body = #"{"data":[{"id":10,"title":"Dembow","artist":{"id":3,"name":"Related"},"album":{"id":8,"title":"Release","cover_xl":"https://example.invalid/cover.jpg"},"duration":183,"explicit_lyrics":false,"readable":false},{"id":11,"title":"Sparse"}]}"#
+        case "/artist/2/top":
+            body = #"{"data":[{"id":20,"title":"Own","artist":{"id":2,"name":"Seed"}},{"id":21,"title":"Wrong","artist":{"id":99,"name":"Wrong"}}],"total":2}"#
+        case "/artist/2/related":
+            body = #"{"data":[{"id":3,"name":"Related"},{"id":2,"name":"Seed"}],"total":2}"#
+        default: throw RecommendationLabError.assertion("unscoped route "+path)
+        }
+        return .init(status:200,mimeType:"application/json",body:Data(body.utf8))
+    }
+}
+
 @main struct RecommendationsLab {
     static func seed(_ id:Int64 = 9, artist:String = "deezer:artist:2", source:CatalogSource = .deezer) -> CatalogTrack {
         .init(id:"deezer:track:\(id)",source:source,title:"Fixture",
@@ -112,7 +134,39 @@ actor RecommendationFixture {
                 let paths = await f.paths
                 try check(paths.isEmpty,"cancelled")
             }
-            print("D5.2C PASS: 10/10 cases")
+            try await test("native radio survives top and related denial; sparse rows are not guessed") {
+                let f = ArtistRadioFixture(deny:["/artist/2/top","/artist/2/related"])
+                let source = DeezerArtistRadioSources(client:DeezerUnifiedCatalogue { try await f.exchange($0) })
+                let snapshot = await source.load(artistID:2)
+                let paths = await f.paths
+                try check(paths == ["/artist/2/radio","/artist/2/top","/artist/2/related"],"native priority and no search")
+                try check(snapshot.radioAvailable && snapshot.radio.count == 2 && snapshot.top.isEmpty && !snapshot.relatedAvailable,"independent failures")
+                let mapped = snapshot.radio.compactMap(DeezerApolloMapper.radioTrack)
+                try check(mapped.count == 1 && mapped[0].id == "deezer:track:10" && mapped[0].artists.first?.id == "deezer:artist:3","actual artist and sparse rejection")
+                try check(mapped[0].album?.id == "deezer:album:8" && mapped[0].durationMS == 183000 && !mapped[0].isExplicit && mapped[0].artworkURL != nil,"metadata")
+            }
+            try await test("denied radio uses exact artist top and related only") {
+                let f = ArtistRadioFixture(deny:["/artist/2/radio"])
+                let source = DeezerArtistRadioSources(client:DeezerUnifiedCatalogue { try await f.exchange($0) })
+                let snapshot = await source.load(artistID:2)
+                try check(!snapshot.radioAvailable && snapshot.radio.isEmpty && snapshot.radioStatus.hasPrefix("http:"),"radio denial")
+                try check(snapshot.top.map(\.id) == [20] && snapshot.relatedAvailable && snapshot.related.map(\.id) == [3],"verified relations")
+            }
+            try await test("all sources unavailable never issue search") {
+                let f = ArtistRadioFixture(deny:["/artist/2/radio","/artist/2/top","/artist/2/related"])
+                let source = DeezerArtistRadioSources(client:DeezerUnifiedCatalogue { try await f.exchange($0) })
+                let snapshot = await source.load(artistID:2)
+                let paths = await f.paths
+                try check(snapshot.radio.isEmpty && snapshot.top.isEmpty && snapshot.related.isEmpty && paths.count == 3,"safe empty")
+            }
+            try await test("secondary artist expansion omits native radio fanout") {
+                let f = ArtistRadioFixture()
+                let source = DeezerArtistRadioSources(client:DeezerUnifiedCatalogue { try await f.exchange($0) })
+                let snapshot = await source.load(artistID:2,includeRadio:false)
+                let paths = await f.paths
+                try check(paths == ["/artist/2/top","/artist/2/related"] && snapshot.radioStatus == "notRequested","bounded fanout")
+            }
+            print("D5.2C PASS: 10/10 original cases + RADIO_NATIVE_PASS 4/4")
         } catch { print("D5.2C FAIL \(error)"); exit(1) }
     }
 }

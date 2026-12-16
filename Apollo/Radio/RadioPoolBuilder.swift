@@ -39,6 +39,12 @@ enum RadioKeys {
     static func titleKey(_ song: SongItem) -> String {
         "\(TextMatch.normalizeTitle(song.title))|\(artistKey(song))"
     }
+
+    static func repeatsSeed(_ song: SongItem, seed: SongItem) -> Bool {
+        RadioRecordingPolicy.repeatsSeed(title:TextMatch.normalizeTitle(song.title),
+            segments:song.title.components(separatedBy:" - ").map(TextMatch.normalizeTitle),
+            seedTitle:TextMatch.normalizeTitle(seed.title),seedArtist:artistKey(seed))
+    }
 }
 
 /// All network work of a song radio. One instance per session: it remembers
@@ -46,27 +52,33 @@ enum RadioKeys {
 /// and starting a station costs one parallel burst of requests.
 private struct DeezerStationSnapshot: Sendable {
     let artist: CatalogArtist
+    let radioTracks: [SongItem]
     let topTracks: [SongItem]
     let related: [CatalogArtist]
+    let relatedAvailable: Bool
+    let radioAvailable: Bool
 }
 
-/// Reuse the typed public catalogue, its exact endpoint scope and shared cache.
-/// No alternate catalogue fallback and no direct unscoped Deezer requests.
+/// Reuse the typed public catalogue and its shared cache. A station artist
+/// is already known by qualified ID; no redundant artist-detail request.
 private struct DeezerStationSource: Sendable {
-    func snapshot(artistID: String) async throws -> DeezerStationSnapshot {
+    func snapshot(artistID: String, name: String, includeRadio: Bool) async -> DeezerStationSnapshot? {
         guard let client = DeezerNativeTransport.sharedCatalogue,
               artistID.hasPrefix("deezer:artist:"),
               let id = Int64(artistID.dropFirst("deezer:artist:".count)),
               id > 0, artistID == DeezerApolloMapper.id(.artist,id)
-        else { throw CatalogError.unsupported }
-        let window = try DeezerPageWindow(limit:20)
-        guard case .artist(let artist) = try await client.detail(.artist,id:id),
-              case .tracks(let top) = try await client.discover(.artistTop(id:id),window:window),
-              case .artists(let related) = try await client.discover(.artistRelated(id:id),window:window)
-        else { throw CatalogError.invalidResponse }
-        return .init(artist:.init(id:artistID,name:artist.name,artworkURL:DeezerApolloMapper.artwork(artist.pictureXL)),
-                     topTracks:try top.items.map { try DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) },
-                     related:related.items.map(DeezerApolloMapper.artist))
+        else { return nil }
+        let result = await DeezerArtistRadioSources(client:client).load(artistID:id,includeRadio:includeRadio)
+        guard !Task.isCancelled else { return nil }
+        let radio = result.radio.compactMap(DeezerApolloMapper.radioTrack)
+            .compactMap { try? DeezerCatalogueUIMapper.song(from:$0) }
+        let top = result.top.map(DeezerApolloMapper.track)
+            .compactMap { try? DeezerCatalogueUIMapper.song(from:$0) }
+        let related = result.related.map(DeezerApolloMapper.artist)
+        Log.player.info("RADIO_SOURCES artist=\(name) id=\(artistID) radio=\(result.radioStatus) mapped=\(radio.count) top=\(result.topStatus) related=\(result.relatedStatus)")
+        guard !radio.isEmpty || !top.isEmpty || !related.isEmpty else { return nil }
+        return .init(artist:.init(id:artistID,name:name,artworkURL:nil),radioTracks:radio,topTracks:top,
+                     related:related,relatedAvailable:result.relatedAvailable,radioAvailable:result.radioAvailable)
     }
 }
 
@@ -88,6 +100,7 @@ actor RadioPoolBuilder {
     private var artistSources: [String: Set<String>] = [:]
     /// Deezer artist ids already turned into candidates.
     private var fetchedArtistIDs = Set<String>()
+    private var radioLoadedArtistIDs = Set<String>()
     /// Related artists of every snapshot seen, for later expansions.
     private var relatedIndex: [String: [CatalogArtist]] = [:]
     /// Not-yet-fetched artists and how many fetched artists point at them.
@@ -115,9 +128,12 @@ actor RadioPoolBuilder {
     /// `quick` skips ListenBrainz and second-degree artists: used for
     /// one-off "similar songs" lists where a few requests are enough.
     func build(quick: Bool = false) async -> RadioPool {
-        guard let artistID = await resolveArtistID(for: seed),
-              let snapshot = try? await source.snapshot(artistID: artistID) else {
-            Log.player.info("RADIO_POOL seed artist unresolved, using fallback")
+        guard let artistID = await resolveArtistID(for: seed) else {
+            Log.player.info("RADIO_POOL seed artist unresolved id=\(RadioKeys.key(seed))")
+            return await fallback(around: seed)
+        }
+        guard let snapshot = await source.snapshot(artistID:artistID,name:seedArtistName,includeRadio:true) else {
+            Log.player.info("RADIO_POOL native sources empty id=\(artistID)")
             return await fallback(around: seed)
         }
         register(snapshot, id: artistID)
@@ -133,23 +149,32 @@ actor RadioPoolBuilder {
             noteFrontier(artist, weight: 3)
         }
 
-        async let albumSongs = albumTracks()
-        async let relatedSnapshots = snapshots(related.map(\.id))
-         async let listenBrainz = listenBrainzNames(artistName: artistName, enabled: !quick)
+        var pool = RadioPool()
+        // Deezer's artist radio is the primary recommendation source. Its
+        // actual artist credits establish the near ring before enrichment.
+        addRadio(snapshot, linksSeed:true, to:&pool)
+        let nativeCount = pool.candidates.count
+        for (rank, song) in snapshot.topTracks.prefix(10).enumerated() {
+            add(song, ring: .anchor, rank: rank, popularity: popularity(rank, of: 10), to: &pool)
+        }
+        // A useful native station should not wait for a large artist graph
+        // or the external cache. Radio V2 still picks from this pool and the
+        // normal background expansion enriches subsequent batches.
+        if nativeCount >= 8, Set(pool.candidates.map(\.artistKey)).count >= 4 {
+            Log.player.info("RADIO_POOL nativeReady \(summary(pool)) native=\(nativeCount)")
+            return pool
+        }
 
+        async let albumSongs = albumTracks()
+        async let relatedSnapshots = snapshots(related)
+        async let listenBrainz = listenBrainzNames(artistName: artistName, enabled: !quick)
         let album = await albumSongs
         let nearSnapshots = await relatedSnapshots
-         let similarNames = await listenBrainz
+        let similarNames = await listenBrainz
         for name in similarNames {
             addSource(Source.listenBrainz, to: name)
         }
 
-        var pool = RadioPool()
-
-        // Ring 0: the seed artist's hits and the seed's album.
-        for (rank, song) in snapshot.topTracks.prefix(10).enumerated() {
-            add(song, ring: .anchor, rank: rank, popularity: popularity(rank, of: 10), to: &pool)
-        }
         // Same album is not same sound: albums often mix genres (salsa next
         // to reggaeton). Album mates enter as near, one hop away, and only
         // lead the station once their own energy matches the seed's.
@@ -183,7 +208,7 @@ actor RadioPoolBuilder {
         let secondDegree = takeFrontier(4, preferUnlinked: true)
 
         async let similarSongs = topSongs(for: Array(missingSimilar))
-        async let discoverySnapshots = snapshots(secondDegree.map(\.id))
+        async let discoverySnapshots = snapshots(secondDegree)
 
         for (rank, song) in (await similarSongs).enumerated() {
             add(song, ring: ring(forArtist: RadioKeys.artistKey(song)), rank: rank, popularity: 0.6, to: &pool)
@@ -216,8 +241,11 @@ actor RadioPoolBuilder {
         var targets: [CatalogArtist] = []
 
         if let anchorID = await resolveArtistID(for: song) {
-            if relatedIndex[anchorID] == nil, let snapshot = try? await source.snapshot(artistID: anchorID) {
+            if relatedIndex[anchorID] == nil || !radioLoadedArtistIDs.contains(anchorID),
+               let snapshot = await source.snapshot(artistID:anchorID,
+                name:song.artists.first?.name ?? "",includeRadio:!radioLoadedArtistIDs.contains(anchorID)) {
                 register(snapshot, id: anchorID)
+                addRadio(snapshot, linksSeed:anchorID == seed.artists.first?.id, hops:hops, to:&pool)
                 let artistRing = ring(forArtist: TextMatch.normalizeArtist(snapshot.artist.name))
                 for (rank, track) in snapshot.topTracks.prefix(6).enumerated() {
                     add(track, ring: artistRing, rank: rank, popularity: popularity(rank, of: 6), hops: hops, to: &pool)
@@ -247,7 +275,7 @@ actor RadioPoolBuilder {
             .filter { !inPool.contains(TextMatch.normalizeArtist($0)) }
             .prefix(3)
 
-        async let expansionSnapshots = snapshots(targets.map(\.id))
+        async let expansionSnapshots = snapshots(targets)
         async let similarSongs = topSongs(for: Array(missingSimilar))
 
         for (index, expansion) in await expansionSnapshots {
@@ -336,22 +364,35 @@ actor RadioPoolBuilder {
         return (pool, artists)
     }
 
-    /// Last resort when no artist data is reachable: a plain catalogue
-    /// search around `song`. The artist rule still spreads the results.
+    /// Last resort: only independently linked ListenBrainz artists. Never
+    /// feed raw catalogue title/artist search results into Discovery.
     func fallback(around song: SongItem, depth: Int = 0) async -> RadioPool {
-        let artistName = song.artists.first?.name ?? ""
-        let titleQuery = [song.title, artistName].filter { !$0.isEmpty }.joined(separator: " ")
+        let names = await listenBrainzNames(artistName:seedArtistName)
+        for name in names { addSource(Source.listenBrainz, to:name) }
         var pool = RadioPool()
-        for query in [artistName, titleQuery] where !query.isEmpty {
-            let tracks = await Self.searchTracks(query,limit:20)
-            for (rank, item) in tracks.enumerated() {
-                let artistRing = ring(forArtist: RadioKeys.artistKey(item))
-                let score = popularity(rank, of: 20)
-                add(item, ring: artistRing, rank: rank, popularity: score, hops: depth + 1, to: &pool)
+        let linked = names.filter { !knownArtists.contains(TextMatch.normalizeArtist($0)) }
+        for (rank, track) in (await topSongs(for:Array(linked.prefix(6)))).enumerated() {
+            add(track,ring:ring(forArtist:RadioKeys.artistKey(track)),rank:rank,
+                popularity:0.6,hops:depth+1,to:&pool)
+        }
+        Log.player.info("RADIO_POOL verifiedFallback around=\(song.title) \(summary(pool))")
+        return pool
+    }
+
+    private func addRadio(_ snapshot: DeezerStationSnapshot, linksSeed: Bool, hops: Int = 0, to pool: inout RadioPool) {
+        for (rank, track) in snapshot.radioTracks.enumerated() {
+            guard !RadioKeys.repeatsSeed(track,seed:seed), allowExplicit || !track.isExplicit,
+                  !RadioRecordingPolicy.unrequestedUtilityTrack(title:TextMatch.normalize(track.title),
+                    seedTitle:TextMatch.normalize(seed.title)) else { continue }
+            if linksSeed, let name = track.artists.first?.name { addSource(Source.deezer,to:name) }
+            let before = pool.candidates.count
+            add(track,ring:ring(forArtist:RadioKeys.artistKey(track)),rank:rank,
+                popularity:popularity(rank,of:max(snapshot.radioTracks.count,1)),hops:hops,
+                to:&pool)
+            if pool.candidates.count > before {
+                Log.player.info("RADIO_NATIVE_ACCEPT id=\(RadioKeys.key(track)) title=\(track.title) artist=\(track.artists.first?.name ?? "")")
             }
         }
-        Log.player.info("RADIO_POOL fallback around=\(song.title) \(summary(pool))")
-        return pool
     }
 
     // MARK: - Candidates
@@ -367,6 +408,10 @@ actor RadioPoolBuilder {
         to pool: inout RadioPool
     ) {
         if !allowExplicit, song.isExplicit { return }
+        guard !song.artists.isEmpty, !RadioKeys.artistKey(song).isEmpty,
+              !RadioKeys.repeatsSeed(song,seed:seed),
+              !RadioRecordingPolicy.unrequestedUtilityTrack(title:TextMatch.normalize(song.title),
+                   seedTitle:TextMatch.normalize(seed.title)) else { return }
         let key = RadioKeys.key(song)
         let titleKey = RadioKeys.titleKey(song)
         guard !key.isEmpty,
@@ -437,7 +482,8 @@ actor RadioPoolBuilder {
         let raw = Self.rawID(id)
         fetchedArtistIDs.insert(raw)
         frontier[raw] = nil
-        relatedIndex[raw] = snapshot.related
+        if snapshot.relatedAvailable { relatedIndex[raw] = snapshot.related }
+        if snapshot.radioAvailable { radioLoadedArtistIDs.insert(raw) }
         for artist in snapshot.related {
             noteFrontier(artist, weight: 1)
         }
@@ -522,11 +568,13 @@ actor RadioPoolBuilder {
         }
     }
 
-    private func snapshots(_ ids: [String]) async -> [(Int, DeezerStationSnapshot)] {
+    private func snapshots(_ artists: [CatalogArtist]) async -> [(Int, DeezerStationSnapshot)] {
         var result: [(Int, DeezerStationSnapshot)] = []
-        for (index,id) in ids.enumerated() {
+        for (index,artist) in artists.enumerated() {
             guard !Task.isCancelled else { break }
-            if let snapshot = try? await source.snapshot(artistID:id) { result.append((index,snapshot)) }
+            if let snapshot = await source.snapshot(artistID:artist.id,name:artist.name,includeRadio:false) {
+                result.append((index,snapshot))
+            }
         }
         return result
     }
@@ -584,10 +632,14 @@ actor RadioPoolBuilder {
     }
 
     private static func catalogueTopSong(artistName: String, allowExplicit: Bool) async -> SongItem? {
-        let songs = await searchTracks(artistName,limit:8)
-        return songs.first {
-            (allowExplicit || !$0.isExplicit) &&
-            $0.artists.first.map { TextMatch.normalizeArtist($0.name) == TextMatch.normalizeArtist(artistName) } == true
-        }
+        guard let client = DeezerNativeTransport.sharedCatalogue,
+              let window = try? DeezerPageWindow(limit:20),
+              let id = try? await client.resolveRadioArtist(name:artistName,window:window),
+              case .tracks(let page) = try? await client.discover(.artistTop(id:id),window:window)
+        else { return nil }
+        return page.items.lazy.filter { $0.artist.id == id }
+            .map(DeezerApolloMapper.track)
+            .compactMap { try? DeezerCatalogueUIMapper.song(from:$0) }
+            .first { allowExplicit || !$0.isExplicit }
     }
 }
