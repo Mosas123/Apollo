@@ -160,6 +160,22 @@ struct SimpleMatchComparisonLab {
                 precondition(value("CENTRAL_PLAYBACK",row.source,row.candidate,provider) == nil, "negative \(provider) \(id)")
             }
         }
+        func conflict(_ code: String?, _ title: String = "Song", _ artists: [String] = ["Artist"], _ duration: Int? = 200) -> String? {
+            TextMatch.cataloguePlaybackRejection(wantedTitle:"Song",wantedArtists:["Artist"],wantedAlbum:"Album",wantedDuration:200,wantedISRC:"USAAA2600001",candidateTitle:title,candidateArtists:artists,candidateAlbum:"Compilation",candidateDuration:duration,candidateISRC:code)
+        }
+        precondition(conflict("GBBBB2600002") == nil)
+        precondition(conflict("USAAA2500002") == nil)
+        precondition(conflict("USAAA2600002") == "isrc")
+        precondition(conflict("GBBBB2600002","Song",["Artist"],nil) != nil)
+        precondition(conflict("GBBBB2600002","Song",["Artist"],203) != nil)
+        precondition(conflict("GBBBB2600002","Song",["Other"]) != nil)
+        precondition(conflict("GBBBB2600002","Song (Remix)") != nil)
+        precondition(conflict("GBBBB2600002","Song (Instrumental)") != nil)
+        func rank(_ code: String?) -> Int {
+            TextMatch.cataloguePlaybackRank(wantedTitle:"Song",wantedAlbum:"Album",wantedDuration:200,wantedISRC:"USAAA2600001",candidateTitle:"Song",candidateAlbum:"Compilation",candidateDuration:200,candidateISRC:code)
+        }
+        precondition(rank("USAAA2600001") > rank(nil) && rank(nil) > rank("GBBBB2600002"))
+        print("R5_ISRC_FALLBACK_PASS controls=9")
         print("R5_CENTRAL_MATCH_LAB_PASS corpus=130 providerReleaseControls=27 metadataOnly=true")
     }
 }

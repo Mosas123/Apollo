@@ -49,7 +49,13 @@ import Foundation
         try check(verdict(fixture("Track (Extended Mix)"),fixture("Track")) != nil,"extended not generic original")
         try check(verdict(fixture("Track (Original Mix)"),fixture("Track","Release",nil)) != nil,"original no code")
         try check(verdict(fixture("Track","Release","USAAA2600001",200,["Band"],true),fixture("Track (Clean)","Compilation")) != nil,"explicit conflict")
-        print("PM11_ADDON_GUARDS_PASS checks=18")
+        try check(verdict(base,fixture("Track","Compilation","GBBBB2600002",202)) == nil,"different allocation series strict fallback")
+        try check(verdict(base,fixture("Track","Compilation","USAAA2500002",200)) == nil,"different allocation year strict fallback")
+        try check(verdict(base,fixture("Track","Compilation","GBBBB2600002",203)) != nil,"conflict timing too wide")
+        try check(verdict(base,fixture("Track","Release","GBBBB2600002",nil)) != nil,"conflict timing absent")
+        try check(verdict(base,fixture("Track","Compilation","GBBBB2600002",200,["Other"])) != nil,"conflict wrong artist")
+        try check(verdict(base,fixture("Track (Instrumental)","Compilation","GBBBB2600002")) != nil,"conflict wrong version")
+        print("PM11_ADDON_GUARDS_PASS checks=24")
     }
     static func main() throws {
         try controls()

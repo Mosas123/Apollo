@@ -75,7 +75,7 @@ enum AddonSourceResolver {
     private static func canonicalCreditCacheScope(_ criteria: Criteria) -> String {
         guard let artists = criteria.canonicalArtists else { return "" }
         // Length-prefixed components prevent joined-credit collisions.
-        return "|canonical-v4:" + artists.map { name in
+        return "|canonical-v5:" + artists.map { name in
             "\(name.utf8.count):\(name)"
         }.joined(separator: "|")
     }
@@ -399,6 +399,7 @@ enum AddonSourceResolver {
 #endif
         guard !Task.isCancelled else { return nil }
         if let resolved, Self.verified(resolved, for: criteria),
+           TextMatch.cataloguePlaybackCodeRank(wanted:criteria.isrc,candidate:resolved.isrc) >= 0,
            let exact = await resolveLossy(resolved, in: client, priority: priority) {
             return exact
         }
@@ -418,15 +419,19 @@ enum AddonSourceResolver {
             }
             for await list in group { collected.append(contentsOf: list) }
         }
+        let deferred: AddonTrack? = resolved.flatMap { track in
+            Self.verified(track, for: criteria) &&
+                TextMatch.cataloguePlaybackCodeRank(wanted:criteria.isrc,candidate:track.isrc) < 0 ? track : nil
+        }
         let remaining = collected.filter { track in
-            guard let resolved, Self.verified(resolved, for: criteria) else { return true }
+            guard let resolved, deferred == nil, Self.verified(resolved, for: criteria) else { return true }
             // resolveIdentity returns a candidate only for Eclipse, whose
             // /stream route is keyed by ID alone, not by type.
             return track.id != resolved.id
         }
         guard !Task.isCancelled else { return nil }
-        var fallback = remaining
-        if let preferred = await corroboratedLookupCandidate(remaining, in: client, criteria: criteria) {
+        var fallback = remaining + (deferred.map { [$0] } ?? [])
+        if let preferred = await corroboratedLookupCandidate(fallback, in: client, criteria: criteria) {
             if let match = await resolveLossy(preferred, in: client, priority: priority) { return match }
             fallback.removeAll { $0.id == preferred.id }
         }
@@ -516,6 +521,7 @@ enum AddonSourceResolver {
 #endif
         guard !Task.isCancelled else { return nil }
         if let resolved, Self.verified(resolved, for: criteria),
+           TextMatch.cataloguePlaybackCodeRank(wanted:criteria.isrc,candidate:resolved.isrc) >= 0,
            let exact = await resolveBest(
                [resolved],
                in: client,
@@ -586,7 +592,11 @@ enum AddonSourceResolver {
 
         guard !Task.isCancelled else { return nil }
         if let resolved, Self.verified(resolved, for: criteria) {
-            collected.removeAll { $0.id == resolved.id }
+            if TextMatch.cataloguePlaybackCodeRank(wanted:criteria.isrc,candidate:resolved.isrc) < 0 {
+                collected.append(resolved)
+            } else {
+                collected.removeAll { $0.id == resolved.id }
+            }
         }
         var remainingStreamAttempts = 2
         if let preferred = await corroboratedLookupCandidate(collected, in: client, criteria: criteria) {
@@ -622,7 +632,10 @@ enum AddonSourceResolver {
         _ tracks: [AddonTrack], in client: MusicAddonClient, criteria: Criteria
     ) async -> AddonTrack? {
         guard !Task.isCancelled else { return nil }
-        let eligible = tracks.filter { Self.verified($0, for: criteria) }
+        let eligible = tracks.filter {
+            Self.verified($0, for: criteria) &&
+                TextMatch.cataloguePlaybackCodeRank(wanted:criteria.isrc,candidate:$0.isrc) >= 0
+        }
         guard !eligible.contains(where: { positiveISRC($0, wanted: criteria.isrc) }) else { return nil }
         var seen = Set<String>()
         let verified = eligible.filter { seen.insert($0.id).inserted }
@@ -831,9 +844,13 @@ enum AddonSourceResolver {
         preferHiRes: Bool,
         wantedISRC: String?
     ) -> [AddonTrack] {
-        // Positive ISRC evidence must survive both ID and recording dedup.
-        let ordered = tracks.filter { positiveISRC($0, wanted: wantedISRC) }
-            + tracks.filter { !positiveISRC($0, wanted: wantedISRC) }
+        // Same-code, absent-code, conflicting-code tiers survive dedup.
+        func codeRank(_ track: AddonTrack) -> Int {
+            TextMatch.cataloguePlaybackCodeRank(wanted:wantedISRC,candidate:track.isrc)
+        }
+        let ordered = tracks.filter { codeRank($0) > 0 }
+            + tracks.filter { codeRank($0) == 0 }
+            + tracks.filter { codeRank($0) < 0 }
         var seenIDs = Set<String>()
         var byRecording: [String: AddonTrack] = [:]
         var order: [String] = []
@@ -841,10 +858,10 @@ enum AddonSourceResolver {
             guard seenIDs.insert(track.id).inserted else { continue }
             let key = recordingKey(track)
             if let existing = byRecording[key] {
-                let positive = positiveISRC(track, wanted: wantedISRC)
-                let existingPositive = positiveISRC(existing, wanted: wantedISRC)
-                if (positive && !existingPositive) ||
-                    (positive == existingPositive &&
+                let evidence = codeRank(track)
+                let existingEvidence = codeRank(existing)
+                if evidence > existingEvidence ||
+                    (evidence == existingEvidence &&
                      editionPriority(track, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
                         > editionPriority(existing, preferAtmos: preferAtmos, preferHiRes: preferHiRes)) {
                     byRecording[key] = track

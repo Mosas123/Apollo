@@ -134,3 +134,9 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - #182 cancelada sin artefacto; segundo intento omitió IPA por protección. Mosa autoriza un nuevo push de empaquetado único, sin cambiar código ni pin.
 
 - #183 no generó IPA. Empaquetado directo limitado estrictamente al árbol de código verificado en #181; conserva guard de un intento, comprobación de pin y artefacto. 
+
+### R5 — beta de ISRC flexible (16 dic 2026)
+- [x] Relajar desacuerdo ISRC entre series de asignación distintas (prefijo de 7 caracteres), solo con título normalizado igual, ambas duraciones positivas con diferencia ≤2 s y controles completos de créditos/versión. Mismo prefijo con serial distinto sigue rechazado por contraejemplos conocidos.
+- [x] Orden de preferencia: ISRC igual > ausente/inválido > contradictorio elegible; ranking y deduplicación respetanlo. Sin exigir mismo álbum ni cambiar búsquedas, calidad, motor o precarga.
+- [ ] Preflight corpus 130 + pruebas Jio, addons, carrier/fallback; una sola IPA autorizada, con preflight en el mismo job antes de empaquetar.
+- [ ] Validar físicamente CARTAGENA, Drácula, JACKBOYS y salsa. No confirmar audio solo por elegibilidad de metadatos.

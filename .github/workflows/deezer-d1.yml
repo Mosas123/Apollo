@@ -395,7 +395,7 @@ jobs:
 
   pm01b-capture:
     name: PM-01B diagnostic capture safety (no IPA)
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]'))
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && !(github.event_name == 'push' && (contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]') || contains(github.event.head_commit.message, '[r5-isrc-ipa]')))
     runs-on: macos-15
     timeout-minutes: 5
     permissions:
@@ -899,10 +899,10 @@ jobs:
           test ! -e build/Apollo.ipa
           echo 'PM01B_INTEGRATION_COMPILE_PASS diagnostics enabled no IPA'
 
-  # One authorized packaging attempt of the already verified #181 source tree.
+  # One authorized packaging attempt, either exact #181 or new ISRC preflight.
   pm01b-authorized-ipa:
     name: PM-01B authorized one-time diagnostic IPA
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]')
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && (contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]') || contains(github.event.head_commit.message, '[r5-isrc-ipa]'))
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
@@ -933,15 +933,78 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$GITHUB_REF" = refs/heads/pm01b-diagnostics
           test "$GITHUB_RUN_ATTEMPT" = 1
-          # Reuse #181's successful diagnostic compile and capture only for its
-          # exact source tree, excluding the two progress docs and this gate.
-          git diff --exit-code f75be6f42574e49c8d4a73f50faf165239b67146 HEAD -- . \
-            ':(exclude).github/workflows/deezer-d1.yml' \
-            ':(exclude)docs/DEEZER_NEW_WAY_CHECKPOINT.md' \
-            ':(exclude)docs/DEEZER_NEW_WAY_ROADMAP.md'
+          # The previous one-off gate still requires the exact #181 tree.
+          # A new ISRC beta is gated by the actual policy tests below.
+          if [[ "${{ contains(github.event.head_commit.message, '[r5-isrc-ipa]') }}" != true ]]; then
+            # Reuse #181's successful diagnostic compile and capture only for its
+            # exact source tree, excluding the two progress docs and this gate.
+            git diff --exit-code f75be6f42574e49c8d4a73f50faf165239b67146 HEAD -- . \
+              ':(exclude).github/workflows/deezer-d1.yml' \
+              ':(exclude)docs/DEEZER_NEW_WAY_CHECKPOINT.md' \
+              ':(exclude)docs/DEEZER_NEW_WAY_ROADMAP.md'
+          fi
           test ! -e build/Apollo.ipa
           grep -F 'revision = 6b6a77a79dac85a7d70b2078b8c4bd801192c913;' Apollo.xcodeproj/project.pbxproj
           bash -n build_ipa.sh
+      - name: Compare current metadata filters, import score and centralized playback policy
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: |
+          set -euo pipefail
+          lab=scripts/deezer-d3-routing/pm01
+          swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$lab/SimpleMatchExperiment.swift" "$lab/SimpleMatchComparisonLab.swift" -o "$RUNNER_TEMP/r5-simple"
+          "$RUNNER_TEMP/r5-simple" "$lab/corpus.json" "$lab/real-corpus.json" "$lab/public-holdout.json"
+      - name: Extract existing UI model declarations
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: python3 scripts/deezer-d2-ui/extract_models.py
+      - name: Actual Jio parser to matcher with controlled metadata
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Core/MusicSources/JioSaavnClient.swift scripts/deezer-d3-routing/pm01/PMJioIntegrationLab.swift -o "$RUNNER_TEMP/pm08"
+          "$RUNNER_TEMP/pm08"
+      - name: Existing carrier handoff regression
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-routing/CarrierHandoffLab.swift -o "$RUNNER_TEMP/deezer-carrier-handoff"
+          "$RUNNER_TEMP/deezer-carrier-handoff"
+      - name: Actual canonical quality fallback and candidate retries
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: |
+          set -euo pipefail
+          python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+          python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
+      - name: Offline paired compatibility comparison
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: |
+          set -euo pipefail
+          git show 1f2fd9c0e8f90359eaaf71fd7a521c1e501493b8:Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift | sed 's/enum DeezerCarrierHandoff/enum PMBaselineCarrierHandoff/' > "$RUNNER_TEMP/PMBaselineCarrierHandoff.swift"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Core/MusicSources/JioSaavnClient.swift "$RUNNER_TEMP/PMBaselineCarrierHandoff.swift" scripts/deezer-d3-routing/pm01/PMRealJioMatchingLab.swift -o "$RUNNER_TEMP/pm09"
+          "$RUNNER_TEMP/pm09"
+      - name: Replay actual addon identity predicate before and after
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: |
+          set -euo pipefail
+          source=Apollo/Core/MusicAddons/AddonSourceResolver.swift
+          client=Apollo/Core/MusicAddons/MusicAddonClient.swift
+          git show 826be6d3ade0a55db559b0ae35edeefa45faa0dc:"$source" > "$RUNNER_TEMP/AddonBaseline.swift"
+          {
+            printf 'import Foundation\nenum AddonSourceResolver {\n'
+            sed -n '/^    private struct Criteria: Sendable {/,/^    }$/p' "$source" | sed 's/private struct Criteria/struct Criteria/'
+            sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$source" | sed 's/private static func/static func/'
+            sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$RUNNER_TEMP/AddonBaseline.swift" | sed 's/private static func canonicalRejection/static func baselineRejection/'
+            printf '}\n'
+            sed -n '/^enum EclipseRecordingIdentity {/,/^}$/p; /^struct AddonTrack: Sendable, Equatable {/,/^}$/p' "$client"
+          } > "$RUNNER_TEMP/PMAddonActual.swift"
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/PMAddonActual.swift" scripts/deezer-d3-routing/pm01/PMAddonCorroborationLab.swift -o "$RUNNER_TEMP/pm11"
+          "$RUNNER_TEMP/pm11" scripts/deezer-d3-routing/pm01/real-corpus.json
+      - name: Existing audio matching and independent addon quality regressions
+        if: contains(github.event.head_commit.message, '[r5-isrc-ipa]')
+        run: |
+          set -euo pipefail
+          bash scripts/test-audio-match.sh
+          bash scripts/test-addon-quality-policy.sh
+          python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
       - name: Build one unsigned diagnostic IPA
         env:
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
