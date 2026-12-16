@@ -8,3 +8,6 @@ git -C "$repo" show 623bbe0ce4a733926cf10ccc0bd16922cbe9867b:Apollo/Core/Metadat
 swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library \
   "$tmp/TextMatch.swift" "$lab/SuppliedFormula.swift" "$lab/EvidencePrototype.swift" "$lab/ContextualPrototype.swift" "$lab/PMContextualChecks.swift" "$lab/PM01RealReplay.swift" -o "$tmp/pm01-real"
 "$tmp/pm01-real" "$lab/real-corpus.json" "$lab/recording-attestations.json"
+swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library \
+  "$tmp/TextMatch.swift" "$lab/SuppliedFormula.swift" "$lab/EvidencePrototype.swift" "$lab/ContextualPrototype.swift" "$lab/PM01PublicHoldout.swift" -o "$tmp/pm01-public"
+"$tmp/pm01-public" "$lab/public-holdout.json"

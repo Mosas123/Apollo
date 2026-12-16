@@ -1,0 +1,549 @@
+[
+  {
+    "id": "H01",
+    "group": "blue",
+    "source": {
+      "title": "Blue Monday",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Blue Monday",
+      "duration": 449,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Blue Monday",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Substance 1987",
+      "duration": 448,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+    "candidateReference": "9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+    "note": "Shared recording entry, different release, no track-level ISRC.",
+    "provenance": [
+      "https://musicbrainz.org/recording/9aa2be7b-8fb0-4187-bce4-9bb4e84815fc"
+    ]
+  },
+  {
+    "id": "H02",
+    "group": "blue",
+    "source": {
+      "title": "Blue Monday",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Blue Monday",
+      "duration": 449,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Blue Monday (full 12″ mix)",
+      "artists": [
+        "New Order"
+      ],
+      "album": "It’s Electric: Classic Hits From an Electric Era",
+      "duration": 448,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+    "candidateReference": "9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+    "note": "Shared recording entry, alternative title.",
+    "provenance": [
+      "https://musicbrainz.org/recording/9aa2be7b-8fb0-4187-bce4-9bb4e84815fc"
+    ]
+  },
+  {
+    "id": "H03",
+    "group": "blue",
+    "source": {
+      "title": "Blue Monday",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Blue Monday",
+      "duration": 449,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Blue Monday (Original mix)",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Blue Monday-95",
+      "duration": 446,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+    "candidateReference": "9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+    "note": "Shared recording entry, version label.",
+    "provenance": [
+      "https://musicbrainz.org/recording/9aa2be7b-8fb0-4187-bce4-9bb4e84815fc"
+    ]
+  },
+  {
+    "id": "H04",
+    "group": "blue",
+    "source": {
+      "title": "Blue Monday",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Blue Monday",
+      "duration": 449,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Blue Monday 1988 (12'' mix)",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Blue Monday 1988",
+      "duration": 430,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "different",
+    "sourceReference": "9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+    "candidateReference": "79908181-4c2a-4c26-ac58-56c43b268d13",
+    "note": "1988 remix explicitly linked to original.",
+    "provenance": [
+      "https://musicbrainz.org/recording/9aa2be7b-8fb0-4187-bce4-9bb4e84815fc",
+      "https://musicbrainz.org/recording/79908181-4c2a-4c26-ac58-56c43b268d13"
+    ]
+  },
+  {
+    "id": "H05",
+    "group": "blue",
+    "source": {
+      "title": "Blue Monday 1988 (12'' mix)",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Blue Monday 1988",
+      "duration": 430,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Blue Monday (88 remix)",
+      "artists": [
+        "New Order"
+      ],
+      "album": "Kult Dance Klassix",
+      "duration": 427,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "79908181-4c2a-4c26-ac58-56c43b268d13",
+    "candidateReference": "79908181-4c2a-4c26-ac58-56c43b268d13",
+    "note": "Shared recording entry; alternative title.",
+    "provenance": [
+      "https://musicbrainz.org/recording/79908181-4c2a-4c26-ac58-56c43b268d13"
+    ]
+  },
+  {
+    "id": "H06",
+    "group": "queen",
+    "source": {
+      "title": "Under Pressure",
+      "artists": [
+        "Queen",
+        "David Bowie"
+      ],
+      "album": "Under Pressure",
+      "duration": 243,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Under Pressure",
+      "artists": [
+        "Queen",
+        "David Bowie"
+      ],
+      "album": "Hot Space",
+      "duration": 246,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "32c7e292-14f1-4080-bddf-ef852e0a4c59",
+    "candidateReference": "32c7e292-14f1-4080-bddf-ef852e0a4c59",
+    "note": "Shared recording entry and release difference.",
+    "provenance": [
+      "https://musicbrainz.org/recording/32c7e292-14f1-4080-bddf-ef852e0a4c59"
+    ]
+  },
+  {
+    "id": "H07",
+    "group": "queen",
+    "source": {
+      "title": "Under Pressure",
+      "artists": [
+        "Queen",
+        "David Bowie"
+      ],
+      "album": "Under Pressure",
+      "duration": 243,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Under Pressure",
+      "artists": [
+        "David Bowie"
+      ],
+      "album": "A Reality Tour",
+      "duration": 258,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "different",
+    "sourceReference": "32c7e292-14f1-4080-bddf-ef852e0a4c59",
+    "candidateReference": "917c9e3c-4963-4458-b6d8-1dad5d43923d",
+    "note": "Distinct live cover, title lacks live suffix.",
+    "provenance": [
+      "https://musicbrainz.org/recording/32c7e292-14f1-4080-bddf-ef852e0a4c59",
+      "https://musicbrainz.org/recording/917c9e3c-4963-4458-b6d8-1dad5d43923d"
+    ]
+  },
+  {
+    "id": "H08",
+    "group": "queen",
+    "source": {
+      "title": "Under Pressure",
+      "artists": [
+        "Queen",
+        "David Bowie"
+      ],
+      "album": "Under Pressure",
+      "duration": 243,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Under Pressure (live)",
+      "artists": [
+        "David Bowie"
+      ],
+      "album": "I Can’t Give Everything Away (2002 – 2016)",
+      "duration": 258,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "different",
+    "sourceReference": "32c7e292-14f1-4080-bddf-ef852e0a4c59",
+    "candidateReference": "917c9e3c-4963-4458-b6d8-1dad5d43923d",
+    "note": "Distinct live cover, explicit title label.",
+    "provenance": [
+      "https://musicbrainz.org/recording/32c7e292-14f1-4080-bddf-ef852e0a4c59",
+      "https://musicbrainz.org/recording/917c9e3c-4963-4458-b6d8-1dad5d43923d"
+    ]
+  },
+  {
+    "id": "H09",
+    "group": "shakira",
+    "source": {
+      "title": "Hips Don’t Lie",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Oral Fixation, Vol. 2",
+      "duration": 220,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Hips Don’t Lie (album version)",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Hips Don’t Lie",
+      "duration": 221,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "candidateReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "note": "Shared MusicBrainz recording; single code listed at recording level, projected only in code-present arm.",
+    "provenance": [
+      "https://musicbrainz.org/recording/2c0b2787-307c-49e9-b2e9-5b1ddd6e713e"
+    ]
+  },
+  {
+    "id": "H10",
+    "group": "shakira",
+    "source": {
+      "title": "Hips Don’t Lie",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Oral Fixation, Vol. 2",
+      "duration": 220,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Hips Don’t Lie",
+      "artists": [
+        "Shakira"
+      ],
+      "album": "Now That’s What I Call Music! 17",
+      "duration": 219,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "candidateReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "note": "Shared recording; release track omits featured performer; recording-level code.",
+    "provenance": [
+      "https://musicbrainz.org/recording/2c0b2787-307c-49e9-b2e9-5b1ddd6e713e"
+    ]
+  },
+  {
+    "id": "H11",
+    "group": "shakira",
+    "source": {
+      "title": "Hips Don’t Lie",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Oral Fixation, Vol. 2",
+      "duration": 220,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Hips Don't Lie",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Hips Don't Lie",
+      "duration": 220,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "candidateReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "note": "Shared recording title punctuation and release difference; recording-level code.",
+    "provenance": [
+      "https://musicbrainz.org/recording/2c0b2787-307c-49e9-b2e9-5b1ddd6e713e"
+    ]
+  },
+  {
+    "id": "H12",
+    "group": "shakira",
+    "source": {
+      "title": "Hips Don’t Lie",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Oral Fixation, Vol. 2",
+      "duration": 220,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Hips Don’t Lie (en Español)",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Oral Fixation, Vol. 2",
+      "duration": 217,
+      "isrc": "USSM10601755",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "different",
+    "sourceReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "candidateReference": "d4c84247-fbfc-4760-a223-512ceba95e92",
+    "note": "Separate Spanish version; distinct recording-level code.",
+    "provenance": [
+      "https://musicbrainz.org/recording/2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+      "https://musicbrainz.org/recording/d4c84247-fbfc-4760-a223-512ceba95e92"
+    ]
+  },
+  {
+    "id": "H13",
+    "group": "shakira",
+    "source": {
+      "title": "Hips Don’t Lie",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Oral Fixation, Vol. 2",
+      "duration": 220,
+      "isrc": "USSM10600677",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Hips Don’t Lie",
+      "artists": [
+        "Shakira",
+        "Wyclef Jean"
+      ],
+      "album": "Die Hit-Giganten: Best of Latin",
+      "duration": 219,
+      "isrc": "USSM10601755",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "different",
+    "sourceReference": "2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+    "candidateReference": "d4c84247-fbfc-4760-a223-512ceba95e92",
+    "note": "Spanish recording with unqualified title; distinct recording-level code.",
+    "provenance": [
+      "https://musicbrainz.org/recording/2c0b2787-307c-49e9-b2e9-5b1ddd6e713e",
+      "https://musicbrainz.org/recording/d4c84247-fbfc-4760-a223-512ceba95e92"
+    ]
+  },
+  {
+    "id": "H14",
+    "group": "daft",
+    "source": {
+      "title": "One More Time",
+      "artists": [
+        "Daft Punk"
+      ],
+      "album": "Discovery",
+      "duration": 321,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "One More Time",
+      "artists": [
+        "Daft Punk"
+      ],
+      "album": "Now 4",
+      "duration": 320,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "60fa767a-d85d-4991-82bc-4294e0b11ae7",
+    "candidateReference": "60fa767a-d85d-4991-82bc-4294e0b11ae7",
+    "note": "Shared recording entry; no per-release recording code.",
+    "provenance": [
+      "https://musicbrainz.org/recording/60fa767a-d85d-4991-82bc-4294e0b11ae7"
+    ]
+  },
+  {
+    "id": "H15",
+    "group": "daft",
+    "source": {
+      "title": "One More Time",
+      "artists": [
+        "Daft Punk"
+      ],
+      "album": "Discovery",
+      "duration": 321,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "One More Time",
+      "artists": [
+        "Daft Punk"
+      ],
+      "album": "100% Hits: Best of + Summer Hits 2001",
+      "duration": 324,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "same",
+    "sourceReference": "60fa767a-d85d-4991-82bc-4294e0b11ae7",
+    "candidateReference": "60fa767a-d85d-4991-82bc-4294e0b11ae7",
+    "note": "Shared recording entry; duration differs three seconds.",
+    "provenance": [
+      "https://musicbrainz.org/recording/60fa767a-d85d-4991-82bc-4294e0b11ae7"
+    ]
+  },
+  {
+    "id": "H16",
+    "group": "daft",
+    "source": {
+      "title": "One More Time",
+      "artists": [
+        "Daft Punk"
+      ],
+      "album": "Discovery",
+      "duration": 321,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "One More Time (short radio edit)",
+      "artists": [
+        "Daft Punk"
+      ],
+      "album": "One More Time",
+      "duration": 234,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "truth": "different",
+    "sourceReference": "60fa767a-d85d-4991-82bc-4294e0b11ae7",
+    "candidateReference": "short-radio-edit",
+    "note": "Release documents an edit of the album recording.",
+    "provenance": [
+      "https://musicbrainz.org/recording/60fa767a-d85d-4991-82bc-4294e0b11ae7",
+      "https://musicbrainz.org/release/e5bee24a-5ca8-4e96-94b4-509cc15fc73e"
+    ]
+  }
+]
