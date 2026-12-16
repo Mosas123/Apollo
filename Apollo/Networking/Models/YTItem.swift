@@ -348,6 +348,14 @@ struct SongItem: Codable, Hashable {
     ) -> SongItem? {
         let title = flexText(flexColumns, index: 0) ?? "Unknown"
         let runs = flexTextRuns(flexColumns, index: 1)
+#if PM01_CAPTURE
+        if let trace = PM01Capture.current {
+            let raw = PM01Capture.Metadata(id: PM01Capture.publicID(videoId, provider: .youtube),
+                title: title, creditForm: "rawSubtitleRuns", duration: duration,
+                subtitleRuns: runs.prefix(17).compactMap { $0["text"] as? String })
+            PM01Capture.emit(trace, .raw, .returned, rows: [.init(0, raw)])
+        }
+#endif
         let segments = splitRunsBySeparator(runs)
         let artists: [YTArtist]
         var album: String?

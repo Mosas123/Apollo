@@ -218,6 +218,15 @@ enum SearchParser {
             let configs = watch["watchEndpointMusicSupportedConfigs"] as? [String: Any]
             let musicConfig = configs?["watchEndpointMusicConfig"] as? [String: Any]
             let type = musicConfig?["musicVideoType"] as? String
+#if PM01_CAPTURE
+            if let trace = PM01Capture.current {
+                let raw = PM01Capture.Metadata(id: PM01Capture.publicID(videoId, provider: .youtube),
+                    title: title, creditForm: "rawTopSubtitle", media: type,
+                    subtitleRuns: ((cardShelf["subtitle"] as? [String: Any])?["runs"] as? [[String: Any]])?
+                        .prefix(17).compactMap { $0["text"] as? String })
+                PM01Capture.emit(trace, .raw, .returned, rows: [.init(0, raw)])
+            }
+#endif
             return .song(SongItem(
                 videoId: videoId,
                 title: title,

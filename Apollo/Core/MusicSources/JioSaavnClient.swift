@@ -68,6 +68,24 @@ struct JioSaavnClient: Sendable {
               let results = root["results"] as? [[String: Any]] else {
             return []
         }
+#if PM01_CAPTURE
+        if let trace = PM01Capture.current {
+            let rows = results.prefix(24).enumerated().map { index, item in
+                let more = item["more_info"] as? [String: Any] ?? [:]
+                let artistMap = more["artistMap"] as? [String: Any]
+                let names = (artistMap?["primary_artists"] as? [[String: Any]])?
+                    .prefix(13).compactMap { $0["name"] as? String } ?? []
+                let flat = (item["artist"] as? String).map { [$0] } ?? []
+                let seconds = Int(more["duration"] as? String ?? "") ?? (more["duration"] as? Int)
+                let raw = PM01Capture.Metadata(id: (item["id"] as? String).flatMap { PM01Capture.publicID($0, provider: .jio) },
+                    title: item["title"] as? String, artists: names.isEmpty ? flat : names,
+                    creditForm: names.isEmpty ? "rawFlattened" : "rawPrimaryArtists",
+                    album: item["album"] as? String, duration: seconds, isrc: more["isrc"] as? String)
+                return PM01Capture.Row(index, raw)
+            }
+            PM01Capture.emit(trace, .raw, .returned, rows: rows, totalRows: results.count)
+        }
+#endif
         return results.compactMap { item in
             guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
             let more = item["more_info"] as? [String: Any] ?? [:]

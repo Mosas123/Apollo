@@ -55,6 +55,23 @@ enum AddonSourceResolver {
         let canonicalID: String?
     }
 
+#if PM01_CAPTURE
+    private static func captureAddon(_ trace: PM01Capture.Trace?, criteria: Criteria,
+        tracks: [AddonTrack], preferAtmos: Bool = true, preferHiRes: Bool = true,
+        status: PM01Capture.Status = .returned) {
+        guard let trace else { return }
+        let source = PM01Capture.Metadata(id: trace.canonicalID, title: criteria.title,
+            artists: criteria.canonicalArtists ?? [], creditForm: "parsedStructured",
+            album: criteria.album, duration: criteria.duration, isrc: criteria.isrc, explicit: criteria.isExplicit)
+        let rows = tracks.prefix(24).enumerated().map { index, track in
+            let reason = (track.isAtmosOnly && !preferAtmos) || (track.isHiRes && !preferHiRes)
+                ? "quality" : Self.canonicalRejection(track, for: criteria)
+            return PM01Capture.Row(index, PM01Capture.addon(track), reason: reason, eligible: reason == nil)
+        }
+        PM01Capture.emit(trace, .parsed, status, source: source, rows: rows, totalRows: tracks.count)
+    }
+#endif
+
     private static func canonicalCreditCacheScope(_ criteria: Criteria) -> String {
         guard let artists = criteria.canonicalArtists else { return "" }
         // Length-prefixed components prevent joined-credit collisions.
@@ -153,6 +170,10 @@ enum AddonSourceResolver {
             await AddonMatchCache.shared.store(refreshed, for: cacheKey)
             guard !Task.isCancelled, revision == MusicAddonsStore.shared.configurationRevision else { return nil }
             Log.player.info("CATALOGUE_AUDIO refreshedVerifiedAddonTrack")
+#if PM01_CAPTURE
+            Self.captureAddon(PM01Capture.trace(criteria.canonicalID, .addon, .carrier),
+                criteria: criteria, tracks: [refreshed.track], status: .selected)
+#endif
             return refreshed
         }
         guard !Task.isCancelled, revision == MusicAddonsStore.shared.configurationRevision,
@@ -175,6 +196,10 @@ enum AddonSourceResolver {
                 await AddonMatchCache.shared.store(match, for: cacheKey)
                 guard !Task.isCancelled,
                       revision == MusicAddonsStore.shared.configurationRevision else { return nil }
+#if PM01_CAPTURE
+                Self.captureAddon(PM01Capture.trace(criteria.canonicalID, .addon, .carrier),
+                    criteria: criteria, tracks: [match.track], status: .selected)
+#endif
                 return match
             }
         }
@@ -239,6 +264,13 @@ enum AddonSourceResolver {
             for installation in installations {
                 group.addTask {
                     let started = CFAbsoluteTimeGetCurrent()
+#if PM01_CAPTURE
+                    let attemptTrace = PM01Capture.trace(criteria.canonicalID, .addon, .carrier)
+                    let result = await PM01Capture.$current.withValue(attemptTrace) {
+                        await bestMatch(in: installation, criteria: criteria, requireCD: requireCD,
+                            preferAtmos: preferAtmos, preferHiRes: preferHiRes, priority: priority)
+                    }
+#else
                     let result = await bestMatch(
                         in: installation,
                         criteria: criteria,
@@ -247,6 +279,7 @@ enum AddonSourceResolver {
                         preferHiRes: preferHiRes,
                         priority: priority
                     )
+#endif
                     return (installation.key, result, CFAbsoluteTimeGetCurrent() - started)
                 }
             }
@@ -304,7 +337,14 @@ enum AddonSourceResolver {
             for installation in sorted {
                 group.addTask {
                     let started = CFAbsoluteTimeGetCurrent()
+#if PM01_CAPTURE
+                    let attemptTrace = PM01Capture.trace(criteria.canonicalID, .addon, .carrier)
+                    let match = await PM01Capture.$current.withValue(attemptTrace) {
+                        await bestLossyMatch(in: installation, criteria: criteria, priority: priority)
+                    }
+#else
                     let match = await bestLossyMatch(in: installation, criteria: criteria, priority: priority)
+#endif
                     return (installation.key, match, CFAbsoluteTimeGetCurrent() - started)
                 }
             }
@@ -321,6 +361,10 @@ enum AddonSourceResolver {
                     group.cancelAll()
                     guard !Task.isCancelled,
                           revision == MusicAddonsStore.shared.configurationRevision else { return nil }
+#if PM01_CAPTURE
+                    Self.captureAddon(PM01Capture.trace(criteria.canonicalID, .addon, .carrier),
+                        criteria: criteria, tracks: [candidate.track], status: .selected)
+#endif
                     return candidate
                 }
                 await AddonHealth.shared.recordMiss(key, latency: latency)
@@ -338,12 +382,22 @@ enum AddonSourceResolver {
               let client = try? MusicAddonClient(installation: installation) else { return nil }
         // Use the same verified recording identity route as lossless playback.
         // Legacy Stremio and Eclipse search-only addons keep the text fallback.
+#if PM01_CAPTURE
+        let identityTrace = PM01Capture.trace(criteria.canonicalID, .addon, .identity)
+        let resolved = await PM01Capture.$current.withValue(identityTrace) {
+            await client.resolveIdentity(title: criteria.title, artist: criteria.artist,
+                durationSeconds: criteria.duration, isrc: criteria.isrc)
+        }
+        Self.captureAddon(identityTrace, criteria: criteria, tracks: resolved.map { [$0] } ?? [],
+                          status: Task.isCancelled ? .cancelled : (resolved == nil ? .noResult : .returned))
+#else
         let resolved = await client.resolveIdentity(
             title: criteria.title,
             artist: criteria.artist,
             durationSeconds: criteria.duration,
             isrc: criteria.isrc
         )
+#endif
         guard !Task.isCancelled else { return nil }
         if let resolved, Self.verified(resolved, for: criteria),
            let exact = await resolveLossy(resolved, in: client, priority: priority) {
@@ -413,7 +467,20 @@ enum AddonSourceResolver {
               ),
               !Task.isCancelled,
               AddonStreamQualityPolicy.acceptsHighFallback(stream)
-        else { return nil }
+        else {
+#if PM01_CAPTURE
+            if let trace = PM01Capture.current {
+                PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
+                                 rows: [.init(0, PM01Capture.addon(track))])
+            }
+#endif
+            return nil
+        }
+#if PM01_CAPTURE
+        if let trace = PM01Capture.current {
+            PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.addon(track))])
+        }
+#endif
         return Match(track: track, stream: stream)
     }
 
@@ -432,12 +499,22 @@ enum AddonSourceResolver {
         // before expensive text queries, and also supports addons with no
         // /search route. Keep Apollo's independent metadata verification:
         // a provider response alone must never silently switch editions.
+#if PM01_CAPTURE
+        let identityTrace = PM01Capture.trace(criteria.canonicalID, .addon, .identity)
+        let resolved = await PM01Capture.$current.withValue(identityTrace) {
+            await client.resolveIdentity(title: criteria.title, artist: criteria.artist,
+                durationSeconds: criteria.duration, isrc: criteria.isrc)
+        }
+        Self.captureAddon(identityTrace, criteria: criteria, tracks: resolved.map { [$0] } ?? [],
+                          status: Task.isCancelled ? .cancelled : (resolved == nil ? .noResult : .returned))
+#else
         let resolved = await client.resolveIdentity(
             title: criteria.title,
             artist: criteria.artist,
             durationSeconds: criteria.duration,
             isrc: criteria.isrc
         )
+#endif
         guard !Task.isCancelled else { return nil }
         if let resolved, Self.verified(resolved, for: criteria),
            let exact = await resolveBest(
@@ -462,6 +539,10 @@ enum AddonSourceResolver {
            let cached = await AddonAlbumCache.shared.get(
                Self.albumKey(installationKey: installation.cacheNamespace, artist: criteria.artist, album: album)
            ), !cached.isEmpty {
+#if PM01_CAPTURE
+            Self.captureAddon(PM01Capture.trace(criteria.canonicalID, .addon, .albumCache),
+                criteria: criteria, tracks: cached, preferAtmos: preferAtmos, preferHiRes: preferHiRes, status: .cacheHit)
+#endif
             let filtered = Self.filterAlbumTracks(
                 cached,
                 criteria: criteria,
@@ -550,11 +631,16 @@ enum AddonSourceResolver {
             wanted: criteria.isrc, candidateCodes: verified.map(\.isrc)
         ), let id = await client.lookupRecordingID(isrc: criteria.isrc),
            !Task.isCancelled else { return nil }
-        return verified.first {
+        let matched = verified.first {
             EclipseRecordingIdentity.corroboratesLookupID(
                 id, candidateID: $0.id, verified: Self.verified($0, for: criteria)
             )
         }
+#if PM01_CAPTURE
+        Self.captureAddon(PM01Capture.trace(criteria.canonicalID, .addon, .lookup),
+            criteria: criteria, tracks: matched.map { [$0] } ?? [], status: matched == nil ? .noResult : .selected)
+#endif
+        return matched
     }
 
     /// Text search results that pass the hard metadata filters.
@@ -565,10 +651,25 @@ enum AddonSourceResolver {
         preferAtmos: Bool,
         preferHiRes: Bool
     ) async -> [AddonTrack] {
+#if PM01_CAPTURE
+        let trace = PM01Capture.trace(criteria.canonicalID, .addon, .search,
+                                     queryIndex: criteria.queries.firstIndex(of: query))
+        let result = try? await PM01Capture.$current.withValue(trace) {
+            try await client.search(query, limit: 20)
+        }
+        guard let found = result else {
+            Self.captureAddon(trace, criteria: criteria, tracks: [],
+                              status: Task.isCancelled ? .cancelled : .requestFailed)
+            if let id = criteria.canonicalID { Log.player.info("CATALOGUE_AUDIO addonSearch id=\(id) failed") }
+            return []
+        }
+        Self.captureAddon(trace, criteria: criteria, tracks: found, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
+#else
         guard let found = try? await client.search(query, limit: 20) else {
             if let id = criteria.canonicalID { Log.player.info("CATALOGUE_AUDIO addonSearch id=\(id) failed") }
             return []
         }
+#endif
         var reasons: [String: Int] = [:]
         let accepted = found.filter { track in
             if track.isAtmosOnly, !preferAtmos { reasons["quality", default: 0] += 1; return false }
@@ -605,6 +706,10 @@ enum AddonSourceResolver {
             album: albumName
         )
         if let cached = await AddonAlbumCache.shared.get(key), !cached.isEmpty {
+#if PM01_CAPTURE
+            Self.captureAddon(PM01Capture.trace(criteria.canonicalID, .addon, .albumCache),
+                criteria: criteria, tracks: cached, preferAtmos: preferAtmos, preferHiRes: preferHiRes, status: .cacheHit)
+#endif
             return Self.filterAlbumTracks(
                 cached,
                 criteria: criteria,
@@ -626,9 +731,18 @@ enum AddonSourceResolver {
             }
             return TextMatch.artistsMatch(albumArtist, criteria.artist)
         }
+#if PM01_CAPTURE
+        guard let album = byArtist ?? albums.first(where: { TextMatch.albumsMatch($0.title, albumName) }) else { return [] }
+        let trace = PM01Capture.trace(criteria.canonicalID, .addon, .album)
+        let result = try? await PM01Capture.$current.withValue(trace) { try await client.albumTracks(id: album.id) }
+        Self.captureAddon(trace, criteria: criteria, tracks: result ?? [], preferAtmos: preferAtmos, preferHiRes: preferHiRes,
+                          status: Task.isCancelled ? .cancelled : (result == nil ? .requestFailed : .returned))
+        guard let tracks = result, !tracks.isEmpty else { return [] }
+#else
         guard let album = byArtist ?? albums.first(where: { TextMatch.albumsMatch($0.title, albumName) }),
               let tracks = try? await client.albumTracks(id: album.id),
               !tracks.isEmpty else { return [] }
+#endif
 
         await AddonAlbumCache.shared.store(tracks, for: key)
         return Self.filterAlbumTracks(
@@ -688,7 +802,20 @@ enum AddonSourceResolver {
                       requireLossless: true,
                       priority: priority
                   ),
-                  !Task.isCancelled, !stream.isEncrypted, policy.accepts(stream) else { continue }
+                  !Task.isCancelled, !stream.isEncrypted, policy.accepts(stream) else {
+#if PM01_CAPTURE
+                if let trace = PM01Capture.current {
+                    PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
+                                     rows: [.init(0, PM01Capture.addon(track))])
+                }
+#endif
+                continue
+            }
+#if PM01_CAPTURE
+            if let trace = PM01Capture.current {
+                PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.addon(track))])
+            }
+#endif
             return (Match(track: track, stream: stream), policy.rank(stream))
         }
         return nil

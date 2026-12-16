@@ -924,11 +924,25 @@ actor PlaybackManager {
         let queries = canonical ? Array(DeezerCarrierHandoff.searchQueries(for: song).prefix(2)) : [query]
         var attempted = Set<MusicCatalogID>()
         var resolvedURL: URL?
-        for term in queries {
+        for (queryIndex, term) in queries.enumerated() {
             guard !Task.isCancelled, attempted.count < (canonical ? 2 : 1) else { break }
+#if PM01_CAPTURE
+            let trace = PM01Capture.trace(canonical ? videoId : nil, .jio, .search, queryIndex: queryIndex)
+#endif
             let tracks: [MusicCatalogTrack]
-            do { tracks = try await client.search(query: term, limit: 8) }
+            do {
+#if PM01_CAPTURE
+                tracks = try await PM01Capture.$current.withValue(trace) {
+                    try await client.search(query: term, limit: 8)
+                }
+#else
+                tracks = try await client.search(query: term, limit: 8)
+#endif
+            }
             catch {
+#if PM01_CAPTURE
+                PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .requestFailed)
+#endif
                 if canonical { Log.player.info("CATALOGUE_AUDIO jioSearch id=\(videoId) failed") }
                 continue
             }
@@ -947,14 +961,35 @@ actor PlaybackManager {
             } else {
                 verified = Self.bestCatalogMatch(tracks, title: title, artist: artist, duration: song.duration).map { [$0] } ?? []
             }
+#if PM01_CAPTURE
+            if let trace {
+                let rows = tracks.prefix(24).enumerated().map { index, track in
+                    let reason = DeezerCarrierHandoff.jioRejection(song, track)
+                    return PM01Capture.Row(index, PM01Capture.jio(track), reason: reason, eligible: reason == nil)
+                }
+                PM01Capture.emit(trace, .parsed, .returned, source: PM01Capture.song(song, source: true),
+                                 rows: rows, totalRows: tracks.count)
+            }
+#endif
             for candidate in verified where attempted.count < (canonical ? 2 : 1) && attempted.insert(candidate.id).inserted {
                 guard !Task.isCancelled else { return nil }
                 guard candidate.isStreamable,
                       let url = try? await client.resolveStreamURL(for: candidate.id.rawValue),
                       let final = await Self.verifiedStreamURL(url.absoluteString) else {
+#if PM01_CAPTURE
+                    if let trace {
+                        PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
+                                         rows: [.init(0, PM01Capture.jio(candidate))])
+                    }
+#endif
                     if canonical { Log.player.info("CATALOGUE_AUDIO jioCarrier id=\(videoId) unavailable") }
                     continue
                 }
+#if PM01_CAPTURE
+                if let trace {
+                    PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.jio(candidate))])
+                }
+#endif
                 resolvedURL = final
                 break
             }
@@ -3291,24 +3326,55 @@ actor PlaybackManager {
             // ApolloTube is the fallback; search the existing music catalogue
             // and pass the matched provider ID, never the qualified Deezer ID.
             var attempted = Set<String>()
-            for query in DeezerCarrierHandoff.searchQueries(for:song) {
+            for (queryIndex, query) in DeezerCarrierHandoff.searchQueries(for:song).enumerated() {
+#if PM01_CAPTURE
+                let trace = PM01Capture.trace(song.videoId, .youtube, .search, queryIndex: queryIndex)
+#endif
                 try Task.checkCancellation()
                 guard attempted.count < 5 else { break }
                 let response: TubeJSON
                 do {
                     response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
-                } catch is CancellationError { throw CancellationError() }
+                } catch is CancellationError {
+#if PM01_CAPTURE
+                    PM01Capture.emit(trace, .outcome, .cancelled)
+#endif
+                    throw CancellationError()
+                }
                 catch {
+#if PM01_CAPTURE
+                    PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .requestFailed)
+#endif
                     try Task.checkCancellation()
                     Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) requestFailed")
                     continue
                 }
                 try Task.checkCancellation()
+#if PM01_CAPTURE
+                let sections = PM01Capture.$current.withValue(trace) {
+                    SearchParser.parseSearchResults(from:response.value)
+                }
+                let rows = sections.flatMap(\.items).compactMap { item -> SongItem? in
+                    if case .song(let track) = item { return track }
+                    return nil
+                }
+#else
                 let rows = SearchParser.parseSearchResults(from:response.value).flatMap(\.items).compactMap { item -> SongItem? in
                     if case .song(let track) = item { return track }
                     return nil
                 }
+#endif
                 let carriers = DeezerCarrierHandoff.candidates(for:song,rows:rows)
+#if PM01_CAPTURE
+                if let trace {
+                    let observed = rows.prefix(24).enumerated().map { index, track in
+                        let reason = DeezerCarrierHandoff.rejection(song, track)
+                        return PM01Capture.Row(index, PM01Capture.song(track), reason: reason, eligible: reason == nil)
+                    }
+                    PM01Capture.emit(trace, .parsed, .returned, source: PM01Capture.song(song, source: true),
+                                     rows: observed, totalRows: rows.count)
+                }
+#endif
                 Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) rows=\(rows.count) verified=\(carriers.count) rejected=\(DeezerCarrierHandoff.rejectionSummary(for:song,rows:rows))")
                 for carrier in carriers where attempted.count < 5 && attempted.insert(carrier.videoId).inserted {
                     try Task.checkCancellation()
@@ -3325,11 +3391,27 @@ actor PlaybackManager {
                             if !forDownload {
                                 await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
                             }
+#if PM01_CAPTURE
+                            if let trace { PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
                             return bound
                         }
+#if PM01_CAPTURE
+                        if let trace { PM01Capture.emit(trace, .outcome, .rejected, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
                         Log.player.info("CATALOGUE_AUDIO youtubeCarrier rejected")
-                    } catch is CancellationError { throw CancellationError() }
-                    catch { Log.player.info("CATALOGUE_AUDIO youtubeCarrier failed"); continue }
+                    } catch is CancellationError {
+#if PM01_CAPTURE
+                        if let trace { PM01Capture.emit(trace, .outcome, .cancelled, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
+                        throw CancellationError()
+                    }
+                    catch {
+#if PM01_CAPTURE
+                        if let trace { PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .requestFailed, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
+                        Log.player.info("CATALOGUE_AUDIO youtubeCarrier failed"); continue
+                    }
                 }
             }
             Log.player.info("CATALOGUE_AUDIO noVerifiedSource mode=\(mode.rawValue) attempted=\(attempted.count)")

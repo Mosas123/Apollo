@@ -1,7 +1,7 @@
 name: Deezer Swift catalogue laboratories
 on:
   push:
-    branches: [deezer-new-way]
+    branches: [deezer-new-way, pm01b-diagnostics]
     paths:
       - '.github/workflows/deezer-d1.yml'
       - 'scripts/deezer-d1/**'
@@ -388,3 +388,29 @@ jobs:
           grep -F 'APOLLO_INTEGRATION_COMPILE_PASS' "$RUNNER_TEMP/deezer-full-compile.log"
           test ! -e build/Apollo.ipa
           echo 'DEEZER_D5_FULL_COMPILE_PASS no IPA'
+
+  pm01b-capture:
+    name: PM-01B diagnostic capture safety (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics'
+    runs-on: macos-15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Compile Swift 6 capture core and execute offline tests
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors -D PM01_CAPTURE Apollo/Utilities/PM01Capture.swift scripts/deezer-d3-routing/pm01/PM01CaptureChecks.swift -o "$RUNNER_TEMP/pm01-capture"
+          "$RUNNER_TEMP/pm01-capture"
+      - name: Parse diagnostic integrations with flag on and off
+        run: |
+          set -euo pipefail
+          for source in Apollo/Audio/PlaybackManager.swift Apollo/Networking/Models/YTItem.swift Apollo/Search/SearchParser.swift Apollo/Core/MusicSources/JioSaavnClient.swift Apollo/Core/MusicAddons/AddonSourceResolver.swift Apollo/Core/MusicAddons/MusicAddonClient.swift Apollo/Utilities/PM01Capture.swift Apollo/Utilities/PM01CaptureAdapters.swift; do
+            swiftc -frontend -parse -swift-version 6 -D PM01_CAPTURE "$source"
+            swiftc -frontend -parse -swift-version 6 "$source"
+          done
+          echo 'PM01_CAPTURE_HOOK_PARSE_PASS no IPA'

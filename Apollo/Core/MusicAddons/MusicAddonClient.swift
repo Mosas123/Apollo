@@ -318,6 +318,24 @@ actor MusicAddonClient {
         return allowsWrappedTrackTypes && (lower == "movie" || lower == "series")
     }
 
+#if PM01_CAPTURE
+    private func captureRawAddon(_ items: [[String: Any]], wrapper: Bool = false) {
+        guard let trace = PM01Capture.current else { return }
+        let rows = items.prefix(24).enumerated().map { index, item in
+            let raw = PM01Capture.Metadata(
+                id: (item["id"] as? String).flatMap { PM01Capture.addonID(installation: installation.key, id: $0) },
+                title: item[wrapper ? "name" : "title"] as? String,
+                artists: (item["artist"] as? String).map { [$0] } ?? [],
+                creditForm: wrapper ? "rawWrapper" : "rawFlattened",
+                album: item["album"] as? String,
+                duration: PM01Capture.duration(item["duration"]) ?? PM01Capture.duration((item["durationMs"] as? Int).map { $0 / 1000 }),
+                isrc: item["isrc"] as? String, media: item["type"] as? String)
+            return PM01Capture.Row(index, raw)
+        }
+        PM01Capture.emit(trace, .raw, .returned, rows: rows, totalRows: items.count)
+    }
+#endif
+
     func search(_ query: String, limit: Int = 20) async throws -> [AddonTrack] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return [] }
@@ -345,6 +363,9 @@ actor MusicAddonClient {
                   let object = try? JSONSerialization.jsonObject(with: data),
                   let root = object as? [String: Any],
                   let metas = root["metas"] as? [[String: Any]] else { continue }
+#if PM01_CAPTURE
+            captureRawAddon(metas, wrapper: true)
+#endif
             for meta in metas {
                 guard let id = meta["id"] as? String,
                       let name = meta["name"] as? String,
@@ -397,6 +418,9 @@ actor MusicAddonClient {
               let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
               let tracks = root["tracks"] as? [[String: Any]] else { return [] }
+#if PM01_CAPTURE
+        captureRawAddon(Array(tracks.prefix(limit)))
+#endif
         return tracks.prefix(limit).compactMap { track in
             guard let id = track["id"] as? String,
                   let title = track["title"] as? String else { return nil }
@@ -484,6 +508,9 @@ actor MusicAddonClient {
               !resolvedTitle.isEmpty, !resolvedArtist.isEmpty else {
             return nil
         }
+#if PM01_CAPTURE
+        captureRawAddon([item])
+#endif
         let type = ((item["type"] as? String) ?? "track").lowercased()
         guard isMusicItemType(type) else { return nil }
         let duration: Int? = Self.parseDurationSeconds(item["duration"])
@@ -568,6 +595,9 @@ actor MusicAddonClient {
               let raw = root["tracks"] as? [[String: Any]] else {
             throw MusicAddonClientError.noResults
         }
+#if PM01_CAPTURE
+        captureRawAddon(raw)
+#endif
         return raw.compactMap { track in
             guard let trackId = track["id"] as? String,
                   let title = track["title"] as? String,
