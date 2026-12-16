@@ -429,6 +429,46 @@ jobs:
       - name: Compile and replay frozen comparators
         run: bash scripts/deezer-d3-routing/pm01/run-real.sh
 
+  pm01b-release-graph:
+    name: PM-04 recording evidence graph (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-evidence]')
+    runs-on: macos-15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Offline release graph contract
+        run: |
+          set -euo pipefail
+          git show 623bbe0ce4a733926cf10ccc0bd16922cbe9867b:Apollo/Core/Metadata/TextMatch.swift > "$RUNNER_TEMP/TextMatch.swift"
+          lab=scripts/deezer-d3-routing/pm01
+          swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library "$RUNNER_TEMP/TextMatch.swift" "$lab/EvidencePrototype.swift" "$lab/ContextualPrototype.swift" "$lab/PMReleaseGraphLab.swift" -o "$RUNNER_TEMP/pm04"
+          "$RUNNER_TEMP/pm04"
+      - name: Bounded public MusicBrainz API probe (two preselected releases only)
+        run: |
+          set -euo pipefail
+          base='https://musicbrainz.org/ws/2/release'
+          probe() {
+            curl --silent --show-error --fail --proto '=https' --connect-timeout 5 --max-time 12 --max-filesize 2000000 \
+              --user-agent 'Apollo/0.14.0 (com.cl0udly.Apollo)' --header 'Accept: application/json' \
+              "$base/$1?inc=recordings+artist-credits+isrcs&fmt=json" --output "$2"
+          }
+          if ! probe 3b3a6630-91ef-4be8-9695-3bf8d3348fb8 "$RUNNER_TEMP/release-a.json"; then
+            echo 'PM04_LIVE_UNAVAILABLE first release; no inference'
+            exit 0
+          fi
+          sleep 1.2
+          if ! probe 529fea5d-60c9-4e54-af3a-87355c09f454 "$RUNNER_TEMP/release-b.json"; then
+            echo 'PM04_LIVE_UNAVAILABLE second release; no inference'
+            exit 0
+          fi
+          "$RUNNER_TEMP/pm04" "$RUNNER_TEMP/release-a.json" "$RUNNER_TEMP/release-b.json"
+
   pm01b-integration:
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')
