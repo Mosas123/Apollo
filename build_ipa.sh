@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 WORKING_LOCATION="$(pwd)"
 
+# Diagnostic flag is intentionally compile-only on this isolated branch.
+if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ] && [ "${APOLLO_COMPILE_ONLY:-0}" != "1" ]; then
+    echo "PM01 diagnostic compile flag requires APOLLO_COMPILE_ONLY=1" >&2
+    exit 1
+fi
+
 echo "Generating iOS localization files..."
 python3 "$WORKING_LOCATION/scripts/generate_localizations.py"
 
@@ -191,6 +197,10 @@ fi
 if [ -n "${MARKETING_VERSION:-}" ]; then
     XCODE_VERSION_ARGS+=("MARKETING_VERSION=$MARKETING_VERSION")
 fi
+if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ]; then
+    XCODE_VERSION_ARGS+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PM01_CAPTURE')
+    echo 'PM01_CAPTURE compile-only requested'
+fi
 
 # shellcheck disable=SC2086
 # Empty arrays + `set -u` explode on macOS bash 3.2; expand only when populated.
@@ -216,6 +226,19 @@ fi
 (cd "$WORKING_LOCATION" && python3 scripts/deezer-d1-audit/audio_only.py "$DD_APP_PATH")
 
 if [ "${APOLLO_COMPILE_ONLY:-0}" = "1" ]; then
+    if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ]; then
+        # Prove the diagnostic code is linked into the actual app executable,
+        # rather than reporting success from a flag-off build.
+        python3 - "$DD_APP_PATH/$APPLICATION_NAME" <<'PY'
+import pathlib
+import sys
+
+binary = pathlib.Path(sys.argv[1]).read_bytes()
+if b"pm01-capture.jsonl" not in binary:
+    raise SystemExit("PM01_CAPTURE diagnostic filename missing from linked app")
+print("PM01_CAPTURE_LINKED_BINARY_PASS")
+PY
+    fi
     echo "APOLLO_INTEGRATION_COMPILE_PASS"
     exit 0
 fi

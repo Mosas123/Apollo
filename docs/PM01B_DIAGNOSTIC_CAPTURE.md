@@ -19,3 +19,7 @@ The sink writes a local `Documents/pm01-capture.jsonl` only during a diagnostic-
 The existing deezer-d1 workflow has a branch-only PM-01B offline job. Runs Swift 6 capture-core tests (cohort, sanitization, ID constraints, TaskLocal scope, sink cap, valid JSONL, no file for out-of-cohort), then parses all changed integrations with flag on and off. No engine build, audio/network, artifact or IPA. This checks syntax/core, **not** full application type checking, transport completeness, or physical playback. Before a diagnostic IPA, verify full iOS compilation with PM01_CAPTURE explicitly set and no signing/build publication until authorized. Since prior #149 only validated synthetic pairs, no model accuracy has been established from this implementation.
 
 Pending: CI result, full application integration type-check, authorized single diagnostic IPA, real capture on device, independent labels and PM-01B held-out comparison. Do not tune M2 until the data is available.
+
+## Integration compile gate after #150
+
+#150 passed both standalone capture tests and syntax parsing. Next branch-only compile checks actual application integration with PM01_CAPTURE active, using the compile-only contract and the existing iOS build path. The diagnostic flag is rejected unless APOLLO_COMPILE_ONLY=1; read-only cache, no signing, packaging or upload. Verify the linked app contains the diagnostic filename and no IPA is created. This is not permission to build a diagnostic IPA. After a green compile, obtain explicit permission before packaging one diagnostic build.
