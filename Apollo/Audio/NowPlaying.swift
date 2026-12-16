@@ -648,7 +648,11 @@ final class NowPlaying {
             afterResolve?()
             if let failed {
                 // Provider errors can contain signed URLs or encoded installation IDs.
-                Log.nowPlaying.error("PLAY_INTENT failed gen=\(intent) \(EclipseResolutionDiagnostic.classify(failed).message)")
+                if failed is SharedPlaybackResolution<PlaybackResult>.DeadlineError {
+                    Log.nowPlaying.error("PLAY_INTENT catalogue deadline expired gen=\(intent)")
+                } else {
+                    Log.nowPlaying.error("PLAY_INTENT failed gen=\(intent) \(EclipseResolutionDiagnostic.classify(failed).message)")
+                }
                 isPlaying = false
                 let canonical = DeezerPlaybackBoundary.trackID(song.videoId) != nil
                 handlePlaybackFailure(failedVideoId:song.videoId,

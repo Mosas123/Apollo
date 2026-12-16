@@ -364,3 +364,76 @@ enum PlaybackBudgetWait {
         }
     }
 }
+
+ 
+/// Unlike a structured task group, a non-cooperative loser cannot hold the
+/// winner or the next quality tier. Losing tasks receive cancellation only.
+enum FirstAvailablePlaybackRace {
+    static func value<Value: Sendable>(
+        timeout: Duration, operations: [@Sendable () async -> Value?]
+    ) async -> Value? {
+        guard !Task.isCancelled, timeout > .zero, !operations.isEmpty else { return nil }
+        let race = Race<Value>()
+        let deadline = ContinuousClock.now + timeout
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Task { await race.start(continuation, deadline: deadline, operations: operations) }
+            }
+        } onCancel: {
+            Task { await race.finish(nil) }
+        }
+        return Task.isCancelled ? nil : result
+    }
+
+    private actor Race<Value: Sendable> {
+        private var continuation: CheckedContinuation<Value?, Never>?
+        private var workers: [Task<Void, Never>] = []
+        private var timer: Task<Void, Never>?
+        private var deadline = ContinuousClock.now
+        private var remaining = 0
+        private var finished = false
+
+        func start(_ continuation: CheckedContinuation<Value?, Never>,
+                   deadline: ContinuousClock.Instant,
+                   operations: [@Sendable () async -> Value?]) {
+            guard !finished, deadline > .now else {
+                continuation.resume(returning: nil)
+                return
+            }
+            self.continuation = continuation
+            self.deadline = deadline
+            remaining = operations.count
+            timer = Task { [weak self] in
+                do { try await ContinuousClock().sleep(until: deadline) }
+                catch { return }
+                await self?.finish(nil)
+            }
+            for operation in operations {
+                workers.append(Task { [weak self] in
+                    let result = await operation()
+                    await self?.completed(result)
+                })
+            }
+        }
+
+        private func completed(_ value: Value?) {
+            guard !finished else { return }
+            guard deadline > .now else { finish(nil); return }
+            remaining -= 1
+            if let value { finish(value) }
+            else if remaining == 0 { finish(nil) }
+        }
+
+        func finish(_ value: Value?) {
+            guard !finished else { return }
+            finished = true
+            timer?.cancel()
+            timer = nil
+            workers.forEach { $0.cancel() }
+            workers.removeAll()
+            let pending = continuation
+            continuation = nil
+            pending?.resume(returning: value)
+        }
+    }
+}

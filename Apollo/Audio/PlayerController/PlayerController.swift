@@ -1652,6 +1652,7 @@ extension PlayerController {
             Log.player.info("AUDIO_RECOVERY_APP didBecomeActive uptimeMs=\(Int(ProcessInfo.processInfo.systemUptime * 1000))")
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                await PlaybackManager.shared.expireCatalogueResolutionDeadlines()
                 self.traceRecovery("appActive")
                 self.retryDeferredAudioSessionResume(reason: "didBecomeActive")
                 NowPlaying.shared.refreshRadioMetadataForCurrentStation()

@@ -1040,6 +1040,24 @@ actor PlaybackManager {
             SettingsStore.shared.hasMusicAddons
                 && MusicAddonsStore.shared.availableAudioCapabilities.aac320
         }
+        if DeezerPlaybackBoundary.trackID(videoId) != nil {
+            // Do not let a losing provider delay a verified source or the next tier.
+            let jio: @Sendable () async -> PlaybackResult? = {
+                guard let result = await self.resolveJioSaavnFallback(videoId: videoId, song: providedSong),
+                      !Task.isCancelled, result.videoId == videoId,
+                      DeezerCarrierHandoff.audioURL(result) != nil else { return nil }
+                return result
+            }
+            let addon: @Sendable () async -> PlaybackResult? = {
+                guard let result = await self.resolveAddonAAC(videoId: videoId, song: providedSong,
+                    priority: priority, losslessFallbackMode: losslessFallbackMode),
+                      !Task.isCancelled, result.videoId == videoId,
+                      DeezerCarrierHandoff.audioURL(result) != nil else { return nil }
+                return result
+            }
+            return await FirstAvailablePlaybackRace.value(
+                timeout: .seconds(20), operations: hasAddonAAC ? [jio, addon] : [jio])
+        }
         if !hasAddonAAC {
             return await resolveJioSaavnFallback(videoId: videoId, song: providedSong)
         }
@@ -1109,9 +1127,7 @@ actor PlaybackManager {
               let finalURL = await Self.verifiedStreamURL(url.absoluteString) else {
             return nil
         }
-        if let name = await addonName(for: match.track.installationKey) {
-            rememberSourceName(name, for: videoId)
-        }
+        let sourceName = await addonName(for: match.track.installationKey)
         let duration = song.duration > 0 ? song.duration : (match.track.durationSeconds ?? 0)
         guard let lifetime = Self.addonRemainingLifetime(match.stream) else { return nil }
         let result = PlaybackResult(
@@ -1135,6 +1151,7 @@ actor PlaybackManager {
         let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !Task.isCancelled, revision == currentRevision,
               permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode) else { return nil }
+        if let sourceName { rememberSourceName(sourceName, for: videoId) }
         // A late FLAC result may already have populated the upgrade cache.
         // Never replace it with the lower tier requested after a FLAC miss.
         if losslessFallbackMode == nil { cacheUpgradeResult(result, for: videoId) }
@@ -3124,11 +3141,16 @@ actor PlaybackManager {
     /// cancels the underlying worker. Tokens fence late worker completions.
     private func sharedResolution(
         key: String,
+        timeout: Duration? = nil,
         operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult
     ) async throws -> PlaybackResult {
-        try await resolutionRegistry.resolve(key: key) { [self] in
+        try await resolutionRegistry.resolve(key: key, timeout: timeout) { [self] in
             try await operation(self)
         }
+    }
+
+    func expireCatalogueResolutionDeadlines() async {
+        await resolutionRegistry.expireDue()
     }
 
     /// Queue song for resolve-time metadata (artists, artwork, video type).
@@ -3276,7 +3298,7 @@ actor PlaybackManager {
         let key = resolutionKey(videoId:song.videoId,forDownload:forDownload)
             + ":\(mode.rawValue):\(hiRes):\(atmos):\(audioQuality):\(revision):\(scope.clientID):\(scope.revision)"
             + ":\((downloadQuality ?? SettingsStore.shared.downloadQuality).rawValue)"
-        let result = try await sharedResolution(key:key) { manager in
+        let result = try await sharedResolution(key:key, timeout: forDownload ? nil : .seconds(45)) { manager in
             if !forDownload {
                 if let cached = await manager.cachedUpgrade(videoId:song.videoId)?.result,
                    cached.videoId == song.videoId,
@@ -3451,26 +3473,33 @@ actor PlaybackManager {
 
 // MARK: - Shared resolution lifecycle (Foundation-only regression target)
 actor SharedPlaybackResolution<Value: Sendable> {
+    enum DeadlineError: Error, Sendable { case expired }
+
+    private struct Consumer {
+        let continuation: CheckedContinuation<Value, Error>
+        let deadline: ContinuousClock.Instant?
+        let timer: Task<Void, Never>?
+    }
     private struct SharedResolution {
         let token: UUID
         let worker: Task<Void, Never>
-        var consumers: [UUID: CheckedContinuation<Value, Error>]
+        var consumers: [UUID: Consumer]
     }
     private var inflightResolutions: [String: SharedResolution] = [:]
 
     func consumerCount(for key: String) -> Int { inflightResolutions[key]?.consumers.count ?? 0 }
 
-    // Tests can await the exact worker, including its registry completion,
-    // rather than guessing when a provider's return has been processed.
     func currentWorker(for key: String) -> Task<Void, Never>? {
         inflightResolutions[key]?.worker
     }
 
     func resolve(
         key: String,
+        timeout: Duration? = nil,
         operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
         let consumer = UUID()
+        let deadline = timeout.map { ContinuousClock.now + $0 }
         let result = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Value, Error>) in
@@ -3478,8 +3507,20 @@ actor SharedPlaybackResolution<Value: Sendable> {
                     continuation.resume(throwing: CancellationError())
                     return
                 }
+                if let deadline, deadline <= .now {
+                    continuation.resume(throwing: DeadlineError.expired)
+                    return
+                }
+                let timer = deadline.map { deadline in
+                    Task<Void, Never> { [weak self] in
+                        do { try await ContinuousClock().sleep(until: deadline) }
+                        catch { return }
+                        await self?.expireConsumer(key: key, consumer: consumer, now: .now)
+                    }
+                }
+                let pending = Consumer(continuation: continuation, deadline: deadline, timer: timer)
                 if var existing = inflightResolutions[key] {
-                    existing.consumers[consumer] = continuation
+                    existing.consumers[consumer] = pending
                     inflightResolutions[key] = existing
                     return
                 }
@@ -3491,34 +3532,58 @@ actor SharedPlaybackResolution<Value: Sendable> {
                     self.finishSharedResolution(key: key, token: token, outcome: outcome)
                 }
                 inflightResolutions[key] = SharedResolution(
-                    token: token, worker: worker, consumers: [consumer: continuation]
+                    token: token, worker: worker, consumers: [consumer: pending]
                 )
             }
         } onCancel: {
-            Task { await self.cancelSharedResolution(key: key, consumer: consumer) }
+            Task { await self.finishConsumer(key: key, consumer: consumer, error: CancellationError()) }
         }
         try Task.checkCancellation()
         return result
     }
 
-    private func cancelSharedResolution(key: String, consumer: UUID) {
+    // ContinuousClock includes time spent suspended. Recheck on foreground,
+    // because the timer cannot execute while iOS suspends the process.
+    func expireDue(now: ContinuousClock.Instant = .now) {
+        let expired = inflightResolutions.flatMap { key, entry in
+            entry.consumers.compactMap { id, consumer -> (String, UUID)? in
+                guard let deadline = consumer.deadline, deadline <= now else { return nil }
+                return (key, id)
+            }
+        }
+        for (key, id) in expired { expireConsumer(key: key, consumer: id, now: now) }
+    }
+
+    private func expireConsumer(key: String, consumer: UUID, now: ContinuousClock.Instant) {
+        guard let deadline = inflightResolutions[key]?.consumers[consumer]?.deadline,
+              deadline <= now else { return }
+        finishConsumer(key: key, consumer: consumer, error: DeadlineError.expired)
+    }
+
+    private func finishConsumer(key: String, consumer: UUID, error: Error) {
         guard var entry = inflightResolutions[key],
-              let continuation = entry.consumers.removeValue(forKey: consumer) else { return }
+              let pending = entry.consumers.removeValue(forKey: consumer) else { return }
         if entry.consumers.isEmpty {
             inflightResolutions.removeValue(forKey: key)
             entry.worker.cancel()
         } else {
             inflightResolutions[key] = entry
         }
-        continuation.resume(throwing: CancellationError())
+        pending.timer?.cancel()
+        pending.continuation.resume(throwing: error)
     }
 
     private func finishSharedResolution(key: String, token: UUID, outcome: Result<Value, Error>) {
         guard let entry = inflightResolutions[key], entry.token == token else { return }
         inflightResolutions.removeValue(forKey: key)
-        for continuation in entry.consumers.values {
-            continuation.resume(with: outcome)
+        let now = ContinuousClock.now
+        for pending in entry.consumers.values {
+            pending.timer?.cancel()
+            if let deadline = pending.deadline, deadline <= now {
+                pending.continuation.resume(throwing: DeadlineError.expired)
+            } else {
+                pending.continuation.resume(with: outcome)
+            }
         }
     }
-
 }

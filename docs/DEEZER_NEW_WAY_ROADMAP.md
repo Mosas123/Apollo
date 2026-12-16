@@ -32,13 +32,14 @@ Referencia arquitectónica: [Monochrome mobile, revisión aa49530](https://githu
 - Criterio: el mismo track conserva ID válido desde cualquier entrada hasta la selección y el catálogo; taps legítimos crean queue/intent; IDs ambiguos y conflictos no se reproducen como otra canción. Cierre físico HOME-COLD-01 y HOME-PICKS-03.
 
 ### R2 — Transición y coherencia audio/metadatos
-**Siguiente bloque.**
+**Candidato implementado; #170 SUCCESS (11 controles), pendiente QA física.**
 - Auditar NowPlaying, PlaybackQueue, PlaybackManager y PlayerController: propiedad por generación/identidad, cancelación, pausa del audio anterior, publicación de título/cover/duración/progreso, reintento y resultados tardíos.
 - Separar selección solicitada de reproducción confirmada sin rediseñar UI. No mostrar Kids como sonando mientras continúa Dracula; si falla/cancela, restaurar estado coherente o mostrar la selección como no reproducida, sin audio anterior atribuido a ella.
 - Referencia: [PlayerEngine.swift de Monochrome](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/ios/Monochrome/Playback/PlayerEngine.swift#L328-L372), identidad de la instancia de cola y cancelación de preparación; adaptar al motor existente, no operar AVQueuePlayer.
 - Criterio: pruebas deterministas A→B, A→B→C, retroceso, cancelación vigente/obsoleta, fallo y retry, cold-start, seek y gapless. Cierre físico HOME-SWITCH-02.
 
 ### R3 — Radio y resolución acotada (prioridad crítica)
+**Candidato implementado, laboratorio pendiente.** Límite inicial de 45 s por consumidor de resolución canónica online (no descarga), carrera Jio/addon acotada a 20 s sin esperar al perdedor; expiración comprobada al volver a foreground y recuperación existente. Límites provisionales sujetos a mediciones físicas, no diagnóstico probado de suspensión o HTTP.
 - Trazar deadlines de búsqueda/stream, concurrencia, foreground vs preload, cancelación, espera de transporte y comportamiento de iOS en background. Distinguir tiempo de pared de HTTP efectivamente activo; no afirmar aún causa de los 383 s.
 - Adoptar límites coherentes de resolución total y por proveedor a partir de la evidencia y reglas existentes; cancelar trabajo vencido/superado y no aceptar resultados tardíos. No bucles de reintento, no búsquedas descontroladas ni reducir matching para mantener la radio sonando.
 - En radio permitir recuperación acotada tras indisponibilidad comprobada; respetar pausa y selección manual y evitar saltar indefinidamente. Revisar qué ocurre al alcanzar el límite de fallos y cómo recuperar al volver a foreground. Preservar gapless y audio válido.

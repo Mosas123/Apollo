@@ -435,6 +435,16 @@ jobs:
             swiftc -frontend -parse -swift-version 6 "$source"
           done
 
+      - name: Validate shared resolution deadlines and provider race (no IPA)
+        run: |
+          set -euo pipefail
+          printf 'import Foundation\n' > "$RUNNER_TEMP/SharedPlaybackResolution.swift"
+          sed -n '/^actor SharedPlaybackResolution</,$p' Apollo/Audio/PlaybackManager.swift >> "$RUNNER_TEMP/SharedPlaybackResolution.swift"
+          swiftc -swift-version 6 -warnings-as-errors "$RUNNER_TEMP/SharedPlaybackResolution.swift" tests/Playback/SharedPlaybackResolutionChecks.swift -o "$RUNNER_TEMP/shared-resolution"
+          "$RUNNER_TEMP/shared-resolution"
+          swiftc -swift-version 6 -warnings-as-errors "$RUNNER_TEMP/SharedPlaybackResolution.swift" Apollo/Audio/PlaybackIntentGuard.swift scripts/deezer-d5-screens/CatalogueResolutionDeadlineLab.swift -o "$RUNNER_TEMP/catalogue-deadline"
+          "$RUNNER_TEMP/catalogue-deadline"
+
   pm01b-real-replay:
     name: PM-01B real incident replay (offline, no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-replay]')
