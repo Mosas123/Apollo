@@ -850,7 +850,7 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/pm12" scripts/deezer-d3-routing/pm01/real-corpus.json
 
-  # Consolidated PM13 verification: compile/link only; packaging remains separately gated.
+  # Consolidated PM13/R5 verification: compile/link only; packaging remains separately gated.
   pm01b-integration:
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')

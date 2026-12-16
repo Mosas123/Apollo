@@ -117,5 +117,5 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 
 ### R5.5 CI #177 — resultado parcial
 - [x] Corpus centralizado 130 pares y 27 controles de release/proveedor; Jio 18 y carrier handoff verdes.
-- [ ] QA007 laboratorio de fallback: firma del stub desactualizada (timeout), corregida en pruebas; revalidar PM13/PM11.
-- [ ] Compilación iOS de #177 y prueba física; no se autoriza IPA.
+- [x] QA007 laboratorio de fallback: firma corregida; PM13/PM11 y captura en verde en #178.
+- [ ] Compilación iOS consolidada (la de #177 no se ejecutó) y prueba física; no se autoriza IPA.
