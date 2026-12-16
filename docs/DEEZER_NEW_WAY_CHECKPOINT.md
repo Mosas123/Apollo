@@ -1100,3 +1100,8 @@ Keep the original roadmap as the primary navigation: Home/Search/Explore → per
 
 ## 2026-12-16 — #179 compile fix
 - #179 (old engine pin): capture safety success, iOS compile failed exit 65. Sole reported compiler error at PlaybackManager.swift:2178:144, 'property value is not available due to missing import of defining module Combine' on PlayerController.shared.playState.value. Prior ownership guard is correct; add explicit import Combine only. No playback logic change, no matching changes. #180 (new verified engine pin) capture success, dependent compile canceled, no conclusion on new engine. Request one compile-only run of current branch with exact new pin, no IPA.
+
+## 2026-12-16 — #181 green; one diagnostic IPA authorized
+- #181 run 49899575924, exact app f75be6f42574e49c8d4a73f50faf165239b67146: capture safety and iOS diagnostic compile success; log verified checkout of ApoloEngine 6b6a77a79dac85a7d70b2078b8c4bd801192c913, BUILD SUCCEEDED, PM01_CAPTURE_LINKED_BINARY_PASS and PM01B_INTEGRATION_COMPILE_PASS. No IPA in #181.
+- Mosa authorizes one new IPA explicitly: “Okay haz la nueva ipa”. Same tested app sources, engine pin, addon/quality/search/queue policy; only checkpoint/roadmap and workflow comment updated to trigger existing one-attempt gate. No prebuffer reactivation; deferred to future. Build unsigned diagnostic IPA, no release/main merge, no retry without renewed approval if failed.
+- Physical verification: Home non-Top tracks, JACKBOYS and Dracula, salsa, High/lossless fallbacks, skipped/reselected tracks, metadata/audio ownership transitions, downloads and queue. Capture long log and pm01-capture.jsonl; no claims of physical fixes before evidence.
