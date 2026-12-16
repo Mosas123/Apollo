@@ -565,6 +565,36 @@ jobs:
           jio celia 'Celia Cruz La Negra Tiene Tumbao'
           "$RUNNER_TEMP/pm07" "$dir"
 
+  pm08-jio-integration:
+    name: PM-08 actual Jio parser to canonical matcher (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm08-jio]')
+    runs-on: macos-15
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Extract existing UI model declarations
+        run: python3 scripts/deezer-d2-ui/extract_models.py
+      - name: Actual Jio parser to matcher with controlled metadata
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Core/MusicSources/JioSaavnClient.swift scripts/deezer-d3-routing/pm01/PMJioIntegrationLab.swift -o "$RUNNER_TEMP/pm08"
+          "$RUNNER_TEMP/pm08"
+      - name: Existing carrier handoff regression
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-routing/CarrierHandoffLab.swift -o "$RUNNER_TEMP/deezer-carrier-handoff"
+          "$RUNNER_TEMP/deezer-carrier-handoff"
+      - name: Actual canonical quality fallback and candidate retries
+        run: |
+          set -euo pipefail
+          python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+          python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
+
   pm01b-integration:
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')

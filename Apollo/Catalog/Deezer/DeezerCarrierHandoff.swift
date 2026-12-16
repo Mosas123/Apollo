@@ -44,7 +44,10 @@ enum DeezerCarrierHandoff {
 
     static func jioRejection(_ selected: SongItem, _ candidate: MusicCatalogTrack) -> String? {
         guard candidate.isStreamable, candidate.id.source == .jiosaavn else { return "unavailable" }
-        guard MusicVersionPolicy.isCompatible(candidateTitle: candidate.title, requestedExplicit: selected.isExplicit) else { return "explicit" }
+        let evidence = candidate.jioMetadata
+        if let evidence, !evidence.conflicts.isEmpty { return "metadataConflict" }
+        let title = TextMatch.decodeProviderEntities(candidate.title)
+        guard MusicVersionPolicy.isCompatible(candidateTitle: title, requestedExplicit: selected.isExplicit) else { return "explicit" }
         if let a = selected.isrc, let b = candidate.isrc, !a.isEmpty, !b.isEmpty,
            a.replacingOccurrences(of: "-", with: "").uppercased() != b.replacingOccurrences(of: "-", with: "").uppercased() {
             return "isrc"
@@ -52,8 +55,9 @@ enum DeezerCarrierHandoff {
         return TextMatch.catalogueAudioRejection(
             wantedTitle: selected.title, wantedArtists: selected.artists.map(\.name),
             wantedAlbum: selected.album, wantedDuration: selected.duration,
-            candidateTitle: candidate.title, candidateArtists: [candidate.artist],
-            candidateAlbum: nil, candidateDuration: candidate.durationSeconds)?.rawValue
+            candidateTitle: title, candidateArtists: (evidence?.atomicCredits ?? [candidate.artist]).map(TextMatch.decodeProviderEntities),
+            candidateAlbum: evidence?.album.map(TextMatch.decodeProviderEntities), candidateDuration: evidence == nil ? candidate.durationSeconds : evidence?.duration,
+            candidateCreditsAreAtomic: evidence?.atomicCredits != nil)?.rawValue
     }
 
     static func searchQueries(for selected: SongItem) -> [String] {

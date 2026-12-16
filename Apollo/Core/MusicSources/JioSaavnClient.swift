@@ -1,4 +1,5 @@
 import CommonCrypto
+import CoreFoundation
 import Foundation
 
 enum JioSaavnError: Error, Equatable {
@@ -105,6 +106,7 @@ struct JioSaavnClient: Sendable {
                     JioSaavnURLCache.shared.set(streamURL, for: id)
                 }
             }
+            let evidence = JioRecordingMetadata.project(item)
             return MusicCatalogTrack(
                 id: MusicCatalogID(source: .jiosaavn, rawValue: id),
                 title: title,
@@ -112,7 +114,9 @@ struct JioSaavnClient: Sendable {
                 durationSeconds: seconds,
                 artworkURL: URL(string: image),
                 permalinkURL: nil,
-                isStreamable: true
+                isStreamable: true,
+                isrc: evidence.isrc,
+                jioMetadata: evidence
             )
         }
     }
@@ -207,5 +211,62 @@ struct JioSaavnClient: Sendable {
             string.replaceSubrange(range, with: "_320.\(ext)")
         }
         return URL(string: string)
+    }
+}
+
+private extension JioRecordingMetadata {
+    private static func string(_ value: Any?) -> String? {
+        guard let s = value as? String else { return nil }
+        let v = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !v.isEmpty && v.count <= 300 ? v : nil
+    }
+    private static func code(_ value: Any?) -> String? {
+        guard let raw = string(value) else { return nil }
+        let upper = raw.uppercased()
+        let canonical = upper.range(of:"^[A-Z]{2}-[A-Z0-9]{3}-[0-9]{2}-[0-9]{5}$",options:.regularExpression) != nil
+            ? upper.replacingOccurrences(of:"-",with:"") : upper
+        return canonical.range(of:"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$",options:.regularExpression) != nil ? canonical : nil
+    }
+    private static func names(_ value: Any?) -> [String]? {
+        guard let rows = value as? [[String:Any]], rows.count <= 16 else { return nil }
+        let names = rows.compactMap { string($0["name"]) }
+        guard names.count == rows.count else { return nil }
+        return names
+    }
+    private static func seconds(_ value:Any?) -> Int? {
+        let number: Int?
+        if let text = value as? String { number = Int(text) }
+        else if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                let integer = Int(n.stringValue) { number = integer }
+        else { number = nil }
+        guard let number, (1...86400).contains(number) else { return nil }
+        return number
+    }
+    static func project(_ row:[String:Any]) -> JioRecordingMetadata {
+        let more = row["more_info"] as? [String:Any] ?? [:]
+        let map = more["artistMap"] as? [String:Any] ?? [:]
+        var conflicts = Set<String>()
+        var credits: [String]?
+        if let primary = names(map["primary_artists"]), !primary.isEmpty {
+            if map["featured_artists"] == nil || names(map["featured_artists"]) != nil {
+                let featured = names(map["featured_artists"]) ?? []
+                var seen = Set<String>()
+                credits = (primary + featured).filter { seen.insert($0).inserted }
+            } else { conflicts.insert("credits") }
+        } else if map["primary_artists"] != nil { conflicts.insert("credits") }
+        let rootAlbum = string(row["album"]), nestedAlbum = string(more["album"])
+        let album: String?
+        if let a = rootAlbum, let b = nestedAlbum, a != b {
+            conflicts.insert("album"); album = nil
+        } else { album = rootAlbum ?? nestedAlbum }
+        let rawFields = [row["isrc"],more["isrc"]].compactMap { $0 }.filter { !($0 is NSNull) }
+        let rawCodes = rawFields.compactMap { string($0) }
+        let codes = Set(rawCodes.compactMap { code($0) })
+        let isrc: String?
+        if rawFields.contains(where:{ !($0 is String) }) || rawCodes.contains(where:{code($0) == nil}) || codes.count > 1 {
+            conflicts.insert("isrc"); isrc = nil
+        } else { isrc = codes.first }
+        return .init(atomicCredits:credits, album:album, isrc:isrc,
+                     duration:seconds(more["duration"]),conflicts:conflicts)
     }
 }

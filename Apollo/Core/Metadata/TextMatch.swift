@@ -466,9 +466,24 @@ extension TextMatch {
         return result
     }
 
+    // Decode a bounded set of provider entities exactly once for matching.
+    static func decodeProviderEntities(_ value: String) -> String {
+        let entities = ["&amp;":"&", "&quot;":"\"", "&apos;":"'", "&#39;":"'", "&#38;":"&", "&#34;":"\""]
+        let regex = try! NSRegularExpression(pattern: "&(?:amp|quot|apos|#39|#38|#34);")
+        let ns = value as NSString
+        var result = value
+        for match in regex.matches(in:value,range:NSRange(location:0,length:ns.length)).reversed() {
+            if let replacement = entities[ns.substring(with:match.range)] {
+                result = (result as NSString).replacingCharacters(in:match.range,with:replacement)
+            }
+        }
+        return result
+    }
+
     static func catalogueAudioRejection(
         wantedTitle: String, wantedArtists: [String], wantedAlbum: String?, wantedDuration: Int?,
-        candidateTitle: String, candidateArtists: [String], candidateAlbum: String?, candidateDuration: Int?
+        candidateTitle: String, candidateArtists: [String], candidateAlbum: String?, candidateDuration: Int?,
+        candidateCreditsAreAtomic: Bool = false
     ) -> CatalogueMatchRejection? {
         let wanted = catalogueTitleParts(wantedTitle), candidate = catalogueTitleParts(candidateTitle)
         guard versionsCompatible(wanted.base, candidate.base) else { return .version }
@@ -485,8 +500,15 @@ extension TextMatch {
                 expected.insert(catalogueCreditKey(guest))
             }
         }
-        guard let credited = catalogueObservedCredits(candidateArtists, expected: expected),
-              credited.contains(primary) else { return .performer }
+        let creditedRows: Set<String>?
+        if candidateCreditsAreAtomic {
+            let keys = candidateArtists.map(catalogueCreditKey)
+            let unique = Set(keys)
+            creditedRows = keys.allSatisfy { !$0.isEmpty } && unique.isSubset(of: expected) ? unique : nil
+        } else {
+            creditedRows = catalogueObservedCredits(candidateArtists, expected: expected)
+        }
+        guard let credited = creditedRows, credited.contains(primary) else { return .performer }
         var observed = credited
         if let guest = candidate.guest {
             guard let titleCredits = catalogueObservedCredits([guest], expected: expected) else { return .performer }

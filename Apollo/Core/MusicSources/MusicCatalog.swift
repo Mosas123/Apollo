@@ -35,6 +35,15 @@ struct MusicCatalogID: Codable, Hashable, Sendable {
     }
 }
 
+/// Provider-specific structured evidence, independent of transport availability.
+struct JioRecordingMetadata: Hashable, Sendable {
+    let atomicCredits: [String]?
+    let album: String?
+    let isrc: String?
+    let duration: Int?
+    let conflicts: Set<String>
+}
+
 /// Provider-agnostic search result. This intentionally does not conform to `SongItem`:
 /// `SongItem.videoId` and the existing queue currently assume YouTube IDs.
 struct MusicCatalogTrack: Hashable, Sendable {
@@ -46,6 +55,7 @@ struct MusicCatalogTrack: Hashable, Sendable {
     let permalinkURL: URL?
     let isStreamable: Bool
     var isrc: String? = nil
+    var jioMetadata: JioRecordingMetadata? = nil
 }
 
 enum MusicCatalogError: Error, Equatable {

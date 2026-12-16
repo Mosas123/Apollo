@@ -71,8 +71,8 @@ import Foundation
         try require(report.raw.results[0].more_info?.isrc == "USAAA2600001")
         try require(report.parsed.count == 1 && report.parsed[0].artist == "Band, Singer")
         try require(report.parsed[0].title == "A &amp; B")
-        // Known production evidence loss, not a desired future invariant.
-        try require(report.parsed[0].isrc == nil)
+        // PM08 repairs the previously observed evidence loss on the diagnostic branch.
+        try require(report.parsed[0].isrc == "USAAA2600001" && report.parsed[0].jioMetadata?.album == "Release")
         print("PM06_PROVIDER_OFFLINE_PASS checks=11 deezerActual=true jioActual=true playback=false")
     }
     static func live(_ directory: URL) async {
