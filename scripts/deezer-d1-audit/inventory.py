@@ -26,5 +26,5 @@ for path, anchors in {
     for anchor in anchors:
         assert anchor in source, f"{path}: missing {anchor}"
 project = Path("Apollo.xcodeproj/project.pbxproj").read_text()
-assert "revision = 01c432fa0128edae18927163e85bc10588d4c201;" in project
+assert "revision = 6b6a77a79dac85a7d70b2078b8c4bd801192c913;" in project
 print("SIMPLIFIED_CATALOGUE_INTEGRATION_PASS (source checks; not playback proof)")

@@ -379,7 +379,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           xcodebuild -version
           swift --version
-          grep -F 'revision = 01c432fa0128edae18927163e85bc10588d4c201;' Apollo.xcodeproj/project.pbxproj
+          grep -F 'revision = 6b6a77a79dac85a7d70b2078b8c4bd801192c913;' Apollo.xcodeproj/project.pbxproj
           grep -F 'APOLLO_COMPILE_ONLY' build_ipa.sh
           test "$APOLLO_COMPILE_ONLY" = 1
           test ! -e build/Apollo.ipa
@@ -884,7 +884,7 @@ jobs:
           test "$APOLLO_COMPILE_ONLY" = 1
           test "$APOLLO_PM01_CAPTURE_COMPILE" = 1
           test ! -e build/Apollo.ipa
-          grep -F 'revision = 01c432fa0128edae18927163e85bc10588d4c201;' Apollo.xcodeproj/project.pbxproj
+          grep -F 'revision = 6b6a77a79dac85a7d70b2078b8c4bd801192c913;' Apollo.xcodeproj/project.pbxproj
           bash -n build_ipa.sh
           xcodebuild -version
           swift --version
@@ -934,7 +934,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/pm01b-diagnostics
           test "$GITHUB_RUN_ATTEMPT" = 1
           test ! -e build/Apollo.ipa
-          grep -F 'revision = 01c432fa0128edae18927163e85bc10588d4c201;' Apollo.xcodeproj/project.pbxproj
+          grep -F 'revision = 6b6a77a79dac85a7d70b2078b8c4bd801192c913;' Apollo.xcodeproj/project.pbxproj
           bash -n build_ipa.sh
       - name: Build one unsigned diagnostic IPA
         env:

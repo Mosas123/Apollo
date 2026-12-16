@@ -119,3 +119,7 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - [x] Corpus centralizado 130 pares y 27 controles de release/proveedor; Jio 18 y carrier handoff verdes.
 - [x] QA007 laboratorio de fallback: firma corregida; PM13/PM11 y captura en verde en #178.
 - [ ] Compilación iOS consolidada (la de #177 no se ejecutó) y prueba física; no se autoriza IPA.
+
+### Requisito previo a la próxima IPA
+- [x] Fijar ApoloEngine a 6b6a77a79dac85a7d70b2078b8c4bd801192c913 (PR #398; SHA verificado y corregido de 42 a 40 caracteres). ApoloFFmpeg sin cambios.
+- [ ] Compilar Apollo con ese pin exacto (sin IPA); después, autorización explícita y prueba física.
