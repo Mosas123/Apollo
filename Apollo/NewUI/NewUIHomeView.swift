@@ -8,6 +8,7 @@ struct NewUIHomeView: View {
 
     @State private var liked: [SongItem] = []
     @State private var recent: [SongItem] = []
+    @State private var quickPicks: [SongItem] = []
     @State private var albums: [AlbumEntity] = []
     @State private var artists: [ArtistEntity] = []
     @State private var playlists: [PlaylistEntity] = []
@@ -163,14 +164,13 @@ struct NewUIHomeView: View {
     }
 
     @ViewBuilder private var localContent: some View {
-        if !liked.isEmpty {
-            let picks = Array(liked.shuffled().prefix(10))
+        if !quickPicks.isEmpty {
             NewUISectionHeader(title: "Quick picks", action: "Shuffle", onAction: {
                 NewUIData.playShuffled(liked, context: "Home quick picks")
             })
-            ForEach(Array(picks.enumerated()), id: \.element.videoId) { index, song in
+            ForEach(Array(quickPicks.enumerated()), id: \.element.videoId) { index, song in
                 NewUITrackRow(song: song, index: index, onTap: {
-                    NewUIData.play(picks, index: index, context: "Home quick picks")
+                    NewUIData.play(quickPicks, index: index, context: "Home quick picks")
                 })
             }
         }
@@ -267,6 +267,7 @@ struct NewUIHomeView: View {
         let loadedPlaylists = (try? await playlistsTask) ?? []
 
         liked = loadedLiked
+        quickPicks = Array(loadedLiked.shuffled().prefix(10))
         recent = loadedRecent
         albums = loadedAlbums
         artists = loadedArtists

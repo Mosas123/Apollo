@@ -77,6 +77,7 @@ struct NewUIFullPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var nowPlaying = NowPlaying.shared
     @State private var player = PlayerController.shared
+    @ObservedObject private var likeStore = LikeStore.shared
     @State private var showQueue = false
     @State private var isSeeking = false
     @State private var seekPosition: Double = 0
@@ -157,6 +158,19 @@ struct NewUIFullPlayerView: View {
                 }
             }
             Spacer()
+            if let song {
+                Button {
+                    Task { await likeStore.toggle(song: song) }
+                } label: {
+                    Image(systemName: likeStore.isLiked(videoId: song.videoId) ? "heart.fill" : "heart")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(likeStore.isLiked(videoId: song.videoId) ? Color(hex: 0xFF4D6D) : Mono.text)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(scale: 0.88))
+                .accessibilityLabel(likeStore.isLiked(videoId: song.videoId) ? "Remove from liked songs" : "Like song")
+            }
             NewUIIconButton(icon: "list.bullet", size: 18) {
                 showQueue = true
             }
