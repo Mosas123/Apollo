@@ -462,3 +462,70 @@ jobs:
           grep -Fx 'APOLLO_INTEGRATION_COMPILE_PASS' "$RUNNER_TEMP/pm01b-integration.log"
           test ! -e build/Apollo.ipa
           echo 'PM01B_INTEGRATION_COMPILE_PASS diagnostics enabled no IPA'
+
+  pm01b-authorized-ipa:
+    name: PM-01B authorized one-time diagnostic IPA
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[pm01b-ipa-once]')
+    needs: [pm01b-capture]
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      FFMPEG_KIT_TAG: v9.0.2
+      APOLLO_COMPILE_ONLY: '0'
+      APOLLO_PM01_CAPTURE_COMPILE: '1'
+      APOLLO_PM01_CAPTURE_PACKAGE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Set up Xcode as in existing Nightly
+        uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Restore existing FFmpegKit cache (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-${{ env.FFMPEG_KIT_TAG }}-arm64+sim-openssl-${{ runner.os }}
+      - name: Validate specific authorized diagnostic build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/pm01b-diagnostics
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test ! -e build/Apollo.ipa
+          grep -F 'revision = 01c432fa0128edae18927163e85bc10588d4c201;' Apollo.xcodeproj/project.pbxproj
+          bash -n build_ipa.sh
+      - name: Build one unsigned diagnostic IPA
+        env:
+          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          bash build_ipa.sh 2>&1 | tee "$RUNNER_TEMP/pm01b-ipa.log"
+          grep -Fx 'PM01_CAPTURE_LINKED_BINARY_PASS' "$RUNNER_TEMP/pm01b-ipa.log"
+          test -s build/Apollo.ipa
+          python3 - <<'PY'
+          import os, pathlib, plistlib, zipfile
+          ipa = pathlib.Path("build/Apollo.ipa")
+          with zipfile.ZipFile(ipa) as archive:
+              names = archive.namelist()
+              info = plistlib.loads(archive.read("Payload/Apollo.app/Info.plist"))
+              assert str(info["CFBundleVersion"]) == os.environ["CURRENT_PROJECT_VERSION"], info["CFBundleVersion"]
+              binary = archive.read("Payload/Apollo.app/" + info["CFBundleExecutable"])
+              assert b"pm01-capture.jsonl" in binary, "diagnostic capture missing after packaging"
+              assert "Payload/Apollo.app/embedded.mobileprovision" not in names
+              assert sum(n.endswith(".app/Info.plist") and n.count("/") == 2 for n in names) == 1
+              assert archive.testzip() is None
+          print(f"PM01B_DIAGNOSTIC_IPA_PASS bytes={ipa.stat().st_size} build={info['CFBundleVersion']}")
+          PY
+          shasum -a 256 build/Apollo.ipa
+      - name: Upload only the diagnostic IPA artifact
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-PM01B-Diagnostic-${{ github.run_number }}
+          path: build/Apollo.ipa
+          if-no-files-found: error
+          retention-days: 14

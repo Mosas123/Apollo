@@ -4,8 +4,19 @@ set -euo pipefail
 cd "$(dirname "$0")"
 WORKING_LOCATION="$(pwd)"
 
-# Diagnostic flag is intentionally compile-only on this isolated branch.
-if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ] && [ "${APOLLO_COMPILE_ONLY:-0}" != "1" ]; then
+# Diagnostic packaging is a one-attempt, explicitly authorized CI action
+# on the isolated branch. The normal compile-only guard remains the default.
+if [ "${APOLLO_PM01_CAPTURE_PACKAGE:-0}" = "1" ]; then
+    if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" != "1" ] ||
+       [ "${APOLLO_COMPILE_ONLY:-0}" != "0" ] ||
+       [ "${GITHUB_ACTIONS:-}" != "true" ] ||
+       [ "${GITHUB_REF:-}" != "refs/heads/pm01b-diagnostics" ] ||
+       [ "${GITHUB_EVENT_NAME:-}" != "push" ] ||
+       [ "${GITHUB_RUN_ATTEMPT:-}" != "1" ]; then
+        echo "PM01 diagnostic packaging is restricted to its authorized CI job and first attempt" >&2
+        exit 1
+    fi
+elif [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ] && [ "${APOLLO_COMPILE_ONLY:-0}" != "1" ]; then
     echo "PM01 diagnostic compile flag requires APOLLO_COMPILE_ONLY=1" >&2
     exit 1
 fi
@@ -199,7 +210,7 @@ if [ -n "${MARKETING_VERSION:-}" ]; then
 fi
 if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ]; then
     XCODE_VERSION_ARGS+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PM01_CAPTURE')
-    echo 'PM01_CAPTURE compile-only requested'
+    echo 'PM01_CAPTURE enabled'
 fi
 
 # shellcheck disable=SC2086
@@ -225,11 +236,9 @@ fi
 # Inspect the actual linked app before signing/packaging or compile-only exit.
 (cd "$WORKING_LOCATION" && python3 scripts/deezer-d1-audit/audio_only.py "$DD_APP_PATH")
 
-if [ "${APOLLO_COMPILE_ONLY:-0}" = "1" ]; then
-    if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ]; then
-        # Prove the diagnostic code is linked into the actual app executable,
-        # rather than reporting success from a flag-off build.
-        python3 - "$DD_APP_PATH/$APPLICATION_NAME" <<'PY'
+if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" = "1" ]; then
+    # Prove the diagnostic code is linked before packaging or exiting.
+    python3 - "$DD_APP_PATH/$APPLICATION_NAME" <<'PY'
 import pathlib
 import sys
 
@@ -238,7 +247,9 @@ if b"pm01-capture.jsonl" not in binary:
     raise SystemExit("PM01_CAPTURE diagnostic filename missing from linked app")
 print("PM01_CAPTURE_LINKED_BINARY_PASS")
 PY
-    fi
+fi
+
+if [ "${APOLLO_COMPILE_ONLY:-0}" = "1" ]; then
     echo "APOLLO_INTEGRATION_COMPILE_PASS"
     exit 0
 fi
