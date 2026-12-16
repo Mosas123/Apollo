@@ -77,8 +77,8 @@ struct CatalogueResolutionDeadlineLab {
 
         let loser = HeldProvider()
         let first = await FirstAvailablePlaybackRace.value(timeout: .seconds(10), operations: [
-            { await loser.run(1) },
-            { try? await wait { await loser.started }; return 2 }
+            { @Sendable () async -> Int? in await loser.run(1) },
+            { @Sendable () async -> Int? in try? await wait { await loser.started }; return 2 }
         ])
         precondition(first == 2)
         await loser.release()
@@ -86,14 +86,14 @@ struct CatalogueResolutionDeadlineLab {
         print("PASS first valid result does not await stalled loser")
 
         let miss = await FirstAvailablePlaybackRace.value(timeout: .seconds(10), operations: [
-            { nil as Int? }, { nil as Int? }
+            { @Sendable () async -> Int? in nil }, { @Sendable () async -> Int? in nil }
         ])
         precondition(miss == nil)
         print("PASS all misses")
 
         let hung = HeldProvider()
         let expired = await FirstAvailablePlaybackRace.value(timeout: .milliseconds(500), operations: [
-            { await hung.run(1) }
+            { @Sendable () async -> Int? in await hung.run(1) }
         ])
         precondition(expired == nil)
         await hung.release()
@@ -101,9 +101,9 @@ struct CatalogueResolutionDeadlineLab {
         print("PASS provider timeout")
 
         let cancelled = HeldProvider()
-        let request = Task {
+        let request = Task<Int?, Never> {
             await FirstAvailablePlaybackRace.value(timeout: .seconds(10), operations: [
-                { await cancelled.run(1) }
+                { @Sendable () async -> Int? in await cancelled.run(1) }
             ])
         }
         try await wait { await cancelled.started }
