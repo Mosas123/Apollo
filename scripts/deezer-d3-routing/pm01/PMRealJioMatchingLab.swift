@@ -69,9 +69,9 @@ import Foundation
         let c = try await carriers(data)
         guard c.count == 3 else { throw Failure.invalid }
         guard compare(selected,c[0]) == ("eligible","eligible"),
-              compare(selected,c[1]) == ("eligible","release"),
-              compare(selected,c[2]) == ("eligible","release") else { throw Failure.invalid }
-        print("PM09_AB_CONTROL_PASS checks=3 sameCodeDifferentReleaseRemainsRejected=true")
+              compare(selected,c[1]) == ("eligible","eligible"),
+              compare(selected,c[2]) == ("eligible","eligible") else { throw Failure.invalid }
+        print("PM13_AB_CONTROL_PASS checks=3 releaseNoLongerVetoesJioTimingGate")
     }
     static func live(_ dir:URL) async {
         let encoder = JSONEncoder()

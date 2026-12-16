@@ -949,7 +949,7 @@ actor PlaybackManager {
             let verified: [MusicCatalogTrack]
             if canonical {
                 var reasons: [String: Int] = [:]
-                verified = tracks.filter { track in
+                let eligible = tracks.filter { track in
                     if let reason = DeezerCarrierHandoff.jioRejection(song, track) {
                         reasons[reason, default: 0] += 1
                         return false
@@ -957,6 +957,7 @@ actor PlaybackManager {
                     return true
                 }
                 let rejected = reasons.keys.sorted().map { "\($0):\(reasons[$0, default: 0])" }.joined(separator: ",")
+                verified = DeezerCarrierHandoff.jioRankedCandidates(song, rows: eligible)
                 Log.player.info("CATALOGUE_AUDIO jioSearch id=\(videoId) rows=\(tracks.count) verified=\(verified.count) rejected=\(rejected)")
             } else {
                 verified = Self.bestCatalogMatch(tracks, title: title, artist: artist, duration: song.duration).map { [$0] } ?? []

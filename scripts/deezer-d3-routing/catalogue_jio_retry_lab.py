@@ -21,6 +21,7 @@ enum DeezerPlaybackBoundary {
 }
 enum DeezerCarrierHandoff {
     static func searchQueries(for song: SongItem) -> [String] { ["first", "second", "third"] }
+    static func jioRankedCandidates(_ song: SongItem, rows: [MusicCatalogTrack]) -> [MusicCatalogTrack] { rows }
     static func jioRejection(_ song: SongItem, _ track: MusicCatalogTrack) -> String? {
         track.title == song.title ? nil : "title"
     }

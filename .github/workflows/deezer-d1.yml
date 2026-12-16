@@ -566,8 +566,8 @@ jobs:
           "$RUNNER_TEMP/pm07" "$dir"
 
   pm08-jio-integration:
-    name: PM-08 actual Jio parser to canonical matcher (no IPA)
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm08-jio]')
+    name: PM-08/13 actual Jio parser and recording policy (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && (contains(github.event.head_commit.message, '[pm08-jio]') || contains(github.event.head_commit.message, '[pm13-jio]'))
     runs-on: macos-15
     timeout-minutes: 6
     permissions:
@@ -576,6 +576,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: ${{ github.sha }}
       - name: Extract existing UI model declarations
         run: python3 scripts/deezer-d2-ui/extract_models.py
@@ -594,6 +595,13 @@ jobs:
           set -euo pipefail
           python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
           python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
+
+      - name: Offline paired compatibility comparison
+        run: |
+          set -euo pipefail
+          git show 1f2fd9c0e8f90359eaaf71fd7a521c1e501493b8:Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift | sed 's/enum DeezerCarrierHandoff/enum PMBaselineCarrierHandoff/' > "$RUNNER_TEMP/PMBaselineCarrierHandoff.swift"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Core/MusicSources/JioSaavnClient.swift "$RUNNER_TEMP/PMBaselineCarrierHandoff.swift" scripts/deezer-d3-routing/pm01/PMRealJioMatchingLab.swift -o "$RUNNER_TEMP/pm09"
+          "$RUNNER_TEMP/pm09"
 
   pm09-live-comparison:
     name: PM-09 paired real Jio matching comparison (no IPA)

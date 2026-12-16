@@ -41,7 +41,7 @@ import Foundation
         let wrongCode = try await carrier(artists:["Band, Inc."],featured:["Singer"],code:"USAAA2600002")
         try check(DeezerCarrierHandoff.jioRejection(selected,wrongCode) == "isrc","wrong code")
         let wrongAlbum = try await carrier(artists:["Band, Inc."],featured:["Singer"],album:"Other release",code:nil)
-        try check(DeezerCarrierHandoff.jioRejection(selected,wrongAlbum) == "release","different release no proof")
+        try check(DeezerCarrierHandoff.jioRejection(selected,wrongAlbum) == nil,"different release preserves previous timing-based gate")
         let conflict = try await carrier(artists:["Band, Inc."],featured:["Singer"],rootAlbum:"Contradiction")
         try check(DeezerCarrierHandoff.jioRejection(selected,conflict) == "metadataConflict","conflicting payload")
         let remix = try await carrier(artists:["Band, Inc."],featured:["Singer"],title:"A & B (Remix)")
@@ -52,6 +52,14 @@ import Foundation
         requestedSplit.artists = [YTArtist(name:"Band",id:nil),YTArtist(name:"Inc.",id:nil),YTArtist(name:"Singer",id:nil)]
         try check(DeezerCarrierHandoff.jioRejection(requestedSplit,good) == "performer","no split of provider atomic names")
         try check(TextMatch.decodeProviderEntities("&amp;amp;") == "&amp;","single decode")
-        print("PM08_JIO_INTEGRATION_PASS checks=14 playback=false")
+        let absentTiming = try await carrier(artists:["Band, Inc."],featured:["Singer"],duration:"0")
+        try check(DeezerCarrierHandoff.jioRejection(selected,absentTiming) == "missingEvidence","album alone cannot authorize")
+        let codeOtherAlbum = try await carrier(artists:["Band, Inc."],featured:["Singer"],album:"Compilation")
+        let ordered = DeezerCarrierHandoff.jioRankedCandidates(selected,rows:[wrongAlbum,noCode,codeOtherAlbum,good])
+        try check(ordered.map{$0.jioMetadata?.album ?? ""} == ["Release","Compilation","Release","Other release"],"code then album ranking")
+        try check(ordered.map{$0.isrc != nil} == [true,true,false,false],"code preference")
+        let stable = DeezerCarrierHandoff.jioRankedCandidates(selected,rows:[good,good])
+        try check(stable.count == 2 && stable[0] == good && stable[1] == good,"stable tie order")
+        print("PM13_JIO_INTEGRATION_PASS checks=18 playback=false")
     }
 }

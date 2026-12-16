@@ -56,8 +56,30 @@ enum DeezerCarrierHandoff {
             wantedTitle: selected.title, wantedArtists: selected.artists.map(\.name),
             wantedAlbum: selected.album, wantedDuration: selected.duration,
             candidateTitle: title, candidateArtists: (evidence?.atomicCredits ?? [candidate.artist]).map(TextMatch.decodeProviderEntities),
-            candidateAlbum: evidence?.album.map(TextMatch.decodeProviderEntities), candidateDuration: evidence == nil ? candidate.durationSeconds : evidence?.duration,
+            // Jio's catalogue often has no ISRC and a different release.
+            // Preserve the pre-PM08 positive timing requirement; an album
+            // alone must neither authorize a row nor veto the same recording.
+            // Use observed album only to rank already verified rows below.
+            candidateAlbum: nil, candidateDuration: evidence == nil ? candidate.durationSeconds : evidence?.duration,
             candidateCreditsAreAtomic: evidence?.atomicCredits != nil)?.rawValue
+    }
+
+    /// Stable ordering of verified Jio candidates only. Strong code first,
+    /// then matching album; absence or difference is not a recording veto.
+    /// The caller retains its existing query and stream-attempt budgets.
+    static func jioRankedCandidates(_ selected: SongItem, rows: [MusicCatalogTrack]) -> [MusicCatalogTrack] {
+        let wantedCode = selected.isrc.flatMap(DeezerExactCode.normalizedISRC)
+        let wantedAlbum = TextMatch.normalize(selected.album ?? "")
+        func rank(_ candidate: MusicCatalogTrack) -> Int {
+            let code = candidate.isrc.flatMap(DeezerExactCode.normalizedISRC)
+            let album = TextMatch.normalize(candidate.jioMetadata?.album.map(TextMatch.decodeProviderEntities) ?? "")
+            return (wantedCode != nil && wantedCode == code ? 2 : 0)
+                + (!wantedAlbum.isEmpty && wantedAlbum == album ? 1 : 0)
+        }
+        return rows.enumerated().sorted { a, b in
+            let x = rank(a.element), y = rank(b.element)
+            return x == y ? a.offset < b.offset : x > y
+        }.map(\.element)
     }
 
     static func searchQueries(for selected: SongItem) -> [String] {
