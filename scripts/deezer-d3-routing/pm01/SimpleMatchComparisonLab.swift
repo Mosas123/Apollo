@@ -37,10 +37,28 @@ struct SimpleMatchComparisonLab {
         case "BASELINE": return SimpleMatchExperiment.baseline(wanted,row,provider:provider)
         case "IMPORT_50_40_10": return SimpleMatchExperiment.reference(wanted,row)
         case "GUARDED_50_40_10": return SimpleMatchExperiment.guarded(wanted,row)
+        case "STRICT_FIRST":
+            if SimpleMatchExperiment.baseline(wanted,row,provider:provider) != nil { return 4 }
+            guard let a = wanted.duration, let b = row.duration,
+                  (1...86400).contains(a), (1...86400).contains(b), abs(a-b) <= 3,
+                  !TextMatch.normalize(wanted.title).isEmpty,
+                  TextMatch.normalize(wanted.title) == TextMatch.normalize(row.title) else { return nil }
+            return SimpleMatchExperiment.guarded(wanted,row)
         default: fatalError("unknown model")
         }
     }
     private static func count(_ label:String, _ pairs:[Pair], _ models:[String]) {
+        for p in pairs {
+            let provider = p.provider ?? "addon"
+            let baseline = value("BASELINE",p.source,p.candidate,provider) != nil
+            let guarded = value("GUARDED_50_40_10",p.source,p.candidate,provider) != nil
+            let strict = value("STRICT_FIRST",p.source,p.candidate,provider) != nil
+            if baseline != guarded || baseline != strict {
+                print("R5_SIMPLE_DRIFT dataset=\(label) id=\(p.id) truth=\(p.truth) baseline=\(baseline) guarded=\(guarded) strictFirst=\(strict)")
+            }
+            precondition(!baseline || strict, "strict-first lost existing candidate \(p.id)")
+            precondition(p.truth != "different" || !strict || baseline, "strict-first admitted new known negative \(p.id)")
+        }
         for model in models {
             var m = Tally()
             for p in pairs {
@@ -70,7 +88,7 @@ struct SimpleMatchComparisonLab {
             }
         }
         precondition(fixtures.count == 79)
-        let models = ["BASELINE","IMPORT_50_40_10","GUARDED_50_40_10"]
+        let models = ["BASELINE","IMPORT_50_40_10","GUARDED_50_40_10","STRICT_FIRST"]
         count("fixtures",fixtures,models)
         count("captured",real,models)
         count("public",hold,models)
@@ -78,14 +96,21 @@ struct SimpleMatchComparisonLab {
         for model in models {
             var outcome = [String:Int]()
             for scenario in scenarios {
-                let valid = scenario.candidates.compactMap { c -> (Candidate,Double)? in
+                let valid = scenario.candidates.enumerated().compactMap { i, c -> (Candidate,Double,Int)? in
                     guard let v = value(model,scenario.source,c.track,"addon") else { return nil }
-                    return (c,v)
-                }.sorted { $0.1 > $1.1 }
+                    return (c,v,i)
+                }.sorted { $0.1 == $1.1 ? $0.2 < $1.2 : $0.1 > $1.1 }
+                if model == "STRICT_FIRST",
+                   let old = scenario.candidates.firstIndex(where: {
+                       value("BASELINE",scenario.source,$0.track,"addon") != nil
+                   }) {
+                    precondition(valid.first?.2 == old, "strict-first displaced existing winner \(scenario.id)")
+                }
                 if let first = valid.first {
                     // Scores equal within epsilon are ambiguous, not a reason
                     // to autoplay the arbitrary first row for guarded method.
-                    if model == "GUARDED_50_40_10", valid.count > 1, abs(first.1-valid[1].1) < 0.000001 {
+                    if (model == "GUARDED_50_40_10" || (model == "STRICT_FIRST" && first.1 < 4)),
+                       valid.count > 1, abs(first.1-valid[1].1) < 0.000001 {
                         outcome["tieAbstain",default:0] += 1
                     } else {
                         outcome[first.0.truth,default:0] += 1

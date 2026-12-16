@@ -101,3 +101,7 @@ Objetivo: resolver de forma consistente las diferencias de identificación entre
 - [ ] Consolidar la corrección en una sola revisión/commit cuando esté lista, correr las pruebas existentes y regresiones nuevas, validar compilación y confirmar en iPhone con una IPA autorizada. Medir falsos positivos/negativos en los fixtures; no declarar cobertura universal ni cierre físico sin evidencia.
 
 Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, regresiones 2–3 h, integración/compilación 1 h; total 6–10 h de trabajo técnico, más CI y pruebas físicas. Revisar el alcance y la estimación tras la auditoría. Estado: **PENDIENTE POST-MERGE, sin cambios de código.**
+
+### PM-01B/R5 — experimento de matching sencillo autorizado (rama de diagnóstico)
+- #175 verde; fórmula pura descartada para reproducción por falsos positivos; protegida recupera 5 positivos netos globales, pero no mejora los 35 pares capturados y aumenta los desconocidos. No reemplazar matcher completo.
+- En curso: comparar fallback protegido solamente si no hay coincidencia de base, título normalizado idéntico, duración ±3 s; conservar candidatos y selección de referencia, informar ambigüedad y deriva. Laboratorio sin IPA ni activación de producción. Pendientes: evidencia exacta R4/#174, revisión de resultados, decisión de integración focalizada y validación física autorizada.
