@@ -123,3 +123,5 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 ### Requisito previo a la próxima IPA
 - [x] Fijar ApoloEngine a 6b6a77a79dac85a7d70b2078b8c4bd801192c913 (PR #398; SHA verificado y corregido de 42 a 40 caracteres). ApoloFFmpeg sin cambios.
 - [ ] Compilar Apollo con ese pin exacto (sin IPA); después, autorización explícita y prueba física.
+
+- #179 compile error isolated to missing Combine import in PlaybackManager; corrected without changing playback policy. #180 compile canceled; latest pin still requires successful compile-only validation.
