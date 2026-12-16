@@ -734,6 +734,28 @@ jobs:
           bash scripts/test-addon-quality-policy.sh
           python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
 
+  pm12-credit-evidence:
+    name: PM-12 automatic public credit evidence (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm12-credit]')
+    runs-on: macos-15
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Offline credit and version proof guards
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-routing/pm01/PMDeezerCreditLab.swift -o "$RUNNER_TEMP/pm12"
+          "$RUNNER_TEMP/pm12"
+      - name: Bounded public Deezer ISRC and credit discovery
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pm12" scripts/deezer-d3-routing/pm01/real-corpus.json
+
   pm01b-integration:
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')
