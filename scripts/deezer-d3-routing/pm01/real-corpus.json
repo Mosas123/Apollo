@@ -1,0 +1,1087 @@
+[
+  {
+    "id": "R01",
+    "group": "orbital",
+    "provider": "addon",
+    "source": {
+      "title": "Halcyon and On and On",
+      "artists": [
+        "Orbital"
+      ],
+      "album": "Orbital 2",
+      "duration": 568,
+      "isrc": "GBAAP9500471",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "HALCYON + ON + ON",
+      "artists": [
+        "Orbital"
+      ],
+      "album": "Orbital 2",
+      "duration": 567,
+      "isrc": "GBAAP9500471",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "title",
+    "truth": "same",
+    "note": "Same public ISRC, artist, album and duration within one second; contextual title alias."
+  },
+  {
+    "id": "R02",
+    "group": "orbital",
+    "provider": "addon",
+    "source": {
+      "title": "Halcyon and On and On",
+      "artists": [
+        "Orbital"
+      ],
+      "album": "Orbital 2",
+      "duration": 568,
+      "isrc": "GBAAP9500471",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "HALCYON + ON + ON",
+      "artists": [
+        "Orbital"
+      ],
+      "album": "Orbital 2 (The Brown Album Expanded)",
+      "duration": 567,
+      "isrc": "GBAAP9500471",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "title",
+    "truth": "same",
+    "note": "Same code, artist and duration; expanded release."
+  },
+  {
+    "id": "R03",
+    "group": "orbital",
+    "provider": "jio",
+    "source": {
+      "title": "Halcyon and On and On",
+      "artists": [
+        "Orbital"
+      ],
+      "album": "Orbital 2",
+      "duration": 568,
+      "isrc": "GBAAP9500471",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "HALCYON + ON + ON",
+      "artists": [
+        "Orbital"
+      ],
+      "album": null,
+      "duration": 567,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "title",
+    "truth": "unknown",
+    "note": "No recording code or release; plausible alias only."
+  },
+  {
+    "id": "R04",
+    "group": "orbital",
+    "provider": "jio",
+    "source": {
+      "title": "Halcyon and On and On",
+      "artists": [
+        "Orbital"
+      ],
+      "album": "Orbital 2",
+      "duration": 568,
+      "isrc": "GBAAP9500471",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Halcyon",
+      "artists": [
+        "Orbital"
+      ],
+      "album": null,
+      "duration": 669,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "title",
+    "truth": "different",
+    "note": "Distinct unextended title and 101 second duration difference."
+  },
+  {
+    "id": "R05",
+    "group": "orbital",
+    "provider": "jio",
+    "source": {
+      "title": "Halcyon and On and On",
+      "artists": [
+        "Orbital"
+      ],
+      "album": "Orbital 2",
+      "duration": 568,
+      "isrc": "GBAAP9500471",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Halcyon (Edit)",
+      "artists": [
+        "Orbital"
+      ],
+      "album": null,
+      "duration": 232,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "version",
+    "truth": "different",
+    "note": "Explicit edit and duration conflict."
+  },
+  {
+    "id": "R06",
+    "group": "enemy",
+    "provider": "addon",
+    "source": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 & Tab"
+      ],
+      "album": "Empire Remixed",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 & Tab, Julie Thompson"
+      ],
+      "album": "Oliver Smith Presents: 20 Years Of Anjunabeats",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "same",
+    "note": "Same code and duration; label credits Julie Thompson. https://anjunabeats.com/products/80802-my-enemy"
+  },
+  {
+    "id": "R07",
+    "group": "enemy",
+    "provider": "addon",
+    "source": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 & Tab"
+      ],
+      "album": "Empire Remixed",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "My Enemy (Rank 1 Remix)",
+      "artists": [
+        "Super8 & Tab, Julie Thompson"
+      ],
+      "album": "Empire Remixed (Amazon Bonus Track Version)",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "version",
+    "truth": "same",
+    "note": "Same code, remixer and duration; label releases call the 8:36 recording Rank 1 Remix and Rank 1 Extended Mix. https://anjunabeats.bandcamp.com/track/my-enemy-rank-1-extended-mix"
+  },
+  {
+    "id": "R08",
+    "group": "enemy",
+    "provider": "addon",
+    "source": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 & Tab"
+      ],
+      "album": "Empire Remixed",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "My Enemy",
+      "artists": [
+        "Super8 & Tab, Julie Thompson"
+      ],
+      "album": "Empire Remixed (Special Edition)",
+      "duration": 517,
+      "isrc": "GBEWA1000963",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "version",
+    "truth": "unknown",
+    "note": "Version omitted despite code/timing agreement; ambiguity not independently resolved."
+  },
+  {
+    "id": "R09",
+    "group": "enemy",
+    "provider": "jio",
+    "source": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 & Tab"
+      ],
+      "album": "Empire Remixed",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 &amp; Tab"
+      ],
+      "album": null,
+      "duration": 516,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "unknown",
+    "note": "HTML entity in artist; no code/release."
+  },
+  {
+    "id": "R10",
+    "group": "enemy",
+    "provider": "addon",
+    "source": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 & Tab"
+      ],
+      "album": "Empire Remixed",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "My Enemy (Super8 & Tab 2021 Extended Mix)",
+      "artists": [
+        "Super8 & Tab, Julie Thompson"
+      ],
+      "album": "My Enemy (Super8 & Tab 2021 Remix)",
+      "duration": 410,
+      "isrc": "GBEWA2103921",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "different",
+    "note": "Different remixer/year, code and length."
+  },
+  {
+    "id": "R11",
+    "group": "enemy",
+    "provider": "addon",
+    "source": {
+      "title": "My Enemy (Rank 1 Extended Mix)",
+      "artists": [
+        "Super8 & Tab"
+      ],
+      "album": "Empire Remixed",
+      "duration": 516,
+      "isrc": "GBEWA1000963",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "My Enemy (Original Mix)",
+      "artists": [
+        "Super8 & Tab, Julie Thompson"
+      ],
+      "album": "Empire (Bonus Track Version)",
+      "duration": 346,
+      "isrc": "GBEWA1000703",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "different",
+    "note": "Original versus Rank 1 remix, distinct code and length."
+  },
+  {
+    "id": "R12",
+    "group": "sanctum",
+    "provider": "addon",
+    "source": {
+      "title": "Sanctum of the Stars (Original Mix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum of the Stars",
+      "duration": 462,
+      "isrc": "RUA491109782",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Sanctum of the Stars",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum of the Stars",
+      "duration": 462,
+      "isrc": "RUA491109782",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "version",
+    "truth": "same",
+    "note": "Same code, artist, album and length; only Original Mix omitted."
+  },
+  {
+    "id": "R13",
+    "group": "sanctum",
+    "provider": "addon",
+    "source": {
+      "title": "Sanctum of the Stars (Original Mix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum of the Stars",
+      "duration": 462,
+      "isrc": "RUA491109782",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Sanctum Of The Stars (Original Mix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum Of The Stars",
+      "duration": 462,
+      "isrc": "RUA491109782",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "accept",
+    "observedReason": "eligible",
+    "truth": "same",
+    "note": "Exact metadata and code; availability separate."
+  },
+  {
+    "id": "R14",
+    "group": "sanctum",
+    "provider": "addon",
+    "source": {
+      "title": "Sanctum of the Stars (Original Mix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum of the Stars",
+      "duration": 462,
+      "isrc": "RUA491109782",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Sanctum Of The Stars (U Cast Remix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum Of The Stars",
+      "duration": 464,
+      "isrc": "RUA491109784",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "different",
+    "note": "Named remix and distinct code despite near-identical length."
+  },
+  {
+    "id": "R15",
+    "group": "sanctum",
+    "provider": "addon",
+    "source": {
+      "title": "Sanctum of the Stars (Original Mix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum of the Stars",
+      "duration": 462,
+      "isrc": "RUA491109782",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Sanctum Of The Stars (The Airstatic Remix)",
+      "artists": [
+        "Global Influence"
+      ],
+      "album": "Sanctum Of The Stars",
+      "duration": 432,
+      "isrc": "RUA491109783",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "different",
+    "note": "Named remix, distinct code and length."
+  },
+  {
+    "id": "R16",
+    "group": "kai",
+    "provider": "addon",
+    "source": {
+      "title": "Tiefenrausch (The Deep Blue) (Radio Cut)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Singles Collection",
+      "duration": 235,
+      "isrc": "DEAF71252738",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Tiefenrausch (The Deep Blue) (Radio Cut)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Singles Collection",
+      "duration": 235,
+      "isrc": "DEAF71252738",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "accept",
+    "observedReason": "eligible",
+    "truth": "same",
+    "note": "Exact title, artist, duration, release and code."
+  },
+  {
+    "id": "R17",
+    "group": "kai",
+    "provider": "addon",
+    "source": {
+      "title": "Tiefenrausch (The Deep Blue) (Radio Cut)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Singles Collection",
+      "duration": 235,
+      "isrc": "DEAF71252738",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Tiefenrausch (The Deep Blue)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Trance & Acid",
+      "duration": 235,
+      "isrc": "DEAF71108109",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "unknown",
+    "note": "Different code and omitted Radio Cut; crosswalk not established."
+  },
+  {
+    "id": "R18",
+    "group": "kai",
+    "provider": "addon",
+    "source": {
+      "title": "Tiefenrausch (The Deep Blue) (Radio Cut)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Singles Collection",
+      "duration": 235,
+      "isrc": "DEAF71252738",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Tiefenrausch (The Deep Blue) (Radio Cut)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Tiefenrausch (The Deep Blue)",
+      "duration": 235,
+      "isrc": "DEAF71108086",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "unknown",
+    "note": "Matching title/duration but different code; crosswalk not established."
+  },
+  {
+    "id": "R19",
+    "group": "kai",
+    "provider": "addon",
+    "source": {
+      "title": "Tiefenrausch (The Deep Blue) (Radio Cut)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Singles Collection",
+      "duration": 235,
+      "isrc": "DEAF71252738",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Tiefenrausch (The Deep Blue) (Oliver Lieb RMX)",
+      "artists": [
+        "Kai Tracid"
+      ],
+      "album": "Tiefenrausch [The Deep Blue]",
+      "duration": 451,
+      "isrc": "DEAF71108089",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "different",
+    "note": "Named remix, distinct code and duration."
+  },
+  {
+    "id": "R20",
+    "group": "dracula",
+    "provider": "addon",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Dracula",
+      "artists": [
+        "Tame Impala, JENNIE"
+      ],
+      "album": "Dracula",
+      "duration": 210,
+      "isrc": "USQX92600464",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "accept",
+    "observedReason": "eligible",
+    "truth": "unknown",
+    "note": "Candidate credits both performers and was selected; catalogue source has no code, acoustic identity not verified."
+  },
+  {
+    "id": "R21",
+    "group": "dracula",
+    "provider": "addon",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Dracula",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Deadbeat",
+      "duration": 205,
+      "isrc": "USQX92504223",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "different",
+    "note": "Solo credit and distinct release/code from collaboration candidate."
+  },
+  {
+    "id": "R22",
+    "group": "dracula",
+    "provider": "addon",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Dracula (Instrumental)",
+      "artists": [
+        "Tame Impala, JENNIE"
+      ],
+      "album": "Dracula (with JENNIE) + Instrumental",
+      "duration": 210,
+      "isrc": "USQX92602559",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "version",
+    "truth": "different",
+    "note": "Explicit instrumental versus vocal collaboration."
+  },
+  {
+    "id": "R23",
+    "group": "dracula",
+    "provider": "addon",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala, JENNIE"
+      ],
+      "album": "Dracula (with JENNIE) + Instrumental",
+      "duration": 210,
+      "isrc": "USQX92602559",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "release",
+    "truth": "unknown",
+    "note": "Album contains instrumental and row title omits it; code differs from selected vocal candidate."
+  },
+  {
+    "id": "R24",
+    "group": "dracula",
+    "provider": "jio",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Dracula",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": null,
+      "duration": 209,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "unknown",
+    "note": "Solo credit may be incomplete; no code or release to prove identity."
+  },
+  {
+    "id": "R25",
+    "group": "dracula",
+    "provider": "jio",
+    "source": {
+      "title": "Dracula (with JENNIE)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": "Dracula (with JENNIE)",
+      "duration": 209,
+      "isrc": null,
+      "explicit": true,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "Dracula (Instrumental)",
+      "artists": [
+        "Tame Impala"
+      ],
+      "album": null,
+      "duration": 209,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "version",
+    "truth": "different",
+    "note": "Explicit instrumental title."
+  },
+  {
+    "id": "R26",
+    "group": "fania",
+    "provider": "addon",
+    "source": {
+      "title": "El Rey De La Puntualidad",
+      "artists": [
+        "Fania All Stars"
+      ],
+      "album": "Fania All Stars Campeones",
+      "duration": 405,
+      "isrc": "USDBB0600773",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "El Rey de la Puntualidad",
+      "artists": [
+        "Hector Lavoe"
+      ],
+      "album": "Anthology",
+      "duration": 402,
+      "isrc": "USDBB0600773",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "same",
+    "note": "Same code and close duration; Apple credits Fania and vocalist Lavoe. https://music.apple.com/us/song/1465965002"
+  },
+  {
+    "id": "R27",
+    "group": "fania",
+    "provider": "addon",
+    "source": {
+      "title": "El Rey De La Puntualidad",
+      "artists": [
+        "Fania All Stars"
+      ],
+      "album": "Fania All Stars Campeones",
+      "duration": 405,
+      "isrc": "USDBB0600773",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "El Rey de la Puntualidad",
+      "artists": [
+        "Hector Lavoe"
+      ],
+      "album": "The Very Best Of Fania All Stars",
+      "duration": 402,
+      "isrc": "USDBB0600773",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "same",
+    "note": "Same code and duration as corroborated Anthology row; release credits Fania."
+  },
+  {
+    "id": "R28",
+    "group": "fania",
+    "provider": "jio",
+    "source": {
+      "title": "El Rey De La Puntualidad",
+      "artists": [
+        "Fania All Stars"
+      ],
+      "album": "Fania All Stars Campeones",
+      "duration": 405,
+      "isrc": "USDBB0600773",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "El Rey De La Puntualidad",
+      "artists": [
+        "Hector Lavoe"
+      ],
+      "album": null,
+      "duration": 410,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "unknown",
+    "note": "No ISRC/release; vocalist alone insufficient."
+  },
+  {
+    "id": "R29",
+    "group": "fania",
+    "provider": "addon",
+    "source": {
+      "title": "El Rey De La Puntualidad",
+      "artists": [
+        "Fania All Stars"
+      ],
+      "album": "Fania All Stars Campeones",
+      "duration": 405,
+      "isrc": "USDBB0600773",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "El Rey De La Puntualidad (Live)",
+      "artists": [
+        "Hector Lavoe"
+      ],
+      "album": "Live (Live)",
+      "duration": 534,
+      "isrc": "USDBB0610231",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "different",
+    "note": "Live version, distinct code and duration."
+  },
+  {
+    "id": "R30",
+    "group": "celia",
+    "provider": "addon",
+    "source": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Reina Y Sus Amigos",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Reina Y Sus Amigos",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "accept",
+    "observedReason": "eligible",
+    "truth": "same",
+    "note": "Exact catalogue metadata and code."
+  },
+  {
+    "id": "R31",
+    "group": "celia",
+    "provider": "addon",
+    "source": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Reina Y Sus Amigos",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Negra Tiene Tumbao",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "release",
+    "truth": "same",
+    "note": "Same code, artist, title and duration on other release."
+  },
+  {
+    "id": "R32",
+    "group": "celia",
+    "provider": "addon",
+    "source": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Reina Y Sus Amigos",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Fiesta de Fin de Año, Vol. 1",
+      "duration": 254,
+      "isrc": "NLB630100221",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "release",
+    "truth": "same",
+    "note": "Same code, artist, title and duration within one second on compilation."
+  },
+  {
+    "id": "R33",
+    "group": "celia",
+    "provider": "addon",
+    "source": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Reina Y Sus Amigos",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "La Negra Tiene Tumbao (DJ Fluid Remix)",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "Celia Cruz Hits Mix",
+      "duration": 230,
+      "isrc": "NLB630200176",
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "isrc",
+    "truth": "different",
+    "note": "Named remix/different code and duration."
+  },
+  {
+    "id": "R34",
+    "group": "celia",
+    "provider": "jio",
+    "source": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Reina Y Sus Amigos",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": null,
+      "duration": 253,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "accept",
+    "observedReason": "eligible",
+    "truth": "unknown",
+    "note": "Physical first audio observed, but recording identity not verified."
+  },
+  {
+    "id": "R35",
+    "group": "celia",
+    "provider": "jio",
+    "source": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "Celia Cruz"
+      ],
+      "album": "La Reina Y Sus Amigos",
+      "duration": 253,
+      "isrc": "NLB630100221",
+      "explicit": false,
+      "kind": "unknown"
+    },
+    "candidate": {
+      "title": "La Negra Tiene Tumbao",
+      "artists": [
+        "The Karaoke Channel"
+      ],
+      "album": null,
+      "duration": 253,
+      "isrc": null,
+      "explicit": null,
+      "kind": "unknown"
+    },
+    "observedB0": "reject",
+    "observedReason": "performer",
+    "truth": "different",
+    "note": "Karaoke Channel performer; different recording."
+  }
+]
