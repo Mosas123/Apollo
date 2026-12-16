@@ -36,7 +36,7 @@ private struct Counts {
                 isrc:t.isrc,explicit:t.explicit,kind:"studio")
     }
     static func main() throws {
-        precondition(CommandLine.arguments.count == 2)
+        precondition(CommandLine.arguments.count == 3)
         let rows = try JSONDecoder().decode([Row].self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1])))
         precondition(rows.count == 35 && Set(rows.map(\.id)).count == 35)
         precondition(Set(rows.map(\.group)).count == 7)
@@ -46,7 +46,9 @@ private struct Counts {
             ["accept","reject"].contains($0.observedB0) &&
             !$0.note.isEmpty && $0.candidate.kind == "unknown" && $0.candidate.explicit == nil
         })
-        let models = ["B0_OBSERVED","M1_SUPPLIED","M2_OBSERVED_TYPE","M2_CONDITIONAL_AUDIO"]
+        let attestations = try JSONDecoder().decode([PMRecordingAttestation].self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+        PMContextualChecks.run()
+        let models = ["B0_OBSERVED","M1_SUPPLIED","M2_OBSERVED_TYPE","M2_CONDITIONAL_AUDIO","M3_OBSERVED_TYPE","M3_CONDITIONAL_NO_ATTESTATION","M3_CONDITIONAL_ATTESTED"]
         var totals = [String:Counts]()
         var groups = [String:Counts]()
         print("PM01B_START curatedIncidentPairs=\(rows.count) groups=7 independentHoldout=false reference=metadata_not_acoustic")
@@ -54,11 +56,17 @@ private struct Counts {
             let m1 = BlindadoMatcher.evaluate(source:supplied(row.source),candidate:supplied(row.candidate))
             let m2 = PMEvidentialPrototype.evaluate(row.source,row.candidate)
             let m2Conditional = PMEvidentialPrototype.evaluate(row.source,assumingStudio(row.candidate))
+            let m3 = PMContextualPrototype.evaluate(row.source,row.candidate,attestations:attestations)
+            let m3Unassisted = PMContextualPrototype.evaluate(row.source,assumingStudio(row.candidate),attestations:[])
+            let m3Attested = PMContextualPrototype.evaluate(row.source,assumingStudio(row.candidate),attestations:attestations)
             let results: [(PMVerdict,String)] = [
                 (row.observedB0 == "accept" ? .accept : .reject,row.observedReason),
                 (m1.isAccepted ? .accept : .reject,m1.veto?.rawValue ?? String(format:"score_%.6f",m1.score)),
                 (m2.verdict,m2.reason),
-                (m2Conditional.verdict,m2Conditional.reason)
+                (m2Conditional.verdict,m2Conditional.reason),
+                (m3.verdict,m3.reason),
+                (m3Unassisted.verdict,m3Unassisted.reason),
+                (m3Attested.verdict,m3Attested.reason)
             ]
             for (model,result) in zip(models,results) {
                 totals[model,default:Counts()].add(row.truth,result.0)
