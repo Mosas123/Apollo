@@ -18,7 +18,7 @@ struct NewUIDestinationView: View {
         case .downloads:
             DownloadsView()
         case .history:
-            HistoryView()
+            HistoryScreenView()
         case .likedSongs:
             NewUILikedSongsView(session: session)
         case .library(let filter):

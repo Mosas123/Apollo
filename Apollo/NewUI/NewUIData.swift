@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 enum NewUILibraryFilter: String, Hashable, CaseIterable, Identifiable {
     case all, songs, albums, artists, playlists
