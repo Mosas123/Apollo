@@ -64,7 +64,7 @@ struct NewUIAddToPlaylistSheet: View {
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(playlists) { playlist in
+                            ForEach(playlists, id: \.id) { playlist in
                                 playlistRow(playlist)
                             }
                         }
