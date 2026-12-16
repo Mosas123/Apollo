@@ -4,6 +4,7 @@ import SwiftUI
 /// Resolves missing album links on demand, without changing the song or queue.
 struct SongAlbumDestinationView: View {
     let song: SongItem
+    @Environment(\.deezerDetails) private var deezerDetails
     @State private var albumID: String?
     @State private var isLoading = true
     @State private var lookupFailed = false
@@ -33,7 +34,7 @@ struct SongAlbumDestinationView: View {
             lookupFailed = false
             defer { isLoading = false }
             do {
-                let resolved = try await SongAlbumResolver.albumID(for: song)
+                let resolved = try await SongAlbumResolver.albumID(for: song, deezerDetails: deezerDetails)
                 guard !Task.isCancelled else { return }
                 albumID = resolved
             } catch {
@@ -46,7 +47,13 @@ struct SongAlbumDestinationView: View {
 
 @MainActor
 enum SongAlbumResolver {
-    static func albumID(for song: SongItem) async throws -> String? {
+    static func albumID(for song: SongItem, deezerDetails: DeezerDetailComposition? = nil) async throws -> String? {
+        if DeezerPlaybackBoundary.reserves(song.videoId) {
+            _ = try DeezerDetailComposition.rawID(song.videoId, kind: .track)
+            if let id = song.firstAlbumBrowseId, DeezerDetailTarget(key: id, kind: .album) != nil { return id }
+            guard let deezerDetails else { throw CatalogError.unsupported }
+            return try await deezerDetails.albumDestination(trackKey: song.videoId)
+        }
         if let id = song.firstAlbumBrowseId, !id.isEmpty { return id }
         guard MusicPlaybackIdentity.isYouTube(song.videoId) else { return nil }
         let client = InnerTubeClient.apolloShared

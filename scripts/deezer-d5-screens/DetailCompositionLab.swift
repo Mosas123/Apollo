@@ -5,7 +5,10 @@ actor DetailScreenFixture {
     private(set) var paths: [String] = []
     let privatePlaylist: Bool
     let fail: String?
-    init(privatePlaylist: Bool = false, fail: String? = nil) { self.privatePlaylist = privatePlaylist; self.fail = fail }
+    let releaseVariants: Bool
+    init(privatePlaylist: Bool = false, fail: String? = nil, releaseVariants: Bool = false) {
+        self.privatePlaylist = privatePlaylist; self.fail = fail; self.releaseVariants = releaseVariants
+    }
     func exchange(_ request: URLRequest) throws -> DeezerHTTPPayload {
         let path = request.url?.path ?? ""
         paths.append(path)
@@ -24,10 +27,17 @@ actor DetailScreenFixture {
             body = offset == "2"
                 ? #"{"data":[{"id":9,"title":"First"},{"id":10,"title":"Third"}],"total":4}"#
                 : #"{"data":[{"id":9,"title":"First"},{"id":9,"title":"First"}],"total":2}"#
+        case "/track/9": body = #"{"id":9,"title":"First","artist":{"id":2,"name":"Artist"},"album":{"id":7,"title":"Album"},"contributors":[{"id":3,"name":"Guest","role":"Featured"},{"id":4,"name":"Guest","role":"Main"},{"id":5,"name":"Writer","role":"Writer"}]}"#
         case "/artist/2": body = #"{"id":2,"name":"Artist","nb_fan":123}"#
         case "/artist/2/top": body = #"{"data":[{"id":9,"title":"First","artist":{"id":2,"name":"Artist"}}],"total":1}"#
         case "/artist/2/albums":
             let offset = URLComponents(url:request.url!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name == "index"})?.value
+            if releaseVariants {
+                body = offset == "3"
+                    ? #"{"data":[{"id":12,"title":"Same release","record_type":"EP"},{"id":13,"title":"Collection","record_type":"compile"}],"total":5}"#
+                    : #"{"data":[{"id":7,"title":"Same release","record_type":"album"},{"id":8,"title":"Same release","record_type":"ep"},{"id":11,"title":"Same release","record_type":"album","artist":{"id":3,"name":"Guest"}}],"total":5}"#
+                break
+            }
             body = offset == "2"
                 ? #"{"data":[{"id":12,"title":"Another single","record_type":"single"}],"total":3}"#
                 : #"{"data":[{"id":7,"title":"Album","record_type":"album"},{"id":8,"title":"Single","record_type":"single"}],"total":3}"#
@@ -248,7 +258,32 @@ actor DetailScreenFixture {
                 let paths = await f.paths
                 try check(paths == ["/album/7","/album/7/tracks"],"shared cache")
             }
-            print("D5.1B + D5.3C.3A + pagination + session PASS: 23/23 cases")
+            try await test("release classification preserves distinct editions and raw cursor") {
+                let d = make(DetailScreenFixture(releaseVariants:true))
+                let target = DeezerDetailTarget(key:"deezer:artist:2",kind:.artist)!
+                let page = try await d.artist(target.key,limit:3)
+                try check(page.value.albums.map(\.browseId) == ["deezer:album:7","deezer:album:11"],"distinct IDs")
+                try check(page.value.singles.map(\.browseId) == ["deezer:album:8"] && page.albumsNextOffset == 3,"EP and cursor")
+                let next = try await d.moreArtist(target,initial:page,relation:.releases,offset:3,limit:3)
+                guard case .releases(let albums,let singles) = next.value else { throw DetailCompositionLabError.assertion("wrong relation") }
+                try check(albums.map(\.browseId) == ["deezer:album:13"] && singles.map(\.browseId) == ["deezer:album:12"] && next.nextOffset == nil,"continuation")
+            }
+            try await test("exact recording navigation preserves collaborating homonyms and excludes writer") {
+                let f = DetailScreenFixture()
+                let d = make(f)
+                let guests = try await d.artistDestinations(trackKey:"deezer:track:9",name:"Guest")
+                let writer = try await d.artistDestinations(trackKey:"deezer:track:9",name:"Writer")
+                let album = try await d.albumDestination(trackKey:"deezer:track:9")
+                try check(guests.map(\.browseId) == ["deezer:artist:3","deezer:artist:4"],"no homonym merge")
+                try check(writer.isEmpty && album == "deezer:album:7","exact credits and album")
+                let paths = await f.paths
+                try check(paths == ["/track/9"],"exact cached detail, no name search")
+                do {
+                    _ = try await d.artistDestinations(trackKey:"deezer:track:09",name:"Guest")
+                    throw DetailCompositionLabError.assertion("accepted invalid key")
+                } catch CatalogError.invalidResponse {}
+            }
+            print("D5.1B + D5.3C.3A + pagination + session + R4 PASS: 25/25 cases")
         } catch { print("D5.1B FAIL \(error)"); exit(1) }
     }
 }

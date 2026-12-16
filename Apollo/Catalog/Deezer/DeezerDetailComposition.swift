@@ -91,6 +91,35 @@ struct DeezerDetailComposition {
         return .init(value:value,nextOffset:page.nextOffset,reachedOffsetBound:page.reachedOffsetBound)
     }
 
+    /// Use the exact catalogue track's verified credits, never a global
+    /// name search to infer which artist performed a recording.
+    func artistDestinations(trackKey: String, name: String) async throws -> [ArtistItem] {
+        let id = try Self.rawID(trackKey, kind: .track)
+        let wanted = TextMatch.normalizeArtist(name)
+        guard !wanted.isEmpty else { return [] }
+        let evidence = try await DeezerRecordingEvidenceLoader(catalogue: client).load(trackID: id)
+        return try evidence.performers.filter {
+            TextMatch.normalizeArtist($0.name) == wanted
+        }.map { try DeezerCatalogueUIMapper.artist(from: $0) }
+    }
+
+    func albumDestination(trackKey: String) async throws -> String? {
+        let id = try Self.rawID(trackKey, kind: .track)
+        let evidence = try await DeezerRecordingEvidenceLoader(catalogue: client).load(trackID: id)
+        return evidence.album?.id
+    }
+
+    private func releaseGroups(_ rows: [DeezerAlbumSearchItem]) throws -> (albums: [AlbumItem], singles: [AlbumItem]) {
+        var albums: [AlbumItem] = [], singles: [AlbumItem] = []
+        for row in rows {
+            let item = try DeezerCatalogueUIMapper.album(from: DeezerApolloMapper.album(row))
+            let type = row.recordType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if type == "single" || type == "ep" { singles.append(item) }
+            else { albums.append(item) }
+        }
+        return (albums, singles)
+    }
+
     func artist(_ key: String, limit: Int = 20) async throws -> DeezerArtistProjection {
         let id = try Self.rawID(key,kind:.artist), w = try DeezerPageWindow(limit:limit)
         try Task.checkCancellation()
@@ -105,8 +134,7 @@ struct DeezerDetailComposition {
         guard case .playlists(let lists) = try await client.discover(.artistPlaylists(id:id),window:w) else { throw CatalogError.invalidResponse }
         try Task.checkCancellation()
         let songs = try top.items.map { try DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) }
-        let albums = try releases.items.filter { $0.recordType?.lowercased() != "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
-        let singles = try releases.items.filter { $0.recordType?.lowercased() == "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
+        let (albums, singles) = try releaseGroups(releases.items)
         let artists = try related.items.map { try DeezerCatalogueUIMapper.artist(from:DeezerApolloMapper.artist($0)) }
         let playlists = try lists.items.filter { $0.isPublic == true }.map { try DeezerCatalogueUIMapper.playlist(from:DeezerApolloMapper.playlist($0)) }
         let cover = DeezerApolloMapper.artwork(a.pictureXL)?.absoluteString
@@ -272,8 +300,7 @@ extension DeezerDetailComposition {
             return .init(value:.top(try page.items.map { try DeezerCatalogueUIMapper.song(from:DeezerApolloMapper.track($0)) }),
                          nextOffset:page.nextOffset,reachedOffsetBound:false)
         case (.releases,.albums(let page)):
-            let albums = try page.items.filter { $0.recordType?.lowercased() != "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
-            let singles = try page.items.filter { $0.recordType?.lowercased() == "single" }.map { try DeezerCatalogueUIMapper.album(from:DeezerApolloMapper.album($0)) }
+            let (albums, singles) = try releaseGroups(page.items)
             return .init(value:.releases(albums:albums,singles:singles),nextOffset:page.nextOffset,reachedOffsetBound:false)
         case (.related,.artists(let page)):
             return .init(value:.related(try page.items.map { try DeezerCatalogueUIMapper.artist(from:DeezerApolloMapper.artist($0)) }),

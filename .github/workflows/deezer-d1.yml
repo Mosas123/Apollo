@@ -445,6 +445,28 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors "$RUNNER_TEMP/SharedPlaybackResolution.swift" Apollo/Audio/PlaybackIntentGuard.swift scripts/deezer-d5-screens/CatalogueResolutionDeadlineLab.swift -o "$RUNNER_TEMP/catalogue-deadline"
           "$RUNNER_TEMP/catalogue-deadline"
 
+  pm01b-artist-discography:
+    name: R4 artist navigation and discography (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r4-discography]')
+    runs-on: macos-15
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Compile and run real detail composition fixtures
+        run: |
+          set -euo pipefail
+          python3 scripts/deezer-d2-ui/extract_models.py
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" Apollo/Catalog/Deezer/DeezerScreenComposition.swift Apollo/Networking/Models/HomePage.swift Apollo/Catalog/Deezer/DeezerDetailComposition.swift Apollo/Detail/DetailModels.swift scripts/deezer-d5-screens/DetailCompositionLab.swift -o "$RUNNER_TEMP/deezer-detail-screens"
+          "$RUNNER_TEMP/deezer-detail-screens"
+          swiftc -frontend -parse -swift-version 6 Apollo/Detail/SongArtistDestinationView.swift Apollo/Detail/SongAlbumDestinationView.swift
+      - name: Bounded public JACKBOYS catalogue evidence
+        run: python3 scripts/deezer-d5-screens/jackboys_discography_probe.py
+
   pm01b-real-replay:
     name: PM-01B real incident replay (offline, no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-replay]')

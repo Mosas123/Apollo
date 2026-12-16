@@ -7,6 +7,7 @@ struct SongArtistDestinationView: View {
     let song: SongItem
     let artistName: String
 
+    @Environment(\.deezerDetails) private var deezerDetails
     @State private var matches: [ArtistItem] = []
     @State private var isLoading = true
     @State private var lookupFailed = false
@@ -57,6 +58,13 @@ struct SongArtistDestinationView: View {
             let wanted = TextMatch.normalizeArtist(artistName)
             guard !wanted.isEmpty else { return }
             do {
+                if DeezerPlaybackBoundary.reserves(song.videoId) {
+                    guard let deezerDetails else { throw CatalogError.unsupported }
+                    let exact = try await deezerDetails.artistDestinations(trackKey: song.videoId, name: artistName)
+                    try Task.checkCancellation()
+                    matches = exact
+                    return
+                }
                 // An independent request must not cancel Search's live query.
                 let json = try await InnerTubeClient.apolloShared.search(query: wanted).value
                 guard !Task.isCancelled else { return }
