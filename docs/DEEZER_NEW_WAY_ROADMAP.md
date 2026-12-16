@@ -130,3 +130,5 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - [x] #181 compilación iOS con pin exacto de ApoloEngine y captura en verde.
 - [x] Una sola IPA diagnóstica autorizada por Mosa, sin cambios de código desde #181.
 - [ ] Artifact verificado / instalar y probar reproducción física; precarga de audio Deezer diferida.
+
+- #182 cancelada sin artefacto; segundo intento omitió IPA por protección. Mosa autoriza un nuevo push de empaquetado único, sin cambiar código ni pin.

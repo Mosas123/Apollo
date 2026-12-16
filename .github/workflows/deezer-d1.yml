@@ -899,7 +899,7 @@ jobs:
           test ! -e build/Apollo.ipa
           echo 'PM01B_INTEGRATION_COMPILE_PASS diagnostics enabled no IPA'
 
-  # Explicit user approval 2026-12-16 after successful R5 compile #181; one attempt only.
+  # Renewed explicit user approval after canceled #182; one attempt only.
   pm01b-authorized-ipa:
     name: PM-01B authorized one-time diagnostic IPA
     if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[pm01b-ipa-once]')
