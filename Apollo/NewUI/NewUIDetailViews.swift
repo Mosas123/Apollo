@@ -16,7 +16,7 @@ struct NewUIDestinationView: View {
             SettingsView()
                 .toolbarBackground(Mono.black, for: .navigationBar)
         case .downloads:
-            DownloadsView()
+            NewUIDownloadsView()
         case .history:
             HistoryScreenView()
         case .likedSongs:
@@ -27,6 +27,8 @@ struct NewUIDestinationView: View {
             NewUIRadioView()
         case .explore:
             NewUIExploreView(session: session)
+        case .playlistImport:
+            NewUIPlaylistImportView()
         }
     }
 }
@@ -77,6 +79,7 @@ private struct NewUIDetailActions: View {
             NewUIPillButton(title: "Play", icon: "play.fill", filled: true, action: onPlay)
             NewUIPillButton(title: "Shuffle", icon: "shuffle", action: onShuffle)
         }
+        .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 8)
     }
@@ -107,6 +110,11 @@ struct NewUIAlbumDetailView: View {
                         onPlay: { NewUIData.play(content.songs, index: 0, context: "Album") },
                         onShuffle: { NewUIData.playShuffled(content.songs, context: "Album shuffle") }
                     )
+                    HStack(spacing: 10) {
+                        NewUIDownloadAllButton(songs: content.songs)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
                     if let note = content.sourceNote {
                         Text(note)
                             .mono(.bodySmall)
@@ -252,12 +260,16 @@ struct NewUIPlaylistDetailView: View {
                             onShuffle: { NewUIData.playShuffled(content.songs, context: "Playlist shuffle") }
                         )
                     }
-                    if content.isEditable {
+                    if content.isEditable || !content.songs.isEmpty {
                         HStack(spacing: 10) {
-                            NewUIPillButton(title: "Add songs", icon: "plus") {
-                                showAddSongs = true
+                            if content.isEditable {
+                                NewUIPillButton(title: "Add songs", icon: "plus") {
+                                    showAddSongs = true
+                                }
                             }
+                            NewUIDownloadAllButton(songs: content.songs)
                         }
+                        .padding(.horizontal, 20)
                         .padding(.top, content.songs.isEmpty ? 18 : 0)
                         .padding(.bottom, 8)
                     }

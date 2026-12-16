@@ -28,6 +28,7 @@ enum NewUIRoute: Hashable {
     case library(NewUILibraryFilter)
     case radio
     case explore
+    case playlistImport
 }
 
 struct NewUIAlbumContent: Sendable {

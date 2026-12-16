@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct NewUILibraryView: View {
@@ -13,7 +14,9 @@ struct NewUILibraryView: View {
     @State private var showNewPlaylistAlert = false
     @State private var newPlaylistName = ""
     @State private var actionError: String?
+    @State private var isSyncing = false
     @ObservedObject private var downloadManager = DownloadManager.shared
+    @ObservedObject private var likeStore = LikeStore.shared
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -53,6 +56,9 @@ struct NewUILibraryView: View {
             .onReceive(NotificationCenter.default.publisher(for: NewUIData.playlistsChanged)) { _ in
                 Task { await load() }
             }
+            .onReceive(likeStore.$liked.dropFirst()) { _ in
+                Task { await load() }
+            }
             .alert("New Playlist", isPresented: $showNewPlaylistAlert) {
                 TextField("Playlist name", text: $newPlaylistName)
                 Button("Cancel", role: .cancel) {}
@@ -74,6 +80,26 @@ struct NewUILibraryView: View {
                 showNewPlaylistAlert = true
             }
             .accessibilityLabel("New playlist")
+            Menu {
+                Button {
+                    path.append(.playlistImport)
+                } label: {
+                    Label("Import playlist", systemImage: "doc.badge.plus")
+                }
+                Button {
+                    Task { await syncLibrary() }
+                } label: {
+                    Label(isSyncing ? "Syncing…" : "Sync library", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(isSyncing)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Mono.text)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Library options")
             NewUIIconButton(icon: "gearshape", size: 19) {
                 path.append(.settings)
             }
@@ -215,6 +241,7 @@ struct NewUILibraryView: View {
                 NewUIPillButton(title: "Shuffle", icon: "shuffle") {
                     NewUIData.playShuffled(liked, context: "Library songs shuffle")
                 }
+                NewUIDownloadAllButton(songs: liked)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
@@ -270,6 +297,15 @@ struct NewUILibraryView: View {
                            subtitle: $0.remoteSongCount.map { newUIPlural($0, "song") },
                            artwork: $0.thumbnailUrl)
         }
+    }
+
+    private func syncLibrary() async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        actionError = nil
+        await SyncBridge.checkAndSyncIfStale()
+        await load()
+        isSyncing = false
     }
 
     private func createPlaylist() async {
@@ -442,6 +478,7 @@ struct NewUILikedSongsView: View {
     let session: DeezerCatalogueScreenSession?
     @State private var songs: [SongItem] = []
     @State private var isLoading = true
+    @ObservedObject private var likeStore = LikeStore.shared
 
     var body: some View {
         ScrollView {
@@ -458,6 +495,7 @@ struct NewUILikedSongsView: View {
                         NewUIPillButton(title: "Shuffle", icon: "shuffle") {
                             NewUIData.playShuffled(songs, context: "Liked songs shuffle")
                         }
+                        NewUIDownloadAllButton(songs: songs)
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -479,6 +517,11 @@ struct NewUILikedSongsView: View {
         .task {
             songs = await NewUIData.likedSongs()
             isLoading = false
+        }
+        .onReceive(likeStore.$liked.dropFirst()) { _ in
+            Task {
+                songs = await NewUIData.likedSongs()
+            }
         }
     }
 }

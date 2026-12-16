@@ -380,6 +380,8 @@ struct NewUITrackRow: View {
     var isPlaying: Bool = false
     var showArtwork: Bool = true
     var removeAction: (() -> Void)? = nil
+    var removeIcon: String = "minus.circle"
+    var removeLabel: String = "Remove from playlist"
     let onTap: () -> Void
 
     @ObservedObject private var likeStore = LikeStore.shared
@@ -430,14 +432,14 @@ struct NewUITrackRow: View {
             }
             if let removeAction {
                 Button(role: .destructive, action: removeAction) {
-                    Image(systemName: "minus.circle")
+                    Image(systemName: removeIcon)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Mono.muted)
                         .frame(width: 30, height: 38)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Remove from playlist")
+                .accessibilityLabel(removeLabel)
             }
             Button {
                 Task { await likeStore.toggle(song: song) }
@@ -468,7 +470,7 @@ struct NewUITrackRow: View {
             }
             if let removeAction {
                 Button(role: .destructive, action: removeAction) {
-                    Label("Remove from Playlist", systemImage: "minus.circle")
+                    Label(removeLabel, systemImage: removeIcon)
                 }
             }
         }
