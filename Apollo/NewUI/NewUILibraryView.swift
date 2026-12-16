@@ -10,6 +10,9 @@ struct NewUILibraryView: View {
     @State private var artists: [ArtistEntity] = []
     @State private var playlists: [PlaylistEntity] = []
     @State private var isLoading = true
+    @State private var showNewPlaylistAlert = false
+    @State private var newPlaylistName = ""
+    @State private var actionError: String?
     @ObservedObject private var downloadManager = DownloadManager.shared
 
     var body: some View {
@@ -18,6 +21,13 @@ struct NewUILibraryView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header
                     filterBar
+                    if let actionError {
+                        Text(actionError)
+                            .mono(.bodySmall)
+                            .foregroundStyle(Mono.error)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 6)
+                    }
                     if isLoading {
                         NewUILoadingState()
                     } else {
@@ -40,15 +50,30 @@ struct NewUILibraryView: View {
             }
             .refreshable { await load() }
             .task { await load() }
+            .onReceive(NotificationCenter.default.publisher(for: NewUIData.playlistsChanged)) { _ in
+                Task { await load() }
+            }
+            .alert("New Playlist", isPresented: $showNewPlaylistAlert) {
+                TextField("Playlist name", text: $newPlaylistName)
+                Button("Cancel", role: .cancel) {}
+                Button("Create") {
+                    Task { await createPlaylist() }
+                }
+            }
         }
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: 0) {
             Text("Library")
                 .mono(.headlineLarge)
                 .foregroundStyle(Mono.text)
             Spacer()
+            NewUIIconButton(icon: "plus", size: 19) {
+                newPlaylistName = ""
+                showNewPlaylistAlert = true
+            }
+            .accessibilityLabel("New playlist")
             NewUIIconButton(icon: "gearshape", size: 19) {
                 path.append(.settings)
             }
@@ -244,6 +269,18 @@ struct NewUILibraryView: View {
             NewUIMediaCard(kind: .playlist, id: $0.id, title: $0.name,
                            subtitle: $0.remoteSongCount.map { newUIPlural($0, "song") },
                            artwork: $0.thumbnailUrl)
+        }
+    }
+
+    private func createPlaylist() async {
+        actionError = nil
+        do {
+            let playlist = try await NewUIData.createPlaylist(name: newPlaylistName)
+            await load()
+            filter = .playlists
+            path.append(.playlist(playlist.id))
+        } catch {
+            actionError = error.localizedDescription
         }
     }
 

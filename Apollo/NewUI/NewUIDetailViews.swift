@@ -221,9 +221,15 @@ struct NewUIPlaylistDetailView: View {
     let id: String
     let session: DeezerCatalogueScreenSession?
 
+    @Environment(\.dismiss) private var dismiss
     @State private var content: NewUIPlaylistContent?
     @State private var isLoading = true
     @State private var nowPlaying = NowPlaying.shared
+    @State private var showAddSongs = false
+    @State private var showRename = false
+    @State private var editedName = ""
+    @State private var showDelete = false
+    @State private var actionError: String?
 
     var body: some View {
         ScrollView {
@@ -242,6 +248,22 @@ struct NewUIPlaylistDetailView: View {
                             onShuffle: { NewUIData.playShuffled(content.songs, context: "Playlist shuffle") }
                         )
                     }
+                    if content.isEditable {
+                        HStack(spacing: 10) {
+                            NewUIPillButton(title: "Add songs", icon: "plus") {
+                                showAddSongs = true
+                            }
+                        }
+                        .padding(.top, content.songs.isEmpty ? 18 : 0)
+                        .padding(.bottom, 8)
+                    }
+                    if let actionError {
+                        Text(actionError)
+                            .mono(.bodySmall)
+                            .foregroundStyle(Mono.error)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 8)
+                    }
                     if let note = content.sourceNote {
                         Text(note)
                             .mono(.bodySmall)
@@ -250,7 +272,11 @@ struct NewUIPlaylistDetailView: View {
                             .padding(.bottom, 8)
                     }
                     if content.songs.isEmpty {
-                        NewUIMessageState(icon: "music.note.list", title: "Empty playlist", message: "There are no playable tracks here yet.")
+                        NewUIMessageState(
+                            icon: "music.note.list",
+                            title: "Empty playlist",
+                            message: content.isEditable ? "Add songs from your library or your installed add-ons." : "There are no playable tracks here yet."
+                        )
                     } else {
                         ForEach(Array(content.songs.enumerated()), id: \.offset) { index, song in
                             NewUITrackRow(
@@ -258,6 +284,9 @@ struct NewUIPlaylistDetailView: View {
                                 index: index,
                                 isCurrent: nowPlaying.videoId == song.videoId,
                                 isPlaying: nowPlaying.isPlaying,
+                                removeAction: content.isEditable ? {
+                                    Task { await remove(song) }
+                                } : nil,
                                 onTap: { NewUIData.play(content.songs, index: index, context: "Playlist") }
                             )
                         }
@@ -273,12 +302,87 @@ struct NewUIPlaylistDetailView: View {
         .navigationTitle("Playlist")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Mono.black, for: .navigationBar)
+        .toolbar {
+            if content?.isEditable == true {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            editedName = content?.title ?? ""
+                            showRename = true
+                        } label: {
+                            Label("Rename Playlist", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) {
+                            showDelete = true
+                        } label: {
+                            Label("Delete Playlist", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Playlist options")
+                }
+            }
+        }
         .task(id: id) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: NewUIData.playlistsChanged)) { _ in
+            Task { await load() }
+        }
+        .sheet(isPresented: $showAddSongs) {
+            NewUIAddSongsSheet(playlistId: id) {
+                Task { await load() }
+            }
+        }
+        .alert("Rename Playlist", isPresented: $showRename) {
+            TextField("Playlist name", text: $editedName)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                Task { await rename() }
+            }
+        }
+        .confirmationDialog("Delete playlist?", isPresented: $showDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                Task { await deletePlaylist() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes the playlist and its entries from this device.")
+        }
     }
 
     private func load() async {
-        isLoading = true
+        isLoading = content == nil
         content = await NewUIData.loadPlaylist(id: id, session: session)
         isLoading = false
+    }
+
+    private func remove(_ song: SongItem) async {
+        actionError = nil
+        do {
+            try await NewUIData.removeSong(songId: song.videoId, from: id)
+            await load()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func rename() async {
+        actionError = nil
+        do {
+            try await NewUIData.renamePlaylist(id: id, newName: editedName)
+            await load()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func deletePlaylist() async {
+        actionError = nil
+        do {
+            try await NewUIData.deletePlaylist(id: id)
+            dismiss()
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
 }

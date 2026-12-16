@@ -379,11 +379,17 @@ struct NewUITrackRow: View {
     var isCurrent: Bool = false
     var isPlaying: Bool = false
     var showArtwork: Bool = true
+    var removeAction: (() -> Void)? = nil
     let onTap: () -> Void
 
+    @ObservedObject private var likeStore = LikeStore.shared
+    @State private var showAddToPlaylist = false
+
+    private var liked: Bool { likeStore.isLiked(videoId: song.videoId) }
+
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
+        HStack(spacing: 10) {
+            Group {
                 if let index {
                     Group {
                         if isCurrent {
@@ -412,18 +418,62 @@ struct NewUITrackRow: View {
                         .foregroundStyle(Mono.muted)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 8)
-                if song.duration > 0 {
-                    Text(newUIFormatDuration(seconds: song.duration))
-                        .mono(.bodySmall)
-                        .foregroundStyle(Mono.faint)
-                        .monospacedDigit()
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            Spacer(minLength: 4)
+            if song.duration > 0 {
+                Text(newUIFormatDuration(seconds: song.duration))
+                    .mono(.bodySmall)
+                    .foregroundStyle(Mono.faint)
+                    .monospacedDigit()
+            }
+            if let removeAction {
+                Button(role: .destructive, action: removeAction) {
+                    Image(systemName: "minus.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Mono.muted)
+                        .frame(width: 30, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove from playlist")
+            }
+            Button {
+                Task { await likeStore.toggle(song: song) }
+            } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(liked ? Color(hex: 0xFF4D6D) : Mono.muted)
+                    .frame(width: 32, height: 38)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(liked ? "Remove from liked songs" : "Like song")
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button {
+                showAddToPlaylist = true
+            } label: {
+                Label("Add to Playlist", systemImage: "text.badge.plus")
+            }
+            Button {
+                Task { await likeStore.toggle(song: song) }
+            } label: {
+                Label(liked ? "Unlike" : "Like", systemImage: liked ? "heart.slash" : "heart")
+            }
+            if let removeAction {
+                Button(role: .destructive, action: removeAction) {
+                    Label("Remove from Playlist", systemImage: "minus.circle")
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle(scale: 0.985))
+        .sheet(isPresented: $showAddToPlaylist) {
+            NewUIAddToPlaylistSheet(song: song)
+        }
     }
 }

@@ -52,17 +52,19 @@ struct NewUIPlaylistContent: Sendable {
     var artwork: String?
     var songs: [SongItem]
     var sourceNote: String?
+    var isEditable: Bool = false
 }
 
 struct NewUISearchBundle: Sendable {
     var songs: [SongItem] = []
+    var externalSongs: [SongItem] = []
     var albums: [NewUIMediaCard] = []
     var artists: [NewUIMediaCard] = []
     var playlists: [NewUIMediaCard] = []
     var note: String?
 
     var isEmpty: Bool {
-        songs.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty
+        songs.isEmpty && externalSongs.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty
     }
 }
 
@@ -164,7 +166,7 @@ enum NewUIData {
     static func localPlaylistSongs(id: String) async -> [SongItem] {
         let maps = (try? await DatabaseService.shared.fetchAll(
             PlaylistSongMap.self,
-            sql: "SELECT * FROM playlist_song_map WHERE playlist_id = ? ORDER BY position ASC LIMIT 500",
+            sql: "SELECT * FROM playlist_song_map WHERE playlist_id = ? ORDER BY position ASC, id ASC LIMIT 500",
             arguments: [id]
         )) ?? []
         var songs: [SongItem] = []
@@ -262,7 +264,8 @@ enum NewUIData {
             subtitle: newUIPlural(songs.count, "song"),
             artwork: entity.thumbnailUrl,
             songs: songs,
-            sourceNote: id.hasPrefix("deezer:playlist:") ? "Catalogue unavailable · showing local library" : nil
+            sourceNote: id.hasPrefix("deezer:playlist:") ? "Catalogue unavailable · showing local library" : nil,
+            isEditable: entity.browseId == nil
         )
     }
 
@@ -274,5 +277,165 @@ enum NewUIData {
     static func playShuffled(_ songs: [SongItem], context: String) {
         guard !songs.isEmpty else { return }
         PlaybackQueue.playShuffled(songs, log: Log.player, context: context)
+    }
+
+    // MARK: - Playlists
+
+    static let playlistsChanged = Notification.Name("apollo.newui.playlistsChanged")
+
+    static func notifyPlaylistsChanged() {
+        NotificationCenter.default.post(name: playlistsChanged, object: nil)
+    }
+
+    static func createPlaylist(name: String) async throws -> PlaylistEntity {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw NewUIPlaylistError.emptyName }
+        let entity = PlaylistEntity(
+            id: UUID().uuidString,
+            browseId: nil,
+            name: title,
+            thumbnailUrl: nil,
+            isEditable: true,
+            bookmarkedAt: Date(),
+            remoteSongCount: 0
+        )
+        try await DatabaseService.shared.insert(entity)
+        notifyPlaylistsChanged()
+        return entity
+    }
+
+    static func addSong(_ song: SongItem, to playlistId: String) async throws {
+        let existing = try await DatabaseService.shared.fetchOne(SongEntity.self, key: song.videoId)
+        if existing == nil {
+            if DeezerPlaybackBoundary.reserves(song.videoId) || DeezerPlaybackBoundary.reserves(song.catalogID) {
+                throw NewUIPlaylistError.trackNotInLibrary
+            }
+            let artistName = song.artists.isEmpty
+                ? song.artistNamesDisplay
+                : song.artists.map(\.name).joined(separator: ", ")
+            let entity = SongEntity.merging(
+                existing: nil,
+                id: song.videoId,
+                title: song.title,
+                artistName: artistName,
+                albumName: song.album,
+                duration: song.duration,
+                thumbnailUrl: song.thumbnailUrl,
+                liked: false,
+                isExplicit: song.isExplicit
+            )
+            try await DatabaseService.shared.save(entity)
+        }
+        try await SyncBridge.mutations.addToPlaylist(playlistId: playlistId, songId: song.videoId)
+        notifyPlaylistsChanged()
+    }
+
+    static func removeSong(songId: String, from playlistId: String) async throws {
+        let maps = try await DatabaseService.shared.fetchAll(
+            PlaylistSongMap.self,
+            sql: "SELECT * FROM playlist_song_map WHERE playlist_id = ? AND song_id = ? LIMIT 1",
+            arguments: [playlistId, songId]
+        )
+        guard let map = maps.first else { return }
+        try await SyncBridge.mutations.removeFromPlaylist(
+            playlistId: playlistId,
+            songId: songId,
+            setVideoId: map.setVideoId ?? ""
+        )
+        notifyPlaylistsChanged()
+    }
+
+    static func renamePlaylist(id: String, newName: String) async throws {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw NewUIPlaylistError.emptyName }
+        try await SyncBridge.mutations.renamePlaylist(playlistId: id, newName: name)
+        notifyPlaylistsChanged()
+    }
+
+    static func deletePlaylist(id: String) async throws {
+        try await SyncBridge.mutations.deletePlaylist(playlistId: id)
+        notifyPlaylistsChanged()
+    }
+
+    static func playlistExists(id: String) async -> Bool {
+        (try? await DatabaseService.shared.fetchOne(PlaylistEntity.self, key: id)) != nil
+    }
+
+    // MARK: - External search (installed add-ons + free catalogues)
+
+    static func externalSongs(query: String) async -> [SongItem] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
+
+        var perIndex: [Int: [MusicCatalogTrack]] = [:]
+        await withTaskGroup(of: (Int, [MusicCatalogTrack]).self) { group in
+            for (index, installation) in installations.enumerated() {
+                group.addTask {
+                    guard let client = try? MusicAddonClient(installation: installation),
+                          let found = try? await client.search(term, limit: 10) else {
+                        return (index, [])
+                    }
+                    let tracks = found.map { item -> MusicCatalogTrack in
+                        var title = item.title
+                        var artist = item.artist ?? ""
+                        if artist.isEmpty, let separator = title.range(of: " - ") {
+                            artist = String(title[..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
+                            title = String(title[separator.upperBound...]).trimmingCharacters(in: .whitespaces)
+                        }
+                        let storage = AddonPlaybackID.encode(key: item.installationKey, type: item.type, id: item.id)
+                        let raw = String(storage.dropFirst(AddonPlaybackID.prefix.count))
+                        return MusicCatalogTrack(
+                            id: MusicCatalogID(source: .addon, rawValue: raw),
+                            title: title.isEmpty ? item.title : title,
+                            artist: artist,
+                            durationSeconds: item.durationSeconds ?? 0,
+                            artworkURL: item.poster,
+                            permalinkURL: nil,
+                            isStreamable: true,
+                            isrc: item.isrc
+                        )
+                    }
+                    return (index, tracks)
+                }
+            }
+            group.addTask {
+                let tracks = (try? await AudiusClient().searchTracks(query: term, limit: 10)) ?? []
+                return (100, tracks)
+            }
+            group.addTask {
+                let tracks = (try? await JioSaavnClient().search(query: term, limit: 10)) ?? []
+                return (101, tracks)
+            }
+            group.addTask {
+                let tracks = await QobuzCatalogService.shared.searchIfConfigured(query: term, limit: 10)
+                return (102, tracks)
+            }
+            for await (index, tracks) in group where !tracks.isEmpty {
+                perIndex[index] = tracks
+            }
+        }
+
+        var songs: [SongItem] = []
+        var seen = Set<String>()
+        for index in perIndex.keys.sorted() {
+            for track in perIndex[index] ?? [] {
+                let song = track.asQueueSong()
+                if seen.insert(song.videoId).inserted { songs.append(song) }
+            }
+        }
+        return Array(songs.prefix(40))
+    }
+}
+
+enum NewUIPlaylistError: LocalizedError {
+    case emptyName
+    case trackNotInLibrary
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyName: "Enter a playlist name."
+        case .trackNotInLibrary: "Save this track to your library before adding it to a playlist."
+        }
     }
 }

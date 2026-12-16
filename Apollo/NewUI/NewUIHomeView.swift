@@ -50,6 +50,9 @@ struct NewUIHomeView: View {
             }
             .refreshable { await load() }
             .task { await load() }
+            .onReceive(NotificationCenter.default.publisher(for: NewUIData.playlistsChanged)) { _ in
+                Task { await load() }
+            }
         }
     }
 

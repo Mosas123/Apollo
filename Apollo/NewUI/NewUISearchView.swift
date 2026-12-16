@@ -154,6 +154,14 @@ struct NewUISearchView: View {
                 })
             }
         }
+        if !bundle.externalSongs.isEmpty {
+            NewUISectionHeader(title: "From add-ons & open catalogues")
+            ForEach(Array(bundle.externalSongs.enumerated()), id: \.element.videoId) { index, song in
+                NewUITrackRow(song: song, index: nil, onTap: {
+                    NewUIData.play(bundle.externalSongs, index: index, context: "Search external")
+                })
+            }
+        }
         if !bundle.albums.isEmpty {
             NewUISectionHeader(title: "Albums")
             cardScroller(bundle.albums)
@@ -212,6 +220,8 @@ struct NewUISearchView: View {
             }
         }
 
+        let external = await NewUIData.externalSongs(query: text)
+
         var remoteAvailable = false
         if let deezerSession {
             do {
@@ -224,12 +234,21 @@ struct NewUISearchView: View {
             }
         }
 
+        let songIds = Set(merged.songs.map(\.videoId))
+        merged.externalSongs = external.filter { !songIds.contains($0.videoId) }
+
         guard text == submittedQuery, !Task.isCancelled else { return }
         bundle = merged
         if !remoteAvailable {
-            statusNote = merged.isEmpty
-                ? "The music catalogue is not available right now."
-                : "Showing results from your local library. The music catalogue is not available right now."
+            let hasFallback = !merged.songs.isEmpty || !merged.externalSongs.isEmpty
+                || !merged.albums.isEmpty || !merged.artists.isEmpty || !merged.playlists.isEmpty
+            if !hasFallback {
+                statusNote = "The music catalogue is not available right now."
+            } else if merged.externalSongs.isEmpty {
+                statusNote = "Showing results from your local library. The music catalogue is not available right now."
+            } else {
+                statusNote = "Showing results from your library and installed add-ons. The music catalogue is not available right now."
+            }
         }
         isSearching = false
     }
