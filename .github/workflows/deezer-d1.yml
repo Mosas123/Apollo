@@ -447,9 +447,10 @@ jobs:
           set -euo pipefail
           git show 623bbe0ce4a733926cf10ccc0bd16922cbe9867b:Apollo/Core/Metadata/TextMatch.swift > "$RUNNER_TEMP/TextMatch.swift"
           lab=scripts/deezer-d3-routing/pm01
-          swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library "$RUNNER_TEMP/TextMatch.swift" "$lab/EvidencePrototype.swift" "$lab/ContextualPrototype.swift" "$lab/PMReleaseGraphLab.swift" -o "$RUNNER_TEMP/pm04"
+          swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library "$RUNNER_TEMP/TextMatch.swift" "$lab/EvidencePrototype.swift" "$lab/ContextualPrototype.swift" "$lab/PMEvidenceDiscovery.swift" "$lab/PMReleaseGraphLab.swift" -o "$RUNNER_TEMP/pm04"
           "$RUNNER_TEMP/pm04"
       - name: Bounded public MusicBrainz API probe (two preselected releases only)
+        if: contains(github.event.head_commit.message, '[pm01b-live]')
         run: |
           set -euo pipefail
           base='https://musicbrainz.org/ws/2/release'

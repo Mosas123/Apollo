@@ -2,7 +2,7 @@ import Foundation
 
 // Isolated experiment: public release-track -> recording binding, not playback.
 // API response shape: /ws/2/release/{id}?inc=recordings+artist-credits+isrcs&fmt=json
-private struct MBRelease: Decodable {
+struct MBRelease: Decodable {
     let id, title: String
     let status: String?
     let media: [Medium]?
@@ -29,7 +29,7 @@ private struct MBRelease: Decodable {
     }
 }
 
-private struct ReleaseGraph {
+struct ReleaseGraph {
     let releases: [MBRelease]
     init(_ payloads: [(String,Data)]) throws {
         guard !payloads.isEmpty, payloads.count <= 6 else { throw Failure.invalidGraph }
@@ -115,7 +115,94 @@ private struct ReleaseGraph {
                           _ isrc:String? = nil,_ explicit:Bool? = nil,_ kind:String = "unknown") -> PMTrack {
         PMTrack(title:title,artists:artist,album:album,duration:duration,isrc:isrc,explicit:explicit,kind:kind)
     }
-    static func main() throws {
+
+    private static func search(_ hits:[(String,[(String,String)])],count:Int? = nil) throws -> Data {
+        try JSONSerialization.data(withJSONObject:[
+            "count":count ?? hits.count, "offset":0,
+            "recordings":hits.map { id,releases in
+                ["id":id,"releases":releases.map{["id":$0.0,"title":$0.1,"status":"Official"]}]
+            }
+        ])
+    }
+    private static func discoveryChecks() async throws {
+        let x = "30000000-0000-4000-8000-000000000001"
+        let y = "30000000-0000-4000-8000-000000000002"
+        let z = "30000000-0000-4000-8000-000000000003"
+        let s = t("Song (with Guest)",["Band","Guest"],"Original")
+        let c = t("Song",["Band"],"Collection")
+        let a = try release(r1,"Original",[track(x,"Song (with Guest)",["Band","Guest"],i1)])
+        let b = try release(r2,"Collection",[track(y,"Song",["Band"],i1)])
+        let qa = try search([(i1,[(r1,"Original")])])
+        let qb = try search([(i1,[(r2,"Collection")])])
+        let good = ["Original":qa,"Collection":qb,"/ws/2/release/"+r1:a,"/ws/2/release/"+r2:b]
+        var count = 0
+        func run(_ label:String,_ expected:String,_ fixtures:[String:Data],_ left:PMTrack,_ right:PMTrack,
+                 _ requests:Int) async {
+            let d = PMEvidenceDiscovery { url in
+                guard url.scheme == "https", url.host == "musicbrainz.org" else { throw FakeError.invalid }
+                if url.path == "/ws/2/recording" {
+                    let items = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems ?? []
+                    guard items.first(where:{$0.name == "limit"})?.value == "8",
+                          let query = items.first(where:{$0.name == "query"})?.value,
+                          query.contains("recording:"), query.contains("artistname:") else { throw FakeError.invalid }
+                    for name in ["Original","Collection"] where query.contains("release:\"\(name)\"") {
+                        if let value = fixtures[name] { return value }
+                    }
+                    throw FakeError.invalid
+                }
+                guard let value = fixtures[url.path] else { throw FakeError.invalid }
+                return value
+            }
+            let got = await d.compare(left,right)
+            let calls = await d.requestCount
+            precondition(got == expected && calls == requests,"\(label): \(got) requests=\(calls)")
+            let reused = await d.compare(left,right)
+            precondition(reused == "attempt_already_used","attempt reuse")
+            count += 1
+        }
+        let same = "shared_recording_in_discovered_graph", unknown = "unbound_or_ambiguous"
+        await run("two independent search results",same,good,s,c,4)
+        await run("same query and release cached",same,good,s,s,2)
+        var wrong = good
+        wrong["Collection"] = try search([(i2,[(r2,"Collection")])])
+        await run("search and release conflict","unavailable_or_invalid",wrong,s,c,4)
+        var distinct = wrong
+        distinct["/ws/2/release/"+r2] = try release(r2,"Collection",[track(y,"Song",["Band"],i2)])
+        await run("different bound IDs","different_recordings_in_discovered_graph",distinct,s,c,4)
+        var partial = good
+        partial["Original"] = try search([(i1,[(r1,"Original")])],count:9)
+        await run("truncated search page","budget_or_partial_results",partial,s,c,1)
+        var ambiguous = good
+        ambiguous["Collection"] = try search([(i1,[(r2,"Collection")]),(i2,[(r2,"Collection")])])
+        ambiguous["/ws/2/release/"+r2] = try release(r2,"Collection",[track(y,"Song",["Band"],i1),track(z,"Song",["Band"],i2)])
+        await run("ambiguous recording IDs",unknown,ambiguous,s,c,4)
+        var tooMany = good
+        tooMany["Original"] = try search([(i1,[(r1,"Original"),(r2,"Original"),("10000000-0000-4000-8000-000000000003","Original")])])
+        await run("release fanout bounded","budget_or_partial_results",tooMany,s,c,1)
+        var missing = good
+        missing["Original"] = try search([])
+        await run("no result","not_found",missing,s,c,1)
+        var malformed = good
+        malformed["Original"] = Data("{}".utf8)
+        await run("missing schema","unavailable_or_invalid",malformed,s,c,1)
+        var failed = good
+        failed.removeValue(forKey:"/ws/2/release/"+r1)
+        await run("transport failure","unavailable_or_invalid",failed,s,c,2)
+        await run("no album","not_found",good,t("Song",["Band"],nil),c,0)
+        await run("no timing","not_found",good,t("Song",["Band"],"Original",nil),c,0)
+        await run("video","type_conflict",good,s,t("Song",["Band"],"Collection",200,nil,nil,"video"),0)
+        await run("explicit conflict","explicit_conflict",good,t("Song",["Band"],"Original",200,nil,true),t("Song",["Band"],"Collection",200,nil,false),0)
+        await run("code conflict","code_conflict",good,t("Song",["Band"],"Original",200,code),t("Song",["Band"],"Collection",200,"USAAA2600002"),0)
+        let cancelled = PMEvidenceDiscovery { _ in throw CancellationError() }
+        let cancellation = await cancelled.compare(s,c)
+        let calls = await cancelled.requestCount
+        precondition(cancellation == "cancelled" && calls == 1)
+        count += 1
+        print("PM05_DISCOVERY_PASS checks=\(count) maxRequests=6 maxReleasesPerSide=2 network=false playback=false")
+    }
+    private enum FakeError: Error { case invalid }
+
+    static func main() async throws {
         if CommandLine.arguments.count == 3 {
             let a = "3b3a6630-91ef-4be8-9695-3bf8d3348fb8"
             let b = "529fea5d-60c9-4e54-af3a-87355c09f454"
@@ -168,5 +255,6 @@ private struct ReleaseGraph {
         do { _ = try ReleaseGraph([(r2,a)]); fatalError("wrong response ID") }
         catch ReleaseGraph.Failure.invalidGraph { n += 1 }
         print("PM04_RELEASE_GRAPH_PASS checks=\(n) playback=false noNetwork=true")
+        try await discoveryChecks()
     }
 }
