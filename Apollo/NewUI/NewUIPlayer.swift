@@ -73,12 +73,27 @@ struct NewUIMiniPlayer: View {
     }
 }
 
+private enum NewUIPlayerSheet: Identifiable {
+    case queue
+    case lyrics
+    case addToPlaylist(SongItem)
+
+    var id: String {
+        switch self {
+        case .queue: "queue"
+        case .lyrics: "lyrics"
+        case .addToPlaylist(let song): "playlist-\(song.videoId)"
+        }
+    }
+}
+
 struct NewUIFullPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var nowPlaying = NowPlaying.shared
     @State private var player = PlayerController.shared
     @ObservedObject private var likeStore = LikeStore.shared
-    @State private var showQueue = false
+    @ObservedObject private var downloadManager = DownloadManager.shared
+    @State private var activeSheet: NewUIPlayerSheet?
     @State private var isSeeking = false
     @State private var seekPosition: Double = 0
     @State private var dragOffset: CGFloat = 0
@@ -135,18 +150,24 @@ struct NewUIFullPlayerView: View {
                     }
                 }
         )
-        .sheet(isPresented: $showQueue) {
-            NewUIQueueSheet()
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .queue:
+                NewUIQueueSheet()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            case .lyrics:
+                NewUILyricsSheet()
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            case .addToPlaylist(let song):
+                NewUIAddToPlaylistSheet(song: song)
+            }
         }
     }
 
     private var topBar: some View {
-        HStack {
-            NewUIIconButton(icon: "chevron.down", size: 18) { dismiss() }
-                .accessibilityLabel("Close player")
-            Spacer()
+        ZStack {
             VStack(spacing: 2) {
                 Text("Now Playing")
                     .mono(.labelSmall)
@@ -157,26 +178,106 @@ struct NewUIFullPlayerView: View {
                         .foregroundStyle(Mono.faint)
                 }
             }
-            Spacer()
-            if let song {
-                Button {
-                    Task { await likeStore.toggle(song: song) }
+            HStack(spacing: 0) {
+                NewUIIconButton(icon: "chevron.down", size: 18) { dismiss() }
+                    .accessibilityLabel("Close player")
+                Spacer()
+                NewUIIconButton(icon: "list.bullet", size: 18) {
+                    activeSheet = .queue
+                }
+                .accessibilityLabel("Queue")
+                Menu {
+                    playerMenu
                 } label: {
-                    Image(systemName: likeStore.isLiked(videoId: song.videoId) ? "heart.fill" : "heart")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(likeStore.isLiked(videoId: song.videoId) ? Color(hex: 0xFF4D6D) : Mono.text)
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Mono.text)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(PressStyle(scale: 0.88))
-                .accessibilityLabel(likeStore.isLiked(videoId: song.videoId) ? "Remove from liked songs" : "Like song")
+                .accessibilityLabel("More options")
             }
-            NewUIIconButton(icon: "list.bullet", size: 18) {
-                showQueue = true
-            }
-            .accessibilityLabel("Queue")
         }
         .padding(.top, 8)
+    }
+
+    @ViewBuilder private var playerMenu: some View {
+        Button {
+            activeSheet = .lyrics
+        } label: {
+            Label("Lyrics", systemImage: "quote.bubble")
+        }
+        if let song {
+            Button {
+                insertNext(song)
+            } label: {
+                Label("Play Next", systemImage: "text.insert")
+            }
+            Button {
+                appendToQueue(song)
+            } label: {
+                Label("Add to Queue", systemImage: "list.bullet")
+            }
+            Button {
+                activeSheet = .addToPlaylist(song)
+            } label: {
+                Label("Add to Playlist", systemImage: "text.badge.plus")
+            }
+            Button {
+                PlaybackQueue.startRadio(for: song)
+            } label: {
+                Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
+            }
+            Divider()
+            downloadMenu(for: song)
+        }
+    }
+
+    @ViewBuilder private func downloadMenu(for song: SongItem) -> some View {
+        switch downloadManager.state(for: song.videoId) {
+        case .completed:
+            Button(role: .destructive) {
+                Task { await downloadManager.delete(videoId: song.videoId) }
+            } label: {
+                Label("Remove Download", systemImage: "checkmark.circle.fill")
+            }
+        case .downloading(let progress):
+            Button {
+            } label: {
+                Label("Downloading \(Int((progress * 100).rounded()))%", systemImage: "arrow.down.circle")
+            }
+            .disabled(true)
+        case .preparing:
+            Button {
+            } label: {
+                Label("Preparing download…", systemImage: "arrow.down.circle")
+            }
+            .disabled(true)
+        case .failed:
+            Button {
+                Task { await downloadManager.download(song: song) }
+            } label: {
+                Label("Retry Download", systemImage: "arrow.down.circle")
+            }
+        case .notStarted:
+            Button {
+                Task { await downloadManager.download(song: song) }
+            } label: {
+                Label("Download", systemImage: "arrow.down.circle")
+            }
+        }
+    }
+
+    private func insertNext(_ song: SongItem) {
+        let insertIndex = min(nowPlaying.queueIndex + 1, nowPlaying.queueSongs.count)
+        nowPlaying.queueSongs.insert(song, at: insertIndex)
+        nowPlaying.repairQueueIndex()
+        nowPlaying.persistQueueState()
+    }
+
+    private func appendToQueue(_ song: SongItem) {
+        nowPlaying.queueSongs.append(song)
+        nowPlaying.persistQueueState()
     }
 
     private var artwork: some View {
@@ -218,6 +319,19 @@ struct NewUIFullPlayerView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Mono.text.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+            }
+            if let song {
+                Button {
+                    Task { await likeStore.toggle(song: song) }
+                } label: {
+                    Image(systemName: likeStore.isLiked(videoId: song.videoId) ? "heart.fill" : "heart")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(likeStore.isLiked(videoId: song.videoId) ? Color(hex: 0xFF4D6D) : Mono.text)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(scale: 0.88))
+                .accessibilityLabel(likeStore.isLiked(videoId: song.videoId) ? "Remove from liked songs" : "Like song")
             }
         }
     }
