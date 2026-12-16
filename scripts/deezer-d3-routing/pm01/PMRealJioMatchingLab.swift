@@ -118,9 +118,66 @@ import Foundation
             }
         }
     }
+    // Retrieval experiment using independent terms; no active query changes.
+    static func queryStudy(_ dir:URL) async {
+        let samples: [(String,Int64,[String])] = [
+            ("dracula",3818963601,["base","guest"]),
+            ("fania",42192641,["title","vocalist"]),
+            ("celia",4762499,["title","reordered"])
+        ]
+        let encoder = JSONEncoder()
+        for (sample,id,variants) in samples {
+            guard let bytes = try? Data(contentsOf:dir.appendingPathComponent("deezer-\(id).json")),
+                  let detail = try? DeezerDetailParser.parse(DeezerTrackDetail.self,data:bytes,expectedID:id),
+                  let e = try? DeezerRecordingEvidence(detail:detail,expectedID:id),
+                  let duration = e.durationSeconds, let explicit = e.explicit,
+                  let album = e.album?.title else {
+                print("PM10_QUERY sample=\(sample) catalogue_unavailable"); continue
+            }
+            let selected = SongItem(videoId:e.catalogueID,title:e.matchingTitle,
+                artists:e.performers.map{YTArtist(name:$0.name,id:nil)},album:album,
+                duration:duration,isExplicit:explicit,musicVideoType:nil,catalogID:e.catalogueID,isrc:e.isrc)
+            if let data = try? encoder.encode(Array(DeezerCarrierHandoff.searchQueries(for:selected).prefix(2))),
+               let message = String(data:data,encoding:.utf8) {
+                print("PM10_ACTIVE_PLAN sample=\(sample) terms=\(message)")
+            }
+            for variant in variants {
+                let label = sample + "-" + variant
+                guard let data = try? Data(contentsOf:dir.appendingPathComponent("jio-\(label).json")) else {
+                    print("PM10_QUERY sample=\(label) unavailable"); continue
+                }
+                do {
+                    let candidates = try await carriers(data)
+                    var beforeCount = 0, afterCount = 0
+                    var reasons = [String:Int]()
+                    for (index,candidate) in candidates.enumerated() {
+                        let (before,after) = compare(selected,candidate)
+                        if before == "eligible" { beforeCount += 1 }
+                        if after == "eligible" { afterCount += 1 }
+                        reasons[after, default:0] += 1
+                        // Public bounded metadata only; no carrier IDs, URLs, or bodies.
+                        let row = RowResult(sample:label,index:index,before:before,after:after,
+                            title:safeString(candidate.title),
+                            artists:(candidate.jioMetadata?.atomicCredits ?? [candidate.artist]).map(safeString),
+                            album:candidate.jioMetadata?.album.map(safeString),
+                            duration:candidate.jioMetadata?.duration,codePresent:candidate.isrc != nil)
+                        if let encoded = try? encoder.encode(row), let message = String(data:encoded,encoding:.utf8) {
+                            print("PM10_ROW \(message)")
+                        }
+                    }
+                    let summary = reasons.keys.sorted().map{"\($0):\(reasons[$0,default:0])"}.joined(separator:",")
+                    print("PM10_QUERY sample=\(label) rows=\(candidates.count) beforeEligible=\(beforeCount) afterEligible=\(afterCount) reasons=\(summary) playback=false")
+                } catch {
+                    print("PM10_QUERY sample=\(label) invalid_metadata")
+                }
+            }
+        }
+    }
     static func main() async throws {
         try await offline()
-        if CommandLine.arguments.count == 2 {
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--query-study" {
+            await queryStudy(URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true))
+        } else if CommandLine.arguments.count == 2 {
             await live(URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true))
         }
     }
