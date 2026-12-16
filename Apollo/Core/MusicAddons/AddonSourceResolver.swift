@@ -75,7 +75,7 @@ enum AddonSourceResolver {
     private static func canonicalCreditCacheScope(_ criteria: Criteria) -> String {
         guard let artists = criteria.canonicalArtists else { return "" }
         // Length-prefixed components prevent joined-credit collisions.
-        return "|canonical-v3:" + artists.map { name in
+        return "|canonical-v4:" + artists.map { name in
             "\(name.utf8.count):\(name)"
         }.joined(separator: "|")
     }
@@ -83,17 +83,13 @@ enum AddonSourceResolver {
     /// Every addon entry point (search, album cache, lossless and AAC) must
     /// pass the same identity test before a URL or quality tier is considered.
     private static func canonicalRejection(_ track: AddonTrack, for criteria: Criteria) -> String? {
-        guard EclipseRecordingIdentity.allowsCandidate(wanted: criteria.isrc, candidate: track.isrc) else { return "isrc" }
         guard MusicVersionPolicy.isCompatible(candidateTitle: track.title, requestedExplicit: criteria.isExplicit) else { return "explicit" }
         guard let artists = criteria.canonicalArtists else { return "identity" }
-        let wantedCode = EclipseRecordingIdentity.normalizedISRC(criteria.isrc)
-        let foundCode = EclipseRecordingIdentity.normalizedISRC(track.isrc)
-        return TextMatch.catalogueCorroboratedAudioRejection(
-            wantedTitle: criteria.title, wantedArtists: artists,
-            wantedAlbum: criteria.album, wantedDuration: criteria.duration,
-            candidateTitle: track.title, candidateArtists: [track.artist ?? ""],
-            candidateAlbum: track.album, candidateDuration: track.durationSeconds,
-            confirmedSameCode: wantedCode != nil && wantedCode == foundCode)?.rawValue
+        return TextMatch.cataloguePlaybackRejection(
+            wantedTitle:criteria.title,wantedArtists:artists,wantedAlbum:criteria.album,
+            wantedDuration:criteria.duration,wantedISRC:criteria.isrc,candidateTitle:track.title,
+            candidateArtists:[track.artist ?? ""],candidateAlbum:track.album,
+            candidateDuration:track.durationSeconds,candidateISRC:track.isrc)
     }
 
     private static func verified(_ track: AddonTrack, for criteria: Criteria) -> Bool {
@@ -896,6 +892,12 @@ enum AddonSourceResolver {
     ) -> Int {
         // Larger than the sum of all other scoring terms; hard metadata
         // and actual stream quality gates still apply.
+        if criteria.canonicalArtists != nil {
+            return TextMatch.cataloguePlaybackRank(wantedTitle:criteria.title,wantedAlbum:criteria.album,
+                wantedDuration:criteria.duration,wantedISRC:criteria.isrc,candidateTitle:track.title,
+                candidateAlbum:track.album,candidateDuration:track.durationSeconds,candidateISRC:track.isrc)
+                + (preferAtmos && track.isAtmos ? 10 : 0) + (preferHiRes && track.isHiRes ? 8 : 0)
+        }
         var score = positiveISRC(track, wanted: criteria.isrc) ? 200 : 0
         if preferAtmos, track.isAtmos { score += 10 }
         if preferHiRes, track.isHiRes { score += 8 }

@@ -494,7 +494,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - name: Compare current metadata filters, import score and guarded score
+      - name: Compare current metadata filters, import score and centralized playback policy
         run: |
           set -euo pipefail
           lab=scripts/deezer-d3-routing/pm01

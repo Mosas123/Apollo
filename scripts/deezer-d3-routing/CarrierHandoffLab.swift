@@ -58,7 +58,7 @@ import Foundation
         uncredited.artists = [YTArtist(name:"Tame Impala",id:nil)]
         var guestMismatch = credited
         guestMismatch.artists = [YTArtist(name:"Tame Impala",id:nil),YTArtist(name:"Other",id:nil)]
-        var wrongRelease = credited; wrongRelease.album = "Unrelated compilation"
+        var otherRelease = credited; otherRelease.album = "Unrelated compilation"
         var wrongDuration = credited; wrongDuration.duration = 280
         var wrongVersion = credited; wrongVersion.title = "Dracula (Live)"
         var noTiming = credited; noTiming.duration = 0
@@ -75,13 +75,16 @@ import Foundation
         check("official title represented by structured guest credits and exact self-titled release alias",
               DeezerCarrierHandoff.matches(canonical,credited) && DeezerCarrierHandoff.matches(canonical,joined) &&
               DeezerCarrierHandoff.matches(canonical,promotional))
-        check("reject wrong guest, solo, duration, version, conflicting release and unknown timing",
-              [uncredited,guestMismatch,wrongRelease,wrongDuration,wrongVersion,noTiming,unexpectedGuest,wrongPromotional].allSatisfy {
+        check("reject wrong guest, solo, duration, version and unknown timing",
+              [uncredited,guestMismatch,wrongDuration,wrongVersion,noTiming,unexpectedGuest,wrongPromotional].allSatisfy {
                   !DeezerCarrierHandoff.matches(canonical,$0)
               } && !DeezerCarrierHandoff.matches(selectedSolo,credited))
+        check("same recording may appear on another release; album alone is not proof",
+              DeezerCarrierHandoff.matches(canonical,otherRelease) &&
+              !DeezerCarrierHandoff.matches(canonical,noTiming))
         check("diagnostic differentiates rejection stages",
               DeezerCarrierHandoff.rejection(canonical,uncredited) == "performer" &&
-              DeezerCarrierHandoff.rejection(canonical,wrongRelease) == "release" &&
+              DeezerCarrierHandoff.rejection(canonical,otherRelease) == nil &&
               DeezerCarrierHandoff.rejection(canonical,wrongDuration) == "duration" &&
               DeezerCarrierHandoff.rejection(canonical,wrongVersion) == "version")
         var sameTitleWrongGuest = feature

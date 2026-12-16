@@ -16,16 +16,11 @@ enum DeezerCarrierHandoff {
         guard candidate.isVideo != true,
               !MusicRecordingSelectionPolicy.isVideoRecording(candidate.musicVideoType) else { return "video" }
         guard MusicVersionPolicy.isCompatible(candidateTitle: candidate.title, requestedExplicit: selected.isExplicit) else { return "explicit" }
-        if let wanted = selected.isrc, let observed = candidate.isrc,
-           !wanted.isEmpty, !observed.isEmpty,
-           wanted.replacingOccurrences(of: "-", with: "").uppercased() != observed.replacingOccurrences(of: "-", with: "").uppercased() {
-            return "isrc"
-        }
-        return TextMatch.catalogueAudioRejection(
-            wantedTitle: selected.title, wantedArtists: selected.artists.map(\.name),
-            wantedAlbum: selected.album, wantedDuration: selected.duration,
-            candidateTitle: candidate.title, candidateArtists: candidate.artists.map(\.name),
-            candidateAlbum: candidate.album, candidateDuration: candidate.duration)?.rawValue
+        return TextMatch.cataloguePlaybackRejection(
+            wantedTitle:selected.title,wantedArtists:selected.artists.map(\.name),wantedAlbum:selected.album,
+            wantedDuration:selected.duration,wantedISRC:selected.isrc,candidateTitle:candidate.title,
+            candidateArtists:candidate.artists.map(\.name),candidateAlbum:candidate.album,
+            candidateDuration:candidate.duration,candidateISRC:candidate.isrc)
     }
 
     static func matches(_ selected: SongItem, _ candidate: SongItem) -> Bool {
@@ -48,33 +43,26 @@ enum DeezerCarrierHandoff {
         if let evidence, !evidence.conflicts.isEmpty { return "metadataConflict" }
         let title = TextMatch.decodeProviderEntities(candidate.title)
         guard MusicVersionPolicy.isCompatible(candidateTitle: title, requestedExplicit: selected.isExplicit) else { return "explicit" }
-        if let a = selected.isrc, let b = candidate.isrc, !a.isEmpty, !b.isEmpty,
-           a.replacingOccurrences(of: "-", with: "").uppercased() != b.replacingOccurrences(of: "-", with: "").uppercased() {
-            return "isrc"
-        }
-        return TextMatch.catalogueAudioRejection(
-            wantedTitle: selected.title, wantedArtists: selected.artists.map(\.name),
-            wantedAlbum: selected.album, wantedDuration: selected.duration,
-            candidateTitle: title, candidateArtists: (evidence?.atomicCredits ?? [candidate.artist]).map(TextMatch.decodeProviderEntities),
-            // Jio's catalogue often has no ISRC and a different release.
-            // Preserve the pre-PM08 positive timing requirement; an album
-            // alone must neither authorize a row nor veto the same recording.
-            // Use observed album only to rank already verified rows below.
-            candidateAlbum: nil, candidateDuration: evidence == nil ? candidate.durationSeconds : evidence?.duration,
-            candidateCreditsAreAtomic: evidence?.atomicCredits != nil)?.rawValue
+        return TextMatch.cataloguePlaybackRejection(
+            wantedTitle:selected.title,wantedArtists:selected.artists.map(\.name),wantedAlbum:selected.album,
+            wantedDuration:selected.duration,wantedISRC:selected.isrc,candidateTitle:title,
+            candidateArtists:(evidence?.atomicCredits ?? [candidate.artist]).map(TextMatch.decodeProviderEntities),
+            candidateAlbum:evidence?.album.map(TextMatch.decodeProviderEntities),
+            candidateDuration:evidence == nil ? candidate.durationSeconds : evidence?.duration,
+            candidateISRC:candidate.isrc,candidateCreditsAreAtomic:evidence?.atomicCredits != nil,requiresTiming:true)
     }
 
     /// Stable ordering of verified Jio candidates only. Strong code first,
     /// then matching album; absence or difference is not a recording veto.
     /// The caller retains its existing query and stream-attempt budgets.
     static func jioRankedCandidates(_ selected: SongItem, rows: [MusicCatalogTrack]) -> [MusicCatalogTrack] {
-        let wantedCode = selected.isrc.flatMap(DeezerExactCode.normalizedISRC)
-        let wantedAlbum = TextMatch.normalize(selected.album ?? "")
         func rank(_ candidate: MusicCatalogTrack) -> Int {
-            let code = candidate.isrc.flatMap(DeezerExactCode.normalizedISRC)
-            let album = TextMatch.normalize(candidate.jioMetadata?.album.map(TextMatch.decodeProviderEntities) ?? "")
-            return (wantedCode != nil && wantedCode == code ? 2 : 0)
-                + (!wantedAlbum.isEmpty && wantedAlbum == album ? 1 : 0)
+            TextMatch.cataloguePlaybackRank(wantedTitle:selected.title,wantedAlbum:selected.album,
+                wantedDuration:selected.duration,wantedISRC:selected.isrc,
+                candidateTitle:TextMatch.decodeProviderEntities(candidate.title),
+                candidateAlbum:candidate.jioMetadata?.album.map(TextMatch.decodeProviderEntities),
+                candidateDuration:candidate.jioMetadata == nil ? candidate.durationSeconds : candidate.jioMetadata?.duration,
+                candidateISRC:candidate.isrc)
         }
         return rows.enumerated().sorted { a, b in
             let x = rank(a.element), y = rank(b.element)
@@ -100,9 +88,19 @@ enum DeezerCarrierHandoff {
         var seen = Set<String>()
         // Provider order within each group; a second valid hit is a fallback,
         // not an error. Prefer explicitly identified album audio.
-        let ordered = rows.filter { $0.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" }
-            + rows.filter { $0.musicVideoType != "MUSIC_VIDEO_TYPE_ATV" }
-        return ordered.filter { matches(selected, $0) && seen.insert($0.videoId).inserted }
+        func rank(_ row: SongItem) -> Int {
+            TextMatch.cataloguePlaybackRank(wantedTitle:selected.title,wantedAlbum:selected.album,
+                wantedDuration:selected.duration,wantedISRC:selected.isrc,candidateTitle:row.title,
+                candidateAlbum:row.album,candidateDuration:row.duration,candidateISRC:row.isrc)
+        }
+        let ordered = rows.enumerated().filter { matches(selected,$0.element) }.sorted { a,b in
+            let atvA = a.element.musicVideoType == "MUSIC_VIDEO_TYPE_ATV"
+            let atvB = b.element.musicVideoType == "MUSIC_VIDEO_TYPE_ATV"
+            if atvA != atvB { return atvA }
+            let x = rank(a.element), y = rank(b.element)
+            return x == y ? a.offset < b.offset : x > y
+        }.map(\.element)
+        return ordered.filter { seen.insert($0.videoId).inserted }
     }
 
     static func audioURL(_ result: PlaybackResult) -> URL? {

@@ -541,11 +541,12 @@ extension TextMatch {
     static func catalogueCorroboratedAudioRejection(
         wantedTitle: String, wantedArtists: [String], wantedAlbum: String?, wantedDuration: Int?,
         candidateTitle: String, candidateArtists: [String], candidateAlbum: String?, candidateDuration: Int?,
-        confirmedSameCode: Bool
+        confirmedSameCode: Bool, candidateCreditsAreAtomic: Bool = false
     ) -> CatalogueMatchRejection? {
         let baseline = catalogueAudioRejection(
             wantedTitle:wantedTitle,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,wantedDuration:wantedDuration,
-            candidateTitle:candidateTitle,candidateArtists:candidateArtists,candidateAlbum:candidateAlbum,candidateDuration:candidateDuration)
+            candidateTitle:candidateTitle,candidateArtists:candidateArtists,candidateAlbum:candidateAlbum,candidateDuration:candidateDuration,
+            candidateCreditsAreAtomic:candidateCreditsAreAtomic)
         guard let baseline, confirmedSameCode,
               let w = wantedDuration, let c = candidateDuration,
               (1...86400).contains(w), (1...86400).contains(c), abs(w-c) <= 5 else { return baseline }
@@ -555,7 +556,8 @@ extension TextMatch {
         // release disagreement neutralized. No guessed code or artist aliases.
         func recheck(_ left:String,_ right:String) -> CatalogueMatchRejection? {
             catalogueAudioRejection(wantedTitle:left,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,wantedDuration:w,
-                candidateTitle:right,candidateArtists:candidateArtists,candidateAlbum:wantedAlbum,candidateDuration:c)
+                candidateTitle:right,candidateArtists:candidateArtists,candidateAlbum:wantedAlbum,candidateDuration:c,
+                candidateCreditsAreAtomic:candidateCreditsAreAtomic)
         }
         if baseline == .release { return recheck(wantedTitle,candidateTitle) }
 
@@ -596,6 +598,62 @@ extension TextMatch {
                versionMarkers(wantedTitle).isEmpty, recheck(wantedTitle,right) == nil { return nil }
         }
         return baseline
+    }
+
+    // Canonical playback identity, shared by provider adapters. The provider
+    // remains responsible for transport, media kind, explicit and quality gates.
+    static func cataloguePlaybackISRC(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let input = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard input.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let upper = input.uppercased()
+        guard upper.range(of:#"^(?:[A-Z]{2}[A-Z0-9]{3}[0-9]{7}|[A-Z]{2}-[A-Z0-9]{3}-[0-9]{2}-[0-9]{5})$"#,
+                          options:.regularExpression) != nil else { return nil }
+        return upper.replacingOccurrences(of:"-",with:"")
+    }
+
+    static func cataloguePlaybackRejection(
+        wantedTitle: String, wantedArtists: [String], wantedAlbum: String?, wantedDuration: Int?, wantedISRC: String?,
+        candidateTitle: String, candidateArtists: [String], candidateAlbum: String?, candidateDuration: Int?, candidateISRC: String?,
+        candidateCreditsAreAtomic: Bool = false, requiresTiming: Bool = false
+    ) -> String? {
+        let wCode = cataloguePlaybackISRC(wantedISRC), cCode = cataloguePlaybackISRC(candidateISRC)
+        if let wCode, let cCode, wCode != cCode { return "isrc" }
+        for duration in [wantedDuration,candidateDuration].compactMap({ $0 }) {
+            if duration < 0 || duration > 86400 { return "duration" }
+        }
+        let timed = (wantedDuration ?? 0) > 0 && (candidateDuration ?? 0) > 0
+        let sameCode = wCode != nil && wCode == cCode
+        // An observed release is a hint, not a mandatory identity attribute.
+        // With timing present, compare the recording, not its packaging.
+        // Without timing preserve the existing exact-release evidence path
+        // except for Jio, which has always required positive timing.
+        let reason = catalogueCorroboratedAudioRejection(
+            wantedTitle:wantedTitle,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,wantedDuration:wantedDuration,
+            candidateTitle:candidateTitle,candidateArtists:candidateArtists,
+            candidateAlbum:timed ? nil : candidateAlbum,candidateDuration:candidateDuration,
+            confirmedSameCode:sameCode,candidateCreditsAreAtomic:candidateCreditsAreAtomic)
+        if requiresTiming && !timed && reason == nil { return "missingEvidence" }
+        return reason?.rawValue
+    }
+
+    /// Rank independently accepted rows. No quality or transport preference
+    /// belongs here. Exact recording code dominates release/timing hints.
+    static func cataloguePlaybackRank(
+        wantedTitle: String, wantedAlbum: String?, wantedDuration: Int?, wantedISRC: String?,
+        candidateTitle: String, candidateAlbum: String?, candidateDuration: Int?, candidateISRC: String?
+    ) -> Int {
+        let code = cataloguePlaybackISRC(wantedISRC)
+        var rank = code != nil && code == cataloguePlaybackISRC(candidateISRC) ? 200 : 0
+        let title = normalize(wantedTitle)
+        if !title.isEmpty && title == normalize(candidateTitle) { rank += 60 }
+        if let w = wantedDuration, let c = candidateDuration, (1...86400).contains(w), (1...86400).contains(c) {
+            let difference = abs(w-c)
+            if difference <= 2 { rank += 25 } else if difference <= 6 { rank += 15 } else if difference <= 20 { rank += 5 }
+        }
+        let album = normalize(wantedAlbum ?? "")
+        if !album.isEmpty && album == normalize(candidateAlbum ?? "") { rank += 5 }
+        return rank
     }
 
     /// A carrier (a YouTube upload, say) may only stand in for a catalogue

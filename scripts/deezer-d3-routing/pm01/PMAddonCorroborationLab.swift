@@ -32,8 +32,8 @@ import Foundation
     static func controls() throws {
         let base = fixture("Track")
         try check(verdict(base,fixture("Track","Compilation")) == nil,"same code cross-release")
-        try check(verdict(base,fixture("Track","Compilation",nil)) == "release","missing code")
-        try check(verdict(base,fixture("Track","Compilation","invalid")) == "release","malformed code")
+        try check(verdict(base,fixture("Track","Compilation",nil)) == nil,"timing and identity without code")
+        try check(verdict(base,fixture("Track","Compilation","invalid")) == nil,"malformed code is not identity; timing and credits required")
         try check(verdict(base,fixture("Track","Compilation","USAAA2600002")) == "isrc","different code")
         try check(verdict(base,fixture("Track","Compilation","USAAA2600001",210)) != nil,"timing exceeds rescue")
         try check(verdict(base,fixture("Track","Compilation","USAAA2600001",nil)) != nil,"unknown timing")
@@ -68,9 +68,9 @@ import Foundation
             counts[row.truth] = stat
             if before == nil { try check(after == nil,"baseline regression \(row.id)") }
             if before != nil && after == nil {
-                try check(row.truth == "same","unexpected acceptance \(row.id)")
+                try check(row.truth != "different","new known wrong acceptance \(row.id)")
                 rescued.insert(row.id)
-                print("PM11_RESCUE id=\(row.id) old=\(before ?? "eligible") metadataSupported=true")
+                print("PM11_RESCUE id=\(row.id) old=\(before ?? "eligible") truth=\(row.truth)")
             }
         }
         try check(Set(["R01","R02","R12","R31","R32"]).isSubset(of:rescued),"real incident regression")

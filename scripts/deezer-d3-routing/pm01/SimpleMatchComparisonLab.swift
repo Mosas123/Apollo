@@ -37,6 +37,18 @@ struct SimpleMatchComparisonLab {
         case "BASELINE": return SimpleMatchExperiment.baseline(wanted,row,provider:provider)
         case "IMPORT_50_40_10": return SimpleMatchExperiment.reference(wanted,row)
         case "GUARDED_50_40_10": return SimpleMatchExperiment.guarded(wanted,row)
+        case "CENTRAL_PLAYBACK":
+            guard row.kind != "video" else { return nil }
+            if let x = wanted.explicit, let y = row.explicit, x != y { return nil }
+            if let x = wanted.explicit, !MusicVersionPolicy.isCompatible(candidateTitle:row.title,requestedExplicit:x) { return nil }
+            guard TextMatch.cataloguePlaybackRejection(
+                wantedTitle:wanted.title,wantedArtists:wanted.artists,wantedAlbum:wanted.album,
+                wantedDuration:wanted.duration,wantedISRC:wanted.isrc,candidateTitle:row.title,
+                candidateArtists:row.artists,candidateAlbum:row.album,candidateDuration:row.duration,
+                candidateISRC:row.isrc,requiresTiming:provider == "jio") == nil else { return nil }
+            return Double(TextMatch.cataloguePlaybackRank(wantedTitle:wanted.title,wantedAlbum:wanted.album,
+                wantedDuration:wanted.duration,wantedISRC:wanted.isrc,candidateTitle:row.title,
+                candidateAlbum:row.album,candidateDuration:row.duration,candidateISRC:row.isrc))
         case "STRICT_FIRST":
             if SimpleMatchExperiment.baseline(wanted,row,provider:provider) != nil { return 4 }
             guard let a = wanted.duration, let b = row.duration,
@@ -53,6 +65,12 @@ struct SimpleMatchComparisonLab {
             let baseline = value("BASELINE",p.source,p.candidate,provider) != nil
             let guarded = value("GUARDED_50_40_10",p.source,p.candidate,provider) != nil
             let strict = value("STRICT_FIRST",p.source,p.candidate,provider) != nil
+            let central = value("CENTRAL_PLAYBACK",p.source,p.candidate,provider) != nil
+            if baseline != central {
+                print("R5_CENTRAL_DRIFT dataset=\(label) id=\(p.id) truth=\(p.truth) baseline=\(baseline) central=\(central)")
+            }
+            precondition(p.truth != "same" || !baseline || central, "central lost known positive \(p.id)")
+            precondition(p.truth != "different" || !central || baseline, "central admitted new known negative \(p.id)")
             if baseline != guarded || baseline != strict {
                 print("R5_SIMPLE_DRIFT dataset=\(label) id=\(p.id) truth=\(p.truth) baseline=\(baseline) guarded=\(guarded) strictFirst=\(strict)")
             }
@@ -88,7 +106,7 @@ struct SimpleMatchComparisonLab {
             }
         }
         precondition(fixtures.count == 79)
-        let models = ["BASELINE","IMPORT_50_40_10","GUARDED_50_40_10","STRICT_FIRST"]
+        let models = ["BASELINE","IMPORT_50_40_10","GUARDED_50_40_10","STRICT_FIRST","CENTRAL_PLAYBACK"]
         count("fixtures",fixtures,models)
         count("captured",real,models)
         count("public",hold,models)
@@ -130,6 +148,18 @@ struct SimpleMatchComparisonLab {
         guard let h10 = hold.first(where:{$0.id == "H10"}), let h13 = hold.first(where:{$0.id == "H13"}) else { fatalError("missing holdout") }
         precondition(SimpleMatchExperiment.guarded(h10.source,h10.candidate) != nil, "corroborated missing guest")
         precondition(SimpleMatchExperiment.guarded(h13.source,h13.candidate) == nil, "conflicting ISRC")
-        print("R5_SIMPLE_MATCH_LAB_PASS comparison_only=true no_runtime_change=true")
+        // Same recording in a different release with no ISRC. Explicit
+        // collaboration and known contradictory ISRC still fail closed.
+        for provider in ["addon","jio","youtube"] {
+            for id in ["H01","H06","H14","H15"] {
+                guard let row = hold.first(where:{$0.id == id}) else { fatalError("missing release case") }
+                precondition(value("CENTRAL_PLAYBACK",row.source,row.candidate,provider) != nil, "cross-release \(provider) \(id)")
+            }
+            for id in ["H07","H08","H12","H13","H16"] {
+                guard let row = hold.first(where:{$0.id == id}) else { fatalError("missing negative case") }
+                precondition(value("CENTRAL_PLAYBACK",row.source,row.candidate,provider) == nil, "negative \(provider) \(id)")
+            }
+        }
+        print("R5_CENTRAL_MATCH_LAB_PASS corpus=130 providerReleaseControls=27 metadataOnly=true")
     }
 }

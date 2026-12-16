@@ -105,3 +105,12 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 ### PM-01B/R5 — experimento de matching sencillo autorizado (rama de diagnóstico)
 - #175 verde; fórmula pura descartada para reproducción por falsos positivos; protegida recupera 5 positivos netos globales, pero no mejora los 35 pares capturados y aumenta los desconocidos. No reemplazar matcher completo.
 - En curso: comparar fallback protegido solamente si no hay coincidencia de base, título normalizado idéntico, duración ±3 s; conservar candidatos y selección de referencia, informar ambigüedad y deriva. Laboratorio sin IPA ni activación de producción. Pendientes: evidencia exacta R4/#174, revisión de resultados, decisión de integración focalizada y validación física autorizada.
+
+### R5 centralizado — autorización 2026-12-16
+- [x] R5.1 Inventario de candidatos Eclipse/addons, JioSaavn y ApolloTube; mantener sus búsquedas intactas.
+- [x] R5.2 Decisión canónica de identidad y ranking compartida por los tres adaptadores reales.
+- [x] R5.3 Álbum como indicio, no veto con duración conocida; preservar versiones, créditos, código válido y seguridad de audio.
+- [x] R5.4 Sustituir decisiones/ranking duplicados de identidad en estos adaptadores; conservar calidad, disponibilidad, presupuestos y rutas legacy.
+- [ ] R5.5 CI de corpus de 130 pares + suites de adaptadores + compilación iOS sin IPA; revisar deriva y falsos positivos/negativos antes de prueba física.
+- [ ] Validación física autorizada posterior (Drácula, JACKBOYS 2019, salsa, Home, reproducción/precarga/descargas); no IPA en esta ronda.
+- R4 evidencia #174: Deezer usa IDs distintos 249619382 (2019) y 81764332 (2025). Resolver discografía por evidencia, no alias por nombre; fuera de esta revisión R5.
