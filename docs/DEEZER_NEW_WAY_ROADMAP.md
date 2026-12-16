@@ -149,3 +149,11 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - [ ] Preflight offline de rutas, fallos parciales, proyección, Radio V2, corpus/regresiones de audio; una IPA autorizada, un solo push al terminar.
 - [ ] Prueba real en iPhone: Dame Hombro, Kids, cambio de radio, cola inicial y refills; no confundir metadatos sugeridos con audio verificado.
 - ISRC exclusivamente en ranking sigue pendiente de una revisión independiente; no cambia en esta ronda Radio.
+
+### Radio exclusivamente Deezer — aislamiento temporal
+- [x] #186 cancelada por Mosa, cero artefactos. Sustituirla por una sola IPA de la rama de diagnóstico.
+- [x] Retirar ruta de co-listening YouTube de Radio, su llamada, control y cliente específico. ApolloTube como fuente de audio permanece intacto.
+- [x] Suspender ListenBrainz como fuente de candidatos; únicamente radio/top/related/álbum de Deezer. Mantener Radio V2, perfil de género/energía y memoria local, sin fuentes externas capaces de introducir canciones.
+- [x] Guardas canónicas de ID Deezer en builder y sesión; eliminar el fallback de búsquedas de canciones. Mantener historial para futura reintroducción autorizada.
+- [ ] Preflight de fuentes y controles de identidad, regresiones R5 y una IPA única.
+- [ ] Prueba física de la nueva Radio aislada; la recomendación de Deezer no constituye prueba de disponibilidad de audio.

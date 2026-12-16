@@ -428,12 +428,6 @@ final class SettingsStore: @unchecked Sendable {
         didSet { Self.defaults.set(autoplaySimilar, forKey: Keys.autoplaySimilar) }
     }
 
-    /// Song radios use YouTube Music's song radio as a co-listening signal
-    /// (names only; nothing plays from YouTube).
-    var radioYouTubeSignal: Bool {
-        didSet { Self.defaults.set(radioYouTubeSignal, forKey: Keys.radioYouTubeSignal) }
-    }
-
     /// Hidden technical screens (radio and brain diagnostics). Toggled by
     /// tapping the version in About seven times.
     var developerMode: Bool {
@@ -576,7 +570,6 @@ final class SettingsStore: @unchecked Sendable {
         static let audioNormalization = "settings.audioNormalization"
         static let gaplessPlayback = "settings.gaplessPlayback"
         static let autoplaySimilar = "settings.autoplaySimilar"
-        static let radioYouTubeSignal = "settings.radioYouTubeSignal"
         static let developerMode = "settings.developerMode"
         static let persistQueue = "settings.persistQueue"
         static let playerVolume = "settings.playerVolume"
@@ -713,7 +706,6 @@ final class SettingsStore: @unchecked Sendable {
         audioNormalization = Self.load(Keys.audioNormalization, default: false)
         gaplessPlayback = Self.load(Keys.gaplessPlayback, default: true)
         autoplaySimilar = Self.load(Keys.autoplaySimilar, default: true)
-        radioYouTubeSignal = Self.load(Keys.radioYouTubeSignal, default: true)
         developerMode = Self.load(Keys.developerMode, default: false)
         persistQueue = Self.load(Keys.persistQueue, default: false)
         playerVolume = Self.load(Keys.playerVolume, default: 1)

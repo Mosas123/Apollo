@@ -67,11 +67,6 @@ struct PlayerSettingsView: View {
             }
 
             Section {
-                SettingsToggleRow(
-                    "YouTube Music co-listening",
-                    icon: "dot.radiowaves.left.and.right",
-                    isOn: $settings.radioYouTubeSignal
-                )
                 if settings.developerMode {
                     NavigationLink {
                         RadioDiagnosticsView()
@@ -96,7 +91,7 @@ struct PlayerSettingsView: View {
                 Text("Radio")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Song radios learn which songs people play together on YouTube Music. Only song names are used; nothing plays from YouTube.")
+                    Text("Radio recommendations use the Deezer catalogue.")
                     Text("Radios also remember your likes and skips on this device, fading over a month.")
                 }
             }

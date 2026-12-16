@@ -1014,7 +1014,26 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecommendations.swift scripts/deezer-d5-screens/RecommendationsLab.swift -o "$RUNNER_TEMP/deezer-recommendations"
           "$RUNNER_TEMP/deezer-recommendations"
           bash scripts/test-radio-v2.sh
-          swiftc -frontend -parse -swift-version 6 Apollo/Radio/RadioPoolBuilder.swift Apollo/Radio/RadioSession.swift
+          python3 - <<'PY'
+          from pathlib import Path
+          files = [
+              "Apollo/Radio/RadioPoolBuilder.swift",
+              "Apollo/Radio/RadioSession.swift",
+              "Apollo/Settings/SettingsStore.swift",
+              "Apollo/Settings/PlayerSettingsView.swift",
+          ]
+          forbidden = ["RadioYouTubeSignal", "youTubeNeighbours", "startYouTubeSignal",
+                       "radioYouTubeSignal", "ListenBrainzClient", "listenBrainzNames"]
+          for name in files:
+              source = Path(name).read_text()
+              for symbol in forbidden:
+                  assert symbol not in source, (name, symbol)
+          assert not Path("Apollo/Radio/RadioYouTubeSignal.swift").exists()
+          for name in files[:2]:
+              assert "RadioKeys.isDeezerCandidate(song)" in Path(name).read_text(), name
+          print("RADIO_DEEZER_ONLY_INTEGRATION_PASS")
+          PY
+          swiftc -frontend -parse -swift-version 6 Apollo/Radio/RadioPoolBuilder.swift Apollo/Radio/RadioSession.swift Apollo/Settings/SettingsStore.swift Apollo/Settings/PlayerSettingsView.swift
       - name: Build one unsigned diagnostic IPA
         env:
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}

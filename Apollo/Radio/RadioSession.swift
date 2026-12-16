@@ -90,9 +90,6 @@ final class RadioSession {
     @ObservationIgnored private var seedEnergy: Double?
     /// The seed's own energy lookup finished (with or without an answer).
     @ObservationIgnored private var seedLookupDone = false
-    /// The main seed doesn't sound like its artist (a salsa song by a
-    /// reggaeton artist): its own YouTube mix may bring new artists.
-    @ObservationIgnored private var seedIsOutlier = false
     @ObservationIgnored private var energyByKey: [String: Double] = [:]
     @ObservationIgnored private var genreByKey: [String: String] = [:]
     @ObservationIgnored private var languageByKey: [String: String] = [:]
@@ -303,9 +300,8 @@ final class RadioSession {
         let allowExplicit = !ExplicitContentPolicy.hidesExplicit
         let builder = RadioPoolBuilder(seed: seed, allowExplicit: allowExplicit)
         self.builder = builder
-        let useYouTube = SettingsStore.shared.radioYouTubeSignal
         trace(
-            "RADIO_START seed=\(seed.title) extraSeeds=\(extraSeeds.count) "
+            "RADIO_START seed=\(seed.title) extraSeeds=\(extraSeeds.count) source=deezerOnly "
                 + "tuning=\(tuning.discovery.rawValue)/\(tuning.variety.rawValue)"
         )
 
@@ -356,9 +352,6 @@ final class RadioSession {
                 }
             }
             installQueue()
-            if useYouTube {
-                startYouTubeSignal(seed: seed, builder: builder)
-            }
             if advanceWhenReady {
                 let nowPlaying = NowPlaying.shared
                 if nowPlaying.hasNext {
@@ -456,7 +449,6 @@ final class RadioSession {
         }
         seedLookupDone = true
         if let main = profiles.first?.genre {
-            seedIsOutlier = main.outlier
             stats.seedGenreVotes = main.summary
                 + (main.outlier ? " (the song doesn't sound like its artist)" : "")
         }
@@ -525,7 +517,6 @@ final class RadioSession {
         notice = nil
         energyStatus = .measuring
         seedLookupDone = false
-        seedIsOutlier = false
         seed = nil
         builder = nil
         candidates.removeAll()
@@ -1253,6 +1244,7 @@ final class RadioSession {
         if let seed { titles.insert(RadioKeys.titleKey(seed)) }
         for candidate in pool.candidates where songs[candidate.key] == nil {
             guard let song = pool.songs[candidate.key],
+                  RadioKeys.isDeezerCandidate(song),
                   seed.map({ !RadioKeys.repeatsSeed(song,seed:$0) }) ?? true,
                   titles.insert(RadioKeys.titleKey(song)).inserted else { continue }
             candidates.append(candidate)
@@ -1260,66 +1252,6 @@ final class RadioSession {
             depthByKey[candidate.key] = depth
             songs[candidate.key] = song
         }
-        if !pool.coListenedKeys.isEmpty {
-            for index in candidates.indices where pool.coListenedKeys.contains(candidates[index].key) {
-                candidates[index].coListened = true
-            }
-        }
-    }
-
-    // MARK: - YouTube co-listening (names only)
-
-    /// Asks YouTube Music which songs its listeners play together with the
-    /// seed, then re-picks the upcoming songs once with that knowledge.
-    private func startYouTubeSignal(seed: SongItem, builder: RadioPoolBuilder) {
-        let session = generation
-        stats.youTube = .waiting
-        Task {
-            // Wait briefly for an available video identity.
-            var videoID: String?
-            for _ in 0..<12 {
-                guard session == generation, isActive else { return }
-                if let id = youTubeVideoID(for: seed) {
-                    videoID = id
-                    break
-                }
-                try? await Task.sleep(for: .seconds(1))
-            }
-            guard let videoID else {
-                stats.youTube = .noVideo
-                trace("RADIO_YOUTUBE skipped: the seed has no YouTube id")
-                return
-            }
-            // Whether the seed sounds like its artist is known from its genre
-            // lookup; give it a few seconds (MusicBrainz is slow).
-            for _ in 0..<16 where !seedLookupDone {
-                guard session == generation, isActive else { return }
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-            let opened = seedIsOutlier
-            let pool = await builder.youTubeNeighbours(videoID: videoID, allowNewArtists: opened)
-            guard session == generation, isActive else { return }
-            stats.youTube = .done(
-                matched: pool.coListenedKeys.count,
-                added: pool.candidates.count,
-                heldBack: pool.heldBackCoListened,
-                opened: opened
-            )
-            trace(
-                "RADIO_YOUTUBE marked=\(pool.coListenedKeys.count) added=\(pool.candidates.count) "
-                    + "heldBack=\(pool.heldBackCoListened) newArtists=\(opened)"
-            )
-            guard !pool.isEmpty || !pool.coListenedKeys.isEmpty else { return }
-            absorb(pool)
-            rebuildUpcoming()
-        }
-    }
-
-    private func youTubeVideoID(for seed: SongItem) -> String? {
-        if MusicPlaybackIdentity.isYouTube(seed.videoId) { return seed.videoId }
-        guard isCurrent(seed), let playing = NowPlaying.shared.videoId,
-              MusicPlaybackIdentity.isYouTube(playing) else { return nil }
-        return playing
     }
 
     private func isCurrent(_ seed: SongItem) -> Bool {

@@ -122,6 +122,15 @@ enum RadioVibePolicy {
 /// Radio is a discovery queue, not a search for alternative uploads of its
 /// seed. Inputs are the existing normalized titles/artist and title segments.
 enum RadioRecordingPolicy {
+    /// Only canonical Deezer identities may be added by a station. Manual
+    /// queue entries are not affected; audio carriers are chosen later.
+    static func isCanonicalDeezerTrack(catalogID: String?, videoID: String) -> Bool {
+        guard let catalogID, catalogID == videoID, catalogID.hasPrefix("deezer:track:") else { return false }
+        let raw = String(catalogID.dropFirst("deezer:track:".count))
+        guard let id = Int64(raw), id > 0 else { return false }
+        return String(id) == raw
+    }
+
     static func unrequestedUtilityTrack(title: String, seedTitle: String) -> Bool {
         let text = " " + title + " ", seed = " " + seedTitle + " "
         return [" type beat ", " karaoke "].contains { text.contains($0) && !seed.contains($0) }

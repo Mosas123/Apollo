@@ -75,7 +75,14 @@ struct RadioV2Checks {
         precondition(RadioRecordingPolicy.unrequestedUtilityTrack(title:"song karaoke version",seedTitle:"dame hombro"))
         precondition(!RadioRecordingPolicy.unrequestedUtilityTrack(title:"song karaoke version",seedTitle:"other karaoke song"))
         precondition(!RadioRecordingPolicy.unrequestedUtilityTrack(title:"alta gama remix",seedTitle:"dame hombro"))
-        print("RADIO_RECORDING_POLICY_PASS")
+        precondition(RadioRecordingPolicy.isCanonicalDeezerTrack(catalogID:"deezer:track:4336396762",videoID:"deezer:track:4336396762"))
+        precondition(!RadioRecordingPolicy.isCanonicalDeezerTrack(catalogID:nil,videoID:"abcdefghijk"))
+        precondition(!RadioRecordingPolicy.isCanonicalDeezerTrack(catalogID:"deezer:track:1",videoID:"abcdefghijk"))
+        precondition(!RadioRecordingPolicy.isCanonicalDeezerTrack(catalogID:"youtube:track:1",videoID:"youtube:track:1"))
+        precondition(!RadioRecordingPolicy.isCanonicalDeezerTrack(catalogID:"deezer:track:01",videoID:"deezer:track:01"))
+        precondition(!RadioRecordingPolicy.isCanonicalDeezerTrack(catalogID:"deezer:track:0",videoID:"deezer:track:0"))
+        precondition(!RadioRecordingPolicy.isCanonicalDeezerTrack(catalogID:"deezer:track:1",videoID:"deezer:track:2"))
+        print("RADIO_RECORDING_POLICY_PASS DEEZER_ONLY_IDENTITY_PASS")
     }
 
     /// 15 artists per ring, 12 tracks each: 540 candidates.
