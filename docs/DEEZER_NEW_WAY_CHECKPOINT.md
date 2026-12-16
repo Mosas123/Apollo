@@ -3,7 +3,10 @@ Base: e86ea446f801f5a1e7ab4af5fabf1676a127fd81 (fix/apollo-playback-stability-20
 Branch: deezer-new-way. Scope: Apollo iOS only.
 Goal: remove Spotify as a runtime music catalogue dependency, not merely hide it behind another forced session. Beta-first clean cutover: no permanent Spotify ID compatibility, alias migration or network fallback in the final music path.
 
-## CURRENT AUTHORITATIVE ROADMAP — 2026-12-15
+## CURRENT AUTHORITATIVE ROADMAP — 2026-12-16
+**Orden vigente:** seguir el bloque R1–R7 de [DEEZER_NEW_WAY_ROADMAP.md](DEEZER_NEW_WAY_ROADMAP.md#ronda-activa--estabilidad-e-identidad-musical-2026-12-16). R1 candidato #169 verde, validación física pendiente; siguiente completar cobertura de R1 y R2 coherencia selección/audio, luego R3 radio/deadlines, R4 artistas/discografía, R5 matching/handoff, R6 fallback/caché/precarga y R7 integración. El historial anterior se conserva como evidencia y QA de regresión; no es un orden operativo alternativo. Sólo planning en este cambio documental, no app/CI/IPA.
+
+## HISTORICAL ROADMAP — 2026-12-15
 **Read this first on every resumption:** [DEEZER_NEW_WAY_ROADMAP.md](DEEZER_NEW_WAY_ROADMAP.md). It supersedes all earlier task orders; the historical entries below are evidence only. #145 (850f2c31) SUCCESS: parser, GRDB persistence and iOS compile/link passed after the scope cleanup; #144 failure was corrected. Roadmap step 3 closed for the validated revision. Mosa authorized the normal IPA. Nightly #1142 stopped in a stale SponsorBlock preflight assertion before compilation/packaging; targeted test-only correction below. Nightly #1143 succeeded; physical iPhone QA reported six bugs. Mosa explicitly authorized investigation and the scoped fix round. See the QA-001–006 investigation below; fixes require CI and a subsequent single authorized physical-test IPA. Do not repeat completed labs, add manual source setup, modify engine/FFmpeg or introduce new features. Keep the previously approved one-time scoped music reset; physical behavior is not yet validated.
 
 ## D0 — inventory and evidence (offline PASS; browser evidence PASS; CI live BLOCKED)

@@ -8,7 +8,71 @@
 - Conservar las opciones de calidad existentes, CD/HiFi y Hi-Res separados, biblioteca y descargas. Podcasts: investigar proveedor por separado, sin añadirlo todavía.
 - No añadir configuraciones manuales de fuentes/audio, rutas paralelas, arquitectura experimental ni funciones no solicitadas.
 
-## Cierre
+## Ronda activa — estabilidad e identidad musical (2026-12-16)
+
+**Este bloque es el orden de trabajo vigente** tras la autorización de Mosa de aprovechar las prácticas de Monochrome y resolver los fallos físicos de #168. Sustituye el orden operativo anterior (que se conserva abajo como historial y criterios de cierre). Trabajar exclusivamente en `pm01b-diagnostics`; `deezer-new-way` y `main` permanecen intactas hasta revisión y autorización correspondientes. El backlog PM-01 post-merge sigue vigente para mejoras generales fuera de los defectos actuales; se autoriza aquí únicamente el matching y la identidad necesarios para resolver dichos defectos y validar la integración.
+
+Referencia arquitectónica: [Monochrome mobile, revisión aa49530](https://github.com/monochrome-music/mobile/tree/aa49530b0015c20bbb5e40cf898dddfa714aa53d). Adoptar principios probados, no su interfaz, servidor Conductor o motor AVQueuePlayer. El algoritmo público de importación de playlists no es el matching de audio del servidor; no conocemos los algoritmos internos ni está demostrado que Monochrome carezca de bugs.
+
+### Evidencia de partida
+- HOME-COLD-01: Kids no inicia desde Home; resolución cancelada antes de los proveedores.
+- HOME-SWITCH-02: pantalla Kids mientras continúa el audio de Dracula.
+- HOME-PICKS-03: taps en tres títulos de picks no llegan a QUEUE_START; Top Tracks funciona según usuario.
+- JACKBOYS-04: siete pistas del álbum sin audio; además se observa discografía fragmentada entre perfiles del catálogo. Separar problema de navegación/identidad de problema de audio.
+- RADIO-STALL-05: Te Están Buscando, 383.832 s de pared sin primer audio, dos resultados transport y stop tras tres fallos consecutivos; causa de la espera (deadline, ejecución/suspensión iOS, carrera de tasks) aún abierta.
+- RADIO-MATCH-06: seis pistas distintas fallidas de 16 posiciones (9 iniciadas, 1 cancelada por selección manual). Jio/Tube cero candidatos verificados para esos seis; addons verificaron filas de dos IDs sin primer audio. Captura diagnóstica de salsa sólo contiene Dracula, no explica rechazos de esas seis.
+- Baseline positiva: 8 pistas de radio llegaron a EOF, 4 transiciones gapless, 263 muestras de reloj sin saltos/gaps/no-unit-rate registrados. No sustituye prueba acústica. El motor no es objetivo de esta ronda.
+
+### R1 — Identidad canónica en toda la aplicación
+**Estado: candidato implementado; #169 SUCCESS, 21 controles offline; pendiente cobertura restante y prueba física.**
+- [x] Recuperar ID canónico desde keys Deezer válidas de SongEntity, Speed Dial, DownloadedTrackEntity; conservar guard estricto, sin inventar IDs/ISRC. Commit 0be92209.
+- [x] Validar proyección real extraída, cola, round-trip de pin y negativos en [#169](https://github.com/Mosas123/Apollo/actions/runs/49743848837).
+- [ ] Auditar puntos restantes Home/Top Tracks/picks/Search/Explore/Radio/Library/recientes/descargas/cola persistida y destinos de detalle. Conservar campos y claves que ya existan, no reconstruir evidencia a partir de texto plano; hidratar ID exacto cuando falten datos necesarios.
+- Referencia: [modelos de Monochrome](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/ios/Monochrome/Data/Models.swift) y [biblioteca](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/core/src/library.rs).
+- Criterio: el mismo track conserva ID válido desde cualquier entrada hasta la selección y el catálogo; taps legítimos crean queue/intent; IDs ambiguos y conflictos no se reproducen como otra canción. Cierre físico HOME-COLD-01 y HOME-PICKS-03.
+
+### R2 — Transición y coherencia audio/metadatos
+**Siguiente bloque.**
+- Auditar NowPlaying, PlaybackQueue, PlaybackManager y PlayerController: propiedad por generación/identidad, cancelación, pausa del audio anterior, publicación de título/cover/duración/progreso, reintento y resultados tardíos.
+- Separar selección solicitada de reproducción confirmada sin rediseñar UI. No mostrar Kids como sonando mientras continúa Dracula; si falla/cancela, restaurar estado coherente o mostrar la selección como no reproducida, sin audio anterior atribuido a ella.
+- Referencia: [PlayerEngine.swift de Monochrome](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/ios/Monochrome/Playback/PlayerEngine.swift#L328-L372), identidad de la instancia de cola y cancelación de preparación; adaptar al motor existente, no operar AVQueuePlayer.
+- Criterio: pruebas deterministas A→B, A→B→C, retroceso, cancelación vigente/obsoleta, fallo y retry, cold-start, seek y gapless. Cierre físico HOME-SWITCH-02.
+
+### R3 — Radio y resolución acotada (prioridad crítica)
+- Trazar deadlines de búsqueda/stream, concurrencia, foreground vs preload, cancelación, espera de transporte y comportamiento de iOS en background. Distinguir tiempo de pared de HTTP efectivamente activo; no afirmar aún causa de los 383 s.
+- Adoptar límites coherentes de resolución total y por proveedor a partir de la evidencia y reglas existentes; cancelar trabajo vencido/superado y no aceptar resultados tardíos. No bucles de reintento, no búsquedas descontroladas ni reducir matching para mantener la radio sonando.
+- En radio permitir recuperación acotada tras indisponibilidad comprobada; respetar pausa y selección manual y evitar saltar indefinidamente. Revisar qué ocurre al alcanzar el límite de fallos y cómo recuperar al volver a foreground. Preservar gapless y audio válido.
+- Referencia: [streams de Monochrome](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/core/src/streams.rs#L380-L456) (cache por identidad/calidad, caducidad, reintentos acotados y exclusión de proveedor fallido).
+- Criterio: simulaciones de proveedor lento, no responde, error transitorio, cancelación, deadline, cambio de app y cola agotada; captura física de radio en background sin espera indefinida ni stop inesperado por una carrera. Cerrar RADIO-STALL-05 sólo tras aclarar causa y reproducir/validar la recuperación.
+
+### R4 — Artistas, discografía y lanzamientos
+- Auditar DeezerDetailComposition, paginación, categorías álbum/EP/single/compilación, créditos múltiples y destinos desde canciones. Reutilizar datos exactos de catálogo y MusicBrainz como enriquecimiento corroborado cuando sea necesario; nunca fusionar homónimos por nombre solamente.
+- Separar identidad de artista, lanzamiento/edición y grabación. Reconciliar IDs de artista sólo con evidencia verificable, mantener IDs originales y ediciones distintas, sin reglas especiales para JACKBOYS.
+- Referencia: [catalog.rs](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/core/src/catalog.rs#L90-L148) y [pages.rs](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/core/src/pages.rs#L445-L480). El cliente organiza discografía y amplía pistas; parte de un backend unificado. No prueba de fusión automática robusta de artistas.
+- Criterio: JACKBOYS 2019 y JACKBOYS 2 localizables desde el artista correcto en sus respectivas categorías/ediciones; navegación coherente desde Search/Home/NowPlaying. Fixtures de homónimos, colaboraciones, perfiles con alias, compilaciones y paginación; no duplicación ni mezcla incorrecta.
+
+### R5 — Matching y handoff de audio (JACKBOYS y salsa)
+- Recopilar evidencia específica de las siete pistas JACKBOYS y seis salsa, incluidas respuestas de metadatos acotadas/sanitizadas, resultado de verificación, disponibilidad del carrier y etapa de entrega al reproductor. La captura actual sólo cubre Dracula en esa sesión; extender selección diagnóstica limitada sin registrar URLs, tokens o audio. No repetir PM04–PM13 ya validados salvo regresión pertinente.
+- Distinguir recuperación de candidatos, compatibilidad de grabación, edición y disponibilidad real del stream. Usar ISRC corroborado, todos los créditos, título, duración, versiones y contexto de álbum; distinguir ausencia de evidencia de contradicción. No aceptar remixes, covers, clean/live incorrectos ni una falsa equivalencia por nombre.
+- Referencia: [playlist_io.rs](https://github.com/monochrome-music/mobile/blob/aa49530b0015c20bbb5e40cf898dddfa714aa53d/core/src/playlist_io.rs#L380-L512) normalización, señales múltiples, enriquecimiento; no copiar 50/40/10 ni ISRC absoluto de importación como policy de playback.
+- Identificar por qué los addons devuelven `verified` sin llegar al audio; corregir únicamente defecto demostrado, no asumir inexistencia de audio ni forzar fuente arbitraria. Mantener tres proveedores existentes y metadatos Deezer.
+- Criterio: corpus real y negativos de grabaciones distintas, replays de IDs afectados, trazas de resultado por etapa y prueba física de cada caso. Si ninguna fuente legítima está disponible, fallo claro y recuperación controlada (no inventar audio). Cerrar JACKBOYS-04 y RADIO-MATCH-06 con evidencia, no mera CI verde.
+
+### R6 — Fallbacks, caché y precarga
+- Validar la política vigente: Lossless (CD/HiFi; Hi-Res separado según configuración) → AAC 320 → mejor calidad disponible permitida; no tratar calidades como equivalentes ni ocultar calidad real. High debe utilizar sus reglas existentes. No cambiar configuración de usuario, descargas ni proveedor.
+- Auditar caché por ID/versión/calidad, TTL/caducidad de carrier, negativos vs fallos transitorios, deduplicación de trabajo, promoción de preload a foreground y aislamiento de generaciones. Evitar carreras de cancelación, duplicación de requests y reutilización de resultados incorrectos.
+- Referencia: streams.rs y PlayerEngine.swift de Monochrome, conservación de identidad/cache y guard de selección para precarga. No introducir servidor, capa paralela ni cambios al motor/gapless.
+- Criterio: regresiones actuales de calidad y fallback; fixtures de fuente rechazada, siguiente calidad, expiración, cancelación, preload→play y descarga, sin aumentar el presupuesto de búsquedas sin evidencia.
+
+### R7 — Validación integral y cierre
+- Cada bloque corre sólo CI relevante/fixtures que cubren el código real; no repetir laboratorios cerrados sin razón. Actualizar checkpoint al cerrar cada bloque; no considerar los bugs cerrados hasta prueba física.
+- Una revisión consolidada, una compilación/enlace iOS sin IPA, verificar no regresiones anteriores QA-001–007 y PM-01B, no tocar ApoloEngine/ApoloFF.
+- Una sola IPA cuando Mosa la autorice expresamente. Pruebas iPhone: todas las entradas, transición Dracula/Kids, JACKBOYS 7 pistas y ambos lanzamientos, radio salsa prolongada en background, saltos/retrocesos, calidad/fallback, gapless, descargas y biblioteca, exportar logs. Medir tiempo a primer audio (incluyendo percentiles cuando haya suficientes muestras), errores de resolución, fuentes verificadas vs audio iniciado y recuperación. Si algún caso no es reproducible, documentar qué falta, sin declarar éxito.
+- Si hay regresiones, corregir únicamente confirmadas, consolidar y solicitar autorización antes de otra IPA. Merge a producción/main sólo con autorización y QA cerrada.
+
+**Restricciones:** no rediseño visual, nuevas fuentes, nueva configuración, servicios externos, permisos/bypass, refactor amplio, modificaciones de engine/FFmpeg ni otra IPA sin autorización. Preferir cambios pequeños en rutas existentes y un solo modelo lógico de identidad, no construir sistemas redundantes.
+
+## Cierre — historial anterior a la ronda activa
 1. **Integración del catálogo:** UI nativa, catálogo e identidad canónica ya desarrollados. #120/#122 validaron builds previos; #123–#142 son evidencia histórica, no validación de esta limpieza.
 2. **Simplificación solicitada:** retirada de configuración manual, handoff propietario/aislado, transferencia previa completa como requisito, resolutores duplicados y build especial. La canción de Deezer conserva su ID y pasa por los resolutores y reproductor existentes.
 3. **Validación — COMPLETA:** [#145 SUCCESS](https://github.com/Mosas123/Apollo/actions/runs/49638355596), commit `850f2c31`: parser/auditorías, matching/identidad/calidad y persistencia GRDB en verde; compilación/enlace iOS sin IPA en verde. #144 falló por entradas obsoletas del laboratorio; corregido en #145. No repetir compilaciones ni laboratorios completados.
