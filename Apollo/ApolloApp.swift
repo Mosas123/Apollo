@@ -72,7 +72,7 @@ struct ApolloApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(deezerSession:deezerSession)
+            NewUIRootView(deezerSession: deezerSession)
                 .preferredColorScheme(settings.preferredColorScheme)
                 .tint(settings.accentColor)
                 .environment(settings)
