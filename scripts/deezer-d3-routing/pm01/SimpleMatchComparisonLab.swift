@@ -1,0 +1,110 @@
+import Foundation
+
+private struct Candidate: Decodable {
+    let track: SimpleMatchTrack
+    let truth: String
+}
+private struct Scenario: Decodable {
+    let id: String
+    let source: SimpleMatchTrack
+    let candidates: [Candidate]
+}
+private struct Pair: Decodable {
+    let id: String
+    let provider: String?
+    let source, candidate: SimpleMatchTrack
+    let truth: String
+}
+private struct Tally {
+    var accepted = [String:Int]()
+    var rejected = [String:Int]()
+    mutating func add(_ truth:String, _ yes:Bool) {
+        if yes { accepted[truth, default:0] += 1 }
+        else { rejected[truth, default:0] += 1 }
+    }
+    var report:String {
+        ["same","different","unknown"].map { key in
+            "\(key)Accepted=\(accepted[key,default:0]) \(key)Rejected=\(rejected[key,default:0])"
+        }.joined(separator:" ")
+    }
+}
+
+@main
+struct SimpleMatchComparisonLab {
+    private static func value(_ model:String, _ wanted:SimpleMatchTrack,
+                              _ row:SimpleMatchTrack, _ provider:String) -> Double? {
+        switch model {
+        case "BASELINE": return SimpleMatchExperiment.baseline(wanted,row,provider:provider)
+        case "IMPORT_50_40_10": return SimpleMatchExperiment.reference(wanted,row)
+        case "GUARDED_50_40_10": return SimpleMatchExperiment.guarded(wanted,row)
+        default: fatalError("unknown model")
+        }
+    }
+    private static func count(_ label:String, _ pairs:[Pair], _ models:[String]) {
+        for model in models {
+            var m = Tally()
+            for p in pairs {
+                let result = value(model,p.source,p.candidate,p.provider ?? "addon")
+                m.add(p.truth,result != nil)
+                if result != nil && p.truth == "different" {
+                    print("R5_SIMPLE_FALSE_POSITIVE dataset=\(label) model=\(model) id=\(p.id)")
+                }
+                if model == "GUARDED_50_40_10", result != nil, p.truth == "same",
+                   value("BASELINE",p.source,p.candidate,p.provider ?? "addon") == nil {
+                    print("R5_SIMPLE_RECOVERED dataset=\(label) id=\(p.id)")
+                }
+            }
+            print("R5_SIMPLE_METRICS dataset=\(label) model=\(model) \(m.report)")
+        }
+    }
+    static func main() throws {
+        precondition(CommandLine.arguments.count == 4)
+        let decoder = JSONDecoder()
+        let scenarios = try decoder.decode([Scenario].self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1])))
+        let real = try decoder.decode([Pair].self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2])))
+        let hold = try decoder.decode([Pair].self,from:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[3])))
+        precondition(scenarios.count == 53 && real.count == 35 && hold.count == 16)
+        let fixtures = scenarios.flatMap { scenario in
+            scenario.candidates.enumerated().map { i, c in
+                Pair(id:"\(scenario.id):\(i)",provider:nil,source:scenario.source,candidate:c.track,truth:c.truth)
+            }
+        }
+        precondition(fixtures.count == 79)
+        let models = ["BASELINE","IMPORT_50_40_10","GUARDED_50_40_10"]
+        count("fixtures",fixtures,models)
+        count("captured",real,models)
+        count("public",hold,models)
+
+        for model in models {
+            var outcome = [String:Int]()
+            for scenario in scenarios {
+                let valid = scenario.candidates.compactMap { c -> (Candidate,Double)? in
+                    guard let v = value(model,scenario.source,c.track,"addon") else { return nil }
+                    return (c,v)
+                }.sorted { $0.1 > $1.1 }
+                if let first = valid.first {
+                    // Scores equal within epsilon are ambiguous, not a reason
+                    // to autoplay the arbitrary first row for guarded method.
+                    if model == "GUARDED_50_40_10", valid.count > 1, abs(first.1-valid[1].1) < 0.000001 {
+                        outcome["tieAbstain",default:0] += 1
+                    } else {
+                        outcome[first.0.truth,default:0] += 1
+                    }
+                } else { outcome["noCandidate",default:0] += 1 }
+            }
+            print("R5_SIMPLE_SELECTION model=\(model) same=\(outcome["same",default:0]) different=\(outcome["different",default:0]) unknown=\(outcome["unknown",default:0]) ties=\(outcome["tieAbstain",default:0]) none=\(outcome["noCandidate",default:0])")
+        }
+
+        // Controls must not be weakened simply to improve the match rate.
+        for id in ["same-isrc-other-artist","different-isrc","duration-18s","version-live","version-karaoke","version-instrumental","video","explicit-vs-clean","remaster-required","dracula-structured"] {
+            guard let sc = scenarios.first(where:{$0.id == id}) else { fatalError("missing case \(id)") }
+            precondition(sc.candidates.filter{$0.truth == "different"}.allSatisfy {
+                SimpleMatchExperiment.guarded(sc.source,$0.track) == nil
+            }, "guard regression \(id)")
+        }
+        guard let h10 = hold.first(where:{$0.id == "H10"}), let h13 = hold.first(where:{$0.id == "H13"}) else { fatalError("missing holdout") }
+        precondition(SimpleMatchExperiment.guarded(h10.source,h10.candidate) != nil, "corroborated missing guest")
+        precondition(SimpleMatchExperiment.guarded(h13.source,h13.candidate) == nil, "conflicting ISRC")
+        print("R5_SIMPLE_MATCH_LAB_PASS comparison_only=true no_runtime_change=true")
+    }
+}
