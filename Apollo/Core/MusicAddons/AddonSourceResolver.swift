@@ -75,7 +75,7 @@ enum AddonSourceResolver {
     private static func canonicalCreditCacheScope(_ criteria: Criteria) -> String {
         guard let artists = criteria.canonicalArtists else { return "" }
         // Length-prefixed components prevent joined-credit collisions.
-        return "|canonical-v2:" + artists.map { name in
+        return "|canonical-v3:" + artists.map { name in
             "\(name.utf8.count):\(name)"
         }.joined(separator: "|")
     }
@@ -86,11 +86,14 @@ enum AddonSourceResolver {
         guard EclipseRecordingIdentity.allowsCandidate(wanted: criteria.isrc, candidate: track.isrc) else { return "isrc" }
         guard MusicVersionPolicy.isCompatible(candidateTitle: track.title, requestedExplicit: criteria.isExplicit) else { return "explicit" }
         guard let artists = criteria.canonicalArtists else { return "identity" }
-        return TextMatch.catalogueAudioRejection(
+        let wantedCode = EclipseRecordingIdentity.normalizedISRC(criteria.isrc)
+        let foundCode = EclipseRecordingIdentity.normalizedISRC(track.isrc)
+        return TextMatch.catalogueCorroboratedAudioRejection(
             wantedTitle: criteria.title, wantedArtists: artists,
             wantedAlbum: criteria.album, wantedDuration: criteria.duration,
             candidateTitle: track.title, candidateArtists: [track.artist ?? ""],
-            candidateAlbum: track.album, candidateDuration: track.durationSeconds)?.rawValue
+            candidateAlbum: track.album, candidateDuration: track.durationSeconds,
+            confirmedSameCode: wantedCode != nil && wantedCode == foundCode)?.rawValue
     }
 
     private static func verified(_ track: AddonTrack, for criteria: Criteria) -> Bool {

@@ -536,6 +536,68 @@ extension TextMatch {
         return timingKnown || exactRelease ? nil : .missingEvidence
     }
 
+    /// Matching code is corroboration, never a substitute for independent title,
+    /// performer, version and timing evidence. Used only by canonical addon lookup.
+    static func catalogueCorroboratedAudioRejection(
+        wantedTitle: String, wantedArtists: [String], wantedAlbum: String?, wantedDuration: Int?,
+        candidateTitle: String, candidateArtists: [String], candidateAlbum: String?, candidateDuration: Int?,
+        confirmedSameCode: Bool
+    ) -> CatalogueMatchRejection? {
+        let baseline = catalogueAudioRejection(
+            wantedTitle:wantedTitle,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,wantedDuration:wantedDuration,
+            candidateTitle:candidateTitle,candidateArtists:candidateArtists,candidateAlbum:candidateAlbum,candidateDuration:candidateDuration)
+        guard let baseline, confirmedSameCode,
+              let w = wantedDuration, let c = candidateDuration,
+              (1...86400).contains(w), (1...86400).contains(c), abs(w-c) <= 5 else { return baseline }
+
+        // Release is not recording identity. For a positively corroborated
+        // recording, recheck ALL title, credits, versions and timing with
+        // release disagreement neutralized. No guessed code or artist aliases.
+        func recheck(_ left:String,_ right:String) -> CatalogueMatchRejection? {
+            catalogueAudioRejection(wantedTitle:left,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,wantedDuration:w,
+                candidateTitle:right,candidateArtists:candidateArtists,candidateAlbum:wantedAlbum,candidateDuration:c)
+        }
+        if baseline == .release { return recheck(wantedTitle,candidateTitle) }
+
+        func key(_ value:String) -> String {
+            value.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+                .replacingOccurrences(of:#"\s+"#,with:" ",options:.regularExpression)
+                .trimmingCharacters(in:.whitespacesAndNewlines)
+        }
+        func conjunction(_ value:String) -> String? {
+            guard value.range(of:#"[\[\]()]"#,options:.regularExpression) == nil,
+                  versionMarkers(value).isEmpty else { return nil }
+            let replaced = value.replacingOccurrences(of:#"\s+\+\s+"#,with:" and ",options:.regularExpression)
+            return replaced == value ? nil : replaced
+        }
+        // Only a literal standalone + versus an otherwise identical "and".
+        // C++, A+B and arbitrary punctuation substitutions remain distinct.
+        if baseline == .title {
+            if let left = conjunction(wantedTitle), key(left) == key(candidateTitle),
+               versionMarkers(candidateTitle).isEmpty, recheck(left,candidateTitle) == nil { return nil }
+            if let right = conjunction(candidateTitle), key(right) == key(wantedTitle),
+               versionMarkers(wantedTitle).isEmpty, recheck(wantedTitle,right) == nil { return nil }
+        }
+
+        // Only the generic explicit "(Original Mix)" label may be omitted,
+        // not a named remix, extended/radio edit, live or other version.
+        func originalBase(_ value:String) -> String? {
+            let suffix = #"(?i)\s+\(original mix\)\s*$"#
+            guard let range = value.range(of:suffix,options:.regularExpression) else { return nil }
+            let base = String(value[..<range.lowerBound])
+            guard !base.isEmpty, versionMarkers(base).isEmpty,
+                  base.range(of:#"[\[\]()]"#,options:.regularExpression) == nil else { return nil }
+            return base
+        }
+        if baseline == .version {
+            if let left = originalBase(wantedTitle), key(left) == key(candidateTitle),
+               versionMarkers(candidateTitle).isEmpty, recheck(left,candidateTitle) == nil { return nil }
+            if let right = originalBase(candidateTitle), key(right) == key(wantedTitle),
+               versionMarkers(wantedTitle).isEmpty, recheck(wantedTitle,right) == nil { return nil }
+        }
+        return baseline
+    }
+
     /// A carrier (a YouTube upload, say) may only stand in for a catalogue
     /// track when they share a performer. Every credited act counts on both
     /// sides ("Quevedo, Linton" vs "Quevedo - Topic"); the same title by

@@ -698,6 +698,42 @@ jobs:
           jio celia-reordered 'La Negra Tiene Tumbao Celia Cruz'
           "$RUNNER_TEMP/pm09" --query-study "$dir"
 
+  pm11-addon-corroboration:
+    name: PM-11 corroborated addon recording variants (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm11-addon]')
+    runs-on: macos-15
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Replay actual addon identity predicate before and after
+        run: |
+          set -euo pipefail
+          source=Apollo/Core/MusicAddons/AddonSourceResolver.swift
+          client=Apollo/Core/MusicAddons/MusicAddonClient.swift
+          git show 826be6d3ade0a55db559b0ae35edeefa45faa0dc:"$source" > "$RUNNER_TEMP/AddonBaseline.swift"
+          {
+            printf 'import Foundation\nenum AddonSourceResolver {\n'
+            sed -n '/^    private struct Criteria: Sendable {/,/^    }$/p' "$source" | sed 's/private struct Criteria/struct Criteria/'
+            sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$source" | sed 's/private static func/static func/'
+            sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$RUNNER_TEMP/AddonBaseline.swift" | sed 's/private static func canonicalRejection/static func baselineRejection/'
+            printf '}\n'
+            sed -n '/^enum EclipseRecordingIdentity {/,/^}$/p; /^struct AddonTrack: Sendable, Equatable {/,/^}$/p' "$client"
+          } > "$RUNNER_TEMP/PMAddonActual.swift"
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/PMAddonActual.swift" scripts/deezer-d3-routing/pm01/PMAddonCorroborationLab.swift -o "$RUNNER_TEMP/pm11"
+          "$RUNNER_TEMP/pm11" scripts/deezer-d3-routing/pm01/real-corpus.json
+      - name: Existing audio matching and independent addon quality regressions
+        run: |
+          set -euo pipefail
+          bash scripts/test-audio-match.sh
+          bash scripts/test-addon-quality-policy.sh
+          python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+
   pm01b-integration:
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')
