@@ -895,6 +895,7 @@ jobs:
         if: contains(github.event.head_commit.message, '[r8-root]')
         run: python3 scripts/deezer-d5-screens/r8_lux_credit_probe.py
 
+  # R8.5 consolidated regression: reuse existing jobs without packaging.
   r8-carrier-recovery:
     name: R8 scoped carrier failure and fallback (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r8-recovery]')
