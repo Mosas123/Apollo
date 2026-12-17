@@ -512,7 +512,7 @@ extension MusicBrainzClient {
 
     /// Exact reverse URL lookup, then (only if no direct relationship) one
     /// independently linked release and a unique ISRC. No artist name search,
-    /// no cache write, no fan-out, at most four MusicBrainz requests.
+    /// no cache write or fan-out, at most five MusicBrainz requests.
     /// Failure is surfaced to the caller rather than cached as absence.
     func artistIdentity(deezerArtistID: Int64,
                         nativeRecording: CatalogArtistIdentityPolicy.NativeRecording? = nil) async throws
@@ -534,8 +534,10 @@ extension MusicBrainzClient {
         else { return .unknown }
         let albumURL = URL(string: "https://www.deezer.com/album/\(native.albumID)")!
         let releaseLinks = try await identityURL(albumURL, target: "release")
-        // A multi-release relation needs further investigation; never choose first.
-        guard releaseLinks.count == 1, let releaseID = releaseLinks.first else { return .unknown }
+        // One Deezer URL may link two MusicBrainz release entries. Neither is
+        // selected as the canonical edition. For artist identity, require every
+        // linked release to independently support the same exact recording witness.
+        guard (1...2).contains(releaseLinks.count) else { return .unknown }
         guard let rawRecording = try await identityRequest("isrc/\(code)",
                 items: [.init(name: "inc", value: "artist-credits+isrcs")]) else { return .unknown }
         let rows = try JSONDecoder().decode(Response.self, from: rawRecording).recordings
@@ -547,21 +549,26 @@ extension MusicBrainzClient {
               let isrcs = row.isrcs, isrcs.contains(where: { $0.uppercased() == code })
         else { return .unknown }
 
-        guard let rawRelease = try await identityRequest("release/\(releaseID.uuidString.lowercased())",
-                items: [.init(name: "inc", value: "recordings+artist-credits")]) else { return .unknown }
-        let release = try JSONDecoder().decode(IdentityRelease.self, from: rawRelease)
-        guard release.id == releaseID,
-              let releaseArtists = Self.creditIDs(release.artistCredit) else { throw MusicBrainzError.invalidResponse }
-        let witness = Identity.RecordingWitness(
-            deezerAlbumID: native.albumID, deezerArtistIDs: [native.artistID],
-            deezerISRC: code, deezerTitle: native.title, deezerDurationMS: native.durationMS,
-            musicBrainzReleaseDeezerURL: albumURL, musicBrainzReleaseArtistIDs: releaseArtists,
-            musicBrainzReleaseRecordingIDs: release.media.flatMap { $0.tracks.map(\.recording.id) },
-            musicBrainzRecordingArtistIDs: recordingArtists, musicBrainzRecordingID: recordingID,
-            musicBrainzISRCs: isrcs, musicBrainzRecordingTitle: row.title,
-            musicBrainzDurationMS: duration, uniqueRecording: true)
-        return Identity.identify(deezerArtistID: deezerArtistID, relations: [],
-                                 recordings: [witness], complete: true)
+        // Stable order makes requests and regression traces deterministic.
+        for releaseID in releaseLinks.sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard let rawRelease = try await identityRequest("release/\(releaseID.uuidString.lowercased())",
+                    items: [.init(name: "inc", value: "recordings+artist-credits")]) else { return .unknown }
+            let release = try JSONDecoder().decode(IdentityRelease.self, from: rawRelease)
+            guard release.id == releaseID,
+                  let releaseArtists = Self.creditIDs(release.artistCredit) else { throw MusicBrainzError.invalidResponse }
+            let witness = Identity.RecordingWitness(
+                deezerAlbumID: native.albumID, deezerArtistIDs: [native.artistID],
+                deezerISRC: code, deezerTitle: native.title, deezerDurationMS: native.durationMS,
+                musicBrainzReleaseDeezerURL: albumURL, musicBrainzReleaseArtistIDs: releaseArtists,
+                musicBrainzReleaseRecordingIDs: release.media.flatMap { $0.tracks.map(\.recording.id) },
+                musicBrainzRecordingArtistIDs: recordingArtists, musicBrainzRecordingID: recordingID,
+                musicBrainzISRCs: isrcs, musicBrainzRecordingTitle: row.title,
+                musicBrainzDurationMS: duration, uniqueRecording: true)
+            guard Identity.identify(deezerArtistID: deezerArtistID, relations: [],
+                                    recordings: [witness], complete: true) == .verified(recordingArtists[0])
+            else { return .unknown }
+        }
+        return .verified(recordingArtists[0])
     }
 
     private func identityURL(_ resource: URL, target: String) async throws -> Set<UUID> {

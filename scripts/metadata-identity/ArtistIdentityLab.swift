@@ -100,7 +100,13 @@ private final class IdentityProtocol: URLProtocol, @unchecked Sendable {
             case "https://www.deezer.com/artist/81764332":
                 body = #"{"resource":"https://www.deezer.com/artist/81764332","relations":[{"type":"free streaming","target-type":"artist","ended":false,"artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}}]}"#
             case "https://www.deezer.com/album/124362732":
-                body = #"{"resource":"https://www.deezer.com/album/124362732","relations":[{"type":"free streaming","target-type":"release","release":{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467"}}]}"#
+                body = #"{"resource":"https://www.deezer.com/album/124362732","relations":[{"type":"free streaming","target-type":"release","release":{"id":"98ea43f4-4617-4a41-b8fa-f14bc78bfe11"}},{"type":"free streaming","target-type":"release","release":{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467"}}]}"#
+            case "https://www.deezer.com/album/1234":
+                body = #"{"resource":"https://www.deezer.com/album/1234","relations":[{"type":"free streaming","target-type":"release","release":{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467"}}]}"#
+            case "https://www.deezer.com/album/555":
+                body = #"{"resource":"https://www.deezer.com/album/555","relations":[{"type":"free streaming","target-type":"release","release":{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467"}},{"type":"free streaming","target-type":"release","release":{"id":"f0000000-0000-4000-8000-000000000002"}}]}"#
+            case "https://www.deezer.com/album/556":
+                body = #"{"resource":"https://www.deezer.com/album/556","relations":[{"type":"free streaming","target-type":"release","release":{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467"}},{"type":"free streaming","target-type":"release","release":{"id":"98ea43f4-4617-4a41-b8fa-f14bc78bfe11"}},{"type":"free streaming","target-type":"release","release":{"id":"f0000000-0000-4000-8000-000000000002"}}]}"#
             case "https://www.deezer.com/artist/777":
                 body = #"{"resource":"https://www.deezer.com/artist/777","relations":[{"type":"free streaming","target-type":"artist","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}},{"type":"free streaming","target-type":"artist","artist":{"id":"10000000-0000-4000-8000-000000000002"}}]}"#
             case "https://www.deezer.com/artist/999": status = 429
@@ -117,6 +123,12 @@ private final class IdentityProtocol: URLProtocol, @unchecked Sendable {
         case "/ws/2/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467":
             guard includes == "recordings+artist-credits" else { status = 400; break }
             body = #"{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467","artist-credit":[{"name":"JACKBOYS","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}},{"name":"Travis Scott","artist":{"id":"e4a51f17-a57b-47b1-b37b-f552d0f8e9e6"}}],"media":[{"tracks":[{"title":"INTRO","recording":{"id":"682fcb93-48c1-4c7a-9771-3d5afddd001f"}}]}]}"#
+        case "/ws/2/release/98ea43f4-4617-4a41-b8fa-f14bc78bfe11":
+            guard includes == "recordings+artist-credits" else { status = 400; break }
+            body = #"{"id":"98ea43f4-4617-4a41-b8fa-f14bc78bfe11","artist-credit":[{"name":"Artist","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}}],"media":[{"tracks":[{"recording":{"id":"682fcb93-48c1-4c7a-9771-3d5afddd001f"}}]}]}"#
+        case "/ws/2/release/f0000000-0000-4000-8000-000000000002":
+            guard includes == "recordings+artist-credits" else { status = 400; break }
+            body = #"{"id":"f0000000-0000-4000-8000-000000000002","artist-credit":[{"name":"Artist","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}}],"media":[{"tracks":[{"recording":{"id":"10000000-0000-4000-8000-000000000002"}}]}]}"#
         default: status = 400
         }
         let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:nil,
@@ -137,8 +149,14 @@ private func testAssembly() async throws {
     let modern = try await client.artistIdentity(deezerArtistID:81764332)
     check("direct exact URL, one request", modern == .verified(group) && IdentityProtocol.trace.drain() == ["/ws/2/url"])
     let old = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native())
-    check("release/recording witness, four requests", old == .verified(group) &&
-          IdentityProtocol.trace.drain() == ["/ws/2/url","/ws/2/url","/ws/2/isrc/USSM11915312","/ws/2/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467"])
+    check("two linked releases independently agree, five requests", old == .verified(group) &&
+          IdentityProtocol.trace.drain() == ["/ws/2/url","/ws/2/url","/ws/2/isrc/USSM11915312","/ws/2/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467","/ws/2/release/98ea43f4-4617-4a41-b8fa-f14bc78bfe11"])
+    let singleRelease = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(album:1234))
+    check("single release retains four request path", singleRelease == .verified(group) && IdentityProtocol.trace.drain().count == 4)
+    let conflictingRelease = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(album:555))
+    check("one nonmatching linked release abstains", conflictingRelease == .unknown && IdentityProtocol.trace.drain().count == 5)
+    let excessiveReleases = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(album:556))
+    check("over two linked releases abstain before ISRC", excessiveReleases == .unknown && IdentityProtocol.trace.drain().count == 2)
     check("assembled verified identities agree", Policy.compare(modern,old) == .verified(group))
     let ambiguous = try await client.artistIdentity(deezerArtistID:777,nativeRecording:native(artist:777))
     check("ambiguous artist URLs no fallback", ambiguous == .unknown && IdentityProtocol.trace.drain().count == 1)
