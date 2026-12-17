@@ -91,7 +91,7 @@ struct DetailRouteDestinationView: View {
         case .history:
             HistoryScreenView()
         case .settings:
-            SettingsView()
+            NewUISettingsView()
         case .downloads:
             DownloadsView()
         case .libraryPlaylists:

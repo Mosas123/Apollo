@@ -19,7 +19,7 @@ struct IntegrationsSettingsView: View {
                     SponsorBlockSettingsView()
                 }
                 SettingsNavigationRow("Import playlist", icon: "square.and.arrow.down") {
-                    PlaylistImportView()
+                    NewUIPlaylistImportView()
                 }
             } footer: {
                 Text("Connect external services and bring your library from other platforms.")
