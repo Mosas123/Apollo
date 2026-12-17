@@ -506,3 +506,132 @@ struct MusicBrainzClient: @unchecked Sendable {
         }
     }
 }
+
+extension MusicBrainzClient {
+    private typealias Identity = CatalogArtistIdentityPolicy
+
+    /// Exact reverse URL lookup, then (only if no direct relationship) one
+    /// independently linked release and a unique ISRC. No artist name search,
+    /// no cache write, no fan-out, at most four MusicBrainz requests.
+    /// Failure is surfaced to the caller rather than cached as absence.
+    func artistIdentity(deezerArtistID: Int64,
+                        nativeRecording: CatalogArtistIdentityPolicy.NativeRecording? = nil) async throws
+        -> CatalogArtistIdentityPolicy.Decision {
+        try Task.checkCancellation()
+        guard deezerArtistID > 0 else { return .unknown }
+        let artistURL = URL(string: "https://www.deezer.com/artist/\(deezerArtistID)")!
+        let artistLinks = try await identityURL(artistURL, target: "artist")
+        if !artistLinks.isEmpty {
+            return Identity.identify(deezerArtistID: deezerArtistID,
+                relations: artistLinks.map { .init(musicBrainzID: $0, deezerURL: artistURL) },
+                recordings: [], complete: true)
+        }
+
+        guard let native = nativeRecording, native.artistID == deezerArtistID,
+              native.albumID > 0, native.durationMS > 0, !native.title.isEmpty else { return .unknown }
+        let code = native.isrc.uppercased()
+        guard code.range(of: #"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#, options: .regularExpression) != nil
+        else { return .unknown }
+        let albumURL = URL(string: "https://www.deezer.com/album/\(native.albumID)")!
+        let releaseLinks = try await identityURL(albumURL, target: "release")
+        // A multi-release relation needs further investigation; never choose first.
+        guard releaseLinks.count == 1, let releaseID = releaseLinks.first else { return .unknown }
+        guard let rawRecording = try await identityRequest("isrc/\(code)",
+                items: [.init(name: "inc", value: "artist-credits+isrcs")]) else { return .unknown }
+        let rows = try JSONDecoder().decode(Response.self, from: rawRecording).recordings
+        // Stronger than general audio matching: require a singleton ISRC result.
+        guard rows.count == 1, let row = rows.first,
+              let recordingID = UUID(uuidString: row.id),
+              let recordingArtists = Self.creditIDs(row.artistCredit), recordingArtists.count == 1,
+              let duration = row.length, duration > 0,
+              let isrcs = row.isrcs, isrcs.contains(where: { $0.uppercased() == code })
+        else { return .unknown }
+
+        guard let rawRelease = try await identityRequest("release/\(releaseID.uuidString.lowercased())",
+                items: [.init(name: "inc", value: "recordings+artist-credits")]) else { return .unknown }
+        let release = try JSONDecoder().decode(IdentityRelease.self, from: rawRelease)
+        guard release.id == releaseID,
+              let releaseArtists = Self.creditIDs(release.artistCredit) else { throw MusicBrainzError.invalidResponse }
+        let witness = Identity.RecordingWitness(
+            deezerAlbumID: native.albumID, deezerArtistIDs: [native.artistID],
+            deezerISRC: code, deezerTitle: native.title, deezerDurationMS: native.durationMS,
+            musicBrainzReleaseDeezerURL: albumURL, musicBrainzReleaseArtistIDs: releaseArtists,
+            musicBrainzReleaseRecordingIDs: release.media.flatMap { $0.tracks.map(\.recording.id) },
+            musicBrainzRecordingArtistIDs: recordingArtists, musicBrainzRecordingID: recordingID,
+            musicBrainzISRCs: isrcs, musicBrainzRecordingTitle: row.title,
+            musicBrainzDurationMS: duration, uniqueRecording: true)
+        return Identity.identify(deezerArtistID: deezerArtistID, relations: [],
+                                 recordings: [witness], complete: true)
+    }
+
+    private func identityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
+        guard let data = try await identityRequest("url", items: [
+            .init(name: "resource", value: resource.absoluteString),
+            .init(name: "inc", value: target + "-rels")
+        ]) else { return [] }
+        let response = try JSONDecoder().decode(IdentityURLResponse.self, from: data)
+        guard response.resource == resource.absoluteString else { throw MusicBrainzError.invalidResponse }
+        var ids = Set<UUID>()
+        for row in response.relations where row.targetType == target && row.ended != true {
+            guard ["free streaming", "streaming"].contains(row.type) else { continue }
+            guard let id = target == "artist" ? row.artist?.id : row.release?.id else {
+                throw MusicBrainzError.invalidResponse
+            }
+            ids.insert(id)
+        }
+        return ids
+    }
+
+    private func identityRequest(_ path: String, items: [URLQueryItem]) async throws -> Data? {
+        try Task.checkCancellation()
+        var parts = URLComponents(string: "https://musicbrainz.org/ws/2/" + path)
+        parts?.queryItems = items + [.init(name: "fmt", value: "json")]
+        guard let url = parts?.url else { throw MusicBrainzError.invalidResponse }
+        await MusicBrainzGate.shared.wait()
+        try Task.checkCancellation()
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw MusicBrainzError.invalidResponse }
+        if http.statusCode == 404 { return nil }
+        guard (200..<300).contains(http.statusCode) else { throw MusicBrainzError.http(http.statusCode) }
+        return data
+    }
+
+    private struct IdentityURLResponse: Decodable {
+        let resource: String
+        let relations: [Relation]
+        struct Relation: Decodable {
+            let type: String
+            let targetType: String
+            let ended: Bool?
+            let artist: Entity?
+            let release: Entity?
+            enum CodingKeys: String, CodingKey {
+                case type, ended, artist, release
+                case targetType = "target-type"
+            }
+        }
+        struct Entity: Decodable { let id: UUID }
+    }
+
+    private struct IdentityRelease: Decodable {
+        let id: UUID
+        let artistCredit: [Response.Recording.ArtistCredit]
+        let media: [Medium]
+        enum CodingKeys: String, CodingKey {
+            case id, media
+            case artistCredit = "artist-credit"
+        }
+        struct Medium: Decodable {
+            let tracks: [Track]
+            struct Track: Decodable {
+                let recording: Recording
+                struct Recording: Decodable { let id: UUID }
+            }
+        }
+    }
+}

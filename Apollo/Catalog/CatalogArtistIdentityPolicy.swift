@@ -4,6 +4,15 @@ import Foundation
 /// Callers must supply exact provider responses, not name-search guesses.
 /// This policy has no networking, caching, playback or UI side effects.
 enum CatalogArtistIdentityPolicy {
+    /// Scoped input from an exact native track detail, never from display rows.
+    struct NativeRecording: Sendable {
+        let albumID: Int64
+        let artistID: Int64
+        let isrc: String
+        let title: String
+        let durationMS: Int
+    }
+
     struct ArtistRelation: Sendable {
         let musicBrainzID: UUID
         let deezerURL: URL

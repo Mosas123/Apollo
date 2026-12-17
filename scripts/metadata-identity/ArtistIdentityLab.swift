@@ -60,8 +60,115 @@ private final class FixtureProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+
+private func native(artist: Int64 = 249619382, album: Int64 = 124362732,
+                    isrc: String = "USSM11915312", title: String = "JACKBOYS") -> Policy.NativeRecording {
+    .init(albumID: album, artistID: artist, isrc: isrc, title: title, durationMS: 46000)
+}
+
+private final class Trace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String] = []
+    func append(_ path: String) { lock.withLock { paths.append(path) } }
+    func drain() -> [String] {
+        lock.withLock { let copy = paths; paths.removeAll(); return copy }
+    }
+}
+
+private final class IdentityProtocol: URLProtocol, @unchecked Sendable {
+    static let trace = Trace()
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, url.host == "musicbrainz.org" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
+        }
+        Self.trace.append(url.path)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let resource = query.first { $0.name == "resource" }?.value ?? ""
+        let includes = query.first { $0.name == "inc" }?.value ?? ""
+        var status = 200
+        var body = "{}"
+        switch url.path {
+        case "/ws/2/url":
+            let target = resource.contains("/artist/") ? "artist" : "release"
+            guard includes == target + "-rels" else { status = 400; break }
+            switch resource {
+            case "https://www.deezer.com/artist/81764332":
+                body = #"{"resource":"https://www.deezer.com/artist/81764332","relations":[{"type":"free streaming","target-type":"artist","ended":false,"artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}}]}"#
+            case "https://www.deezer.com/album/124362732":
+                body = #"{"resource":"https://www.deezer.com/album/124362732","relations":[{"type":"free streaming","target-type":"release","release":{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467"}}]}"#
+            case "https://www.deezer.com/artist/777":
+                body = #"{"resource":"https://www.deezer.com/artist/777","relations":[{"type":"free streaming","target-type":"artist","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}},{"type":"free streaming","target-type":"artist","artist":{"id":"10000000-0000-4000-8000-000000000002"}}]}"#
+            case "https://www.deezer.com/artist/999": status = 429
+            case "https://www.deezer.com/artist/888":
+                body = #"{"resource":"https://www.deezer.com/artist/81764332","relations":[]}"#
+            default: status = 404
+            }
+        case "/ws/2/isrc/USSM11915312":
+            guard includes == "artist-credits+isrcs" else { status = 400; break }
+            body = #"{"recordings":[{"id":"682fcb93-48c1-4c7a-9771-3d5afddd001f","title":"JACKBOYS","length":47000,"isrcs":["USSM11915312"],"artist-credit":[{"name":"JACKBOYS","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}}]}]}"#
+        case "/ws/2/isrc/USSM11915313":
+            body = #"{"recordings":[{"id":"682fcb93-48c1-4c7a-9771-3d5afddd001f","title":"JACKBOYS","artist-credit":[]},{"id":"10000000-0000-4000-8000-000000000002","title":"Other","artist-credit":[]}]}"#
+        case "/ws/2/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467":
+            guard includes == "recordings+artist-credits" else { status = 400; break }
+            body = #"{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467","artist-credit":[{"name":"JACKBOYS","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}},{"name":"Travis Scott","artist":{"id":"e4a51f17-a57b-47b1-b37b-f552d0f8e9e6"}}],"media":[{"tracks":[{"title":"INTRO","recording":{"id":"682fcb93-48c1-4c7a-9771-3d5afddd001f"}}]}]}"#
+        default: status = 400
+        }
+        let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:nil,
+                                       headerFields:["Content-Type":"application/json"])!
+        client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private func testAssembly() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [IdentityProtocol.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let client = MusicBrainzClient(session:session)
+    let modern = try await client.artistIdentity(deezerArtistID:81764332)
+    check("direct exact URL, one request", modern == .verified(group) && IdentityProtocol.trace.drain() == ["/ws/2/url"])
+    let old = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native())
+    check("release/recording witness, four requests", old == .verified(group) &&
+          IdentityProtocol.trace.drain() == ["/ws/2/url","/ws/2/url","/ws/2/isrc/USSM11915312","/ws/2/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467"])
+    check("assembled verified identities agree", Policy.compare(modern,old) == .verified(group))
+    let ambiguous = try await client.artistIdentity(deezerArtistID:777,nativeRecording:native(artist:777))
+    check("ambiguous artist URLs no fallback", ambiguous == .unknown && IdentityProtocol.trace.drain().count == 1)
+    let missing = try await client.artistIdentity(deezerArtistID:249619382)
+    check("404 without native evidence", missing == .unknown && IdentityProtocol.trace.drain().count == 1)
+    let mismatch = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(artist:777))
+    check("different native artist cannot bridge", mismatch == .unknown && IdentityProtocol.trace.drain().count == 1)
+    let absentRelease = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(album:123))
+    check("unlinked release no ISRC query", absentRelease == .unknown && IdentityProtocol.trace.drain().count == 2)
+    let multiple = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(isrc:"USSM11915313"))
+    check("multiple ISRC rows no release detail", multiple == .unknown && IdentityProtocol.trace.drain().count == 3)
+    do {
+        _ = try await client.artistIdentity(deezerArtistID:999,nativeRecording:native(artist:999))
+        fatalError("429 must not fall through")
+    } catch MusicBrainzError.http(429) {
+        check("429 propagated no fallback", IdentityProtocol.trace.drain().count == 1)
+    }
+    do {
+        _ = try await client.artistIdentity(deezerArtistID:888)
+        fatalError("wrong resource must fail")
+    } catch MusicBrainzError.invalidResponse {
+        check("mismatched URL response rejected", IdentityProtocol.trace.drain().count == 1)
+    }
+}
+
 @main private struct ArtistIdentityLab {
     static func main() async throws {
+        if CommandLine.arguments.contains("--live") {
+            let client = MusicBrainzClient()
+            let modern = try await client.artistIdentity(deezerArtistID:81764332)
+            let old = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native())
+            check("live MusicBrainz cross-ID proof against captured Deezer detail", Policy.compare(modern,old) == .verified(group))
+            return
+        }
         let modern = identify(81764332, [relation(81764332)])
         let old = identify(249619382, [], [witness()])
         check("A01 before proof abstains", Policy.compare(modern, identify(249619382)) == .unknown)
@@ -91,5 +198,6 @@ private final class FixtureProtocol: URLProtocol, @unchecked Sendable {
         check("MB retains legacy title and atomic artist ID", mb?.title == "JACKBOYS" && mb?.creditedPerformers == ["JACKBOYS"] && mb?.creditedArtistIDs == [group])
         let apple = try await AppleCatalogClient(session:session).search(term:"JACKBOYS",entity:.song)
         check("Apple keeps all IDs and legacy track ID", apple.count == 1 && apple.first?.id == 1492786004 && apple.first?.trackID == 1492786004 && apple.first?.collectionID == 1492785997 && apple.first?.artistID == 1492785998)
+        try await testAssembly()
     }
 }
