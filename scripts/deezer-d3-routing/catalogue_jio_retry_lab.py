@@ -22,10 +22,6 @@ struct SongItem: Sendable {
     var catalogID: String? { videoId.hasPrefix("deezer:track:") ? videoId : nil }
     var artistNamesDisplay: String { artists.map(\\.name).joined(separator: ", ") }
 }
-enum MusicPlaybackIdentity {
-    static func isExternal(_ id: String) -> Bool { false }
-    static func isLegacyPencari(_ id: String) -> Bool { false }
-}
 enum DeezerPlaybackBoundary {
     static func trackID(_ id: String) -> Int? { id.hasPrefix("deezer:track:") ? 1 : nil }
 }
@@ -110,6 +106,10 @@ actor PlaybackManager {
         let mismatched = await player.resolveJioSaavnFallback(videoId:"deezer:track:6")
         let mismatchCalls = await Recorder.shared.calls
         precondition(mismatched == nil && mismatchCalls.isEmpty)
+        let external = await player.resolveJioSaavnFallback(videoId:"jiosaavn:external")
+        let pencari = await player.resolveJioSaavnFallback(videoId:"pencari:old")
+        let excludedCalls = await Recorder.shared.calls
+        precondition(external == nil && pencari == nil && excludedCalls.isEmpty)
         await Recorder.shared.reset([])
         let miss = await PlaybackManager("deezer:track:2").resolveJioSaavnFallback(videoId:"deezer:track:2")
         precondition(miss == nil)
