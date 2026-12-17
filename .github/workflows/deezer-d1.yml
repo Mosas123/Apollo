@@ -1068,6 +1068,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/pm01b-diagnostics
           test "$GITHUB_RUN_ATTEMPT" = 1
           # R8.8: one user-authorized IPA, exact #216 regression-validated tree.
+          # Requeue after #217 cancelled before runner setup; a docs-only push does not trigger this workflow.
           if [[ "${{ contains(github.event.head_commit.message, '[r8-8-ipa-once]') }}" == true ]]; then
             test "${{ contains(github.event.head_commit.message, '[verified-216]') }}" = true
             git diff --exit-code 66e1f8675cd1149a7bd4888f00ee1059a7518b57 HEAD -- . \

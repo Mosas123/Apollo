@@ -1394,3 +1394,5 @@ Keep the original roadmap as the primary navigation: Home/Search/Explore → per
 ### R8.8 — #217 packaging not executed; requeue exact validated tree
 - [#217](https://github.com/Mosas123/Apollo/actions/runs/50005568634) attempt 1: diagnostic capture SUCCESS; authorized IPA job 154142113051 CANCELLED before any steps ran. Attempt 2: overall SUCCESS but IPA job SKIPPED by the first-attempt gate. No artifacts in either attempt. Cancellation cause not established; no compile or packaging result exists.
 - Requeue the same authorized diagnostic IPA once via a new documentation-only commit using the unchanged #216 source gate. Do not change app code, engine, workflow or first-attempt guard; no duplicate IPA was produced. Physical QA remains pending.
+
+- The docs-only requeue commit `79f3230` did not trigger Actions: the workflow's push path filters intentionally exclude docs. Corrected with a workflow comment-only change (a watched path), retaining the exact same executable gate and first-attempt guard. No app source or build logic changes.
