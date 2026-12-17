@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 source = Path("Apollo/Audio/PlaybackManager.swift").read_text()
-start = source.index("    private func resolveCatalogueSong(")
+start = source.index("    private func catalogueMetadataKey(")
 end = source.index("    private func resolveFromNetwork(", start)
 resolver = source[start:end].replace("private func resolveCatalogueSong(", "func resolveCatalogueSong(", 1)
 start = source.index("    private func permitsAddonAAC(")
@@ -14,6 +14,8 @@ gate = source[start:end].replace("private func permitsAddonAAC(", "func permitsA
 race = source[source.index("    private func resolveLossyBest("):source.index("    private func resolveLossyBestWithinBudget(")]
 aac = source[source.index("    private func resolveAddonAAC("):source.index("    private func cacheUpgradeResult(")]
 assert "losslessFallbackMode: losslessFallbackMode" in race
+assert "resolveAddonLossless(videoId: videoId, song: providedSong, preference: preference" in source
+assert "guard let song = await enrichedLookupSong(for: videoId, provided: providedSong)" in source
 assert aac.count("permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode)") == 2
 assert "if losslessFallbackMode == nil { cacheUpgradeResult(result, for: videoId) }" in aac
 
@@ -40,11 +42,24 @@ struct Scope: Sendable, Equatable {
     let revision = 0
 }
 struct Snapshot: Sendable { let scope: Scope }
-struct SongItem: Sendable { let videoId: String }
+struct SongItem: Sendable {
+    struct Artist: Sendable { let name: String }
+    let videoId: String
+    var title = "Track"
+    var album: String? = "Album"
+    var duration = 200
+    var isrc: String? = nil
+    var isExplicit = false
+    var artists: [Artist] = [.init(name: "Artist")]
+}
+enum PlaybackCachePolicy {
+    static func isFresh(age: TimeInterval, ttl: TimeInterval) -> Bool { age >= 0 && age < ttl }
+}
 struct PlaybackResult: Sendable, Equatable {
     var videoId: String
     var clientName: String
     var audioQuality: String
+    var expiresInSeconds: Int32 = 0
 }
 struct TubeJSON: Sendable { let value: [SongItem] }
 actor InnerTubeClient {
@@ -99,6 +114,9 @@ actor PlaybackManager {
     let hasFLAC: Bool, hasHigh: Bool, hasTube: Bool, cancelAfterFLAC: Bool
     let changeModeAfterFLAC: Bool
     var calls: [String] = []
+    private var catalogueFallbackCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    func upgradeTTL(for result: PlaybackResult) -> TimeInterval { 240 }
+    func expireFallbacks() { catalogueFallbackCache = catalogueFallbackCache.mapValues { ($0.result, Date().addingTimeInterval(-91)) } }
     var allowsFastLossyStart = false
     var prefers320FastStart = false
     var addonPreference: Bool? { SettingsStore.shared.hasMusicAddons ? true : nil }
@@ -114,9 +132,15 @@ actor PlaybackManager {
         requestedTimeout = timeout
         return try await operation(self)
     }
-    func cachedUpgrade(videoId: String) async -> (result: PlaybackResult, age: TimeInterval)? { nil }
+    private var lateFLAC: PlaybackResult?
+    func installLateFLAC(videoId: String) { lateFLAC = .init(videoId: videoId, clientName: "addon", audioQuality: "addon-cd") }
+    func cachedUpgrade(videoId: String) async -> (result: PlaybackResult, age: TimeInterval)? {
+        guard let lateFLAC, lateFLAC.videoId == videoId else { return nil }
+        return (lateFLAC, 0)
+    }
     static func isLosslessResult(_ result: PlaybackResult) -> Bool { result.audioQuality == "addon-cd" }
-    func sharedAddonLosslessTask(videoId: String, preference: Bool, priority: EclipseStreamGate.Priority) async -> Task<PlaybackResult?, Never> {
+    func sharedAddonLosslessTask(videoId: String, song: SongItem? = nil, preference: Bool, priority: EclipseStreamGate.Priority) async -> Task<PlaybackResult?, Never> {
+        precondition(song?.videoId == videoId, "canonical metadata must reach FLAC")
         calls.append("flac")
         let value: PlaybackResult? = hasFLAC ? .init(videoId: videoId, clientName: "addon", audioQuality: "addon-cd") : nil
         return Task { value }
@@ -203,6 +227,36 @@ actor PlaybackManager {
         } catch is CancellationError {}
         let changedCalls = await changed.calls
         precondition(changedCalls == ["flac"])
+        // Real cache implementation is extracted with the resolver. Check
+        // completion reuse, TTL, metadata scope, and setting isolation.
+        SettingsStore.shared.activeStreamingMode = .lossless
+        SettingsStore.shared.effectiveAudioQuality = .auto
+        SettingsStore.shared.hasMusicAddons = true
+        let warm = PlaybackManager(flac: false, high: true, tube: true)
+        let seed = SongItem(videoId: "deezer:track:9")
+        _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
+        _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
+        let reused = await warm.calls
+        precondition(reused == ["flac","high:lossless"])
+        var changedSong = seed
+        changedSong.title = "Track (Remix)"
+        _ = try await warm.resolveCatalogueSong(changedSong, forDownload: false, downloadQuality: nil)
+        let distinct = await warm.calls
+        precondition(distinct == ["flac","high:lossless","flac","high:lossless"])
+        await warm.expireFallbacks()
+        _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
+        let expired = await warm.calls
+        precondition(expired.count == 6)
+        SettingsStore.shared.activeStreamingMode = .high
+        _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
+        let changedModeCalls = await warm.calls
+        precondition(changedModeCalls.last == "high:normal")
+        SettingsStore.shared.activeStreamingMode = .lossless
+        await warm.installLateFLAC(videoId: seed.videoId)
+        let preferred = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
+        precondition(preferred.audioQuality == "addon-cd")
+        let afterLate = await warm.calls
+        precondition(afterLate == changedModeCalls)
         print("QA007_CATALOGUE_AUDIO_FALLBACK_PASS")
     }
 }

@@ -157,3 +157,10 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 - [x] Guardas canónicas de ID Deezer en builder y sesión; eliminar el fallback de búsquedas de canciones. Mantener historial para futura reintroducción autorizada.
 - [ ] Preflight de fuentes y controles de identidad, regresiones R5 y una IPA única.
 - [ ] Prueba física de la nueva Radio aislada; la recomendación de Deezer no constituye prueba de disponibilidad de audio.
+
+
+## 2026-12-16 — R6.1: preservar fallback y metadatos (beta #187)
+- Mosa autoriza comenzar fixes tras investigar el log 19:15–19:21. 68 eventos losslessMiss, 42 highSource JioSaavn, 23 HTTP 429; eventos repetidos, no canciones únicas. Cambio manual Lossless→High confirmado; no atribuir esa cancelación automáticamente al proveedor. Amor A La Mexicana precargada antes del intento siguiente.
+- Corregir pérdida de SongItem en la ruta FLAC canónica fuera de queue y conservar resultado fallback completado por hasta 90 s, limitado por expiración anunciada, sin renovar edad en hits. Contexto de configuración/calidad/sesión y evidencia de metadatos en clave; FLAC válido conserva prioridad; descargas no reutilizan fallback online. Reintento explícito invalida la entrada de esa canción. No cambiar búsquedas Eclipse, Jio, ApolloTube, Radio, UI ni motor.
+- Ampliar laboratorio QA007 con metadata, reuso, expiración, aislamiento de calidad y FLAC tardío. No hay toolchain Swift en entorno local; CI/macOS y prueba física aún pendientes. No solicitar IPA en esta fase.
+- R6.2 pendiente: medir concurrencia y solicitudes 429, revisar límites y prioridad, evitar duplicaciones sin alterar contrato del motor. R6.3 pendiente: capturas PM01 individuales para reevaluar ISRC (incluido control H13), conservar variantes verificadas, calidad declarada vs observada. No relajar vetos ambiguos hasta medir falsos positivos; no declarar cerrado R5/R6.

@@ -386,6 +386,9 @@ actor PlaybackManager {
     /// Prefetched FLAC resolutions keyed by the YouTube videoId they upgrade.
     private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    // A completed canonical fallback is not a FLAC upgrade. Keep it separate
+    // so subsequent queue consumers can reuse it without masking a late FLAC.
+    private var catalogueFallbackCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var upgradePrefetchInFlight: Set<String> = []
     private var inflightLosslessRevisions: [String: UInt64] = [:]
     private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
@@ -813,6 +816,7 @@ actor PlaybackManager {
 
     private func sharedAddonLosslessTask(
         videoId: String,
+        song providedSong: SongItem? = nil,
         preference: AddonQualityPreference,
         priority: EclipseStreamGate.Priority = .normal
     ) async -> Task<PlaybackResult?, Never> {
@@ -832,7 +836,7 @@ actor PlaybackManager {
         inflightLosslessPriority[videoId] = context
         let task = Task { [self] () -> PlaybackResult? in
             let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
-                await self.resolveAddonLossless(videoId: videoId, preference: preference, priority: priority)
+                await self.resolveAddonLossless(videoId: videoId, song: providedSong, preference: preference, priority: priority)
             }
             let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
             let stillRegistered = self.inflightLosslessPriority[videoId] === context
@@ -1217,6 +1221,7 @@ actor PlaybackManager {
     /// Same track as a lossless stream on one of the installed add-ons.
     private func resolveAddonLossless(
         videoId: String,
+        song providedSong: SongItem? = nil,
         preference: AddonQualityPreference,
         priority: EclipseStreamGate.Priority = .normal
     ) async -> PlaybackResult? {
@@ -1224,7 +1229,7 @@ actor PlaybackManager {
         let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
         recoverableLosslessMisses.remove(videoId)
-        guard let song = await enrichedLookupSong(for: videoId) else {
+        guard let song = await enrichedLookupSong(for: videoId, provided: providedSong) else {
             rememberRecoverableLosslessMiss(videoId)
             return nil
         }
@@ -1620,6 +1625,7 @@ actor PlaybackManager {
 
         upgradeResultCache[videoId] = nil
         searchWarmLossyCache[videoId] = nil
+        catalogueFallbackCache = catalogueFallbackCache.filter { $0.value.result.videoId != videoId }
         recoverableLosslessMisses.remove(videoId)
         inflightLosslessTasks[videoId]?.cancel()
         inflightLosslessTasks[videoId] = nil
@@ -3322,6 +3328,32 @@ actor PlaybackManager {
         return sharedResult
     }
 
+    // Keep recording evidence in the key: a sparse Home row must not reuse a
+    // fallback verified against different credits or a different version.
+    private func catalogueMetadataKey(_ song: SongItem) -> String {
+        let fields = [song.title, song.album ?? "", String(song.duration), song.isrc ?? "", String(song.isExplicit)]
+            + song.artists.map(\.name)
+        return fields.map { "\($0.utf8.count):\($0)" }.joined(separator: "|")
+    }
+
+    private func cachedCatalogueFallback(key: String, videoId: String) -> PlaybackResult? {
+        guard let cached = catalogueFallbackCache[key], cached.result.videoId == videoId,
+              PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at), ttl: min(90, cached.result.expiresInSeconds > 0 ? max(0, Double(cached.result.expiresInSeconds) - 5) : upgradeTTL(for: cached.result))),
+              DeezerCarrierHandoff.audioURL(cached.result) != nil else {
+            catalogueFallbackCache.removeValue(forKey: key)
+            return nil
+        }
+        return cached.result
+    }
+
+    private func cacheCatalogueFallback(_ result: PlaybackResult, key: String) {
+        if catalogueFallbackCache[key] == nil, catalogueFallbackCache.count >= 100,
+           let oldest = catalogueFallbackCache.min(by: { $0.value.at < $1.value.at })?.key {
+            catalogueFallbackCache.removeValue(forKey: oldest)
+        }
+        catalogueFallbackCache[key] = (result, Date())
+    }
+
     private func resolveCatalogueSong(_ song: SongItem, forDownload: Bool,
                                       downloadQuality: DownloadQuality?) async throws -> PlaybackResult {
         try Task.checkCancellation()
@@ -3335,6 +3367,7 @@ actor PlaybackManager {
         let key = resolutionKey(videoId:song.videoId,forDownload:forDownload)
             + ":\(mode.rawValue):\(hiRes):\(atmos):\(audioQuality):\(revision):\(scope.clientID):\(scope.revision)"
             + ":\((downloadQuality ?? SettingsStore.shared.downloadQuality).rawValue)"
+            + ":metadata:" + catalogueMetadataKey(song)
         let result = try await sharedResolution(key:key, timeout: forDownload ? nil : .seconds(45)) { manager in
             if !forDownload {
                 if let cached = await manager.cachedUpgrade(videoId:song.videoId)?.result,
@@ -3344,8 +3377,12 @@ actor PlaybackManager {
                     Log.player.info("CATALOGUE_AUDIO upgradeCache hit")
                     return cached
                 }
+                if mode.prefersLossless, let fallback = manager.cachedCatalogueFallback(key:key, videoId:song.videoId) {
+                    Log.player.info("CATALOGUE_AUDIO fallbackCache hit id=\(song.videoId)")
+                    return fallback
+                }
                 if (mode.prefersLossless || mode == .auto), let preference = manager.addonPreference {
-                    let task = await manager.sharedAddonLosslessTask(videoId:song.videoId,preference:preference,priority:.urgent)
+                    let task = await manager.sharedAddonLosslessTask(videoId:song.videoId,song:song,preference:preference,priority:.urgent)
                     if let lossless = await manager.awaitWithBudget(task,seconds:mode.prefersLossless ? 12 : 3),
                        (Self.isLosslessResult(lossless) || (atmos && lossless.audioQuality.contains("atmos"))),
                        DeezerCarrierHandoff.audioURL(lossless) != nil {
@@ -3491,6 +3528,13 @@ actor PlaybackManager {
                 audioQuality == SettingsStore.shared.effectiveAudioQuality) else { throw CancellationError() }
         guard result.videoId == song.videoId, DeezerCarrierHandoff.audioURL(result) != nil else {
             throw MusicCatalogError.unavailableTrack
+        }
+        if !forDownload, mode.prefersLossless,
+           !Self.isLosslessResult(result), !(atmos && result.audioQuality.contains("atmos")) {
+            // Do not renew the age of a cache hit: expired URLs must miss.
+            if catalogueFallbackCache[key] == nil {
+                cacheCatalogueFallback(result, key:key)
+            }
         }
         return result
     }
