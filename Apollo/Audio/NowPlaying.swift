@@ -174,6 +174,7 @@ final class NowPlaying {
     @ObservationIgnored private var artworkLoadTask: Task<Void, Never>?
     @ObservationIgnored private var enrichTask: Task<Void, Never>?
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
+    @ObservationIgnored private var catalogueWarmup = CatalogueWarmupGate()
     @ObservationIgnored private var playbackResolutionTask: Task<Void, Never>?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var liveResolveTask: Task<Void, Never>?
@@ -347,6 +348,7 @@ final class NowPlaying {
     func setQueue(_ songs: [SongItem], startIndex: Int, context: String? = nil) {
         playbackResolutionTask?.cancel()
         playbackResolutionTask = nil
+        resetCatalogueWarmup()
         invalidateAddonRecovery()
         playbackGeneration += 1
         // Previous queues must not consume the new queue's failure budget.
@@ -370,9 +372,10 @@ final class NowPlaying {
     /// Posted after any queue mutation so playback can warm the new next songs.
     func queueDidChange(preload: Bool = true) {
         NotificationCenter.default.post(name: .apolloQueueChanged, object: nil)
-        if preload, (isPlaying || isResolvingNext), hasNext {
+        if preload, (isPlaying || isResolvingNext) {
             preloadNextTrack()
-            preloadNeighborArtwork()
+            scheduleCatalogueGaplessIfReady()
+            if hasNext { preloadNeighborArtwork() }
         }
     }
 
@@ -517,6 +520,7 @@ final class NowPlaying {
     func engineAdvanced(to videoId: String) {
         guard let index = queueSongs.firstIndex(where: { $0.videoId == videoId })
         else { return }
+        resetCatalogueWarmup()
         playbackGeneration += 1
         queueIndex = index
         update(with: queueSongs[index])
@@ -552,6 +556,7 @@ final class NowPlaying {
         guard queueSongs.indices.contains(queueIndex) else { return }
         playbackResolutionTask?.cancel()
         playbackResolutionTask = nil
+        resetCatalogueWarmup()
         RadioSession.shared.noteTrackStarted()
         invalidateAddonRecovery()
         playbackGeneration += 1
@@ -805,6 +810,7 @@ final class NowPlaying {
     func bumpPlaybackIntent() {
         playbackResolutionTask?.cancel()
         playbackResolutionTask = nil
+        resetCatalogueWarmup()
         invalidateAddonRecovery()
         playbackGeneration += 1
         // Invalidating the old request also releases its UI-level skip guard.
@@ -1278,6 +1284,7 @@ final class NowPlaying {
             return
         }
         guard self.videoId == videoId else { return }
+        if DeezerPlaybackBoundary.trackID(videoId) != nil { resetCatalogueWarmup() }
         let recoveryQuality = MusicPlaybackIdentity.isAddon(videoId)
             ? AddonRecoveryQuality(badge: qualityBadgeLabel, lossless: currentLosslessLabel) : nil
         guard PlayerController.shared.canRecoverAfterSourceFailure(selectionID: videoId) else {
@@ -1744,9 +1751,44 @@ final class NowPlaying {
         }
     }
 
+    private func resetCatalogueWarmup() {
+        catalogueWarmup.reset()
+        preloadTask?.cancel()
+        preloadTask = nil
+    }
+
+    /// Called only by the owned renderer's first observed playing state.
+    func confirmCatalogueWarmup(videoId: String, generation: Int) {
+        guard DeezerPlaybackBoundary.trackID(videoId) != nil,
+              queueSongs.indices.contains(queueIndex),
+              queueSongs[queueIndex].videoId == videoId,
+              catalogueWarmup.confirm(id:videoId,generation:generation,
+                                      currentID:self.videoId,currentGeneration:playbackGeneration) else { return }
+        preloadNextTrack()
+        scheduleCatalogueGaplessIfReady()
+    }
+
+    func catalogueWarmupAllowed(videoId: String, generation: Int) -> Bool {
+        self.videoId == videoId && playbackGeneration == generation
+            && catalogueWarmup.allows(id:videoId,generation:generation)
+    }
+
+    private func scheduleCatalogueGaplessIfReady() {
+        guard let id = videoId, DeezerPlaybackBoundary.trackID(id) != nil else { return }
+        let generation = playbackGeneration
+        let next = hasNext ? queueSongs[queueIndex + 1].videoId : nil
+        guard catalogueWarmup.claimNext(id:id,generation:generation,nextID:next),
+              let next else { return }
+        Task {
+            await PlaybackManager.shared.prepareCatalogueGapless(
+                videoId:id,generation:generation,nextID:next)
+        }
+    }
+
     private func preloadNextTrack() {
         preloadTask?.cancel()
-        guard hasNext else {
+        guard hasNext,
+              DeezerPlaybackBoundary.trackID(videoId) == nil || catalogueWarmup.allows(id:videoId,generation:playbackGeneration) else {
             preloadTask = nil
             return
         }

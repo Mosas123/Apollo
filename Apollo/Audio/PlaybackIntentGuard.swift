@@ -437,3 +437,41 @@ enum FirstAvailablePlaybackRace {
         }
     }
 }
+
+
+/// Queue warming is owned by a renderer-confirmed catalogue selection,
+/// not an optimistic UI update or a resolver returning a URL.
+struct CatalogueWarmupGate {
+    private var readyID: String?
+    private var readyGeneration: Int?
+    private var claimedNextID: String?
+
+    mutating func reset() {
+        readyID = nil
+        readyGeneration = nil
+        claimedNextID = nil
+    }
+
+    func allows(id: String?, generation: Int) -> Bool {
+        id != nil && readyID == id && readyGeneration == generation
+    }
+
+    @discardableResult
+    mutating func confirm(id: String, generation: Int, currentID: String?, currentGeneration: Int) -> Bool {
+        guard PlaybackIntentGuard.owns(expectedGeneration:generation, expectedVideoId:id,
+                                       generation:currentGeneration, videoId:currentID),
+              !allows(id:id,generation:generation) else { return false }
+        readyID = id
+        readyGeneration = generation
+        claimedNextID = nil
+        return true
+    }
+
+    mutating func claimNext(id: String, generation: Int, nextID: String?) -> Bool {
+        guard allows(id:id,generation:generation) else { return false }
+        guard let nextID else { claimedNextID = nil; return false }
+        guard claimedNextID != nextID else { return false }
+        claimedNextID = nextID
+        return true
+    }
+}

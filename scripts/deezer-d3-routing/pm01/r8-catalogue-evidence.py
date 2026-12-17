@@ -19,6 +19,12 @@ if queue_context:
     assert "for offset in 1...2" in now and "cataloguePriority: .background" in now
     assert 'play([song], log: Log.player, context: "Start radio seed")' in queue
     assert "DeezerUnifiedCatalogue(exchange:exchange)" in native
+    pc = Path("Apollo/Audio/PlayerController/PlayerController.swift").read_text()
+    assert "catalogueWarmup.allows(id:videoId,generation:playbackGeneration)" in now
+    assert "confirmCatalogueWarmup(videoId:videoId,generation:warmupSelectionGeneration)" in pc
+    assert "backend.currentExternalID == videoId" in pc
+    assert "if !canonical { scheduleGaplessPrepare(after: videoId) }" in source
+    assert "expectedGeneration.map" in source and "prepareCatalogueGapless" in source
 methods = source[source.index("    private func corroborateSparseCatalogueSelection("):source.index("    /// Stable per-launch session id")]
 methods = methods.replace("private func corroborateSparseCatalogueSelection(", "func corroborateSparseCatalogueSelection(", 1)
 methods = methods.replace("private func enrichedCatalogueSelection(", "func enrichedCatalogueSelection(", 1)

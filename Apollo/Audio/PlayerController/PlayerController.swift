@@ -2122,10 +2122,12 @@ extension PlayerController {
                 generation: self.apoloGeneration,
                 isLiveRadio: false
             )
-            Task {
-                await PlaybackManager.shared.prepareGaplessAfterEngineAdvance(
-                    videoId: videoId
-                )
+            if DeezerPlaybackBoundary.trackID(videoId) == nil {
+                Task {
+                    await PlaybackManager.shared.prepareGaplessAfterEngineAdvance(
+                        videoId: videoId
+                    )
+                }
             }
         }
         applyEqualizer(to: backend)
@@ -2313,6 +2315,7 @@ extension PlayerController {
         selectionGeneration: Int? = nil
     ) {
         apoloMonitorTask?.cancel()
+        let warmupSelectionGeneration = selectionGeneration ?? NowPlaying.shared.playbackGeneration
         apoloMonitorTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let begun = Date()
@@ -2588,6 +2591,10 @@ extension PlayerController {
                         self.playState.send(.playing)
                     }
                     NowPlaying.shared.isPlaying = true
+                    if let videoId, backend.currentExternalID == videoId,
+                       self.currentVideoId == videoId {
+                        NowPlaying.shared.confirmCatalogueWarmup(videoId:videoId,generation:warmupSelectionGeneration)
+                    }
                 case .paused:
                     correctivePauseCommand = nil
                     correctivePauseAttempts = 0

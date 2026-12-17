@@ -462,11 +462,21 @@ actor PlaybackManager {
         scheduleGaplessPrepare(after: videoId)
     }
 
+    func prepareCatalogueGapless(videoId: String, generation: Int, nextID: String) async {
+        let owns = await MainActor.run {
+            let now = NowPlaying.shared
+            return now.catalogueWarmupAllowed(videoId:videoId,generation:generation)
+                && now.hasNext && now.queueSongs[now.queueIndex + 1].videoId == nextID
+        }
+        guard owns, !Task.isCancelled else { return }
+        scheduleGaplessPrepare(after:videoId,expectedGeneration:generation,expectedNextID:nextID)
+    }
+
     /// Resolves the next music item and hands it to Apolo while the current
     /// track is still playing. The preload task can race the resolver cache,
     /// so retry a few times before giving up; a missing successor turns the
     /// next EOF into a reload.
-    private func scheduleGaplessPrepare(after videoId: String) {
+    private func scheduleGaplessPrepare(after videoId: String, expectedGeneration: Int? = nil, expectedNextID: String? = nil) {
         gaplessPrepareTask?.cancel()
         gaplessPrepareTask = Task { [weak self] in
             guard let self else { return }
@@ -480,7 +490,9 @@ actor PlaybackManager {
                 let song = NowPlaying.shared.queueSongs[
                     NowPlaying.shared.queueIndex + 1
                 ]
-                guard song.contentKind == .music else { return nil }
+                guard song.contentKind == .music,
+                      expectedNextID == nil || song.videoId == expectedNextID,
+                      expectedGeneration.map({ NowPlaying.shared.catalogueWarmupAllowed(videoId:videoId,generation:$0) }) ?? true else { return nil }
                 return song
             }
             guard let next else {
@@ -489,7 +501,7 @@ actor PlaybackManager {
             }
             let source = await resolveGaplessSource(
                 expectedCurrent: videoId,
-                next: next
+                next: next, expectedGeneration: expectedGeneration
             )
             guard let source,
                   let url = URL(string: source.result.streamUrl) else {
@@ -498,6 +510,7 @@ actor PlaybackManager {
             }
             let isCurrent = await MainActor.run {
                 NowPlaying.shared.videoId == videoId
+                    && (expectedGeneration.map { NowPlaying.shared.catalogueWarmupAllowed(videoId:videoId,generation:$0) } ?? true)
                     && NowPlaying.shared.hasNext
                     && NowPlaying.shared.queueSongs[
                         NowPlaying.shared.queueIndex + 1
@@ -548,11 +561,12 @@ actor PlaybackManager {
     /// short grace, then fall back to the normal resolver.
     private func resolveGaplessSource(
         expectedCurrent: String,
-        next: SongItem
+        next: SongItem, expectedGeneration: Int? = nil
     ) async -> (result: PlaybackResult, cached: Bool)? {
         func stillCurrent() async -> Bool {
             await MainActor.run {
                 NowPlaying.shared.videoId == expectedCurrent
+                    && (expectedGeneration.map { NowPlaying.shared.catalogueWarmupAllowed(videoId:expectedCurrent,generation:$0) } ?? true)
                     && NowPlaying.shared.hasNext
                     && NowPlaying.shared.queueSongs[
                         NowPlaying.shared.queueIndex + 1
@@ -2317,7 +2331,7 @@ actor PlaybackManager {
                 NowPlaying.shared.updateVideoAvailability()
             }
         }
-        scheduleGaplessPrepare(after: videoId)
+        if DeezerPlaybackBoundary.trackID(videoId) == nil { scheduleGaplessPrepare(after: videoId) }
         let localResult = PlaybackResult(
             streamUrl: localPath.absoluteString,
             itag: 0,
@@ -2410,6 +2424,8 @@ actor PlaybackManager {
         case .catalogueTrack:
             guard let selected, selected.catalogID == videoId,
                   await isCurrentIntent(intentGeneration) else { throw CancellationError() }
+            gaplessPrepareTask?.cancel()
+            gaplessPrepareTask = nil
             let recovery = CatalogueRecoveryContext.Attempt(videoId: videoId, failedURL: failedCatalogueURL)
             if recovery == nil, addonRecoveryTicket == nil,
                let local = await playLocalFile(videoId: videoId, intentGeneration: intentGeneration) {
@@ -3230,7 +3246,7 @@ actor PlaybackManager {
             np.currentSourceName = sourceName
             np.currentResult = audioResult
         }
-        scheduleGaplessPrepare(after: videoId)
+        if !canonical { scheduleGaplessPrepare(after: videoId) }
         await MainActor.run {
             guard NowPlaying.shared.playbackGeneration == intentGeneration else { return }
             NowPlaying.shared.updateVideoAvailability(musicVideoType: result.musicVideoType ?? queueSong?.musicVideoType)
