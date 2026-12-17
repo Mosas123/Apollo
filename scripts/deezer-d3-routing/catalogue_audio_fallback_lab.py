@@ -62,9 +62,6 @@ struct SongItem: Sendable {
     var isExplicit = false
     var artists: [Artist] = [.init(name: "Artist")]
 }
-enum PlaybackCachePolicy {
-    static func isFresh(age: TimeInterval, ttl: TimeInterval) -> Bool { age >= 0 && age < ttl }
-}
 struct PlaybackResult: Sendable, Equatable {
     var videoId: String
     var clientName: String
