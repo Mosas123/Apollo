@@ -397,22 +397,23 @@ struct NewUIMediaCardView: View {
     var width: CGFloat = 146
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: card.circle ? .center : .leading, spacing: 8) {
             NewUIArtwork(url: card.artwork, size: width, radius: 12, circle: card.circle)
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
             Text(card.title)
                 .mono(.titleSmall)
                 .foregroundStyle(Mono.text)
                 .lineLimit(2)
-                .multilineTextAlignment(.leading)
+                .multilineTextAlignment(card.circle ? .center : .leading)
             if let subtitle = card.subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .mono(.bodySmall)
                     .foregroundStyle(Mono.muted)
                     .lineLimit(1)
+                    .multilineTextAlignment(card.circle ? .center : .leading)
             }
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: width, alignment: card.circle ? .center : .leading)
     }
 }
 

@@ -1,5 +1,20 @@
 import SwiftUI
 
+enum NewUISearchFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case songs = "Songs"
+    case albums = "Albums"
+    case artists = "Artists"
+    case playlists = "Playlists"
+
+    var id: String { rawValue }
+}
+
+private enum NewUISearchTopResult {
+    case card(NewUIMediaCard)
+    case song(SongItem)
+}
+
 struct NewUISearchView: View {
     let deezerSession: DeezerCatalogueScreenSession?
 
@@ -7,6 +22,7 @@ struct NewUISearchView: View {
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var bundle = NewUISearchBundle()
+    @State private var resultFilter: NewUISearchFilter = .all
     @State private var recentSearches: [String] = []
     @State private var isSearching = false
     @State private var statusNote: String?
@@ -16,31 +32,13 @@ struct NewUISearchView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    Text("Search")
-                        .mono(.headlineLarge)
-                        .foregroundStyle(Mono.text)
-                        .padding(.leading, 20)
-                        .padding(.trailing, 20)
-                        .padding(.top, 14)
-                        .padding(.bottom, 10)
-                    searchField
-                    if let statusNote, !submittedQuery.isEmpty {
-                        Text(statusNote)
-                            .mono(.bodySmall)
-                            .foregroundStyle(Mono.muted)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 10)
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        content
+                        Color.clear.frame(height: 112)
+                    } header: {
+                        headerView
                     }
-                    if let errorText {
-                        Text(errorText)
-                            .mono(.bodySmall)
-                            .foregroundStyle(Mono.error)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 10)
-                    }
-                    content
-                    Color.clear.frame(height: 112)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -56,7 +54,25 @@ struct NewUISearchView: View {
         }
     }
 
-    // MARK: - Search field
+    // MARK: - Pinned header
+
+    private var headerView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Search")
+                .mono(.headlineLarge)
+                .foregroundStyle(Mono.text)
+                .padding(.leading, 20)
+                .padding(.trailing, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+            searchField
+            if !submittedQuery.isEmpty && !isSearching {
+                filterChips
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Mono.black.ignoresSafeArea(edges: .top))
+    }
 
     private var searchField: some View {
         HStack(spacing: 10) {
@@ -100,7 +116,24 @@ struct NewUISearchView: View {
         .background(Mono.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Mono.line, lineWidth: 0.5))
         .padding(.horizontal, 16)
-        .padding(.bottom, 4)
+        .padding(.bottom, 10)
+    }
+
+    private var filterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(NewUISearchFilter.allCases) { filter in
+                    NewUIChip(title: filter.rawValue, selected: resultFilter == filter) {
+                        withAnimation(.spring(ratio: 0.85, stiffness: 420)) {
+                            resultFilter = filter
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
+        .scrollClipDisabled()
     }
 
     // MARK: - Content
@@ -111,14 +144,28 @@ struct NewUISearchView: View {
         } else if submittedQuery.isEmpty {
             idleContent
         } else if bundle.isEmpty {
+            if let statusNote {
+                statusText(statusNote, color: Mono.muted)
+            }
+            if let errorText {
+                statusText(errorText, color: Mono.error)
+            }
             NewUIMessageState(
                 icon: "magnifyingglass",
                 title: "No results",
-                message: statusNote ?? "Nothing matched “\(submittedQuery)”."
+                message: "Nothing matched “\(submittedQuery)”."
             )
         } else {
             resultsContent
         }
+    }
+
+    private func statusText(_ text: String, color: Color) -> some View {
+        Text(text)
+            .mono(.bodySmall)
+            .foregroundStyle(color)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
     }
 
     private var idleContent: some View {
@@ -218,47 +265,208 @@ struct NewUISearchView: View {
         .frame(height: 52)
     }
 
+    // MARK: - Results
+
     @ViewBuilder private var resultsContent: some View {
-        if !bundle.songs.isEmpty {
-            NewUISectionHeader(title: "Songs")
-            ForEach(Array(bundle.songs.enumerated()), id: \.element.videoId) { index, song in
-                NewUISongRow(
-                    song: song,
-                    isPlaying: false,
-                    onTap: { NewUIData.play(bundle.songs, index: index, context: "Search songs") }
-                )
+        if let statusNote {
+            statusText(statusNote, color: Mono.muted)
+        }
+        if let errorText {
+            statusText(errorText, color: Mono.error)
+        }
+        switch resultFilter {
+        case .all:
+            if let topResult {
+                topResultView(topResult)
             }
-        }
-        if !bundle.externalSongs.isEmpty {
-            NewUISectionHeader(title: "From add-ons & open catalogues")
-            ForEach(Array(bundle.externalSongs.enumerated()), id: \.element.videoId) { index, song in
-                NewUISongRow(
-                    song: song,
-                    onTap: { NewUIData.play(bundle.externalSongs, index: index, context: "Search external") }
-                )
+            songsSection
+            externalSection
+            artistsSection(showHeader: true)
+            albumsSection(showHeader: true)
+            playlistsSection(showHeader: true)
+        case .songs:
+            if bundle.songs.isEmpty && bundle.externalSongs.isEmpty {
+                emptyFilterMessage("No songs found", icon: "music.note")
+            } else {
+                songsSection
+                externalSection
             }
-        }
-        if !bundle.albums.isEmpty {
-            NewUISectionHeader(title: "Albums")
-            cardScroller(bundle.albums)
-        }
-        if !bundle.artists.isEmpty {
-            NewUISectionHeader(title: "Artists")
-            cardScroller(bundle.artists)
-        }
-        if !bundle.playlists.isEmpty {
-            NewUISectionHeader(title: "Playlists")
-            cardScroller(bundle.playlists)
+        case .albums:
+            if bundle.albums.isEmpty {
+                emptyFilterMessage("No albums found", icon: "square.stack")
+            } else {
+                albumsSection(showHeader: false)
+            }
+        case .artists:
+            if bundle.artists.isEmpty {
+                emptyFilterMessage("No artists found", icon: "person.2")
+            } else {
+                artistsSection(showHeader: false)
+            }
+        case .playlists:
+            if bundle.playlists.isEmpty {
+                emptyFilterMessage("No playlists found", icon: "music.note.list")
+            } else {
+                playlistsSection(showHeader: false)
+            }
         }
     }
 
-    private func cardScroller(_ cards: [NewUIMediaCard]) -> some View {
-        NewUIHScroller {
-            ForEach(cards) { card in
-                NavigationLink(value: card.route) {
-                    NewUIMediaCardView(card: card)
+    private func emptyFilterMessage(_ title: String, icon: String) -> some View {
+        NewUIMessageState(icon: icon, title: title, message: "Try another search or switch the filter.")
+    }
+
+    private var topResult: NewUISearchTopResult? {
+        if let artist = bundle.artists.first { return .card(artist) }
+        if let album = bundle.albums.first { return .card(album) }
+        if let playlist = bundle.playlists.first { return .card(playlist) }
+        if let song = bundle.songs.first { return .song(song) }
+        if let song = bundle.externalSongs.first { return .song(song) }
+        return nil
+    }
+
+    @ViewBuilder private func topResultView(_ result: NewUISearchTopResult) -> some View {
+        switch result {
+        case .card(let card):
+            topResultCard(
+                title: card.title,
+                subtitle: card.subtitle ?? card.kind.rawValue.capitalized,
+                artwork: card.artwork,
+                circle: card.circle,
+                arrowIcon: "arrow.up.right",
+                action: { path.append(card.route) }
+            )
+        case .song(let song):
+            topResultCard(
+                title: song.title,
+                subtitle: song.artists.map(\.name).joined(separator: ", "),
+                artwork: song.thumbnailUrl,
+                circle: false,
+                arrowIcon: "play.fill",
+                action: { NewUIData.play([song], index: 0, context: "Search top result") }
+            )
+        }
+    }
+
+    private func topResultCard(
+        title: String,
+        subtitle: String,
+        artwork: String?,
+        circle: Bool,
+        arrowIcon: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Top result")
+                .mono(.titleLarge)
+                .foregroundStyle(Mono.text)
+            Button(action: action) {
+                HStack(spacing: 14) {
+                    NewUIArtwork(url: artwork, size: 86, radius: circle ? 43 : 12, circle: circle)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .mono(.headlineSmall)
+                            .foregroundStyle(Mono.text)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(subtitle.isEmpty ? "Artist" : subtitle)
+                            .mono(.bodyLarge)
+                            .foregroundStyle(Mono.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    ZStack {
+                        Circle()
+                            .fill(Mono.text)
+                            .frame(width: 48, height: 48)
+                        Image(systemName: arrowIcon)
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundStyle(Mono.black)
+                    }
                 }
-                .buttonStyle(PressStyle(scale: 0.96))
+                .padding(14)
+                .background(Mono.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Mono.line, lineWidth: 0.5))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(scale: 0.985))
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder private var songsSection: some View {
+        if !bundle.songs.isEmpty {
+            NewUISectionHeader(title: "Songs")
+            ForEach(Array(bundle.songs.enumerated()), id: \.element.videoId) { index, song in
+                NewUISongRow(song: song, onTap: {
+                    NewUIData.play(bundle.songs, index: index, context: "Search songs")
+                })
+            }
+        }
+    }
+
+    @ViewBuilder private var externalSection: some View {
+        if !bundle.externalSongs.isEmpty {
+            NewUISectionHeader(title: "From add-ons & open catalogues")
+            ForEach(Array(bundle.externalSongs.enumerated()), id: \.element.videoId) { index, song in
+                NewUISongRow(song: song, onTap: {
+                    NewUIData.play(bundle.externalSongs, index: index, context: "Search external")
+                })
+            }
+        }
+    }
+
+    @ViewBuilder private func artistsSection(showHeader: Bool) -> some View {
+        if !bundle.artists.isEmpty {
+            if showHeader {
+                NewUISectionHeader(title: "Artists")
+            } else {
+                Color.clear.frame(height: 14)
+            }
+            NewUIHScroller {
+                ForEach(bundle.artists) { card in
+                    NavigationLink(value: card.route) {
+                        NewUIMediaCardView(card: card, width: 132)
+                    }
+                    .buttonStyle(PressStyle(scale: 0.96))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func albumsSection(showHeader: Bool) -> some View {
+        if !bundle.albums.isEmpty {
+            if showHeader {
+                NewUISectionHeader(title: "Albums")
+            } else {
+                Color.clear.frame(height: 14)
+            }
+            NewUIHScroller {
+                ForEach(bundle.albums) { card in
+                    NavigationLink(value: card.route) {
+                        NewUIMediaCardView(card: card, width: 172)
+                    }
+                    .buttonStyle(PressStyle(scale: 0.96))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func playlistsSection(showHeader: Bool) -> some View {
+        if !bundle.playlists.isEmpty {
+            if showHeader {
+                NewUISectionHeader(title: "Playlists")
+            } else {
+                Color.clear.frame(height: 14)
+            }
+            NewUIHScroller {
+                ForEach(bundle.playlists) { card in
+                    NavigationLink(value: card.route) {
+                        NewUIMediaCardView(card: card, width: 160)
+                    }
+                    .buttonStyle(PressStyle(scale: 0.96))
+                }
             }
         }
     }
@@ -268,6 +476,7 @@ struct NewUISearchView: View {
     private func resetSearch() {
         submittedQuery = ""
         bundle = NewUISearchBundle()
+        resultFilter = .all
         statusNote = nil
         errorText = nil
         isSearching = false
@@ -283,6 +492,7 @@ struct NewUISearchView: View {
         query = text
         focused = false
         submittedQuery = text
+        resultFilter = .all
         NewUIData.recordSearch(text)
         recentSearches = NewUIData.recentSearches()
         Task { await runSearch(text) }

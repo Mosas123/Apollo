@@ -30,17 +30,17 @@ struct NewUISongRow: View {
         HStack(spacing: 12) {
             leadingView
             VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .mono(.titleMedium)
+                    .foregroundStyle(Mono.text)
+                    .lineLimit(1)
                 HStack(spacing: 5) {
                     if song.isExplicit { NewUIExplicitBadge() }
-                    Text(song.title)
-                        .mono(.titleMedium)
-                        .foregroundStyle(Mono.text)
+                    Text(subtitle)
+                        .mono(.bodyMedium)
+                        .foregroundStyle(Mono.muted)
                         .lineLimit(1)
                 }
-                Text(subtitle)
-                    .mono(.bodyMedium)
-                    .foregroundStyle(Mono.muted)
-                    .lineLimit(1)
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
