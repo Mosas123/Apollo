@@ -64,9 +64,12 @@ enum AddonSourceResolver {
             artists: criteria.canonicalArtists ?? [], creditForm: "parsedStructured",
             album: criteria.album, duration: criteria.duration, isrc: criteria.isrc, explicit: criteria.isExplicit)
         let rows = tracks.prefix(24).enumerated().map { index, track in
-            let reason = (track.isAtmosOnly && !preferAtmos) || (track.isHiRes && !preferHiRes)
-                ? "quality" : Self.canonicalRejection(track, for: criteria)
-            return PM01Capture.Row(index, PM01Capture.addon(track), reason: reason, eligible: reason == nil)
+            let identity = Self.canonicalRejection(track, for: criteria)
+            let quality = track.isAtmosOnly && !preferAtmos ? "atmosOnlyDisabled"
+                : (track.isHiRes && !preferHiRes ? "hiResDisabled" : nil)
+            let reason = quality == nil ? identity : "quality"
+            return PM01Capture.Row(index, PM01Capture.addon(track), reason: reason, eligible: reason == nil,
+                                   identityEligible: identity == nil, identityReason: identity, qualityReason: quality)
         }
         PM01Capture.emit(trace, .parsed, status, source: source, rows: rows, totalRows: tracks.count)
     }
@@ -479,14 +482,16 @@ enum AddonSourceResolver {
             if let trace = PM01Capture.current {
                 PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
                                  rows: [.init(0, PM01Capture.addon(track), reason:
-                                    Task.isCancelled ? "cancelled" : (stream == nil ? "streamUnavailable" : "qualityRejected"))])
+                                    Task.isCancelled ? "cancelled" : (stream == nil ? "streamUnavailable" : "qualityRejected"),
+                                    stream: stream.map { PM01Capture.offer($0, requested: .high) })])
             }
 #endif
             return nil
         }
 #if PM01_CAPTURE
         if let trace = PM01Capture.current {
-            PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.addon(track))])
+            PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.addon(track),
+                                 stream: PM01Capture.offer(stream, requested: .high))])
         }
 #endif
         return Match(track: track, stream: stream)
@@ -823,14 +828,16 @@ enum AddonSourceResolver {
                 if let trace = PM01Capture.current {
                     PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
                                      rows: [.init(0, PM01Capture.addon(track), reason:
-                                        Task.isCancelled ? "cancelled" : (stream == nil ? "streamUnavailable" : "qualityOrEncryptionRejected"))])
+                                        Task.isCancelled ? "cancelled" : (stream == nil ? "streamUnavailable" : "qualityOrEncryptionRejected"),
+                                        stream: stream.map { PM01Capture.offer($0, requested: policy.requestedQuality) })])
                 }
 #endif
                 continue
             }
 #if PM01_CAPTURE
             if let trace = PM01Capture.current {
-                PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.addon(track))])
+                PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.addon(track),
+                                     stream: PM01Capture.offer(stream, requested: policy.requestedQuality))])
             }
 #endif
             return (Match(track: track, stream: stream), policy.rank(stream))

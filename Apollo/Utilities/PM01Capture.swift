@@ -3,15 +3,17 @@ import Foundation
 
 /// Test-build-only, local-only metadata capture. No provider/network API here.
 enum PM01Capture {
-    static let cohort: Set<String> = Set([
-        "3818963601","3949592941","4173612782","4173612762","4285683222",
-        "99664958","3603704","16244795","562910722","42192641","4762499",
-        "4235647142","4050901431","4126793791","4356709082","4293649942",
-        "4058034531","4385829311","62380987","4960835","4443525121",
-        // Reproduced on build 168: JACKBOYS (7), salsa failures (6), stalled Lloraras.
-        "841897042","841897052","841897062","841897072","841897092","841897102","841897112",
-        "64501104","686071602","686087472","13192526","686087482","687809822","429988262"
-    ].map { "deezer:track:" + $0 })
+    // Any canonical Deezer track in a diagnostic-enabled build. The sink
+    // retains the existing hard session caps; no non-canonical IDs are exported.
+    static func acceptsCanonicalID(_ id: String) -> Bool {
+        let prefix = "deezer:track:"
+        guard id.hasPrefix(prefix) else { return false }
+        let digits = id.dropFirst(prefix.count)
+        return (1...19).contains(digits.utf8.count)
+            && digits.utf8.allSatisfy { (48...57).contains($0) }
+            && digits.first != "0"
+            && Int64(digits) != nil
+    }
 
     enum Provider: String, Codable, Sendable { case youtube, jio, addon }
     enum Stage: String, Codable, Sendable { case search, identity, album, albumCache, lookup, carrier, cache, handoff }
@@ -32,7 +34,7 @@ enum PM01Capture {
     @TaskLocal static var current: Trace? = nil
 
     static func trace(_ id: String?, _ provider: Provider, _ stage: Stage, queryIndex: Int? = nil) -> Trace? {
-        guard let id, cohort.contains(id) else { return nil }
+        guard let id, acceptsCanonicalID(id) else { return nil }
         return Trace(canonicalID: id, provider: provider, stage: stage, queryIndex: queryIndex)
     }
 
@@ -48,12 +50,17 @@ enum PM01Capture {
         let explicit: Bool?
         let media: String?
         let subtitleRuns: [String]?
+        let isHiRes: Bool?
+        let isAtmos: Bool?
+        let isAtmosOnly: Bool?
+        let metadataConflicts: [String]?
         let truncated: Bool
 
         init(id: String? = nil, title: String? = nil, artists: [String] = [],
              creditForm: String = "unknown", album: String? = nil, duration: Int? = nil,
              isrc: String? = nil, explicit: Bool? = nil, media: String? = nil,
-             subtitleRuns: [String]? = nil) {
+             subtitleRuns: [String]? = nil, isHiRes: Bool? = nil, isAtmos: Bool? = nil,
+             isAtmosOnly: Bool? = nil, metadataConflicts: [String]? = nil) {
             self.id = id
             self.title = PM01Capture.text(title)
             self.artists = artists.prefix(12).compactMap { PM01Capture.text($0) }
@@ -64,9 +71,37 @@ enum PM01Capture {
             self.explicit = explicit
             self.media = PM01Capture.text(media)
             self.subtitleRuns = subtitleRuns.map { $0.prefix(16).compactMap { PM01Capture.text($0) } }
+            self.isHiRes = isHiRes
+            self.isAtmos = isAtmos
+            self.isAtmosOnly = isAtmosOnly
+            self.metadataConflicts = metadataConflicts.map { $0.filter { ["credits", "album", "isrc"].contains($0) }.sorted() }
             self.truncated = artists.count > 12 || (subtitleRuns?.count ?? 0) > 16
                 || ([title, album, media].compactMap { $0 } + artists + (subtitleRuns ?? []))
                     .contains { $0.count > 160 || PM01Capture.text($0) == nil }
+        }
+    }
+
+    // Only parsed offer metadata, never a carrier URL or decoded-audio claim.
+    struct StreamEvidence: Codable, Sendable {
+        let requestedQuality: String?
+        let declaredTier: String?
+        let bitrate: Int?
+        let sampleRateHz: Int?
+        let bitDepth: Int?
+        let isHiRes: Bool
+        let isAtmos: Bool
+        let isEncrypted: Bool
+
+        init(requestedQuality: String, declaredTier: String, bitrate: Int,
+             sampleRateHz: Int?, bitDepth: Int?, isHiRes: Bool, isAtmos: Bool, isEncrypted: Bool) {
+            self.requestedQuality = PM01Capture.text(requestedQuality)
+            self.declaredTier = PM01Capture.text(declaredTier)
+            self.bitrate = (1...100_000_000).contains(bitrate) ? bitrate : nil
+            self.sampleRateHz = sampleRateHz.flatMap { (1...1_000_000).contains($0) ? $0 : nil }
+            self.bitDepth = bitDepth.flatMap { (1...64).contains($0) ? $0 : nil }
+            self.isHiRes = isHiRes
+            self.isAtmos = isAtmos
+            self.isEncrypted = isEncrypted
         }
     }
 
@@ -75,11 +110,21 @@ enum PM01Capture {
         let metadata: Metadata
         let reason: String?
         let eligible: Bool?
-        init(_ ordinal: Int, _ metadata: Metadata, reason: String? = nil, eligible: Bool? = nil) {
+        let identityEligible: Bool?
+        let identityReason: String?
+        let qualityReason: String?
+        let stream: StreamEvidence?
+        init(_ ordinal: Int, _ metadata: Metadata, reason: String? = nil, eligible: Bool? = nil,
+             identityEligible: Bool? = nil, identityReason: String? = nil, qualityReason: String? = nil,
+             stream: StreamEvidence? = nil) {
             self.ordinal = ordinal
             self.metadata = metadata
             self.reason = PM01Capture.text(reason)
             self.eligible = eligible
+            self.identityEligible = identityEligible
+            self.identityReason = PM01Capture.text(identityReason)
+            self.qualityReason = PM01Capture.text(qualityReason)
+            self.stream = stream
         }
     }
 
@@ -146,7 +191,7 @@ enum PM01Capture {
 
     static func emit(_ trace: Trace?, _ phase: Phase, _ status: Status,
                      source: Metadata? = nil, rows: [Row] = [], totalRows: Int? = nil) {
-        guard let trace, cohort.contains(trace.canonicalID) else { return }
+        guard let trace, acceptsCanonicalID(trace.canonicalID) else { return }
         let limited = Array(rows.prefix(24))
         let total = totalRows ?? rows.count
         let event = Event(build: text(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String),
@@ -197,7 +242,7 @@ final class PM01CaptureStore: @unchecked Sendable {
     }
 
     func submit(_ event: PM01Capture.Event) {
-        guard url != nil, PM01Capture.cohort.contains(event.canonicalID),
+        guard url != nil, PM01Capture.acceptsCanonicalID(event.canonicalID),
               var encoded = try? JSONEncoder().encode(event) else { return }
         encoded.append(0x0A)
         lock.lock(); defer { lock.unlock() }

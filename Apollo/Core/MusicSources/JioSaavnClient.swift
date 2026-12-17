@@ -76,12 +76,15 @@ struct JioSaavnClient: Sendable {
                 let artistMap = more["artistMap"] as? [String: Any]
                 let names = (artistMap?["primary_artists"] as? [[String: Any]])?
                     .prefix(13).compactMap { $0["name"] as? String } ?? []
+                let guests = (artistMap?["featured_artists"] as? [[String: Any]])?
+                    .prefix(13).compactMap { $0["name"] as? String } ?? []
                 let flat = (item["artist"] as? String).map { [$0] } ?? []
                 let seconds = Int(more["duration"] as? String ?? "") ?? (more["duration"] as? Int)
                 let raw = PM01Capture.Metadata(id: (item["id"] as? String).flatMap { PM01Capture.publicID($0, provider: .jio) },
-                    title: item["title"] as? String, artists: names.isEmpty ? flat : names,
-                    creditForm: names.isEmpty ? "rawFlattened" : "rawPrimaryArtists",
-                    album: item["album"] as? String, duration: seconds, isrc: more["isrc"] as? String)
+                    title: item["title"] as? String, artists: names.isEmpty ? flat : names + guests,
+                    creditForm: names.isEmpty ? "rawFlattened" : "rawStructured",
+                    album: (more["album"] as? String) ?? (item["album"] as? String),
+                    duration: seconds, isrc: (more["isrc"] as? String) ?? (item["isrc"] as? String))
                 return PM01Capture.Row(index, raw)
             }
             PM01Capture.emit(trace, .raw, .returned, rows: rows, totalRows: results.count)

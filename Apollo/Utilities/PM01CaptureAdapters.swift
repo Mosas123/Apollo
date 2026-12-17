@@ -11,16 +11,27 @@ extension PM01Capture {
     }
 
     static func jio(_ track: MusicCatalogTrack) -> Metadata {
-        Metadata(id: publicID(track.id.rawValue, provider: .jio), title: track.title,
-                 artists: [track.artist], creditForm: "parsedFlattened", duration: track.durationSeconds,
-                 isrc: track.isrc)
+        let evidence = track.jioMetadata
+        return Metadata(id: publicID(track.id.rawValue, provider: .jio), title: track.title,
+                 artists: evidence?.atomicCredits ?? [track.artist],
+                 creditForm: evidence?.atomicCredits == nil ? "parsedFlattened" : "parsedStructured",
+                 album: evidence?.album, duration: evidence == nil ? track.durationSeconds : evidence?.duration,
+                 isrc: track.isrc, metadataConflicts: evidence.map { Array($0.conflicts) })
     }
 
     static func addon(_ track: AddonTrack) -> Metadata {
         Metadata(id: addonID(installation: track.installationKey, id: track.id),
                  title: track.title, artists: track.artist.map { [$0] } ?? [],
                  creditForm: "parsedFlattened", album: track.album,
-                 duration: track.durationSeconds, isrc: track.isrc, media: track.type)
+                 duration: track.durationSeconds, isrc: track.isrc, media: track.type,
+                 isHiRes: track.isHiRes, isAtmos: track.isAtmos, isAtmosOnly: track.isAtmosOnly)
+    }
+
+    static func offer(_ stream: AddonStream, requested: AddonStreamQuality) -> StreamEvidence {
+        StreamEvidence(requestedQuality: requested.rawValue, declaredTier: stream.qualityTier,
+                       bitrate: stream.bitrate, sampleRateHz: stream.sampleRateHz, bitDepth: stream.bitDepth,
+                       isHiRes: AddonStreamQualityPolicy.isHiRes(stream),
+                       isAtmos: AddonStreamQualityPolicy.isAtmos(stream), isEncrypted: stream.isEncrypted)
     }
 }
 #endif

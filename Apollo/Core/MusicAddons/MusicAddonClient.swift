@@ -329,7 +329,9 @@ actor MusicAddonClient {
                 creditForm: wrapper ? "rawWrapper" : "rawFlattened",
                 album: item["album"] as? String,
                 duration: PM01Capture.duration(item["duration"]) ?? PM01Capture.duration((item["durationMs"] as? Int).map { $0 / 1000 }),
-                isrc: item["isrc"] as? String, media: item["type"] as? String)
+                isrc: item["isrc"] as? String, media: item["type"] as? String,
+                isHiRes: item["isHiRes"] as? Bool, isAtmos: item["isAtmos"] as? Bool,
+                isAtmosOnly: item["isAtmosOnly"] as? Bool)
             return PM01Capture.Row(index, raw)
         }
         PM01Capture.emit(trace, .raw, .returned, rows: rows, totalRows: items.count)
@@ -806,13 +808,37 @@ actor MusicAddonClient {
             allowHiRes: allowHiRes, requireLossless: requireLossless
         )
         var best: (AddonStream, Int)?
+#if PM01_CAPTURE
+        let trace = PM01Capture.current
+        var offers: [PM01Capture.Row] = []
+        var ordinal = 0
+        defer {
+            if let trace {
+                PM01Capture.emit(trace, .parsed, .returned, rows: offers, totalRows: streams.count)
+            }
+        }
+        func captureOffer(_ candidate: AddonStream, accepted: Bool) {
+            guard trace != nil, ordinal < 24 else { return }
+            let row = PM01Capture.Metadata(
+                id: PM01Capture.addonID(installation: installation.key, id: id), media: type)
+            offers.append(.init(ordinal, row,
+                reason: accepted ? nil : (candidate.isEncrypted ? "encrypted" : "streamQualityRejected"),
+                eligible: accepted, stream: PM01Capture.offer(candidate, requested: quality)))
+        }
+#endif
         for stream in streams {
+#if PM01_CAPTURE
+            defer { ordinal += 1 }
+#endif
             if let ytId = stream["ytId"] as? String, !ytId.isEmpty {
                 let candidate = AddonStream(
                     kind: .youtube(ytId), mimeType: "audio/mp4",
                     bitrate: 0, qualityTier: "Standard",
                     isEncrypted: (stream["encrypted"] as? Bool) ?? false
                 )
+#if PM01_CAPTURE
+                captureOffer(candidate, accepted: policy.accepts(candidate))
+#endif
                 if policy.accepts(candidate), best == nil { best = (candidate, 0) }
                 continue
             }
@@ -841,6 +867,9 @@ actor MusicAddonClient {
                 sizeBytes: hintsObject?["videoSize"] as? Int
             )
             let rank = policy.rank(candidate)
+#if PM01_CAPTURE
+            captureOffer(candidate, accepted: rank >= 0 && !candidate.isEncrypted)
+#endif
             guard rank >= 0, !candidate.isEncrypted else { continue }
             if best == nil || rank > best!.1 { best = (candidate, rank) }
         }

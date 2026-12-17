@@ -23,3 +23,7 @@ Pending: CI result, full application integration type-check, authorized single d
 ## Integration compile gate after #150
 
 #150 passed both standalone capture tests and syntax parsing. Next branch-only compile checks actual application integration with PM01_CAPTURE active, using the compile-only contract and the existing iOS build path. The diagnostic flag is rejected unless APOLLO_COMPILE_ONLY=1; read-only cache, no signing, packaging or upload. Verify the linked app contains the diagnostic filename and no IPA is created. This is not permission to build a diagnostic IPA. After a green compile, obtain explicit permission before packaging one diagnostic build.
+
+
+### R7.1 supersedes the fixed cohort
+The diagnostic scope now accepts every syntactically valid positive canonical Deezer track ID rather than a fixed cohort. The existing session caps and local-only export remain. Optional fields add actual Jio projected structured credits, conflicts, addon search flags, independent identity and quality verdicts, and parsed stream offer data (not decoded audio). The capture still never requests a stream or changes an acceptance decision. Some errors produce no parseable offer; do not infer absence of provider data from a missing offer. Export before relaunch or after a capture limit marker. Legacy schema 1 readers may ignore additive fields.
