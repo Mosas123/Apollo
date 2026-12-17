@@ -885,7 +885,7 @@ jobs:
 
   # Consolidated PM13/R5 verification: compile/link only; packaging remains separately gated.
   pm01b-integration:
-    # R6.4 validates the integrated fixes without packaging; packaging remains separately authorized.
+    # R7.6: reuse the R6.4 compile-only contract; packaging remains separately authorized.
     name: PM-01B iOS diagnostic compile (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm01b-compile]')
     needs: [pm01b-capture]
