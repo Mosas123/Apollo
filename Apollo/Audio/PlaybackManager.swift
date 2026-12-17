@@ -14,6 +14,7 @@ actor PlaybackManager {
     static let shared = PlaybackManager()
 
     private let resolutionRegistry = SharedPlaybackResolution<PlaybackResult>()
+    private let canonicalJioRegistry = SharedPlaybackResolution<PlaybackResult?>()
     private var albumAudioMatchCache: [String: (videoId: String?, at: Date)] = [:]
 
 
@@ -386,6 +387,8 @@ actor PlaybackManager {
     /// Prefetched FLAC resolutions keyed by the YouTube videoId they upgrade.
     private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    private var canonicalJioCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    private var canonicalJioWarmAttempts: [String: ContinuousClock.Instant] = [:]
     // A completed canonical fallback is not a FLAC upgrade. Keep it separate
     // so subsequent queue consumers can reuse it without masking a late FLAC.
     private var catalogueFallbackCache: [String: (result: PlaybackResult, at: Date)] = [:]
@@ -903,27 +906,97 @@ actor PlaybackManager {
         await PlaybackBudgetWait.value(of: task, seconds: seconds)
     }
 
-    /// JioSaavn 320 fallback: best match by metadata. Callers decide when the
-    /// lossy pool is allowed (everything except CD / Best FLAC).
+    /// Canonical Jio callers share only the same verified recording metadata.
+    /// Home/Search warming is opportunistic; foreground/queue playback never
+    /// inherits a warm-only miss cooldown.
+    private func canonicalJioKey(_ song: SongItem) -> String {
+        song.videoId + "|metadata:" + catalogueMetadataKey(song)
+    }
+
+    private func cachedCanonicalJio(key: String, videoId: String) -> PlaybackResult? {
+        guard let cached = canonicalJioCache[key], cached.result.videoId == videoId,
+              PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at),
+                  ttl: min(300, upgradeTTL(for: cached.result))),
+              DeezerCarrierHandoff.audioURL(cached.result) != nil else {
+            canonicalJioCache.removeValue(forKey: key)
+            return nil
+        }
+        return cached.result
+    }
+
+    private func admitCanonicalJioWarm(key: String, now: ContinuousClock.Instant = .now) -> Bool {
+        canonicalJioWarmAttempts = canonicalJioWarmAttempts.filter { now - $0.value < .seconds(5) }
+        guard canonicalJioWarmAttempts[key] == nil else { return false }
+        if canonicalJioWarmAttempts.count >= 40,
+           let oldest = canonicalJioWarmAttempts.min(by: { $0.value < $1.value })?.key {
+            canonicalJioWarmAttempts.removeValue(forKey: oldest)
+        }
+        canonicalJioWarmAttempts[key] = now
+        return true
+    }
+
+    private func invalidateCanonicalJio(videoId: String) async {
+        let prefix = videoId + "|metadata:"
+        await canonicalJioRegistry.cancelMatching(prefix: prefix)
+        canonicalJioCache = canonicalJioCache.filter { !$0.key.hasPrefix(prefix) }
+        canonicalJioWarmAttempts = canonicalJioWarmAttempts.filter { !$0.key.hasPrefix(prefix) }
+    }
+
+    /// JioSaavn 320 fallback: query and recording selection are unchanged.
     private func resolveJioSaavnFallback(
         videoId: String,
-        song providedSong: SongItem? = nil
+        song providedSong: SongItem? = nil,
+        backgroundWarm: Bool = false
     ) async -> PlaybackResult? {
-        guard !MusicPlaybackIdentity.isExternal(videoId),
+        guard !Task.isCancelled, !MusicPlaybackIdentity.isExternal(videoId),
               !MusicPlaybackIdentity.isLegacyPencari(videoId) else { return nil }
-        if let warmed = searchWarmLossyCache[videoId],
+        let canonicalID = DeezerPlaybackBoundary.trackID(videoId) != nil
+        if !canonicalID, let warmed = searchWarmLossyCache[videoId],
            PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(warmed.at), ttl: min(300, upgradeTTL(for: warmed.result))) {
             return warmed.result
         }
-        guard let song = await enrichedLookupSong(for: videoId, provided: providedSong) else {
+        guard let song = await enrichedLookupSong(for: videoId, provided: providedSong), !Task.isCancelled else {
             return nil
         }
+        guard canonicalID else {
+            return await resolveJioSaavnNetwork(videoId: videoId, song: song, canonicalKey: nil)
+        }
+        guard song.videoId == videoId, song.catalogID == videoId else { return nil }
+        let key = canonicalJioKey(song)
+        if let cached = cachedCanonicalJio(key: key, videoId: videoId) {
+            Log.player.info("CATALOGUE_AUDIO jioCache hit id=\(videoId)")
+            return cached
+        }
+        if backgroundWarm, !admitCanonicalJioWarm(key: key) {
+            Log.player.info("CATALOGUE_AUDIO jioWarm deferred id=\(videoId)")
+            return nil
+        }
+        // Separate consumer lifetimes: cancelling a Home task must not
+        // cancel a concurrent playback or gapless consumer.
+        do {
+            return try await canonicalJioRegistry.resolve(key: key, timeout: .seconds(20)) { [self] in
+                // Recheck after admission: the previous worker may have
+                // completed between this consumer's cache check and registration.
+                await self.resolveCanonicalJioWorker(videoId: videoId, song: song, key: key)
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    private func resolveCanonicalJioWorker(videoId: String, song: SongItem, key: String) async -> PlaybackResult? {
+        guard !Task.isCancelled else { return nil }
+        if let cached = cachedCanonicalJio(key: key, videoId: videoId) { return cached }
+        return await resolveJioSaavnNetwork(videoId: videoId, song: song, canonicalKey: key)
+    }
+
+    private func resolveJioSaavnNetwork(videoId: String, song: SongItem, canonicalKey: String?) async -> PlaybackResult? {
+        let canonical = canonicalKey != nil
         let title = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         let artist = song.artists.first?.name ?? ""
         let query = artist.isEmpty ? title : "\(artist) \(title)"
         let client = JioSaavnClient()
-        let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil && song.catalogID == videoId
         // Preserve the legacy single-candidate path. Canonical playback can
         // try a second independently verified recording when the first URL fails.
         let queries = canonical ? Array(DeezerCarrierHandoff.searchQueries(for: song).prefix(2)) : [query]
@@ -1021,12 +1094,25 @@ actor PlaybackManager {
             muxedStreamUrl: nil,
             loudnessDb: nil
         )
-        if searchWarmLossyCache[videoId] == nil, searchWarmLossyCache.count >= 40,
-           let oldest = searchWarmLossyCache.min(by: { $0.value.at < $1.value.at })?.key {
-            searchWarmLossyCache.removeValue(forKey: oldest)
-        }
-        searchWarmLossyCache[videoId] = (result, Date())
+        cacheJioResult(result, videoId: videoId, canonicalKey: canonicalKey)
         return result
+    }
+
+    private func cacheJioResult(_ result: PlaybackResult, videoId: String, canonicalKey: String?) {
+        guard !Task.isCancelled else { return }
+        if let canonicalKey {
+            if canonicalJioCache[canonicalKey] == nil, canonicalJioCache.count >= 40,
+               let oldest = canonicalJioCache.min(by: { $0.value.at < $1.value.at })?.key {
+                canonicalJioCache.removeValue(forKey: oldest)
+            }
+            canonicalJioCache[canonicalKey] = (result, Date())
+        } else {
+            if searchWarmLossyCache[videoId] == nil, searchWarmLossyCache.count >= 40,
+               let oldest = searchWarmLossyCache.min(by: { $0.value.at < $1.value.at })?.key {
+                searchWarmLossyCache.removeValue(forKey: oldest)
+            }
+            searchWarmLossyCache[videoId] = (result, Date())
+        }
     }
 
     /// JioSaavn and the add-on AAC 320 copy race each other.
@@ -1037,9 +1123,15 @@ actor PlaybackManager {
         losslessFallbackMode: MusicQualityMode? = nil
     ) async -> PlaybackResult? {
         guard !Task.isCancelled else { return nil }
-        if let warmed = searchWarmLossyCache[videoId],
+        if DeezerPlaybackBoundary.trackID(videoId) == nil,
+           let warmed = searchWarmLossyCache[videoId],
            PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(warmed.at), ttl: min(300, upgradeTTL(for: warmed.result))) {
             return warmed.result
+        }
+        if let song = providedSong, song.videoId == videoId, song.catalogID == videoId,
+           DeezerPlaybackBoundary.trackID(videoId) != nil,
+           let cached = cachedCanonicalJio(key: canonicalJioKey(song), videoId: videoId) {
+            return cached
         }
         let hasAddonAAC = await MainActor.run {
             SettingsStore.shared.hasMusicAddons
@@ -1625,6 +1717,9 @@ actor PlaybackManager {
 
         upgradeResultCache[videoId] = nil
         searchWarmLossyCache[videoId] = nil
+        if DeezerPlaybackBoundary.trackID(videoId) != nil {
+            await invalidateCanonicalJio(videoId: videoId)
+        }
         catalogueFallbackCache = catalogueFallbackCache.filter { $0.value.result.videoId != videoId }
         recoverableLosslessMisses.remove(videoId)
         inflightLosslessTasks[videoId]?.cancel()
@@ -3167,7 +3262,7 @@ actor PlaybackManager {
 
     private func warmSearchJioSaavn(for song: SongItem, videoId: String) async -> PlaybackResult? {
         guard prefers320FastStart else { return nil }
-        return await resolveJioSaavnFallback(videoId: videoId, song: song)
+        return await resolveJioSaavnFallback(videoId: videoId, song: song, backgroundWarm: true)
     }
 
     private func warmSearchYouTube(for song: SongItem, videoId: String) async {
@@ -3198,6 +3293,7 @@ actor PlaybackManager {
 
     func expireCatalogueResolutionDeadlines() async {
         await resolutionRegistry.expireDue()
+        await canonicalJioRegistry.expireDue()
     }
 
     /// Queue song for resolve-time metadata (artists, artwork, video type).
@@ -3634,6 +3730,14 @@ actor SharedPlaybackResolution<Value: Sendable> {
         }
         try Task.checkCancellation()
         return result
+    }
+
+    func cancelMatching(prefix: String) {
+        let keys = inflightResolutions.keys.filter { $0.hasPrefix(prefix) }
+        for key in keys {
+            guard let entry = inflightResolutions[key] else { continue }
+            for consumer in Array(entry.consumers.keys) { finishConsumer(key: key, consumer: consumer, error: CancellationError()) }
+        }
     }
 
     // ContinuousClock includes time spent suspended. Recheck on foreground,

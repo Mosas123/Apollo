@@ -844,6 +844,23 @@ jobs:
       - name: Reproduce actual prefilters and selected versus requested quality
         run: bash scripts/deezer-d3-routing/pm01/run-r7-quality.sh
 
+  r7-jio-coalescing:
+    name: R7 Jio canonical resolution sharing (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r7-jio]')
+    runs-on: macos-15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Execute actual registry, wrapper and cache against deterministic network fixture
+        run: python3 scripts/deezer-d3-routing/pm01/r7-jio-coalescing.py
+      - name: Validate catalogue fallback ordering and quality fences
+        run: python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+
   pm12-credit-evidence:
     name: PM-12 automatic public credit evidence (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm12-credit]')
