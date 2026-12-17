@@ -936,7 +936,7 @@ jobs:
   # One authorized packaging attempt, either exact #181 or new ISRC preflight.
   pm01b-authorized-ipa:
     name: PM-01B authorized one-time diagnostic IPA
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && (contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]') || (contains(github.event.head_commit.message, '[r5-isrc-ipa]') || contains(github.event.head_commit.message, '[radio-ipa]')))
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && github.event_name == 'push' && github.run_attempt == 1 && (contains(github.event.head_commit.message, '[pm01b-ipa-once]') && contains(github.event.head_commit.message, '[verified-181]') || (contains(github.event.head_commit.message, '[r5-isrc-ipa]') || contains(github.event.head_commit.message, '[radio-ipa]')) || (contains(github.event.head_commit.message, '[r7-ipa-once]') && contains(github.event.head_commit.message, '[verified-199]')))
     runs-on: macos-26
     timeout-minutes: 90
     permissions:
@@ -967,6 +967,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$GITHUB_REF" = refs/heads/pm01b-diagnostics
           test "$GITHUB_RUN_ATTEMPT" = 1
+          # R7.6 authorized beta: exact source tree already compiled in #199.
+          if [[ "${{ contains(github.event.head_commit.message, '[r7-ipa-once]') }}" == true ]]; then
+            test "${{ contains(github.event.head_commit.message, '[verified-199]') }}" = true
+            git diff --exit-code a5743375401d4c2be1f1861875e4422c2f5db43d HEAD -- . \
+              ':(exclude).github/workflows/deezer-d1.yml' \
+              ':(exclude)docs/DEEZER_NEW_WAY_CHECKPOINT.md' \
+              ':(exclude)docs/DEEZER_NEW_WAY_ROADMAP.md'
+            echo 'R7_VERIFIED_199_TREE_PASS'
+          fi
           # R6.4 authorized beta: exact source tree already compiled in #191.
           if [[ "${{ contains(github.event.head_commit.message, '[verified-191]') }}" == true ]]; then
             git diff --exit-code 850b4c58682f8db7895795afe0c16c867448ab77 HEAD -- . \
@@ -976,7 +985,7 @@ jobs:
           fi
           # The previous one-off gate still requires the exact #181 tree.
           # New diagnostic betas are gated by the actual policy tests below.
-          if [[ "${{ (contains(github.event.head_commit.message, '[r5-isrc-ipa]') || contains(github.event.head_commit.message, '[radio-ipa]')) }}" != true ]]; then
+          if [[ "${{ (contains(github.event.head_commit.message, '[r5-isrc-ipa]') || contains(github.event.head_commit.message, '[radio-ipa]') || contains(github.event.head_commit.message, '[r7-ipa-once]')) }}" != true ]]; then
             # Reuse #181's successful diagnostic compile and capture only for its
             # exact source tree, excluding the two progress docs and this gate.
             git diff --exit-code f75be6f42574e49c8d4a73f50faf165239b67146 HEAD -- . \

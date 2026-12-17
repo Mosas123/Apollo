@@ -240,3 +240,7 @@ Estimación preliminar (no compromiso): auditoría 1–2 h, matching 2–4 h, re
 
 
 - R7.6 #199 (49967892502, SHA `a5743375401d4c2be1f1861875e4422c2f5db43d`): PM01 capture y compilación iOS diagnóstica SUCCESS. Logs verificados: PM01_CAPTURE_LINKED_BINARY_PASS, APOLLO_INTEGRATION_COMPILE_PASS, PM01B_INTEGRATION_COMPILE_PASS. Pin ApoloEngine exacto 6b6a77a7a79dac85a7d70b2078b8c4bd801192c913 confirmado en preflight; cero artifacts, ninguna IPA. Todos los laboratorios de R7.1–R7.5 y la compilación integrada están validados. No se ha realizado prueba de reproducción real de esta versión. Pendiente autorización expresa de Mosa para una sola IPA diagnóstica del código compilado en #199, con verificación de árbol, integridad y checksum. Luego R7.7 prueba física; no declarar cerrado R7 hasta revisar log/captura.
+
+
+### R7.7 — autorización de una IPA de diagnóstico
+- Mosa autoriza expresamente una única IPA para prueba física después de #199 SUCCESS. Reusar el job de empaquetado existente, habilitado únicamente en push de pm01b-diagnostics con marcadores R7 específicos y run_attempt=1. Guard comprobable contra el árbol exacto compilado en #199 (solo excepciones de workflow y dos documentos). Pin ApoloEngine exacto, PM01_CAPTURE activo, comprobar IPA unsigned, versión, binario y ZIP; checksum SHA-256 y un artefacto diagnóstico. Sin cambios de producción, UI, proveedores, motores ni main; sin más intentos automáticos. Pendiente resultado de GitHub y validación física.
