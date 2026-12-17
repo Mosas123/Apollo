@@ -16,6 +16,7 @@ actor PlaybackManager {
     private let resolutionRegistry = SharedPlaybackResolution<PlaybackResult>()
     private let canonicalJioRegistry = SharedPlaybackResolution<PlaybackResult?>()
     private let catalogueEvidenceRegistry = SharedPlaybackResolution<DeezerRecordingEvidence>()
+    private let catalogueSecondaryEvidenceRegistry = SharedPlaybackResolution<MusicBrainzRecording?>()
     private var albumAudioMatchCache: [String: (videoId: String?, at: Date)] = [:]
 
 
@@ -3372,6 +3373,7 @@ actor PlaybackManager {
         await resolutionRegistry.expireDue()
         await canonicalJioRegistry.expireDue()
         await catalogueEvidenceRegistry.expireDue()
+        await catalogueSecondaryEvidenceRegistry.expireDue()
     }
 
     /// Queue song for resolve-time metadata (artists, artwork, video type).
@@ -3430,6 +3432,73 @@ actor PlaybackManager {
         return song
     }
 
+    /// Missing Deezer detail is not permission to guess the recording. Only
+    /// an exact, unique known-ISRC lookup may supplement sparse artist credits.
+    /// The queue and its primary ID are never rewritten.
+    private func corroborateSparseCatalogueSelection(
+        _ selected: SongItem, allowNetwork: Bool,
+        client: MusicBrainzClient = MusicBrainzClient()
+    ) async -> SongItem {
+        guard !Task.isCancelled, selected.catalogID == selected.videoId,
+              DeezerPlaybackBoundary.trackID(selected.videoId) != nil,
+              selected.artists.count == 1, let primary = selected.artists.first,
+              !TextMatch.normalize(primary.name).isEmpty,
+              !TextMatch.normalize(selected.title).isEmpty,
+              let code = selected.isrc?.uppercased(),
+              code.range(of: #"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#, options:.regularExpression) != nil,
+              selected.duration > 0, selected.duration <= Int.max / 1000 else { return selected }
+        let durationMS = selected.duration * 1000
+        let title = selected.title
+        let artist = primary.name
+        let cached = await client.cachedExactRecording(isrc:code,title:title,artist:artist,durationMS:durationMS)
+        let recording: MusicBrainzRecording?
+        if let cached {
+            recording = cached
+        } else if allowNetwork, !Task.isCancelled {
+            // No background fan-out, no fuzzy fallback, one bounded consumer.
+            // The existing MusicBrainz client remains the request/rate-limit owner.
+            let key = catalogueMetadataKey(selected)
+            do {
+                recording = try await catalogueSecondaryEvidenceRegistry.resolve(
+                    key: selected.videoId + "|" + key, timeout: .seconds(2)
+                ) {
+                    try await client.recording(isrc:code,title:title,artist:artist,durationMS:durationMS)
+                }
+            } catch {
+                return selected
+            }
+        } else {
+            return selected
+        }
+        guard !Task.isCancelled, let recording,
+              UUID(uuidString:recording.id) != nil,
+              recording.isrcs.contains(code),
+              TextMatch.normalize(recording.title) == TextMatch.normalize(title),
+              let length = recording.lengthMS, length > 0,
+              abs(Double(length) - Double(durationMS)) <= 3000,
+              recording.creditedPerformers.count > 1,
+              recording.creditedPerformers.count <= 16,
+              let first = recording.creditedPerformers.first,
+              TextMatch.normalize(first) == TextMatch.normalize(artist) else { return selected }
+        var names = Set([TextMatch.normalize(artist)])
+        var additions: [YTArtist] = []
+        for name in recording.creditedPerformers.dropFirst() {
+            let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)
+            let normalized = TextMatch.normalize(clean)
+            guard !normalized.isEmpty else { return selected }
+            if names.insert(normalized).inserted {
+                // MusicBrainz names are atomic; don't pretend the MBID is a
+                // Deezer artist ID, or split names such as A & B.
+                additions.append(YTArtist(name:clean,id:nil))
+            }
+        }
+        guard !additions.isEmpty else { return selected }
+        var matchingCopy = selected
+        matchingCopy.artists += additions
+        Log.player.info("CATALOGUE_AUDIO secondaryCredits id=\(selected.videoId) credits=\(matchingCopy.artists.count)")
+        return matchingCopy
+    }
+
     /// Pure projection onto a matching-only copy. Never publishes or rewrites a queue row.
     private func projectCatalogueEvidence(_ selected: SongItem, evidence: DeezerRecordingEvidence) -> SongItem {
         guard selected.videoId == evidence.catalogueID, selected.catalogID == evidence.catalogueID,
@@ -3450,7 +3519,10 @@ actor PlaybackManager {
 
     /// Coalesce exact track detail for playback/queue/download only. The
     /// native catalogue remains the single cache and admission owner.
-    private func enrichedCatalogueSelection(_ selected: SongItem) async -> SongItem {
+    private func enrichedCatalogueSelection(
+        _ selected: SongItem,
+        fallback: (@Sendable (SongItem) async -> SongItem)? = nil
+    ) async -> SongItem {
         guard !Task.isCancelled, selected.catalogID == selected.videoId,
               let trackID = DeezerPlaybackBoundary.trackID(selected.videoId),
               let catalogue = DeezerNativeTransport.sharedCatalogue else { return selected }
@@ -3473,8 +3545,9 @@ actor PlaybackManager {
             Log.player.info("CATALOGUE_AUDIO detail id=\(selected.videoId) credits=\(song.artists.count)")
             return song
         } catch {
-            if !Task.isCancelled { Log.player.info("CATALOGUE_AUDIO detailUnavailable id=\(selected.videoId)") }
-            return selected
+            guard !Task.isCancelled else { return selected }
+            Log.player.info("CATALOGUE_AUDIO detailUnavailable id=\(selected.videoId)")
+            return await fallback?(selected) ?? selected
         }
     }
 
@@ -3495,7 +3568,12 @@ actor PlaybackManager {
                   selected.videoId == videoId, selected.catalogID == videoId else {
                 throw MusicCatalogError.unavailableTrack
             }
-            let verifiedSelection = await enrichedCatalogueSelection(selected)
+            let verifiedSelection = await enrichedCatalogueSelection(selected) { [self] sparse in
+                // Queue/gapless use cached evidence only; a foreground selection
+                // may request exact MusicBrainz evidence after Deezer detail fails.
+                await self.corroborateSparseCatalogueSelection(
+                    sparse, allowNetwork: !forDownload && cataloguePriority == .urgent)
+            }
             try Task.checkCancellation()
             return try await resolveCatalogueSong(verifiedSelection,forDownload:forDownload,downloadQuality:downloadQuality,priority:cataloguePriority)
         case .other:

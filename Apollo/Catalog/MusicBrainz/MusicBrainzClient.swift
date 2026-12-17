@@ -8,6 +8,8 @@ struct MusicBrainzRecording: Identifiable, Hashable, Sendable {
     let isrcs: [String]
     let releaseDate: String?
     let score: Int
+    // Preserve the provider's individual artist credits; never split a joined display name.
+    var creditedPerformers: [String] = []
 }
 
 enum MusicBrainzError: Error, Sendable {
@@ -159,13 +161,23 @@ struct MusicBrainzClient: @unchecked Sendable {
         return best
     }
 
+    private static func exactRecordingKey(isrc: String, title: String, artist: String, durationMS: Int) -> String {
+        "isrc|\(isrc.uppercased())|\(TextMatch.normalize(title))|\(TextMatch.normalize(artist))|\(durationMS)"
+    }
+
+    /// Cache-only evidence for background playback; does not contact MusicBrainz.
+    func cachedExactRecording(isrc: String, title: String, artist: String, durationMS: Int) async -> MusicBrainzRecording? {
+        let key = Self.exactRecordingKey(isrc:isrc,title:title,artist:artist,durationMS:durationMS)
+        return await MusicBrainzCache.shared.recording(for:key) ?? nil
+    }
+
     /// Exact recording identity for an existing catalogue ISRC. Never pick
     /// a first result when MusicBrainz associates more than one recording.
     func recording(isrc: String, title: String, artist: String, durationMS: Int) async throws -> MusicBrainzRecording? {
         let code = isrc.uppercased()
         guard code.range(of: #"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#, options:.regularExpression) != nil,
               durationMS > 0, !artist.isEmpty else { return nil }
-        let key = "isrc|\(code)|\(TextMatch.normalize(title))|\(TextMatch.normalize(artist))|\(durationMS)"
+        let key = Self.exactRecordingKey(isrc:code,title:title,artist:artist,durationMS:durationMS)
         if let cached = await MusicBrainzCache.shared.recording(for:key) { return cached }
         var parts = URLComponents(string:"https://musicbrainz.org/ws/2/isrc/\(code)")
         parts?.queryItems = [.init(name:"inc",value:"artist-credits"),.init(name:"fmt",value:"json")]
@@ -189,7 +201,8 @@ struct MusicBrainzClient: @unchecked Sendable {
         let result: MusicBrainzRecording?
         if candidates.count == 1, let row = candidates.first {
             result = .init(id:row.id,title:row.title,artistCredit:row.artistCredit.map(\.name).joined(separator:", "),
-                           lengthMS:row.length,isrcs:[code],releaseDate:nil,score:row.score ?? 0)
+                           lengthMS:row.length,isrcs:[code],releaseDate:nil,score:row.score ?? 0,
+                           creditedPerformers:row.artistCredit.map(\.name))
         } else { result = nil }
         try Task.checkCancellation()
         await MusicBrainzCache.shared.store(result,for:key)
@@ -411,7 +424,8 @@ struct MusicBrainzClient: @unchecked Sendable {
                 lengthMS: candidate.length,
                 isrcs: candidate.isrcs ?? [],
                 releaseDate: candidate.releases?.first?.date,
-                score: candidate.score ?? 0
+                score: candidate.score ?? 0,
+                creditedPerformers: candidate.artistCredit.map(\.name)
             )
         }
         return nil

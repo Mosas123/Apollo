@@ -897,8 +897,8 @@ jobs:
 
   # R8.5 consolidated regression: reuse existing jobs without packaging.
   r8-queue-context:
-    name: R8 queue context admission (offline, no IPA)
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r8-queue-context]')
+    name: R8 queue context and corroboration (offline, no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && (contains(github.event.head_commit.message, '[r8-queue-context]') || contains(github.event.head_commit.message, '[r8-external-evidence]'))
     runs-on: macos-15
     timeout-minutes: 5
     permissions:
@@ -909,7 +909,11 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
       - name: Compare saturated native catalogue, isolated selection and one upcoming request
+        if: ${{ !contains(github.event.head_commit.message, '[r8-external-evidence]') }}
         run: python3 scripts/deezer-d3-routing/pm01/r8-catalogue-evidence.py --queue-context
+      - name: Exercise exact ISRC secondary credits and queue admission with mock transports
+        if: contains(github.event.head_commit.message, '[r8-external-evidence]')
+        run: python3 scripts/deezer-d3-routing/pm01/r8-catalogue-evidence.py --queue-context --external-evidence
 
   r8-carrier-recovery:
     name: R8 scoped carrier failure and fallback (no IPA)
