@@ -2,9 +2,22 @@
 """Exercise the exact production enrichment methods and shared lifecycle with native Deezer cache."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 source = Path("Apollo/Audio/PlaybackManager.swift").read_text()
+queue_context = "--queue-context" in sys.argv
+if queue_context:
+    now = Path("Apollo/Audio/NowPlaying.swift").read_text()
+    queue = Path("Apollo/Audio/PlaybackQueue.swift").read_text()
+    native = Path("Apollo/Catalog/Deezer/DeezerNativeTransport.swift").read_text()
+    current = now[now.index("    func playCurrentSong("):now.index("    func update(")]
+    assert current.index("update(with: song)") < current.index("playbackResolutionTask = Task")
+    update = now[now.index("    func update("):now.index("    func beginTransition(")]
+    assert "preloadNextTrack()" in update
+    assert "for offset in 1...2" in now and "cataloguePriority: .background" in now
+    assert 'play([song], log: Log.player, context: "Start radio seed")' in queue
+    assert "DeezerUnifiedCatalogue(exchange:exchange)" in native
 methods = source[source.index("    private func projectCatalogueEvidence("):source.index("    /// Stable per-launch session id")]
 methods = methods.replace("private func enrichedCatalogueSelection(", "func enrichedCatalogueSelection(", 1)
 registry = source[source.index("actor SharedPlaybackResolution<Value: Sendable>"):]
@@ -42,10 +55,16 @@ enum Log {
 }
 actor DetailExchange {
     private var counts: [String:Int] = [:]
+    private var blocked: [String: CheckedContinuation<Void, Never>] = [:]
+    func isBlocked(_ id: String) -> Bool { blocked[id] != nil }
+    func release(_ id: String) { blocked.removeValue(forKey:id)?.resume() }
     func count(_ id: String) -> Int { counts[id, default:0] }
     func send(_ request: URLRequest) async throws -> DeezerHTTPPayload {
         let id = request.url?.lastPathComponent ?? ""
         counts[id, default:0] += 1
+        if ["51","52","54"].contains(id) {
+            await withCheckedContinuation { continuation in blocked[id] = continuation }
+        }
         try await Task.sleep(for:.milliseconds(120))
         if id == "44" && counts[id] == 1 {
             return DeezerHTTPPayload(status:503,mimeType:"application/json",body:Data())
@@ -93,10 +112,56 @@ test = r'''
         let retried = await manager.enrichedCatalogueSelection(unavailable)
         let failures = await DeezerNativeTransport.transport.count("44")
         precondition(retried.title == "Verified" && failures == 2)
+        // QUEUE_CONTEXT_TEST
         print("R8_CATALOGUE_EVIDENCE_PASS shared=1 cached=1 identity=preserved atomicCredits=2 failureRetry=2")
     }
 }
 '''
+if queue_context:
+    test = test.replace('        // QUEUE_CONTEXT_TEST', r'''
+        // Two distinct pending requests represent the upcoming row plus an
+        // independent screen/radio request. The native admission owner is real.
+        let catalogue = DeezerNativeTransport.sharedCatalogue!
+        let transport = DeezerNativeTransport.transport
+        let firstBlocker = Task { try await catalogue.detail(.track,id:51) }
+        let secondBlocker = Task { try await catalogue.detail(.track,id:52) }
+        for _ in 0..<200 {
+            let a = await transport.isBlocked("51")
+            let b = await transport.isBlocked("52")
+            if a && b { break }
+            try! await Task.sleep(for:.milliseconds(10))
+        }
+        let aBlocked = await transport.isBlocked("51")
+        let bBlocked = await transport.isBlocked("52")
+        precondition(aBlocked && bBlocked)
+        let queueTrack = SongItem(videoId:"deezer:track:53",catalogID:"deezer:track:53")
+        let starved = await manager.enrichedCatalogueSelection(queueTrack)
+        let requestsWhileBusy = await transport.count("53")
+        precondition(starved == queueTrack && requestsWhileBusy == 0)
+        await transport.release("51")
+        await transport.release("52")
+        _ = try! await firstBlocker.value
+        _ = try! await secondBlocker.value
+        // Same selected recording with no competing tasks: exact credits arrive.
+        let isolated = await manager.enrichedCatalogueSelection(queueTrack)
+        let isolatedRequests = await transport.count("53")
+        precondition(isolated.artists.map(\.name) == ["Primary","A & B"] && isolatedRequests == 1)
+        // Negative control: one upcoming alone leaves one admission slot.
+        let oneBlocker = Task { try await catalogue.detail(.track,id:54) }
+        for _ in 0..<200 {
+            if await transport.isBlocked("54") { break }
+            try! await Task.sleep(for:.milliseconds(10))
+        }
+        let oneBlocked = await transport.isBlocked("54")
+        precondition(oneBlocked)
+        let oneUpcoming = SongItem(videoId:"deezer:track:55",catalogID:"deezer:track:55")
+        let stillEnriched = await manager.enrichedCatalogueSelection(oneUpcoming)
+        let oneUpcomingRequests = await transport.count("55")
+        precondition(stillEnriched.artists.count == 2 && oneUpcomingRequests == 1)
+        await transport.release("54")
+        _ = try! await oneBlocker.value
+        print("R8_QUEUE_CONTEXT_PASS twoBusy=rawMetadata requestsWhileBusy=0 isolatedCredits=2 oneBusyCredits=2 productionAdmission=true fixtureOnly=true")
+''')
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
     swift = path / "Enrichment.swift"

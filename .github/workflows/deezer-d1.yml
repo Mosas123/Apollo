@@ -896,6 +896,21 @@ jobs:
         run: python3 scripts/deezer-d5-screens/r8_lux_credit_probe.py
 
   # R8.5 consolidated regression: reuse existing jobs without packaging.
+  r8-queue-context:
+    name: R8 queue context admission (offline, no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r8-queue-context]')
+    runs-on: macos-15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Compare saturated native catalogue, isolated selection and one upcoming request
+        run: python3 scripts/deezer-d3-routing/pm01/r8-catalogue-evidence.py --queue-context
+
   r8-carrier-recovery:
     name: R8 scoped carrier failure and fallback (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r8-recovery]')
