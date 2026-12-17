@@ -5,6 +5,7 @@ on:
     paths:
       - 'Apollo/Catalog/CatalogArtistIdentityPolicy.swift'
       - 'Apollo/Catalog/CatalogReleaseIdentityPolicy.swift'
+      - 'Apollo/Catalog/CatalogRecordingIdentityPolicy.swift'
       - 'Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift'
       - 'Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift'
       - 'Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift'
@@ -45,6 +46,7 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors \
             Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
             Apollo/Catalog/CatalogReleaseIdentityPolicy.swift \
+            Apollo/Catalog/CatalogRecordingIdentityPolicy.swift \
             Apollo/Catalog/Apple/AppleCatalogClient.swift \
             Apollo/Catalog/Apple/AppleReleaseIdentity.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift \
@@ -64,6 +66,7 @@ jobs:
             scripts/metadata-identity/ReleaseIdentityLab.swift \
             scripts/metadata-identity/ReleaseAssemblyLab.swift \
             scripts/metadata-identity/AppleReleaseLab.swift \
+            scripts/metadata-identity/RecordingIdentityLab.swift \
             scripts/metadata-identity/DeezerArtistIdentityLab.swift \
             -o "$RUNNER_TEMP/deezer-artist-identity"
       - name: Run native Deezer projection lab

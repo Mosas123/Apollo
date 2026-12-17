@@ -820,6 +820,110 @@
           "upc": "827425613499"
         }
       ]
+    },
+    "appleCapture": {
+      "source": "https://github.com/Mosas123/Apollo/actions/runs/50170836358/job/154718118969",
+      "commit": "00f295960ff55c1641055b2664bee1cce5873cc4",
+      "country": "US",
+      "note": "Exact queried UPC provenance, not independently returned barcode. Typed inventory only; no verified cross-provider alias. Unknown means no accepted complete collection in the capture, not proven absence.",
+      "releases": [
+        {
+          "artist": "JACKBOYS & Travis Scott",
+          "artistID": 1492785998,
+          "collectionID": 1492785997,
+          "country": "US",
+          "queriedUPC": "0886448209393",
+          "title": "JACKBOYS",
+          "tracks": [
+            {
+              "artistID": 549236696,
+              "disc": 1,
+              "durationMS": 244874,
+              "explicitness": "explicit",
+              "id": 1492786000,
+              "position": 1,
+              "title": "HIGHEST IN THE ROOM (REMIX) [feat. ROSALÍA & Lil Baby]"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 46837,
+              "explicitness": "explicit",
+              "id": 1492786004,
+              "position": 2,
+              "title": "JACKBOYS"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 244761,
+              "explicitness": "explicit",
+              "id": 1492786005,
+              "position": 3,
+              "title": "GANG GANG"
+            },
+            {
+              "artistID": 1237012992,
+              "disc": 1,
+              "durationMS": 157133,
+              "explicitness": "explicit",
+              "id": 1492786008,
+              "position": 4,
+              "title": "HAD ENOUGH (feat. Quavo & Offset)"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 157712,
+              "explicitness": "explicit",
+              "id": 1492786009,
+              "position": 5,
+              "title": "OUT WEST (feat. Young Thug)"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 250142,
+              "explicitness": "explicit",
+              "id": 1492786012,
+              "position": 6,
+              "title": "WHAT TO DO? (feat. Don Toliver)"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 181145,
+              "explicitness": "explicit",
+              "id": 1492786018,
+              "position": 7,
+              "title": "GATTI"
+            }
+          ]
+        },
+        {
+          "artist": "spiderboyjay",
+          "artistID": 1876361215,
+          "collectionID": 6773337779,
+          "country": "US",
+          "queriedUPC": "0827425613499",
+          "title": "jackboys 2 - Single",
+          "tracks": [
+            {
+              "artistID": 1876361215,
+              "disc": 1,
+              "durationMS": 135147,
+              "explicitness": "explicit",
+              "id": 6773337784,
+              "position": 1,
+              "title": "jackboys 2"
+            }
+          ]
+        }
+      ],
+      "unknownUPCs": [
+        "196873402772",
+        "196874255995"
+      ]
     }
   }
 }

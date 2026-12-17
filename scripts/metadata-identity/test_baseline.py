@@ -90,6 +90,37 @@ class BaselineFixtureTests(unittest.TestCase):
         self.assertEqual(right["tracks"][-1]["id"], 3921591601)
         self.assertEqual(CASES["R01"]["expected"], "preserve-separate")
 
+    def test_m2_apple_capture_inventory_and_unknowns(self):
+        capture = FIXTURE["m2Evidence"]["appleCapture"]
+        self.assertEqual(capture["country"], "US")
+        self.assertRegex(capture["commit"], r"^[0-9a-f]{40}$")
+        by_upc = {r["queriedUPC"]: r for r in capture["releases"]}
+        self.assertEqual(set(by_upc), {"0886448209393", "0827425613499"})
+        self.assertEqual(set(capture["unknownUPCs"]), {"196873402772", "196874255995"})
+        old = by_upc["0886448209393"]
+        self.assertEqual((old["collectionID"], old["artistID"], len(old["tracks"])),
+                         (1492785997, 1492785998, 7))
+        negative = by_upc["0827425613499"]
+        self.assertEqual((negative["collectionID"], negative["artistID"], len(negative["tracks"])),
+                         (6773337779, 1876361215, 1))
+        self.assertEqual(negative["artist"], "spiderboyjay")
+        self.assertNotEqual(old["artistID"], negative["artistID"])
+        for row in by_upc.values():
+            self.assertEqual([t["position"] for t in row["tracks"]], list(range(1, len(row["tracks"]) + 1)))
+            self.assertEqual(len({t["id"] for t in row["tracks"]}), len(row["tracks"]))
+
+    def test_m2_apple_2019_descriptive_comparison_not_alias(self):
+        native = next(r for r in FIXTURE["m2Evidence"]["nativeCapture"]["releases"] if r["id"] == 124362732)
+        apple = next(r for r in FIXTURE["m2Evidence"]["appleCapture"]["releases"] if r["collectionID"] == 1492785997)
+        self.assertEqual(apple["artist"], "JACKBOYS & Travis Scott")
+        self.assertEqual(len(native["tracks"]), len(apple["tracks"]))
+        pairs = list(zip(native["tracks"], apple["tracks"]))
+        self.assertEqual(max(abs(a["duration"] * 1000 - b["durationMS"]) for a, b in pairs), 874)
+        self.assertEqual(sum(a["title"].casefold() == b["title"].casefold() for a, b in pairs), 6)
+        self.assertTrue(all(a["explicitLyrics"] and b["explicitness"] == "explicit" for a, b in pairs))
+        self.assertNotEqual(native["tracks"][0]["title"], apple["tracks"][0]["title"])
+        self.assertEqual(CASES["R02"]["expected"], "preserve-separate")
+
     def test_selected_recording_evidence_shape(self):
         recordings = OBSERVED["recordings"]
         self.assertEqual(len({r["id"] for r in recordings}), len(recordings))

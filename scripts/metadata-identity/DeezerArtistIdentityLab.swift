@@ -41,5 +41,6 @@ private func evidence(_ raw: String) throws -> DeezerRecordingEvidence {
         try runReleaseIdentityChecks()
         try await runReleaseAssemblyChecks()
         try await runAppleReleaseChecks()
+        try runRecordingIdentityChecks()
     }
 }
