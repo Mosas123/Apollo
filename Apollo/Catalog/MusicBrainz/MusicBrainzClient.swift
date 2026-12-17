@@ -580,7 +580,7 @@ extension MusicBrainzClient {
         return .verified(recordingArtists[0])
     }
 
-    private func identityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
+    func identityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
         guard let data = try await identityRequest("url", items: [
             .init(name: "resource", value: resource.absoluteString),
             .init(name: "inc", value: target + "-rels")
@@ -598,7 +598,7 @@ extension MusicBrainzClient {
         return ids
     }
 
-    private func identityRequest(_ path: String, items: [URLQueryItem]) async throws -> Data? {
+    func identityRequest(_ path: String, items: [URLQueryItem]) async throws -> Data? {
         try Task.checkCancellation()
         var parts = URLComponents(string: "https://musicbrainz.org/ws/2/" + path)
         parts?.queryItems = items + [.init(name: "fmt", value: "json")]

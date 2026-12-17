@@ -35,5 +35,6 @@ private func evidence(_ raw: String) throws -> DeezerRecordingEvidence {
         let unknownDuration = try evidence(detail.replacingOccurrences(of: #","duration":46"#, with: ""))
         check("missing duration abstains", unknownDuration.artistIdentityRecording == nil)
         try runReleaseIdentityChecks()
+        try await runReleaseAssemblyChecks()
     }
 }
