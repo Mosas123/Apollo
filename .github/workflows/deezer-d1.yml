@@ -829,6 +829,21 @@ jobs:
           bash scripts/test-addon-quality-policy.sh
           python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
 
+  r7-addon-quality-evidence:
+    name: R7 addon candidate and stream quality evidence (no IPA)
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r7-quality]')
+    runs-on: macos-15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Reproduce actual prefilters and selected versus requested quality
+        run: bash scripts/deezer-d3-routing/pm01/run-r7-quality.sh
+
   pm12-credit-evidence:
     name: PM-12 automatic public credit evidence (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm12-credit]')
