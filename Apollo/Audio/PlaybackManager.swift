@@ -3543,6 +3543,11 @@ actor PlaybackManager {
             try Task.checkCancellation()
             let song = projectCatalogueEvidence(selected, evidence: evidence)
             Log.player.info("CATALOGUE_AUDIO detail id=\(selected.videoId) credits=\(song.artists.count)")
+            // A missing contributors field is unknown, not an authoritative
+            // empty credit list. Only the same exact-ISRC fallback may help.
+            if evidence.contributors == nil, song.artists.count == 1 {
+                return await fallback?(song) ?? song
+            }
             return song
         } catch {
             guard !Task.isCancelled else { return selected }

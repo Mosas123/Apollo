@@ -73,6 +73,12 @@ actor DetailExchange {
         if (id == "44" && counts[id] == 1) || id == "56" {
             return DeezerHTTPPayload(status:503,mimeType:"application/json",body:Data())
         }
+        if id == "57" {
+            let incomplete = """
+            {"id":57,"title":"Sparse","artist":{"id":1,"name":"Primary"}}
+            """
+            return DeezerHTTPPayload(status:200,mimeType:"application/json",body:Data(incomplete.utf8))
+        }
         let data = """
         {"id":\(id),"title":"Verified","artist":{"id":1,"name":"Primary"},"contributors":[{"id":1,"name":"Primary","role":"Main"},{"id":2,"name":"A & B","role":"Featured"},{"id":3,"name":"Writer","role":"Writer"}]}
         """
@@ -241,6 +247,15 @@ actor PlaybackManager {''')
         precondition(supplemented == expected && counter.count() == 1)
         let warmBackground = await manager.corroborateSparseCatalogueSelection(picked,allowNetwork:false,client:client)
         precondition(warmBackground == expected && counter.count() == 1)
+        var incompleteDetail = picked
+        incompleteDetail.videoId = "deezer:track:57"
+        incompleteDetail.catalogID = incompleteDetail.videoId
+        let partialDetail = await manager.enrichedCatalogueSelection(incompleteDetail) { song in
+            await manager.corroborateSparseCatalogueSelection(song,allowNetwork:false,client:client)
+        }
+        var expectedDetail = incompleteDetail
+        expectedDetail.artists = expected.artists
+        precondition(partialDetail == expectedDetail && counter.count() == 1)
         // Strict negative controls: ambiguous same ISRC, different edition,
         // duration, primary and an already-complete row must not be rewritten.
         for code in ["USABC1234568","USABC1234569","USABC1234570","USABC1234571"] {
@@ -258,13 +273,13 @@ actor PlaybackManager {''')
         wrongID.catalogID = "deezer:track:999"
         let wrongIdentity = await manager.corroborateSparseCatalogueSelection(wrongID,allowNetwork:true,client:client)
         precondition(noISRC == missing && complete == expected && wrongIdentity == wrongID && counter.count() == 5)
-        print("R8_EXTERNAL_EVIDENCE_PASS exactISRC=true atomic=true identity=true backgroundNetwork=0 negatives=7 requests=5")
+        print("R8_EXTERNAL_EVIDENCE_PASS exactISRC=true atomic=true identity=true missingContributors=true backgroundNetwork=0 negatives=7 requests=5")
 
 ''')
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
     swift = path / "Enrichment.swift"
     swift.write_text(harness + methods + test + registry)
-    files = ["Apollo/Catalog/CatalogModels.swift","Apollo/Catalog/CatalogProvider.swift","Apollo/Catalog/Deezer/DeezerCatalogueCore.swift","Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift","Apollo/Catalog/Deezer/DeezerDiscovery.swift","Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift","Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift","Apollo/Catalog/CatalogueCarrierMatching.swift","Apollo/Core/MusicSources/MusicCatalog.swift","Apollo/Core/Metadata/TextMatch.swift","Apollo/Core/Metadata/MusicVersionPolicy.swift","Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift","Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift"]
+    files = ["Apollo/Catalog/CatalogModels.swift","Apollo/Catalog/CatalogProvider.swift","Apollo/Catalog/Deezer/DeezerCatalogueCore.swift","Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift","Apollo/Catalog/Deezer/DeezerDiscovery.swift","Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift","Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift","Apollo/Catalog/CatalogueCarrierMatching.swift","Apollo/Core/MusicSources/MusicCatalog.swift","Apollo/Core/Metadata/TextMatch.swift","Apollo/Core/Metadata/MusicVersionPolicy.swift","Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift","Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift","Apollo/Radio/RadioDiscoveryCache.swift"]
     subprocess.run(["swiftc", "-swift-version", "6", "-warnings-as-errors", "-parse-as-library", *files, str(swift), "-o", str(path/"lab")], check=True)
     subprocess.run([str(path/"lab")], check=True)
