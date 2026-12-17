@@ -5,21 +5,32 @@ import subprocess
 import tempfile
 
 source = Path("Apollo/Audio/PlaybackManager.swift").read_text()
-start = source.index("    private func resolveJioSaavnFallback(")
+start = source.index("    private func canonicalJioKey(")
 end = source.index("    /// JioSaavn and the add-on AAC", start)
-operation = source[start:end].replace("private func resolveJioSaavnFallback", "func resolveJioSaavnFallback", 1)
+metadata_start = source.index("    private func catalogueMetadataKey(")
+metadata_end = source.index("\n    }", metadata_start) + len("\n    }")
+operation = source[metadata_start:metadata_end] + "\n" + source[start:end].replace("private func resolveJioSaavnFallback", "func resolveJioSaavnFallback", 1)
+registry = source[source.index("actor SharedPlaybackResolution<Value: Sendable>"):]
 harness = """
 import Foundation
 struct Artist: Sendable { let name: String }
 struct SongItem: Sendable {
     let videoId: String, title: String, artists: [Artist], duration: Int
+    var album: String? { "Album" }
+    var isrc: String? { nil }
+    var isExplicit: Bool { false }
     var catalogID: String? { videoId.hasPrefix("deezer:track:") ? videoId : nil }
     var artistNamesDisplay: String { artists.map(\\.name).joined(separator: ", ") }
+}
+enum MusicPlaybackIdentity {
+    static func isExternal(_ id: String) -> Bool { false }
+    static func isLegacyPencari(_ id: String) -> Bool { false }
 }
 enum DeezerPlaybackBoundary {
     static func trackID(_ id: String) -> Int? { id.hasPrefix("deezer:track:") ? 1 : nil }
 }
 enum DeezerCarrierHandoff {
+    static func audioURL(_ result: PlaybackResult) -> URL? { URL(string: result.streamUrl) }
     static func searchQueries(for song: SongItem) -> [String] { ["first", "second", "third"] }
     static func jioRankedCandidates(_ song: SongItem, rows: [MusicCatalogTrack]) -> [MusicCatalogTrack] { rows }
     static func jioRejection(_ song: SongItem, _ track: MusicCatalogTrack) -> String? {
@@ -37,14 +48,19 @@ actor Recorder {
     static let shared = Recorder()
     var calls: [String] = []
     var available = Set<String>()
-    func reset(_ available: Set<String>) { calls = []; self.available = available }
+    var firstQueryMiss = false
+    func reset(_ available: Set<String>, firstQueryMiss: Bool = false) {
+        calls = []; self.available = available; self.firstQueryMiss = firstQueryMiss
+    }
     func record(_ call: String) { calls.append(call) }
     func verify(_ id: String) -> Bool { available.contains(id) }
 }
 struct JioSaavnClient {
     func search(query: String, limit: Int) async throws -> [MusicCatalogTrack] {
         await Recorder.shared.record("search:" + query)
-        return ["wrong","first","second","third"].map { id in
+        let firstQueryMiss = await Recorder.shared.firstQueryMiss
+        let ids = firstQueryMiss && query == "first" ? ["wrong"] : ["wrong","first","second","third"]
+        return ids.map { id in
             MusicCatalogTrack(id:.init(source:.jiosaavn,rawValue:id),title:id == "wrong" ? "Other song" : "Dracula",
                 artist:"Tame Impala",durationSeconds:209,artworkURL:nil,permalinkURL:nil,isStreamable:true)
         }
@@ -57,6 +73,9 @@ struct JioSaavnClient {
 actor PlaybackManager {
     let song: SongItem
     init(_ id: String) { song = SongItem(videoId:id,title:"Dracula",artists:[Artist(name:"Tame Impala")],duration:209) }
+    private let canonicalJioRegistry = SharedPlaybackResolution<PlaybackResult?>()
+    private var canonicalJioCache: [String:(result: PlaybackResult, at: Date)] = [:]
+    private var canonicalJioWarmAttempts: [String: ContinuousClock.Instant] = [:]
     var searchWarmLossyCache: [String:(result: PlaybackResult, at: Date)] = [:]
     func upgradeTTL(for result: PlaybackResult) -> Double { 240 }
     func enrichedLookupSong(for id: String, provided: SongItem?) async -> SongItem? { provided ?? song }
@@ -79,6 +98,18 @@ actor PlaybackManager {
         precondition(result?.streamUrl.hasSuffix("/second") == true)
         let firstCalls = await Recorder.shared.calls
         precondition(firstCalls == ["search:first","resolve:first","resolve:second"])
+        let cached = await player.resolveJioSaavnFallback(videoId:"deezer:track:1")
+        let cacheCalls = await Recorder.shared.calls
+        precondition(cached?.streamUrl == result?.streamUrl && cacheCalls == firstCalls)
+        await Recorder.shared.reset(["second"], firstQueryMiss:true)
+        let alternate = await PlaybackManager("deezer:track:3").resolveJioSaavnFallback(videoId:"deezer:track:3")
+        let alternateCalls = await Recorder.shared.calls
+        precondition(alternate?.streamUrl.hasSuffix("/second") == true)
+        precondition(alternateCalls == ["search:first","search:second","resolve:first","resolve:second"])
+        await Recorder.shared.reset(["second"])
+        let mismatched = await player.resolveJioSaavnFallback(videoId:"deezer:track:6")
+        let mismatchCalls = await Recorder.shared.calls
+        precondition(mismatched == nil && mismatchCalls.isEmpty)
         await Recorder.shared.reset([])
         let miss = await PlaybackManager("deezer:track:2").resolveJioSaavnFallback(videoId:"deezer:track:2")
         precondition(miss == nil)
@@ -89,14 +120,14 @@ actor PlaybackManager {
         precondition(legacy == nil)
         let legacyCalls = await Recorder.shared.calls
         precondition(legacyCalls == ["search:Tame Impala Dracula","resolve:first"])
-        print("CATALOGUE_JIO_RETRY_PASS")
+        print("CATALOGUE_JIO_RETRY_PASS canonical_retry=true alternate_query=true cache=true identity_guard=true legacy=true")
     }
 }
 """
 with tempfile.TemporaryDirectory() as directory:
     swift = Path(directory) / "JioRetryLab.swift"
     exe = Path(directory) / "jio-retry"
-    swift.write_text(harness)
+    swift.write_text(harness + "\n" + registry)
     subprocess.run(["swiftc", "-swift-version", "6", "-parse-as-library",
                     "Apollo/Core/MusicSources/MusicCatalog.swift",
                     "ApolloTube/ApolloTube/Streaming/PlaybackResult.swift", str(swift), "-o", str(exe)], check=True)

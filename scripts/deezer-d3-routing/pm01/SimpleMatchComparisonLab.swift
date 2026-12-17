@@ -125,6 +125,9 @@ struct SimpleMatchComparisonLab {
                     precondition(valid.first?.2 == old, "strict-first displaced existing winner \(scenario.id)")
                 }
                 if let first = valid.first {
+                    if model == "CENTRAL_PLAYBACK" {
+                        precondition(first.0.truth != "different", "central selected known wrong recording \(scenario.id)")
+                    }
                     // Scores equal within epsilon are ambiguous, not a reason
                     // to autoplay the arbitrary first row for guarded method.
                     if (model == "GUARDED_50_40_10" || (model == "STRICT_FIRST" && first.1 < 4)),
