@@ -54,6 +54,42 @@ class BaselineFixtureTests(unittest.TestCase):
         self.assertEqual(rows[3]["linkedDeezerID"], "789878991")
         self.assertEqual(CASES["R01"]["expected"], "preserve-separate")
 
+    def test_m2_native_capture_exact_ids_upcs_and_track_inventory(self):
+        capture = FIXTURE["m2Evidence"]["nativeCapture"]
+        self.assertRegex(capture["commit"], r"^[0-9a-f]{40}$")
+        native = {r["id"]: r for r in capture["releases"]}
+        self.assertEqual(set(native), {124362732, 787248701, 947476781, 991511541})
+        for row in native.values():
+            self.assertTrue(row["trackListComplete"])
+            self.assertEqual(row["trackCount"], len(row["tracks"]))
+            self.assertEqual(row["returnedTrackCount"], len(row["tracks"]))
+            self.assertEqual(len({track["id"] for track in row["tracks"]}), row["trackCount"])
+            self.assertTrue(all(track["albumID"] == row["id"] for track in row["tracks"]))
+            self.assertTrue(all("isrc" not in track for track in row["tracks"]))
+            self.assertRegex(row["upc"], r"^[0-9]{12}$")
+        self.assertEqual(native[124362732]["upc"], "886448209393")
+        self.assertEqual(native[991511541]["upc"], "827425613499")
+        self.assertEqual(native[991511541]["artistID"], 372565261)
+        self.assertNotEqual(native[124362732]["artistID"], native[787248701]["artistID"])
+        matrix = FIXTURE["m2Evidence"]["group2025"]["observations"]
+        self.assertEqual(native[787248701]["upc"], matrix[0]["barcode"])
+        self.assertEqual(native[947476781]["upc"], matrix[2]["barcode"])
+        self.assertNotEqual(native[787248701]["upc"], native[947476781]["upc"])
+        self.assertNotIn("linkedDeezerID", matrix[2])
+
+    def test_m2_distinct_editions_preserve_all_native_tracks(self):
+        native = {r["id"]: r for r in FIXTURE["m2Evidence"]["nativeCapture"]["releases"]}
+        left, right = native[787248701], native[947476781]
+        self.assertEqual(left["artistID"], right["artistID"])
+        self.assertEqual((left["trackCount"], right["trackCount"]), (17, 18))
+        def signature(track):
+            return tuple(track.get(key) for key in ("title", "artistID", "duration", "explicitLyrics", "titleVersion"))
+        self.assertEqual([signature(x) for x in left["tracks"]], [signature(x) for x in right["tracks"][:17]])
+        self.assertFalse({x["id"] for x in left["tracks"]} & {x["id"] for x in right["tracks"]})
+        self.assertEqual(right["tracks"][-1]["title"], "DA WIZARD")
+        self.assertEqual(right["tracks"][-1]["id"], 3921591601)
+        self.assertEqual(CASES["R01"]["expected"], "preserve-separate")
+
     def test_selected_recording_evidence_shape(self):
         recordings = OBSERVED["recordings"]
         self.assertEqual(len({r["id"] for r in recordings}), len(recordings))
