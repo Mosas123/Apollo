@@ -62,7 +62,7 @@ actor AppleCatalogCache {
 }
 
 struct AppleCatalogClient: @unchecked Sendable {
-    private let session: URLSession
+    let session: URLSession
 
     init(session: URLSession = .shared) {
         self.session = session

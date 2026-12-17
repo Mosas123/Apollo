@@ -9,6 +9,7 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift'
       - 'Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift'
       - 'Apollo/Catalog/Apple/AppleCatalogClient.swift'
+      - 'Apollo/Catalog/Apple/AppleReleaseIdentity.swift'
       - 'Apollo/Catalog/Deezer/DeezerArtistIdentityEvidence.swift'
       - 'Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift'
       - 'scripts/metadata-identity/**'
@@ -44,6 +45,8 @@ jobs:
           swiftc -swift-version 6 -warnings-as-errors \
             Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
             Apollo/Catalog/CatalogReleaseIdentityPolicy.swift \
+            Apollo/Catalog/Apple/AppleCatalogClient.swift \
+            Apollo/Catalog/Apple/AppleReleaseIdentity.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \
@@ -60,10 +63,14 @@ jobs:
             Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift \
             scripts/metadata-identity/ReleaseIdentityLab.swift \
             scripts/metadata-identity/ReleaseAssemblyLab.swift \
+            scripts/metadata-identity/AppleReleaseLab.swift \
             scripts/metadata-identity/DeezerArtistIdentityLab.swift \
             -o "$RUNNER_TEMP/deezer-artist-identity"
       - name: Run native Deezer projection lab
         run: '"$RUNNER_TEMP/deezer-artist-identity"'
+      - name: One-off iTunes exact UPC evidence capture
+        if: contains(github.event.head_commit.message, '[m2-apple-evidence]')
+        run: '"$RUNNER_TEMP/deezer-artist-identity" --live-apple'
   live-musicbrainz-evidence:
     # External proof remains a roadmap gate even when this job is not requested.
     # Avoid repeated calls to a provider returning 503 on unrelated offline changes.

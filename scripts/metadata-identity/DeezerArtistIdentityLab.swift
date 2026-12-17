@@ -15,6 +15,10 @@ private func evidence(_ raw: String) throws -> DeezerRecordingEvidence {
 
 @main private struct DeezerArtistIdentityLab {
     static func main() async throws {
+        if CommandLine.arguments.contains("--live-apple") {
+            try await runLiveAppleReleaseCapture()
+            return
+        }
         let catalogue = DeezerUnifiedCatalogue { request in
             guard request.url?.path == "/track/841897052" else { throw AdapterError.unexpectedRequest }
             return DeezerHTTPPayload(status: 200, mimeType: "application/json", body: Data(detail.utf8))
@@ -36,5 +40,6 @@ private func evidence(_ raw: String) throws -> DeezerRecordingEvidence {
         check("missing duration abstains", unknownDuration.artistIdentityRecording == nil)
         try runReleaseIdentityChecks()
         try await runReleaseAssemblyChecks()
+        try await runAppleReleaseChecks()
     }
 }
