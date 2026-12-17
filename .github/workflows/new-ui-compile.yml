@@ -6,8 +6,7 @@ on:
       - new-ui
     paths:
       - '.github/workflows/new-ui-compile.yml'
-      - 'Apollo/NewUI/**'
-      - 'Apollo/ApolloApp.swift'
+      - 'Apollo/**'
       - 'Apollo.xcodeproj/**'
       - 'build_ipa.sh'
   workflow_dispatch:
