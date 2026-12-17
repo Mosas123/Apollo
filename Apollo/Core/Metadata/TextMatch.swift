@@ -416,7 +416,7 @@ extension TextMatch {
             of: #"\s+[-–—]\s*topic\s*$"#, with: "", options: [.regularExpression, .caseInsensitive]))
     }
 
-    private static func catalogueTitleParts(_ raw: String) -> (base: String, guest: String?) {
+    private static func catalogueTitleParts(_ raw: String, allowEmbeddedGuest: Bool = true) -> (base: String, guest: String?) {
         // Remove promotional suffixes without stripping featured credits.
         let label = #"(?:official(?:\s+music)?\s+(?:video|audio)|v[ií]deo\s+oficial|audio\s+oficial|lyric\s+video|lyrics?|letra|visuali[sz]er)"#
         let value = raw.replacingOccurrences(of: #"\s*[\[(]\s*"# + label + #"\s*[\])]"#,
@@ -436,6 +436,26 @@ extension TextMatch {
             let name = String(value[guest]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !normalize(base).isEmpty, !catalogueCreditKey(name).isEmpty { return (base, name) }
         }
+        // Preserve a trailing explicit version after an earlier bracketed
+        // feature credit: "Title (feat. A & B) (REMIX)" == "Title (REMIX)".
+        // The query path explicitly keeps the historical terminal-only rule.
+        if allowEmbeddedGuest,
+           let regex = try? NSRegularExpression(pattern: #"(?i)\s*(?:\(\s*(?:with|feat\.?|ft\.?|featuring)\s+([^()]+)\)|\[\s*(?:with|feat\.?|ft\.?|featuring)\s+([^\[\]]+)\])"#) {
+            let matches = regex.matches(in: value, range: NSRange(value.startIndex..., in: value))
+            if matches.count == 1, let match = matches.first,
+               let whole = Range(match.range, in: value),
+               let guest = Range(match.range(at: 1), in: value) ?? Range(match.range(at: 2), in: value) {
+                let prefix = value[..<whole.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+                let suffix = value[whole.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = value[guest].trimmingCharacters(in: .whitespacesAndNewlines)
+                // Only a separately delimited edition suffix; never erase it.
+                if !normalize(prefix).isEmpty, !catalogueCreditKey(name).isEmpty,
+                   suffix.range(of: #"^(?:\([^()]+\)|\[[^\[\]]+\])$"#, options: .regularExpression) != nil,
+                   !versionMarkers(suffix).isEmpty {
+                    return (prefix + " " + suffix, name)
+                }
+            }
+        }
         // An unparsed credit must not disappear through recordingTitle().
         return (value.trimmingCharacters(in: .whitespacesAndNewlines), nil)
     }
@@ -443,7 +463,7 @@ extension TextMatch {
     /// Extra query for the exact collaboration; the simplified title alone
     /// can surface the solo release. Preserve existing query order otherwise.
     static func catalogueCollaborationQuery(title: String, artists: [String]) -> String? {
-        let parts = catalogueTitleParts(title)
+        let parts = catalogueTitleParts(title, allowEmbeddedGuest: false)
         guard let guest = parts.guest, let first = artists.first, !first.isEmpty else { return nil }
         return [first, parts.base, guest].joined(separator: " ")
     }
@@ -503,8 +523,19 @@ extension TextMatch {
         let creditedRows: Set<String>?
         if candidateCreditsAreAtomic {
             let keys = candidateArtists.map(catalogueCreditKey)
-            let unique = Set(keys)
-            creditedRows = keys.allSatisfy { !$0.isEmpty } && unique.isSubset(of: expected) ? unique : nil
+            let individuallyCredited = Set(keys).intersection(expected)
+            // Jio may repeat a joined summary after the individual credited
+            // artists. Discard it ONLY if every component is already present
+            // as a separate expected atomic row. A joined row alone never
+            // proves separate atomic credits, and band names stay intact.
+            let valid = zip(candidateArtists, keys).allSatisfy { value, key in
+                guard !key.isEmpty else { return false }
+                if expected.contains(key) { return true }
+                guard let redundant = catalogueObservedCredits([value], expected: individuallyCredited),
+                      redundant.count > 1 else { return false }
+                return true
+            }
+            creditedRows = valid ? individuallyCredited : nil
         } else {
             creditedRows = catalogueObservedCredits(candidateArtists, expected: expected)
         }

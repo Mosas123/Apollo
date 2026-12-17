@@ -863,7 +863,7 @@ jobs:
 
   r8-root-evidence:
     name: R8 device incident root evidence (no IPA)
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && (contains(github.event.head_commit.message, '[r8-root]') || contains(github.event.head_commit.message, '[r8-evidence]'))
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && (contains(github.event.head_commit.message, '[r8-root]') || contains(github.event.head_commit.message, '[r8-evidence]') || contains(github.event.head_commit.message, '[r8-matching]'))
     runs-on: macos-15
     timeout-minutes: 6
     permissions:
@@ -883,6 +883,14 @@ jobs:
         run: |
           python3 scripts/deezer-d3-routing/pm01/r8-catalogue-evidence.py
           python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+      - name: Actual top-card credit parser and full matching corpus
+        if: contains(github.event.head_commit.message, '[r8-matching]')
+        run: |
+          set -euo pipefail
+          python3 scripts/deezer-d3-routing/catalogue_credit_parser_lab.py
+          lab=scripts/deezer-d3-routing/pm01
+          swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$lab/SimpleMatchExperiment.swift" "$lab/SimpleMatchComparisonLab.swift" -o "$RUNNER_TEMP/r8-corpus"
+          "$RUNNER_TEMP/r8-corpus" "$lab/corpus.json" "$lab/real-corpus.json" "$lab/public-holdout.json"
       - name: Verify exact LUX collaboration metadata (read only)
         if: contains(github.event.head_commit.message, '[r8-root]')
         run: python3 scripts/deezer-d5-screens/r8_lux_credit_probe.py

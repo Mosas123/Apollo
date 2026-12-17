@@ -227,12 +227,13 @@ enum SearchParser {
                 PM01Capture.emit(trace, .raw, .returned, rows: [.init(0, raw)])
             }
 #endif
+            let metadata = topRecordingMetadata(cardShelf)
             return .song(SongItem(
                 videoId: videoId,
                 title: title,
-                artists: [],
+                artists: metadata.artists,
                 album: nil,
-                duration: 0,
+                duration: metadata.duration,
                 thumbnailUrl: thumbnailUrl,
                 isExplicit: false,
                 playlistId: watch["playlistId"] as? String,
@@ -315,6 +316,14 @@ enum SearchParser {
 
             return nil
         }
+    }
+
+    // The same recording byline parser as a normal song shelf. A top card
+    // is a carrier candidate, not an exception with unknown performer/time.
+    private static func topRecordingMetadata(_ cardShelf: [String: Any]) -> (artists: [YTArtist], duration: Int) {
+        let runs = (cardShelf["subtitle"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+        return (cataloguePerformerCredits(runs).map { YTArtist(name: $0.name, id: $0.browseId) },
+                DurationFormat.parseRendererDuration(cardShelf))
     }
 
     private static func runsText(_ value: Any?) -> String? {

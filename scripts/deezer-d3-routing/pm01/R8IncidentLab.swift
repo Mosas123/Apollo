@@ -75,6 +75,7 @@ private struct Incident: Decodable {
                     precondition(baselineEligible == 0 && detailedEligible > 0,"credit projection did not recover \(incident.id)")
                     recovered += 1
                 }
+                if incident.id == 841897072 { precondition(detailedEligible == 6, "redundant compound credit must be accepted") }
                 if incident.id == 3640140942 {
                     precondition(detailedEligible > 0, "Berghain full credits must match")
                     recovered += 1
@@ -91,15 +92,30 @@ private struct Incident: Decodable {
                     precondition(baselineEligible > 0 && detailedEligible > 0,"JACKBOYS identity must remain eligible")
                 }
                 if incident.id == 841897042 {
-                    precondition(baselineEligible == 0,"version incident no longer reproduced")
+                    precondition(detailedEligible == 3, "remix evidence must admit two addon rows and one Jio row, never the unlabeled edition")
+                    let artists = detail!.evidence.performers.map(\.name)
+                    func check(_ title: String, _ credits: [String], accepted: Bool) {
+                        let observed = Candidate(provider:"jio",metadata:Row(title:title,artists:credits,duration:244,isrc:incident.source.isrc,album:nil,explicit:true),reason:nil)
+                        precondition((rejection(incident.source,observed,detail:detail!.evidence) == nil) == accepted, "unexpected edition/credit decision: \(title)")
+                    }
+                    check("HIGHEST IN THE ROOM (REMIX) (feat. ROSALÍA & Lil Baby)", artists, accepted:true)
+                    check("HIGHEST IN THE ROOM (REMIX)", artists + ["ROSALÍA & Lil Baby"], accepted:true)
+                    check("HIGHEST IN THE ROOM (REMIX)", ["Travis Scott","ROSALÍA & Lil Baby"], accepted:false)
+                    check("HIGHEST IN THE ROOM (REMIX)", artists + ["ROSALÍA & Other Artist"], accepted:false)
+                    check("HIGHEST IN THE ROOM (Extended Remix)", artists, accepted:false)
+                    check("HIGHEST IN THE ROOM (Named Remix)", artists, accepted:false)
+                    check("HIGHEST IN THE ROOM", artists, accepted:false)
+                    check("HIGHEST IN THE ROOM (REMIX) (Live)", artists, accepted:false)
+                    precondition(TextMatch.catalogueCollaborationQuery(title:incident.source.title,artists:incident.source.artists) == nil)
+                    recovered += 1
                 }
             } else {
                 precondition(incident.candidates.contains { rejection(incident.source,$0) == "performer" })
             }
             print("R8_INCIDENT id=\(incident.id) candidates=\(incident.candidates.count) baselineEligible=\(baselineEligible) detailEligible=\(detail == nil ? -1 : detailedEligible) detailCredits=\(detail?.evidence.performers.count ?? 0)")
         }
-        precondition(detailed == 10 && recovered == 8 && total == 39, "fixture count drift")
-        print("R8_INCIDENT_ROOT_PASS tracks=10 detailed=10 recoveredControls=8 metadataOnly=true")
+        precondition(detailed == 10 && recovered == 9 && total == 39, "fixture count drift")
+        print("R8_INCIDENT_ROOT_PASS tracks=10 detailed=10 recoveredControls=9 metadataOnly=true")
     }
     private struct Support { let evidence: DeezerRecordingEvidence }
 }

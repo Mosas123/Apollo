@@ -843,7 +843,7 @@ private func flexTextRuns(_ flexColumns: [[String: Any]], index: Int) -> [[Strin
     return runs
 }
 
-private func cataloguePerformerCredits(_ runs: [[String: Any]]) -> [ArtistCredit] {
+func cataloguePerformerCredits(_ runs: [[String: Any]]) -> [ArtistCredit] {
     let linkedArtists = Set(runs.filter(ArtistCredits.isArtistLink).compactMap { run in
         (run["text"] as? String)?.trimmingCharacters(in: .whitespaces)
     })
