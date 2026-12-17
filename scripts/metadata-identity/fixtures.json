@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "source": {
+    "baseline": "012d2d32876e06f5901b401a88fc23734f98b07a",
+    "captures": [
+      "https://github.com/Mosas123/Apollo/actions/runs/49834768414",
+      "https://github.com/Mosas123/Apollo/actions/runs/49849742993"
+    ],
+    "note": "Transcribed subset of captured R4 #173/#174 results; not a complete provider snapshot."
+  },
+  "observed": {
+    "artists": [
+      {
+        "id": "81764332",
+        "name": "JACKBOYS"
+      },
+      {
+        "id": "249619382",
+        "name": "Jackboys"
+      }
+    ],
+    "releases": [
+      {
+        "id": "787248701",
+        "title": "JACKBOYS 2",
+        "trackCount": 17
+      },
+      {
+        "id": "947476781",
+        "title": "JACKBOYS 2",
+        "trackCount": 18
+      },
+      {
+        "id": "124362732",
+        "title": "JACKBOYS",
+        "trackCount": 7
+      },
+      {
+        "id": "372565261",
+        "title": "jackboys 2",
+        "artist": "spiderboyjay"
+      }
+    ],
+    "recordings": [
+      {
+        "id": "841897052",
+        "albumID": "124362732",
+        "title": "JACKBOYS",
+        "seconds": 46,
+        "isrc": "USSM11915312",
+        "primaryArtistID": "249619382"
+      },
+      {
+        "id": "841897062",
+        "albumID": "124362732",
+        "title": "GANG GANG",
+        "seconds": 244,
+        "isrc": "USSM11914990",
+        "primaryArtistID": "249619382",
+        "featuredArtistIDs": [
+          "13200787"
+        ]
+      },
+      {
+        "id": "841897042",
+        "albumID": "124362732",
+        "title": "HIGHEST IN THE ROOM REMIX",
+        "seconds": 244,
+        "isrc": "USSM11914991",
+        "primaryArtistID": "4495513",
+        "featuredArtistIDs": [
+          "554792",
+          "398521"
+        ]
+      }
+    ],
+    "musicBrainzArtistMBID": "55814ae1-f5aa-4481-9878-05d9faf98c5a",
+    "apple2019CollectionID": "1492785997",
+    "note": "MB lists both release groups; a shared release group listing is not proof of Deezer artist ID equivalence. Exact external relationships pending."
+  },
+  "cases": [
+    {
+      "id": "A01",
+      "phase": "M1",
+      "kind": "observed",
+      "input": "Two Deezer JACKBOYS IDs, same name and MB artist lists both projects, no verified cross-ID proof yet",
+      "expected": "unknown"
+    },
+    {
+      "id": "A02",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "Different typed artist IDs linked by independently verified authoritative relation and compatible release credits",
+      "expected": "accept"
+    },
+    {
+      "id": "A03",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "Identical artist display names, conflicting authoritative identities",
+      "expected": "reject"
+    },
+    {
+      "id": "A04",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "One candidate is a guest on same release, no proof of artist equivalence",
+      "expected": "unknown"
+    },
+    {
+      "id": "A05",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "Provider unavailable or candidate set ambiguous",
+      "expected": "unknown"
+    },
+    {
+      "id": "R01",
+      "phase": "M2",
+      "kind": "observed",
+      "input": "2025 editions have distinct Deezer IDs and 17/18 tracks; no verified release group link yet",
+      "expected": "preserve-separate"
+    },
+    {
+      "id": "R02",
+      "phase": "M2",
+      "kind": "observed",
+      "input": "2019 album 124362732 with seven tracks, Apple 1492785997; verify artist link before supplementing profile",
+      "expected": "preserve-separate"
+    },
+    {
+      "id": "R03",
+      "phase": "M2",
+      "kind": "observed",
+      "input": "spiderboyjay same title, unrelated artist",
+      "expected": "reject"
+    },
+    {
+      "id": "R04",
+      "phase": "M2",
+      "kind": "synthetic",
+      "input": "Verified same release group and different explicit/clean/deluxe editions",
+      "expected": "group-preserve-editions"
+    },
+    {
+      "id": "T01",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Same ISRC, compatible normalized title, primary and featured artists, duration, version",
+      "expected": "accept"
+    },
+    {
+      "id": "T02",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Same title and duration but incompatible verified artists",
+      "expected": "reject"
+    },
+    {
+      "id": "T03",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Same title and artist but conflicting ISRCs with no reconciling evidence",
+      "expected": "unknown"
+    },
+    {
+      "id": "T04",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Explicit and clean, or original and remix with incompatible version",
+      "expected": "reject"
+    },
+    {
+      "id": "T05",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Missing featured credit required by selected source, no further proof",
+      "expected": "unknown"
+    },
+    {
+      "id": "C01",
+      "phase": "M4",
+      "kind": "synthetic",
+      "input": "Provider timeout/429 vs conclusive no-match",
+      "expected": "no-negative-cache-on-error"
+    },
+    {
+      "id": "C02",
+      "phase": "M4",
+      "kind": "synthetic",
+      "input": "Same typed provider key with simultaneous callers",
+      "expected": "coalesce"
+    },
+    {
+      "id": "C03",
+      "phase": "M4",
+      "kind": "synthetic",
+      "input": "Same numeric ID across provider or entity type; different Apple storefront",
+      "expected": "distinct-cache-keys"
+    }
+  ]
+}

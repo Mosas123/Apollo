@@ -2,7 +2,7 @@
 Date: 2026-12-17. Branch `metadata-identity` from main `012d2d32876e06f5901b401a88fc23734f98b07a`. Roadmap: [METADATA_IDENTITY_ROADMAP.md](METADATA_IDENTITY_ROADMAP.md).
 
 ## Status
-M0 in progress: initial source audit completed; full caller/transport inventory and reproducible baseline still pending. M1–M6 not started. User approved simple approach: Deezer primary, MusicBrainz identity, free iTunes corroboration, not Apple Music licensed API. No production changes or IPA. Main Nightly [#1150](https://github.com/Mosas123/Apollo/actions/runs/50125920270) completed SUCCESS at baseline.
+M0.1–M0.2 complete (static inventory + initial fixture integrity). M1–M6 not started; executable Swift semantic regressions are the next implementation gate, not claimed by this audit. User approved simple approach: Deezer primary, MusicBrainz identity, free iTunes corroboration, not Apple Music licensed API. No production changes or IPA. Main Nightly [#1150](https://github.com/Mosas123/Apollo/actions/runs/50125920270) completed SUCCESS at baseline.
 
 ## M0.1 — source audit (read only, exact main baseline)
 | Existing component | Observed behavior / reuse or gap |
@@ -25,5 +25,31 @@ M0 in progress: initial source audit completed; full caller/transport inventory 
 - Prior #175 experiments show raw import scoring accepted 43/52 known different examples; no replacement of existing guarded audio matcher with simplistic score. See R8 checkpoint.
 - Build 219 physical JACKBOYS interlude decoder/load failure remains a separate open incident; metadata identity changes cannot promise to fix transport.
 
-## Next M0.2
+## Completed M0.2 — original scope
 Inventory all live callers and additional direct provider paths, including Search/Home/Library/Queue/radio/import, album/artist art and genre/bio; distinguish identity, display and audio. Record which request owners/cache keys overlap and which are purposefully separate. Build small offline evidence fixtures for two artist IDs, two release editions, actual ISRC/credits, homonym, collaboration, explicit/clean, conflict/outage, cache hit. Verify existing #173/#174 fixtures and #216/#219 gates; design minimum production changes for M1 only after baseline. Do not compile IPA or touch main. 
+
+## M0.2 — exact source inventory and fixture baseline
+Scanned all 312 Swift sources under `Apollo/` at branch commit `3bbdcada664befed345b836a2ce9b0f3390dcbda` (same app source as main baseline); 0 read failures. This is a static call-site inventory, not a network trace or proof of runtime call frequency.
+
+| Owner / path | Finding and disposition |
+|---|---|
+| Native catalogue, Home/Search/album/profile | App session installs shared catalogue (`ApolloApp.swift:27–30`); native routes use typed Deezer IDs. `DeezerDetailComposition.swift:110–145,277–305` uses one artist relation plus pagination by original ID and classifies album vs single/EP, not cross-ID equivalence. Do not replace search, pagination or album track routing. |
+| Artist profile information | `ArtistDetailView.swift:894–895` concurrently calls genre and bio by name although profile has a typed ID. `ArtistGenreResolver.swift:24–37` tries iTunes artist matches, may fall back to first result, then MB tags by name. `ArtistBioResolver.swift:29–60` queries MB with limit 1, takes first artist and caches by name. A homonym can receive another artist's bio/genre; independent query paths can repeat artist identification. This is separate from the missing discography but shares identity weakness. |
+| MusicBrainz admission | Three music files issue direct MB requests: `MusicBrainzClient.swift:130,182,235,288,317,370` (six paths using shared gate); `MetadataResolver.swift:182` and `ArtistBioResolver.swift:29` (two direct paths bypassing it). Centralize after identity policy; do not increase rate. |
+| iTunes | Four music files construct direct search URLs: `AppleCatalogClient.swift:81`, `MetadataResolver.swift:51,111`, `AlbumCoverStore.swift:64`, `TasteProfileStore.swift:127` (one song result for artist genre). Apple client caches by storefront/query; legacy paths have separate keys and result shapes. Three other files are podcast requests (`LocalDiscoveryService`, `ITunesPodcastDirectory`, `PodcastMetadataResolver`); excluded. |
+| Deezer extras | Shared native catalogue is distinct from direct `MetadataResolver.swift:249,268`, `AlbumCoverStore.swift:98`, `DeezerRadioClient.swift:78,87,123,135,150,161,173`. Legacy radio client still used by RadioEnergyProvider (trackFeatures) and RadioGenreProvider (albumGenres); canonical RadioPoolBuilder uses shared catalogue. Do not infer all radio paths use direct legacy requests. |
+| Selected track, library/import | `DetailRoute.swift:340–351` exact Deezer recording evidence → CatalogIdentityStore → CatalogEnricher → cached enrichment; `LikeStore.swift:50–51`, `PlaylistImportService.swift:154`, `DeezerDetailComposition.swift:100,108`, `PlaybackManager.swift:3597` also use exact native evidence loader for different consumers. Reuse existing shared transport/projections; no second evidence loader. |
+| Playback display, prefetch, destinations | `MetadataResolver.enrich` invoked by NowPlaying (1505,1542,2060), PlaybackManager (2131), ArtworkResolver (80), PlaylistDetailView (213), SongAlbumDestination (69), DownloadManager (1244), PlayerMenuSheet (548), AlbumDetailView (98). Conditions differ; static presence does not establish canonical runtime frequency. The next-track prefetch (PlaybackManager 2130–2147) can call both MetadataResolver and AlbumCoverStore; both can search album art. Internet-radio artwork is also a metadata fallback, not canonical music identity. AlbumCoverStore is live (prefetch and storage clear). Preserve these display functions until scoped adoption, never use them as verified identity evidence. |
+| Caches | Typed native transport/cache and exact selected-track fingerprint supplement already exist. Name-based artist, genre, artwork and album caches cannot be considered equivalent to a verified artist or release key. M4 will measure overlapping requests at runtime and preserve purposefully distinct query scopes. |
+
+### Reproducible baseline
+- Existing R4 #173/#174 incident captures reviewed; observed IDs and selected ISRC/credit tuples transcribed into `scripts/metadata-identity/fixtures.json`. The 46-second interlude and 244-second recordings retain their own IDs and credits. A same-title unrelated release by spiderboyjay is a negative control.
+- 17 named case specifications: 5 artist, 4 release, 5 recording, 3 cache; includes captured observations and explicitly synthetic controls. Until independent evidence is collected, the two JACKBOYS artist IDs stay unverified and two 2025 editions remain distinct; this is a safety requirement, not a finding that they are unrelated.
+- Local `python3 scripts/metadata-identity/test_baseline.py`: 5/5 fixture integrity checks passed. Validates transcription structure and case matrix, not Swift matching or runtime outcomes; the cases must be wired into executable Swift labs phase by phase.
+- Historical R8 #216: 4/4 jobs successful; #219 compile and IPA succeeded, three other jobs cancelled (not counted as passes). Baseline main Nightly #1150 SUCCESS. No new Swift compilation/workflow or IPA in M0.2; local host has no swiftc.
+
+## Next M1 — artist identity evidence
+1. Inspect actual MusicBrainz artist URL and release/recording artist-credit relationships and iTunes artist/collection association for the candidate Deezer IDs. Candidate names and a shared title are never sufficient.
+2. Define the smallest typed identity evidence decision (verified / conflict / unknown); distinguish verified group identity from release guests. Reuse existing clients/models rather than parallel resolver or hardcoded JACKBOYS mapping.
+3. Exercise A01–A05 against actual Swift decision logic, with real case evidence and explicit synthetic negatives; prove ambiguous results, outage and homonyms abstain. Until verified, preserve existing Deezer ID and screen behavior.
+4. M2 consumes only verified artist links; M3 recording and M4 cache consolidation follow. No main changes, UI changes, audio policy changes or IPA.

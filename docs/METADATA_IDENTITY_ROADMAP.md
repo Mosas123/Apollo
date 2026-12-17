@@ -4,6 +4,9 @@ Date: 2026-12-17. Baseline main 012d2d32876e06f5901b401a88fc23734f98b07a. Develo
 ## Objective
 Deezer provides the primary catalogue; MusicBrainz verifies identity; Apple/iTunes complements missing or conflicting releases. Keep the existing catalogue, UI, playback and engine architecture. No bespoke JACKBOYS workaround, new provider, server, user-facing feature, or parallel matching engine. Preserve Deezer IDs in library, navigation, queues and playback; cross-provider associations are additive and reversible. Existing audio eligibility and recovery remain unchanged until an explicitly scoped M5 integration is independently validated.
 
+## Current progress
+M0.1–M0.2: source inventory and fixture integrity complete; see [live checkpoint](METADATA_IDENTITY_CHECKPOINT.md). M1 is next. Production matching and Swift regression outcomes not yet changed or validated.
+
 ## Ordered plan
 | Phase | Scope | Exit gate |
 |---|---|---|
