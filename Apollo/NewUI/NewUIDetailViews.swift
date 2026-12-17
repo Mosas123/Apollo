@@ -13,8 +13,7 @@ struct NewUIDestinationView: View {
         case .playlist(let id):
             NewUIPlaylistDetailView(id: id, session: session)
         case .settings:
-            SettingsView()
-                .toolbarBackground(Mono.black, for: .navigationBar)
+            NewUISettingsView()
         case .downloads:
             NewUIDownloadsView()
         case .history:

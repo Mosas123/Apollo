@@ -30,7 +30,6 @@ struct NewUIRootView: View {
         }
         .tint(Mono.text)
         .background(Mono.black.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .fullScreenCover(isPresented: $showPlayer) {
             NewUIFullPlayerView()
         }

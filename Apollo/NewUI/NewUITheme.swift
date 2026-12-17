@@ -2,16 +2,45 @@ import SwiftUI
 import UIKit
 
 enum Mono {
-    static let black = Color(hex: 0x08080A)
-    static let surface = Color(hex: 0x121214)
-    static let raised = Color(hex: 0x1A1A1D)
-    static let elevated = Color(hex: 0x242428)
-    static let line = Color.white.opacity(0.08)
-    static let text = Color.white
-    static let muted = Color.white.opacity(0.62)
-    static let faint = Color.white.opacity(0.34)
+    static let black = dynamic(light: 0xF2F2F5, dark: 0x08080A)
+    static let surface = dynamic(light: 0xFFFFFF, dark: 0x121214)
+    static let raised = dynamic(light: 0xFFFFFF, dark: 0x1A1A1D)
+    static let elevated = dynamic(light: 0xE9E9EE, dark: 0x242428)
+    static let line = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.white.withAlphaComponent(0.08)
+            : UIColor.black.withAlphaComponent(0.08)
+    })
+    static let text = dynamic(light: 0x0A0A0B, dark: 0xFFFFFF)
+    static let muted = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.white.withAlphaComponent(0.62)
+            : UIColor.black.withAlphaComponent(0.60)
+    })
+    static let faint = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.white.withAlphaComponent(0.34)
+            : UIColor.black.withAlphaComponent(0.38)
+    })
     static let error = Color(hex: 0xFF453A)
     static let defaultAccent = Color(hex: 0x8B5CF6)
+
+    private static func dynamic(light: UInt32, dark: UInt32) -> Color {
+        Color(UIColor { trait in
+            UIColor(hex: trait.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+}
+
+extension UIColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        self.init(
+            red: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
 }
 
 extension Color {
