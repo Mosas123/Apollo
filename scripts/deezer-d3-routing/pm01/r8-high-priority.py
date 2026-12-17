@@ -55,12 +55,13 @@ actor Latch {
                     try await gate.run(priority:.normal) { await latch.mark(1); return 1 }
                 }
                 try await until { await gate.snapshot().queued == 1 }
-                let warm = Task {
+                let addon: @Sendable () async -> Int? = {
+                    try? await gate.run(priority:.background) { await latch.mark(2); return 2 }
+                }
+                let warm = Task<Int, Error> {
                     try await registry.resolve(key:"id:metadata:config",onPromotion:{ current.promote() }) {
                         let r = await EclipseStreamGate.$lookupPriority.withValue(current) {
-                            await FirstAvailablePlaybackRace.value(timeout:.seconds(10),operations:[{
-                                try? await gate.run(priority:.background) { await latch.mark(2); return 2 }
-                            }])
+                            await FirstAvailablePlaybackRace.value(timeout:.seconds(10),operations:[addon])
                         }
                         guard let r else { throw CancellationError() }
                         return r
