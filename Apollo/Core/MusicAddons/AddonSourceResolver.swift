@@ -67,7 +67,8 @@ enum AddonSourceResolver {
             let identity = Self.canonicalRejection(track, for: criteria)
             let quality = track.isAtmosOnly && !preferAtmos ? "atmosOnlyDisabled"
                 : (track.isHiRes && !preferHiRes ? "hiResDisabled" : nil)
-            let reason = quality == nil ? identity : "quality"
+            let reason = criteria.canonicalArtists != nil ? identity : Self.candidateRejection(track, criteria: criteria,
+                preferAtmos: preferAtmos, preferHiRes: preferHiRes)
             return PM01Capture.Row(index, PM01Capture.addon(track), reason: reason, eligible: reason == nil,
                                    identityEligible: identity == nil, identityReason: identity, qualityReason: quality)
         }
@@ -112,6 +113,21 @@ enum AddonSourceResolver {
             candidateAlbum: track.album,
             candidateDuration: track.durationSeconds
         )
+    }
+
+    private static func matchesEditionHint(_ track: AddonTrack, preferAtmos: Bool, preferHiRes: Bool) -> Bool {
+        !(track.isAtmosOnly && !preferAtmos) && !(track.isHiRes && !preferHiRes)
+    }
+
+    private static func candidateRejection(
+        _ track: AddonTrack, criteria: Criteria, preferAtmos: Bool, preferHiRes: Bool
+    ) -> String? {
+        if criteria.canonicalArtists != nil {
+            return canonicalRejection(track, for: criteria)
+        }
+        // Noncanonical paths retain their previous metadata gate.
+        if !matchesEditionHint(track, preferAtmos: preferAtmos, preferHiRes: preferHiRes) { return "quality" }
+        return verified(track, for: criteria) ? nil : "identity"
     }
 
     /// Tries the healthiest addons first, two at a time, and only falls back to
@@ -420,7 +436,8 @@ enum AddonSourceResolver {
                         query: query,
                         criteria: criteria,
                         preferAtmos: false,
-                        preferHiRes: false
+                        preferHiRes: false,
+                        requestedQuality: criteria.canonicalArtists == nil ? nil : .high
                     )
                 }
             }
@@ -544,6 +561,9 @@ enum AddonSourceResolver {
 
         guard !Task.isCancelled else { return nil }
         let hasAlbum = !(criteria.album ?? "").isEmpty
+        let searchPolicy = AddonStreamQualityPolicy(mode: requireCD ? .cd : .lossless,
+            preferHiRes: preferHiRes, preferAtmos: preferAtmos)
+        let requestedQuality: AddonStreamQuality? = criteria.canonicalArtists == nil ? nil : searchPolicy.requestedQuality
 
         var collected: [AddonTrack] = []
         // Album index: the first track of an album pays one album lookup; the
@@ -565,7 +585,11 @@ enum AddonSourceResolver {
             )
             if !filtered.isEmpty {
                 collected = filtered
-                usedAlbumIndex = true
+                // A cached advanced-only hint is not enough to skip the tier-specific searches.
+                // Preserve the verified row as a reserve without re-fetching the cached album.
+                usedAlbumIndex = criteria.canonicalArtists == nil || filtered.contains {
+                    Self.matchesEditionHint($0, preferAtmos: searchPolicy.allowAtmos, preferHiRes: searchPolicy.allowHiRes)
+                }
             }
         }
 
@@ -578,11 +602,12 @@ enum AddonSourceResolver {
                             query: query,
                             criteria: criteria,
                             preferAtmos: preferAtmos,
-                            preferHiRes: preferHiRes
+                            preferHiRes: preferHiRes,
+                            requestedQuality: requestedQuality
                         )
                     }
                 }
-                if hasAlbum {
+                if hasAlbum, collected.isEmpty {
                     group.addTask {
                         await albumCandidates(
                             in: client,
@@ -670,13 +695,14 @@ enum AddonSourceResolver {
         query: String,
         criteria: Criteria,
         preferAtmos: Bool,
-        preferHiRes: Bool
+        preferHiRes: Bool,
+        requestedQuality: AddonStreamQuality?
     ) async -> [AddonTrack] {
 #if PM01_CAPTURE
         let trace = PM01Capture.trace(criteria.canonicalID, .addon, .search,
                                      queryIndex: criteria.queries.firstIndex(of: query))
         let result = try? await PM01Capture.$current.withValue(trace) {
-            try await client.search(query, limit: 20)
+            try await client.search(query, limit: 20, requestedQuality: requestedQuality)
         }
         guard let found = result else {
             Self.captureAddon(trace, criteria: criteria, tracks: [],
@@ -686,23 +712,22 @@ enum AddonSourceResolver {
         }
         Self.captureAddon(trace, criteria: criteria, tracks: found, preferAtmos: preferAtmos, preferHiRes: preferHiRes)
 #else
-        guard let found = try? await client.search(query, limit: 20) else {
+        guard let found = try? await client.search(query, limit: 20, requestedQuality: requestedQuality) else {
             if let id = criteria.canonicalID { Log.player.info("CATALOGUE_AUDIO addonSearch id=\(id) failed") }
             return []
         }
 #endif
         var reasons: [String: Int] = [:]
         let accepted = found.filter { track in
-            if track.isAtmosOnly, !preferAtmos { reasons["quality", default: 0] += 1; return false }
-            if track.isHiRes, !preferHiRes { reasons["quality", default: 0] += 1; return false }
-            if criteria.canonicalArtists != nil {
-                if let reason = Self.canonicalRejection(track, for: criteria) {
+            if let reason = Self.candidateRejection(track, criteria: criteria,
+                preferAtmos: preferAtmos, preferHiRes: preferHiRes) {
+                // Preserve legacy identity counters; canonical logs report the actual gate.
+                if criteria.canonicalArtists != nil || reason == "quality" {
                     reasons[reason, default: 0] += 1
-                    return false
                 }
-                return true
+                return false
             }
-            return Self.verified(track, for: criteria)
+            return true
         }
         if let id = criteria.canonicalID {
             let rejected = reasons.keys.sorted().map { "\($0):\(reasons[$0, default: 0])" }.joined(separator: ",")
@@ -781,9 +806,8 @@ enum AddonSourceResolver {
         preferHiRes: Bool
     ) -> [AddonTrack] {
         return tracks.filter { track in
-            guard !(track.isAtmosOnly && !preferAtmos),
-                  !(track.isHiRes && !preferHiRes) else { return false }
-            return Self.verified(track, for: criteria)
+            Self.candidateRejection(track, criteria: criteria,
+                preferAtmos: preferAtmos, preferHiRes: preferHiRes) == nil
         }
     }
 
@@ -930,6 +954,7 @@ enum AddonSourceResolver {
                 wantedDuration:criteria.duration,wantedISRC:criteria.isrc,candidateTitle:track.title,
                 candidateAlbum:track.album,candidateDuration:track.durationSeconds,candidateISRC:track.isrc) * 20
                 + (preferAtmos && track.isAtmos ? 10 : 0) + (preferHiRes && track.isHiRes ? 8 : 0)
+                - (!preferAtmos && track.isAtmosOnly ? 10 : 0) - (!preferHiRes && track.isHiRes ? 8 : 0)
         }
         var score = positiveISRC(track, wanted: criteria.isrc) ? 200 : 0
         if preferAtmos, track.isAtmos { score += 10 }

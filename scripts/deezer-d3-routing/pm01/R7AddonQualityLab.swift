@@ -36,10 +36,20 @@ final class SettingsStore: @unchecked Sendable {
         check(!AddonSourceResolver.verified(wrongVersion,for:criteria),"wrong version still rejected")
 
         let (search, reasons) = AddonSourceResolver.searchFilter(rows,criteria:criteria,preferAtmos:false,preferHiRes:false)
-        check(search.map(\.id) == ["cd"],"CURRENT search discards independently verified Hi-Res and Atmos-only rows")
-        check(reasons["quality"] == 4,"CURRENT quality counter also hides wrong performer and version")
+        check(Set(search.map(\.id)) == Set(["hires","cd","atmos"]),"search retains independently verified rows")
+        check(reasons["quality"] == nil && reasons["performer"] == 1 && reasons["version"] == 1,"search reports actual identity rejection")
         let album = AddonSourceResolver.filterAlbumTracks(rows,criteria:criteria,preferAtmos:false,preferHiRes:false)
-        check(album.map(\.id) == ["cd"],"CURRENT album/cache filter also discards before stream")
+        check(Set(album.map(\.id)) == Set(["hires","cd","atmos"]),"album/cache keeps verified alternatives")
+        check(!AddonSourceResolver.matchesEditionHint(exact,preferAtmos:false,preferHiRes:false),"advanced-only cached row cannot suppress text search")
+        check(AddonSourceResolver.matchesEditionHint(cd,preferAtmos:false,preferHiRes:false),"plain cached row can avoid duplicate search")
+        let plainScore = AddonSourceResolver.score(cd,criteria:criteria,preferAtmos:false,preferHiRes:false)
+        check(plainScore > AddonSourceResolver.score(exact,criteria:criteria,preferAtmos:false,preferHiRes:false),"plain row first when identity ties")
+        check(plainScore > AddonSourceResolver.score(atmosphere,criteria:criteria,preferAtmos:false,preferHiRes:false),"Atmos-only row remains reserve")
+        check(AddonSourceResolver.score(exact,criteria:criteria,preferAtmos:false,preferHiRes:true) >
+              AddonSourceResolver.score(cd,criteria:criteria,preferAtmos:false,preferHiRes:true),"Hi-Res opt-in keeps ranking preference")
+        let legacy = AddonSourceResolver.Criteria(title:"Track",artist:"Band",album:"Release",duration:200,
+            isExplicit:false,isrc:"USAAA2600001",queries:[],canonicalArtists:nil,canonicalID:nil)
+        check(AddonSourceResolver.candidateRejection(exact,criteria:legacy,preferAtmos:false,preferHiRes:false) == "quality","legacy filter unchanged")
         let both = AddonSourceResolver.filterAlbumTracks(rows,criteria:criteria,preferAtmos:true,preferHiRes:true)
         check(Set(both.map(\.id)) == Set(["hires","cd","atmos"]),"opt-ins do not override identity")
 
@@ -54,20 +64,24 @@ final class SettingsStore: @unchecked Sendable {
         check(AddonStreamQualityPolicy.acceptsHighFallback(high),"hypothetical returned AAC 320 is permitted")
         check(!AddonStreamQualityPolicy.acceptsHighFallback(flac),"High still refuses actual Hi-Res FLAC")
         check(!AddonStreamQualityPolicy.acceptsHighFallback(encrypted),"encrypted stream refused")
-        check(!AddonStreamQualityPolicy.acceptsHighFallback(standard),"CURRENT addon High fallback refuses Standard")
+        check(!AddonStreamQualityPolicy.acceptsHighFallback(standard),"High tier still refuses Standard; subsequent provider fallback remains separate")
         check(AddonStreamQualityPolicy(mode:.cd,preferHiRes:false,preferAtmos:false).accepts(
             AddonStream(kind:.url(URL(fileURLWithPath:"/fixture.flac")),mimeType:"audio/flac",
                 bitrate:0,qualityTier:"Lossless",sampleRateHz:44_100,bitDepth:16)),"CD actual offer permitted")
 
         let settings = SettingsStore.shared
-        check(AddonSearchQualityHint.item()?.value == "lossless","CURRENT selected Lossless still hints lossless during fallback")
+        check(AddonSearchQualityHint.item()?.value == "lossless","ordinary Lossless browse unchanged")
+        check(AddonSearchQualityHint.item(requestedQuality:.high)?.value == "high","lossless miss explicitly searches High")
         settings.activeStreamingPreferHiRes = true
-        check(AddonSearchQualityHint.item()?.value == "hires","CURRENT selected Hi-Res still hints hires during fallback")
+        check(AddonSearchQualityHint.item()?.value == "hires","ordinary Hi-Res browse unchanged")
+        check(AddonSearchQualityHint.item(requestedQuality:.high)?.value == "high","Hi-Res miss explicitly searches High")
         settings.preferAtmos = true
-        check(AddonSearchQualityHint.item()?.value == "max","CURRENT both opt-ins still hint max during fallback")
+        check(AddonSearchQualityHint.item()?.value == "max","ordinary both opt-ins browse unchanged")
+        check(AddonSearchQualityHint.item(requestedQuality:.high)?.value == "high","MAX miss explicitly searches High")
+        check(AddonSearchQualityHint.item(requestedQuality:.lossless)?.value == "lossless","explicit CD request overrides active MAX")
         settings.activeStreamingMode = .high
         check(AddonSearchQualityHint.item()?.value == "high","High setting already hints high")
         // No provider was contacted: offer fixtures demonstrate possible loss, not actual availability.
-        print("R7_QUALITY_BASELINE_PASS providerNetwork=false playback=false")
+        print("R7_QUALITY_FIX_PASS providerNetwork=false playback=false")
     }
 }

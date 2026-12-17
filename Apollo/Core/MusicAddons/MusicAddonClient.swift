@@ -163,7 +163,12 @@ enum AddonStreamQuality: String, Sendable {
 /// Search-tier hint for Eclipse addons. Without it NullBeat serves its MAX
 /// (hi-res) master in Auto, bypassing the independent Hi-Res opt-in.
 private enum AddonSearchQualityHint {
-    static func item() -> URLQueryItem? {
+    static func item(requestedQuality: AddonStreamQuality? = nil) -> URLQueryItem? {
+        // Automatic canonical playback supplies the actual attempt tier.
+        // Ordinary addon browsing retains its existing settings-driven hint.
+        if let requestedQuality {
+            return URLQueryItem(name: "quality", value: requestedQuality.rawValue)
+        }
         let settings = SettingsStore.shared
         let value: String?
         switch settings.activeStreamingMode {
@@ -338,7 +343,7 @@ actor MusicAddonClient {
     }
 #endif
 
-    func search(_ query: String, limit: Int = 20) async throws -> [AddonTrack] {
+    func search(_ query: String, limit: Int = 20, requestedQuality: AddonStreamQuality? = nil) async throws -> [AddonTrack] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return [] }
         if eclipseMode {
@@ -346,7 +351,7 @@ actor MusicAddonClient {
             guard installation.manifest.stremio?.offers("search") == true else {
                 return []
             }
-            return try await eclipseSearch(term, limit: limit)
+            return try await eclipseSearch(term, limit: limit, requestedQuality: requestedQuality)
         }
         guard !searchCatalogs.isEmpty else { return [] }
         var tracks: [AddonTrack] = []
@@ -405,7 +410,7 @@ actor MusicAddonClient {
         return tracks
     }
 
-    private func eclipseSearch(_ term: String, limit: Int) async throws -> [AddonTrack] {
+    private func eclipseSearch(_ term: String, limit: Int, requestedQuality: AddonStreamQuality?) async throws -> [AddonTrack] {
         var components = URLComponents(
             url: baseURL.appendingPathComponent("search"),
             resolvingAgainstBaseURL: false
@@ -413,7 +418,7 @@ actor MusicAddonClient {
         var items = [URLQueryItem(name: "q", value: term)]
         // Ask for the CD/lossless tier instead of letting NullBeat default to
         // its MAX/hi-res master; Atmos and High are explicit opt-ins.
-        if let hint = AddonSearchQualityHint.item() { items.append(hint) }
+        if let hint = AddonSearchQualityHint.item(requestedQuality: requestedQuality) { items.append(hint) }
         components?.queryItems = items
         guard let url = components?.url,
               let data = await cachedFetch(url, key: "search|\(url.absoluteString)"),
