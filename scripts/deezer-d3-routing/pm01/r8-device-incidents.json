@@ -1,0 +1,917 @@
+[
+  {
+    "id": 3640140922,
+    "source": {
+      "title": "Porcelana",
+      "artists": [
+        "ROSALÍA"
+      ],
+      "duration": 248,
+      "isrc": "USSM12504032",
+      "album": "LUX",
+      "explicit": false
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Porcelana",
+          "artists": [
+            "ROSALÍA, Dougie F"
+          ],
+          "duration": 248,
+          "isrc": "USSM12504032",
+          "album": "LUX",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Porcelana",
+          "artists": [
+            "ROSALÍA, Dougie F"
+          ],
+          "duration": 248,
+          "isrc": "USSM12504032",
+          "album": "LUX (Complete Works)",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Porcelana",
+          "artists": [
+            "Rosalia",
+            "Dougie F"
+          ],
+          "duration": 247,
+          "album": "LUX"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Porcelana",
+          "artists": [
+            "Rosalia",
+            "Dougie F"
+          ],
+          "duration": 247,
+          "album": "LUX (Complete Works)"
+        },
+        "reason": "performer"
+      }
+    ]
+  },
+  {
+    "id": 3640140942,
+    "source": {
+      "title": "Berghain",
+      "artists": [
+        "ROSALÍA"
+      ],
+      "duration": 178,
+      "isrc": "USSM12504034",
+      "album": "LUX",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "ROSALÍA"
+          ],
+          "duration": 179,
+          "isrc": "USSM12504034",
+          "album": "Berghain",
+          "media": "track"
+        },
+        "reason": null
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "ROSALÍA"
+          ],
+          "duration": 179,
+          "isrc": "USSM12504034",
+          "album": "LUX",
+          "media": "track"
+        },
+        "reason": null
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "ROSALÍA"
+          ],
+          "duration": 179,
+          "isrc": "USSM12504034",
+          "album": "LUX (Complete Works)",
+          "media": "track"
+        },
+        "reason": null
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "ROSALÍA, Björk, Yves Tumor"
+          ],
+          "duration": 179,
+          "isrc": "USSM12504034",
+          "album": "Berghain",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "ROSALÍA, Björk, Yves Tumor"
+          ],
+          "duration": 179,
+          "isrc": "USSM12504034",
+          "album": "LUX",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "ROSALÍA, Björk, Yves Tumor"
+          ],
+          "duration": 179,
+          "isrc": "USSM12504034",
+          "album": "LUX (Complete Works)",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "ROSALÍA, Björk, Yves Tumor"
+          ],
+          "duration": 179,
+          "isrc": "USSM12504034",
+          "album": "Berghain (Remix)",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "Rosalia",
+            "Björk",
+            "Yves Tumor"
+          ],
+          "duration": 178,
+          "album": "LUX (Complete Works)"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "Rosalia",
+            "Björk",
+            "Yves Tumor"
+          ],
+          "duration": 178,
+          "album": "Berghain"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "Rosalia",
+            "Björk",
+            "Yves Tumor"
+          ],
+          "duration": 178,
+          "album": "LUX"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Berghain",
+          "artists": [
+            "Rosalia",
+            "Björk",
+            "Yves Tumor"
+          ],
+          "duration": 178,
+          "album": "Berghain (Remix)"
+        },
+        "reason": "performer"
+      }
+    ]
+  },
+  {
+    "id": 3640140952,
+    "source": {
+      "title": "La Perla",
+      "artists": [
+        "ROSALÍA"
+      ],
+      "duration": 195,
+      "isrc": "USSM12504035",
+      "album": "LUX",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "La Perla",
+          "artists": [
+            "ROSALÍA, Yahritza Y Su Esencia"
+          ],
+          "duration": 196,
+          "isrc": "USSM12504035",
+          "album": "LUX",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "La Perla",
+          "artists": [
+            "ROSALÍA, Yahritza Y Su Esencia"
+          ],
+          "duration": 196,
+          "isrc": "USSM12504035",
+          "album": "LUX (Complete Works)",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "La Perla",
+          "artists": [
+            "Rosalia",
+            "Yahritza Y Su Esencia"
+          ],
+          "duration": 195,
+          "album": "LUX (Complete Works)"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "La Perla",
+          "artists": [
+            "Rosalia",
+            "Yahritza Y Su Esencia"
+          ],
+          "duration": 195,
+          "album": "Mundial 2026: Copa de Fútbol del Mundo 2026"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "La Perla",
+          "artists": [
+            "Rosalia",
+            "Yahritza Y Su Esencia"
+          ],
+          "duration": 195,
+          "album": "LUX"
+        },
+        "reason": "performer"
+      }
+    ]
+  },
+  {
+    "id": 841897042,
+    "source": {
+      "title": "HIGHEST IN THE ROOM (feat. ROSALÍA & Lil Baby) (REMIX)",
+      "artists": [
+        "Travis Scott"
+      ],
+      "duration": 244,
+      "isrc": "USSM11914991",
+      "album": "JACKBOYS",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "HIGHEST IN THE ROOM (feat. ROSALÍA & Lil Baby)",
+          "artists": [
+            "Travis Scott, ROSALÍA, Lil Baby"
+          ],
+          "duration": 245,
+          "isrc": "USSM11914991",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": "version"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "HIGHEST IN THE ROOM (REMIX)",
+          "artists": [
+            "Travis Scott, ROSALÍA, Lil Baby"
+          ],
+          "duration": 245,
+          "isrc": "USSM11914991",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": "title"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "HIGHEST IN THE ROOM (REMIX)",
+          "artists": [
+            "Travis Scott, ROSALÍA, Lil Baby"
+          ],
+          "duration": 245,
+          "isrc": "USSM11914991",
+          "album": "Hits 2025 - As Mais Tocadas",
+          "media": "track"
+        },
+        "reason": "title"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "HIGHEST IN THE ROOM (REMIX)",
+          "artists": [
+            "Travis Scott",
+            "Rosalia",
+            "LiL Baby",
+            "ROSALÍA &amp; Lil Baby"
+          ],
+          "duration": 244,
+          "album": "JACKBOYS"
+        },
+        "reason": "title"
+      }
+    ],
+    "detail": {
+      "id": 841897042,
+      "title": "HIGHEST IN THE ROOM (feat. ROSALÍA & Lil Baby) (REMIX)",
+      "title_version": "(REMIX)",
+      "duration": 244,
+      "isrc": "USSM11914991",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 4495513,
+        "name": "Travis Scott"
+      },
+      "contributors": [
+        {
+          "id": 4495513,
+          "name": "Travis Scott",
+          "role": "Main"
+        },
+        {
+          "id": 554792,
+          "name": "ROSALÍA",
+          "role": "Featured"
+        },
+        {
+          "id": 398521,
+          "name": "Lil Baby",
+          "role": "Featured"
+        }
+      ],
+      "album": {
+        "id": 124362732,
+        "title": "JACKBOYS"
+      }
+    }
+  },
+  {
+    "id": 841897052,
+    "source": {
+      "title": "JACKBOYS",
+      "artists": [
+        "Jackboys"
+      ],
+      "duration": 46,
+      "isrc": "USSM11915312",
+      "album": "JACKBOYS",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "JACKBOYS",
+          "artists": [
+            "JACKBOYS"
+          ],
+          "duration": 47,
+          "isrc": "USSM11915312",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": null
+      }
+    ],
+    "detail": {
+      "id": 841897052,
+      "title": "JACKBOYS",
+      "title_version": "",
+      "duration": 46,
+      "isrc": "USSM11915312",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 249619382,
+        "name": "Jackboys"
+      },
+      "contributors": [
+        {
+          "id": 249619382,
+          "name": "Jackboys",
+          "role": "Main"
+        }
+      ],
+      "album": {
+        "id": 124362732,
+        "title": "JACKBOYS"
+      }
+    }
+  },
+  {
+    "id": 841897062,
+    "source": {
+      "title": "GANG GANG",
+      "artists": [
+        "Jackboys"
+      ],
+      "duration": 244,
+      "isrc": "USSM11914990",
+      "album": "JACKBOYS",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "GANG GANG",
+          "artists": [
+            "JACKBOYS, Sheck Wes"
+          ],
+          "duration": 245,
+          "isrc": "USSM11914990",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "GANG GANG",
+          "artists": [
+            "JACKBOYS",
+            "Sheck Wes"
+          ],
+          "duration": 244,
+          "album": "JACKBOYS"
+        },
+        "reason": "performer"
+      }
+    ],
+    "detail": {
+      "id": 841897062,
+      "title": "GANG GANG",
+      "title_version": "",
+      "duration": 244,
+      "isrc": "USSM11914990",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 249619382,
+        "name": "Jackboys"
+      },
+      "contributors": [
+        {
+          "id": 249619382,
+          "name": "Jackboys",
+          "role": "Main"
+        },
+        {
+          "id": 13200787,
+          "name": "Sheck Wes",
+          "role": "Main"
+        }
+      ],
+      "album": {
+        "id": 124362732,
+        "title": "JACKBOYS"
+      }
+    }
+  },
+  {
+    "id": 841897072,
+    "source": {
+      "title": "HAD ENOUGH (feat. Quavo & Offset)",
+      "artists": [
+        "Don Toliver"
+      ],
+      "duration": 157,
+      "isrc": "USAT21907692",
+      "album": "JACKBOYS",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Had Enough (feat. Quavo & Offset)",
+          "artists": [
+            "Don Toliver, Offset, Quavo"
+          ],
+          "duration": 157,
+          "isrc": "USAT21907692",
+          "album": "Heaven Or Hell",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "HAD ENOUGH",
+          "artists": [
+            "Don Toliver, Quavo, Offset"
+          ],
+          "duration": 157,
+          "isrc": "USAT21907692",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "Had Enough (feat. Quavo & Offset)",
+          "artists": [
+            "Don Toliver, Offset, Quavo"
+          ],
+          "duration": 157,
+          "isrc": "USAT21907692",
+          "album": "Had Enough (feat. Quavo & Offset)",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Had Enough (feat. Quavo &amp; Offset)",
+          "artists": [
+            "Don Toliver",
+            "Offset",
+            "Quavo"
+          ],
+          "duration": 157,
+          "album": "Had Enough (feat. Quavo &amp; Offset)"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "Had Enough (feat. Quavo &amp; Offset)",
+          "artists": [
+            "Don Toliver",
+            "Offset",
+            "Quavo"
+          ],
+          "duration": 157,
+          "album": "Heaven Or Hell"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "HAD ENOUGH",
+          "artists": [
+            "Don Toliver",
+            "Quavo",
+            "Offset",
+            "Quavo &amp; Offset"
+          ],
+          "duration": 157,
+          "album": "JACKBOYS"
+        },
+        "reason": "performer"
+      }
+    ],
+    "detail": {
+      "id": 841897072,
+      "title": "HAD ENOUGH (feat. Quavo & Offset)",
+      "title_version": "",
+      "duration": 157,
+      "isrc": "USAT21907692",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 13631667,
+        "name": "Don Toliver"
+      },
+      "contributors": [
+        {
+          "id": 13631667,
+          "name": "Don Toliver",
+          "role": "Main"
+        },
+        {
+          "id": 5059044,
+          "name": "Quavo",
+          "role": "Featured"
+        },
+        {
+          "id": 68334,
+          "name": "Offset",
+          "role": "Featured"
+        }
+      ],
+      "album": {
+        "id": 124362732,
+        "title": "JACKBOYS"
+      }
+    }
+  },
+  {
+    "id": 841897092,
+    "source": {
+      "title": "OUT WEST (feat. Young Thug)",
+      "artists": [
+        "Jackboys"
+      ],
+      "duration": 157,
+      "isrc": "USSM11914988",
+      "album": "JACKBOYS",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "OUT WEST",
+          "artists": [
+            "JACKBOYS, Travis Scott, Young Thug"
+          ],
+          "duration": 158,
+          "isrc": "USSM11914988",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "OUT WEST",
+          "artists": [
+            "JACKBOYS",
+            "Travis Scott",
+            "Young Thug"
+          ],
+          "duration": 157,
+          "album": "JACKBOYS"
+        },
+        "reason": "performer"
+      }
+    ],
+    "detail": {
+      "id": 841897092,
+      "title": "OUT WEST (feat. Young Thug)",
+      "title_version": "",
+      "duration": 157,
+      "isrc": "USSM11914988",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 249619382,
+        "name": "Jackboys"
+      },
+      "contributors": [
+        {
+          "id": 249619382,
+          "name": "Jackboys",
+          "role": "Main"
+        },
+        {
+          "id": 4495513,
+          "name": "Travis Scott",
+          "role": "Main"
+        },
+        {
+          "id": 1590752,
+          "name": "Young Thug",
+          "role": "Featured"
+        }
+      ],
+      "album": {
+        "id": 124362732,
+        "title": "JACKBOYS"
+      }
+    }
+  },
+  {
+    "id": 841897102,
+    "source": {
+      "title": "WHAT TO DO? (feat. Don Toliver)",
+      "artists": [
+        "Jackboys"
+      ],
+      "duration": 250,
+      "isrc": "USSM11914985",
+      "album": "JACKBOYS",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "WHAT TO DO?",
+          "artists": [
+            "JACKBOYS, Travis Scott, Don Toliver"
+          ],
+          "duration": 250,
+          "isrc": "USSM11914985",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "WHAT TO DO?",
+          "artists": [
+            "JACKBOYS",
+            "Travis Scott",
+            "Don Toliver"
+          ],
+          "duration": 250,
+          "album": "JACKBOYS"
+        },
+        "reason": "performer"
+      }
+    ],
+    "detail": {
+      "id": 841897102,
+      "title": "WHAT TO DO? (feat. Don Toliver)",
+      "title_version": "",
+      "duration": 250,
+      "isrc": "USSM11914985",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 249619382,
+        "name": "Jackboys"
+      },
+      "contributors": [
+        {
+          "id": 249619382,
+          "name": "Jackboys",
+          "role": "Main"
+        },
+        {
+          "id": 4495513,
+          "name": "Travis Scott",
+          "role": "Main"
+        },
+        {
+          "id": 13631667,
+          "name": "Don Toliver",
+          "role": "Featured"
+        }
+      ],
+      "album": {
+        "id": 124362732,
+        "title": "JACKBOYS"
+      }
+    }
+  },
+  {
+    "id": 841897112,
+    "source": {
+      "title": "GATTI",
+      "artists": [
+        "Jackboys"
+      ],
+      "duration": 181,
+      "isrc": "USSM11915307",
+      "album": "JACKBOYS",
+      "explicit": true
+    },
+    "candidates": [
+      {
+        "provider": "jio",
+        "metadata": {
+          "title": "GATTI",
+          "artists": [
+            "JACKBOYS",
+            "Pop Smoke",
+            "Travis Scott"
+          ],
+          "duration": 181,
+          "album": "JACKBOYS"
+        },
+        "reason": "performer"
+      },
+      {
+        "provider": "addon",
+        "metadata": {
+          "title": "GATTI",
+          "artists": [
+            "JACKBOYS, Pop Smoke, Travis Scott"
+          ],
+          "duration": 181,
+          "isrc": "USSM11915307",
+          "album": "JACKBOYS",
+          "media": "track"
+        },
+        "reason": "performer"
+      }
+    ],
+    "detail": {
+      "id": 841897112,
+      "title": "GATTI",
+      "title_version": "",
+      "duration": 181,
+      "isrc": "USSM11915307",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 249619382,
+        "name": "Jackboys"
+      },
+      "contributors": [
+        {
+          "id": 249619382,
+          "name": "Jackboys",
+          "role": "Main"
+        },
+        {
+          "id": 58447102,
+          "name": "Pop Smoke",
+          "role": "Main"
+        },
+        {
+          "id": 4495513,
+          "name": "Travis Scott",
+          "role": "Main"
+        }
+      ],
+      "album": {
+        "id": 124362732,
+        "title": "JACKBOYS"
+      }
+    }
+  }
+]
