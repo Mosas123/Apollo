@@ -160,7 +160,8 @@ enum AddonSourceResolver {
             mode: requireCD ? .cd : .lossless,
             preferHiRes: preferHiRes, preferAtmos: preferAtmos
         )
-        if let cached = await AddonMatchCache.shared.get(cacheKey),
+        if CatalogueRecoveryContext.attempt(for: song.videoId) == nil,
+           let cached = await AddonMatchCache.shared.get(cacheKey),
            installations.contains(where: { $0.key == cached.track.installationKey }),
            Self.verified(cached.track, for: criteria),
            !cached.stream.isEncrypted,
@@ -344,7 +345,8 @@ enum AddonSourceResolver {
             preferAtmos: false,
             preferHiRes: false
         ) + "|aac320|config:" + String(revision) + Self.canonicalCreditCacheScope(criteria)
-        if let cached = await AddonMatchCache.shared.get(cacheKey),
+        if CatalogueRecoveryContext.attempt(for: song.videoId) == nil,
+           let cached = await AddonMatchCache.shared.get(cacheKey),
            installations.contains(where: { $0.key == cached.track.installationKey }),
            Self.verified(cached.track, for: criteria),
            AddonStreamQualityPolicy.acceptsHighFallback(cached.stream),
@@ -479,6 +481,12 @@ enum AddonSourceResolver {
         return nil
     }
 
+    private static func acceptsRecoveryStream(_ stream: AddonStream) -> Bool {
+        guard let recovery = CatalogueRecoveryContext.current else { return true }
+        if case .url(let url) = stream.kind { return !recovery.rejects(url.absoluteString) }
+        return true
+    }
+
     private static func resolveLossy(
         _ track: AddonTrack,
         in client: MusicAddonClient,
@@ -494,7 +502,7 @@ enum AddonSourceResolver {
                   priority: priority
               )
         guard let stream, !Task.isCancelled,
-              AddonStreamQualityPolicy.acceptsHighFallback(stream) else {
+              acceptsRecoveryStream(stream), AddonStreamQualityPolicy.acceptsHighFallback(stream) else {
 #if PM01_CAPTURE
             if let trace = PM01Capture.current {
                 PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
@@ -847,7 +855,7 @@ enum AddonSourceResolver {
                       requireLossless: true,
                       priority: priority
                   )
-            guard let stream, !Task.isCancelled, !stream.isEncrypted, policy.accepts(stream) else {
+            guard let stream, !Task.isCancelled, !stream.isEncrypted, acceptsRecoveryStream(stream), policy.accepts(stream) else {
 #if PM01_CAPTURE
                 if let trace = PM01Capture.current {
                     PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
@@ -1000,6 +1008,14 @@ actor AddonMatchCache {
     private let trackTTL: Duration = .seconds(600)
     private let ttl: Duration = .seconds(240)
     private let maxEntries = 200
+
+    // Exact carrier URL only; retain verified recording metadata and other matches.
+    func removeFailedURL(_ failedURL: String) {
+        entries = entries.filter { _, entry in
+            guard case .url(let url) = entry.match.stream.kind else { return true }
+            return url.absoluteString != failedURL
+        }
+    }
 
     func recentTrack(_ key: String, monotonicNow: ContinuousClock.Instant = ContinuousClock().now) -> AddonTrack? {
         guard let entry = recentTracks[key] else { return nil }

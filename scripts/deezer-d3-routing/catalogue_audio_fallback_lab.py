@@ -7,6 +7,7 @@ import tempfile
 source = Path("Apollo/Audio/PlaybackManager.swift").read_text()
 start = source.index("    private func catalogueMetadataKey(")
 end = source.index("    private func resolveFromNetwork(", start)
+recovery = source[source.index("enum CatalogueRecoveryContext {"):source.index("// MARK: - Shared resolution lifecycle")]
 resolver = source[start:end].replace("private func resolveCatalogueSong(", "func resolveCatalogueSong(", 1)
 start = source.index("    private func permitsAddonAAC(")
 end = source.index("    /// AAC 320 fallback from the add-ons.", start)
@@ -66,6 +67,7 @@ struct PlaybackResult: Sendable, Equatable {
     var clientName: String
     var audioQuality: String
     var expiresInSeconds: Int32 = 0
+    var streamUrl: String { "https://example.invalid/" + clientName }
 }
 struct TubeJSON: Sendable { let value: [SongItem] }
 actor InnerTubeClient {
@@ -173,7 +175,8 @@ actor PlaybackManager {
         return hasHigh ? .init(videoId: videoId, clientName: provider, audioQuality: quality) : nil
     }
     func resolveFromNetwork(videoId: String, preferredFormat: Int?, forDownload: Bool,
-                            downloadQuality: DownloadQuality, audioQuality: AudioQuality) async throws -> PlaybackResult {
+                            downloadQuality: DownloadQuality, audioQuality: AudioQuality, bypassCache: Bool = false) async throws -> PlaybackResult {
+        // Carrier cache bypass asserted through the actual canonical routing source.
         calls.append("tube:" + audioQuality.rawValue + (forDownload ? ":download" : ""))
         guard hasTube else { throw MusicCatalogError.unavailableTrack }
         // Fixture represents lower-quality audio when that is all that exists.
@@ -272,6 +275,33 @@ actor PlaybackManager {
         _ = try await background.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil, priority: .background)
         let bgPriorities = await background.tierPriorities
         precondition(bgPriorities == [.background, .background])
+        // Reproduce the exact original failure: cached addon URL is valid
+        // for matching but fails in the renderer; a fresh lookup repeats it.
+        SettingsStore.shared.activeStreamingMode = .high
+        SettingsStore.shared.effectiveAudioQuality = .high
+        let retry = PlaybackManager(flac: false, high: true, tube: true)
+        let failed = try await retry.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
+        let attempt = CatalogueRecoveryContext.Attempt(videoId: seed.videoId, failedURL: failed.streamUrl)!
+        let fresh = try await CatalogueRecoveryContext.$current.withValue(attempt) {
+            try await retry.resolveCatalogueSong(seed, forDownload:false, downloadQuality:nil)
+        }
+        precondition(fresh.clientName == "youtube" && fresh.streamUrl != failed.streamUrl)
+        let retryCalls = await retry.calls
+        precondition(retryCalls == ["high:normal","high:normal","tube:high"])
+        precondition(CatalogueRecoveryContext.current == nil)
+        // Same URL on every provider must fail once rather than dispatch it.
+        let allBad = PlaybackManager(flac:false, high:true, tube:false)
+        do {
+            _ = try await CatalogueRecoveryContext.$current.withValue(attempt) {
+                try await allBad.resolveCatalogueSong(seed, forDownload:false, downloadQuality:nil)
+            }
+            fatalError("reused failed URL")
+        } catch MusicCatalogError.unavailableTrack {}
+        let unaffected = try await CatalogueRecoveryContext.$current.withValue(attempt) {
+            try await retry.resolveCatalogueSong(.init(videoId:"deezer:track:10"), forDownload:false, downloadQuality:nil)
+        }
+        precondition(unaffected.clientName == "addon")
+        print("R8_RECOVERY_ROUTING_PASS failedURLExcluded=true otherIDUnaffected=true exhaustedFailsClosed=true")
         print("QA007_CATALOGUE_AUDIO_FALLBACK_PASS")
     }
 }
@@ -279,7 +309,7 @@ actor PlaybackManager {
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "CatalogueAudioFallbackLab.swift"
     exe = Path(directory) / "qa007"
-    path.write_text(harness)
+    path.write_text(harness + "\n" + recovery)
     subprocess.run(["swiftc", "-swift-version", "6", "-parse-as-library",
                     "Apollo/Settings/MusicQualityMode.swift", str(path), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

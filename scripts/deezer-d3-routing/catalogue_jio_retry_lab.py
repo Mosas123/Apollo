@@ -10,7 +10,7 @@ end = source.index("    /// JioSaavn and the add-on AAC", start)
 metadata_start = source.index("    private func catalogueMetadataKey(")
 metadata_end = source.index("\n    }", metadata_start) + len("\n    }")
 operation = source[metadata_start:metadata_end] + "\n" + source[start:end].replace("private func resolveJioSaavnFallback", "func resolveJioSaavnFallback", 1)
-registry = source[source.index("actor SharedPlaybackResolution<Value: Sendable>"):]
+registry = source[source.index("enum CatalogueRecoveryContext {"):]
 harness = """
 import Foundation
 struct Artist: Sendable { let name: String }
@@ -120,6 +120,20 @@ actor PlaybackManager {
         precondition(legacy == nil)
         let legacyCalls = await Recorder.shared.calls
         precondition(legacyCalls == ["search:Tame Impala Dracula","resolve:first"])
+        // Recover from the first real URL and choose the second independently
+        // verified candidate, even if the first URL is still reachable.
+        await Recorder.shared.reset(["first","second"])
+        let recovering = PlaybackManager("deezer:track:99")
+        let initial = await recovering.resolveJioSaavnFallback(videoId:"deezer:track:99")
+        precondition(initial?.streamUrl.hasSuffix("/first") == true)
+        let attempt = CatalogueRecoveryContext.Attempt(videoId:"deezer:track:99",failedURL:initial?.streamUrl)!
+        let repaired = await CatalogueRecoveryContext.$current.withValue(attempt) {
+            await recovering.resolveJioSaavnFallback(videoId:"deezer:track:99")
+        }
+        precondition(repaired?.streamUrl.hasSuffix("/second") == true)
+        let recoveryCalls = await Recorder.shared.calls
+        precondition(recoveryCalls == ["search:first","resolve:first","search:first","resolve:first","resolve:second"])
+        print("R8_JIO_RECOVERY_PASS")
         print("CATALOGUE_JIO_RETRY_PASS canonical_retry=true alternate_query=true cache=true identity_guard=true legacy=true")
     }
 }

@@ -537,7 +537,7 @@ extension PlayerController {
             return
         }
         // No alternate renderer. Report only a current selection failure.
-        finishAudioFailure(videoId: videoId)
+        finishAudioFailure(videoId: videoId, failedStreamURL: url.absoluteString)
     }
 
     func seek(to time: TimeInterval) {
@@ -2641,7 +2641,7 @@ extension PlayerController {
     }
 
     // Finish tracking before recovery; a later selection owns its own state.
-    private func finishAudioFailure(videoId: String?) {
+    private func finishAudioFailure(videoId: String?, failedStreamURL: String) {
         guard NowPlaying.shared.videoId == videoId else { return }
         let previousTracking = apoloTrackingTask
         deactivateApoloPlayback()
@@ -2669,7 +2669,7 @@ extension PlayerController {
                   self.playRequestSerial == failureSerial,
                   NowPlaying.shared.playbackGeneration == selection,
                   NowPlaying.shared.videoId == videoId else { return }
-            NowPlaying.shared.stopped(videoId: videoId, isEof: false)
+            NowPlaying.shared.stopped(videoId: videoId, isEof: false, failedStreamURL: failedStreamURL)
         }
     }
 
@@ -2680,7 +2680,7 @@ extension PlayerController {
            let observed = confirmedPosition ?? apoloBackend?.currentTime {
             NowPlaying.shared.rememberInterruptedPlayback(observed, for: videoId)
         }
-        finishAudioFailure(videoId: videoId)
+        finishAudioFailure(videoId: videoId, failedStreamURL: url.absoluteString)
     }
 }
 

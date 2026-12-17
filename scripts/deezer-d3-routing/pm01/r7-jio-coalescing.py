@@ -13,7 +13,7 @@ methods = "\n".join(method(name) for name in (
     "canonicalJioKey", "catalogueMetadataKey", "cachedCanonicalJio", "admitCanonicalJioWarm",
     "invalidateCanonicalJio", "resolveJioSaavnFallback", "resolveCanonicalJioWorker", "cacheJioResult"
 ))
-registry = source[source.index("actor SharedPlaybackResolution<Value: Sendable>"):]
+registry = source[source.index("enum CatalogueRecoveryContext {"):]
 fixture = r'''
 import Foundation
 struct YTArtist: Sendable { var name: String }
@@ -30,6 +30,7 @@ struct SongItem: Sendable {
 struct PlaybackResult: Sendable {
     let videoId: String
     let version: String
+    var streamUrl: String { "https://example.invalid/" + version }
 }
 enum MusicPlaybackIdentity {
     static func isExternal(_ id: String) -> Bool { false }

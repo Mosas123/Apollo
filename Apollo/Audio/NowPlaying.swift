@@ -930,7 +930,7 @@ final class NowPlaying {
         PlayerController.shared.setNowPlayingMetadata()
     }
 
-    func stopped(videoId: String?, isEof: Bool = true, decoderEvidence: PlaybackEndEvidence.Sample? = nil) {
+    func stopped(videoId: String?, isEof: Bool = true, decoderEvidence: PlaybackEndEvidence.Sample? = nil, failedStreamURL: String? = nil) {
         guard !hasFailedCatalogueSelection, self.videoId == videoId else { return }
         let decoderPosition = decoderEvidence?.position ?? PlayerController.shared.currentTime
         let early = isEof && PlaybackEndEvidence.isMateriallyEarly(
@@ -957,7 +957,7 @@ final class NowPlaying {
             return
         }
         guard isEof else {
-            recoverFromPlaybackFailure(videoId: videoId)
+            recoverFromPlaybackFailure(videoId: videoId, failedStreamURL: failedStreamURL)
             return
         }
         let sinceLoad = Date().timeIntervalSince(loadedAt)
@@ -1272,7 +1272,7 @@ final class NowPlaying {
         }
     }
 
-    private func recoverFromPlaybackFailure(videoId: String?) {
+    private func recoverFromPlaybackFailure(videoId: String?, failedStreamURL: String?) {
         guard let videoId else {
             isPlaying = false
             return
@@ -1317,7 +1317,8 @@ final class NowPlaying {
                 try await PlaybackManager.shared.resolveAndPlay(
                     videoId: videoId,
                     intent: intent,
-                    addonRecoveryQuality: recoveryQuality
+                    addonRecoveryQuality: recoveryQuality,
+                    failedCatalogueURL: failedStreamURL
                 )
                 // A resolved URL is not proof of audible playback. Keep the
                 // 30-second cooldown so an Apolo -> resolve failure
