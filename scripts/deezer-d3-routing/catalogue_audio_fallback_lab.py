@@ -9,6 +9,9 @@ start = source.index("    private func catalogueMetadataKey(")
 end = source.index("    private func resolveFromNetwork(", start)
 recovery = source[source.index("enum CatalogueRecoveryContext {"):source.index("// MARK: - Shared resolution lifecycle")]
 resolver = source[start:end].replace("private func resolveCatalogueSong(", "func resolveCatalogueSong(", 1)
+lossless_label = source[source.index("    private static func losslessLabel("):source.index("    /// Lossless always beats lossy.")]
+quality_label = source[source.index("    private static func qualityLabel("):source.index("    /// A catalogue search is not evidence")]
+resolver += lossless_label + quality_label
 start = source.index("    private func permitsAddonAAC(")
 end = source.index("    /// AAC 320 fallback from the add-ons.", start)
 gate = source[start:end].replace("private func permitsAddonAAC(", "func permitsAddonAAC(", 1)
@@ -67,6 +70,8 @@ struct PlaybackResult: Sendable, Equatable {
     var clientName: String
     var audioQuality: String
     var expiresInSeconds: Int32 = 0
+    var bitrate: Int { audioQuality == "AUDIO_QUALITY_HIGH" ? 160_000 : (audioQuality == "AUDIO_QUALITY_LOW" ? 96_000 : 320_000) }
+    var mimeType: String { audioQuality == "addon-cd" ? "audio/flac" : "audio/mp4" }
     var streamUrl: String { "https://example.invalid/" + clientName }
 }
 struct TubeJSON: Sendable { let value: [SongItem] }
@@ -126,6 +131,7 @@ enum EclipseStreamGate {
 actor PlaybackManager {
     let hasFLAC: Bool, hasHigh: Bool, hasTube: Bool, cancelAfterFLAC: Bool
     let changeModeAfterFLAC: Bool
+    let tubeHigh: Bool
     var calls: [String] = []
     var tierPriorities: [EclipseStreamGate.Priority] = []
     private var catalogueFallbackCache: [String: (result: PlaybackResult, at: Date)] = [:]
@@ -134,9 +140,10 @@ actor PlaybackManager {
     var allowsFastLossyStart = false
     var prefers320FastStart = false
     var addonPreference: Bool? { SettingsStore.shared.hasMusicAddons ? true : nil }
-    init(flac: Bool, high: Bool, tube: Bool, cancel: Bool = false, changeMode: Bool = false) {
+    init(flac: Bool, high: Bool, tube: Bool, cancel: Bool = false, changeMode: Bool = false, tubeHigh: Bool = false) {
         hasFLAC = flac; hasHigh = high; hasTube = tube
         cancelAfterFLAC = cancel; changeModeAfterFLAC = changeMode
+        self.tubeHigh = tubeHigh
     }
     func promoteCatalogueLossless(videoId: String, priority: EclipseStreamGate.Priority) {}
     func resolutionKey(videoId: String, forDownload: Bool) -> String { videoId }
@@ -174,6 +181,9 @@ actor PlaybackManager {
         if let mode = losslessFallbackMode, SettingsStore.shared.hasMusicAddons {
             precondition(permitsAddonAAC(videoId: videoId, losslessFallbackMode: mode))
         }
+        // Allow the lower-quality YouTube fixture to return before High.
+        try? await Task.sleep(for:.milliseconds(40))
+        guard !Task.isCancelled else { return nil }
         let provider = SettingsStore.shared.hasMusicAddons ? "addon" : "jiosaavn"
         let quality = provider == "addon" ? "addon-aac-320" : "jiosaavn-320"
         return hasHigh ? .init(videoId: videoId, clientName: provider, audioQuality: quality) : nil
@@ -184,7 +194,7 @@ actor PlaybackManager {
         calls.append("tube:" + audioQuality.rawValue + (forDownload ? ":download" : ""))
         guard hasTube else { throw MusicCatalogError.unavailableTrack }
         // Fixture represents lower-quality audio when that is all that exists.
-        return .init(videoId: videoId, clientName: "youtube", audioQuality: "AUDIO_QUALITY_LOW")
+        return .init(videoId: videoId, clientName: "youtube", audioQuality: tubeHigh ? "AUDIO_QUALITY_HIGH" : "AUDIO_QUALITY_LOW")
     }
 """ + resolver + gate + """
 }
@@ -206,18 +216,19 @@ actor PlaybackManager {
         let timeout = await playback.requestedTimeout
         precondition(timeout == (download ? nil : Duration.seconds(45)), "unexpected canonical resolution timeout")
         let actual = await playback.calls
-        precondition(actual == expected, "calls: " + actual.joined(separator: ","))
+        precondition(actual.sorted() == expected.sorted(), "calls: " + actual.joined(separator: ","))
+        if expected.first == "flac" { precondition(actual.first == "flac") }
         precondition(SettingsStore.shared.activeStreamingMode == mode)
     }
     static func main() async throws {
         for mode in [MusicQualityMode.lossless, .cd] {
             try await run(mode: mode, flac: true, high: true, tube: true, expected: ["flac"], expectedQuality: "addon-cd")
-            try await run(mode: mode, flac: false, high: true, tube: true, expected: ["flac", "high:" + mode.rawValue], expectedQuality: "addon-aac-320")
+            try await run(mode: mode, flac: false, high: true, tube: true, expected: ["flac", "high:" + mode.rawValue, "tube:auto"], expectedQuality: "addon-aac-320")
             try await run(mode: mode, flac: false, high: false, tube: true, expected: ["flac", "high:" + mode.rawValue, "tube:auto"], expectedQuality: "AUDIO_QUALITY_LOW")
             try await run(mode: mode, flac: false, high: false, tube: false, expected: ["flac", "high:" + mode.rawValue, "tube:auto"], expectedQuality: nil)
         }
-        try await run(mode: .lossless, flac: false, high: true, tube: true, expected: ["high:lossless"], expectedQuality: "jiosaavn-320", addons: false)
-        try await run(mode: .high, flac: true, high: true, tube: true, expected: ["high:normal"], expectedQuality: "addon-aac-320")
+        try await run(mode: .lossless, flac: false, high: true, tube: true, expected: ["high:lossless", "tube:auto"], expectedQuality: "jiosaavn-320", addons: false)
+        try await run(mode: .high, flac: true, high: true, tube: true, expected: ["high:normal", "tube:high"], expectedQuality: "addon-aac-320")
         try await run(mode: .off, flac: true, high: true, tube: true, expected: ["tube:auto"], expectedQuality: "AUDIO_QUALITY_LOW")
         try await run(mode: .lossless, flac: true, high: true, tube: true, expected: ["tube:auto:download"], expectedQuality: "AUDIO_QUALITY_LOW", download: true)
         SettingsStore.shared.activeStreamingMode = .lossless
@@ -255,20 +266,20 @@ actor PlaybackManager {
         _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
         _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
         let reused = await warm.calls
-        precondition(reused == ["flac","high:lossless"])
+        precondition(reused.sorted() == ["flac","high:lossless","tube:auto"].sorted())
         var changedSong = seed
         changedSong.title = "Track (Remix)"
         _ = try await warm.resolveCatalogueSong(changedSong, forDownload: false, downloadQuality: nil)
         let distinct = await warm.calls
-        precondition(distinct == ["flac","high:lossless","flac","high:lossless"])
+        precondition(distinct.sorted() == ["flac","high:lossless","tube:auto","flac","high:lossless","tube:auto"].sorted())
         await warm.expireFallbacks()
         _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
         let expired = await warm.calls
-        precondition(expired.count == 6)
+        precondition(expired.count == 9)
         SettingsStore.shared.activeStreamingMode = .high
         _ = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
         let changedModeCalls = await warm.calls
-        precondition(changedModeCalls.last == "high:normal")
+        precondition(changedModeCalls.count == 11 && Array(changedModeCalls.suffix(2)).sorted() == ["high:normal","tube:auto"].sorted())
         SettingsStore.shared.activeStreamingMode = .lossless
         await warm.installLateFLAC(videoId: seed.videoId)
         let preferred = try await warm.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil)
@@ -291,7 +302,7 @@ actor PlaybackManager {
         }
         precondition(fresh.clientName == "youtube" && fresh.streamUrl != failed.streamUrl)
         let retryCalls = await retry.calls
-        precondition(retryCalls == ["high:normal","high:normal","tube:high"])
+        precondition(retryCalls.sorted() == ["high:normal","tube:high","high:normal","tube:high"].sorted())
         precondition(CatalogueRecoveryContext.current == nil)
         // Same URL on every provider must fail once rather than dispatch it.
         let allBad = PlaybackManager(flac:false, high:true, tube:false)
@@ -305,6 +316,22 @@ actor PlaybackManager {
             try await retry.resolveCatalogueSong(.init(videoId:"deezer:track:10"), forDownload:false, downloadQuality:nil)
         }
         precondition(unaffected.clientName == "addon")
+        let highTube = PlaybackManager(flac:false,high:true,tube:true,tubeHigh:true)
+        let tubeWinner = try await highTube.resolveCatalogueSong(seed,forDownload:false,downloadQuality:nil)
+        precondition(tubeWinner.clientName == "youtube" && tubeWinner.audioQuality == "AUDIO_QUALITY_HIGH")
+        SettingsStore.shared.activeStreamingMode = .auto
+        let auto = PlaybackManager(flac:false,high:true,tube:true)
+        let autoWinner = try await auto.resolveCatalogueSong(seed,forDownload:false,downloadQuality:nil)
+        precondition(autoWinner.clientName == "youtube" && autoWinner.audioQuality == "AUDIO_QUALITY_LOW")
+        let lower: @Sendable () async -> Int? = { 1 }
+        let stalled: @Sendable () async -> Int? = {
+            try? await Task.sleep(for:.seconds(5))
+            return nil
+        }
+        let backup = await FirstAvailablePlaybackRace.value(timeout:.milliseconds(250),
+            operations:[lower,stalled],preferred:{ $0 == 2 })
+        precondition(backup == 1, "verified lower-quality candidate must survive preferred-tier deadline")
+        print("R8_APOLLOTUBE_PEER_ROUTING_PASS highPreferred=true youtubeHighWins=true autoFirstVerified=true offAndDownloadUnchanged=true noSerialRetry=true")
         print("R8_RECOVERY_ROUTING_PASS failedURLExcluded=true otherIDUnaffected=true exhaustedFailsClosed=true")
         print("QA007_CATALOGUE_AUDIO_FALLBACK_PASS")
     }
@@ -315,5 +342,5 @@ with tempfile.TemporaryDirectory() as directory:
     exe = Path(directory) / "qa007"
     path.write_text(harness + "\n" + recovery)
     subprocess.run(["swiftc", "-swift-version", "6", "-parse-as-library",
-                    "Apollo/Settings/MusicQualityMode.swift", str(path), "-o", str(exe)], check=True)
+                    "Apollo/Settings/MusicQualityMode.swift", "Apollo/Audio/PlaybackIntentGuard.swift", str(path), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

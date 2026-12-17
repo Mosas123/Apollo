@@ -3800,125 +3800,56 @@ actor PlaybackManager {
                 if mode.prefersLossless {
                     Log.player.info("CATALOGUE_AUDIO losslessMiss tryingHigh mode=\(mode.rawValue)")
                 }
-                if mode != .off,
-                   let lossy = await EclipseStreamGate.$lookupPriority.withValue(lossyPriority, operation: {
-                       await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:priority,
-                           losslessFallbackMode:mode.prefersLossless ? mode : nil)
-                   }),
-                   lossy.videoId == song.videoId,
-                   DeezerCarrierHandoff.audioURL(lossy) != nil,
-                   recovery?.rejects(lossy.streamUrl) != true {
-                    try Task.checkCancellation()
-                    Log.player.info("CATALOGUE_AUDIO highSource client=\(lossy.clientName) quality=\(lossy.audioQuality)")
-                    return lossy
-                }
-                try Task.checkCancellation()
-                guard mode == SettingsStore.shared.activeStreamingMode,
-                      hiRes == SettingsStore.shared.activeStreamingPreferHiRes,
-                      atmos == SettingsStore.shared.preferAtmos,
-                      audioQuality == SettingsStore.shared.effectiveAudioQuality else { throw CancellationError() }
-                if recovery == nil, let cached = await StreamCache.shared.get(videoId:song.videoId,context:context),
-                   cached.videoId == song.videoId, DeezerCarrierHandoff.audioURL(cached) != nil {
-                    Log.player.info("CATALOGUE_AUDIO youtubeCache hit")
-                    return cached
-                }
-                Log.player.info("CATALOGUE_AUDIO providerMiss mode=\(mode.rawValue)")
-            }
-            // ApolloTube is the fallback; search the existing music catalogue
-            // and pass the matched provider ID, never the qualified Deezer ID.
-            var attempted = Set<String>()
-            for (queryIndex, query) in DeezerCarrierHandoff.searchQueries(for:song).enumerated() {
-#if PM01_CAPTURE
-                let trace = PM01Capture.trace(song.videoId, .youtube, .search, queryIndex: queryIndex)
-#endif
-                try Task.checkCancellation()
-                guard attempted.count < 5 else { break }
-                let response: TubeJSON
-                do {
-                    response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
-                } catch is CancellationError {
-#if PM01_CAPTURE
-                    PM01Capture.emit(trace, .outcome, .cancelled)
-#endif
-                    throw CancellationError()
-                }
-                catch {
-#if PM01_CAPTURE
-                    PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .requestFailed)
-#endif
-                    try Task.checkCancellation()
-                    Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) requestFailed")
-                    continue
-                }
-                try Task.checkCancellation()
-#if PM01_CAPTURE
-                let sections = PM01Capture.$current.withValue(trace) {
-                    SearchParser.parseSearchResults(from:response.value)
-                }
-                let rows = sections.flatMap(\.items).compactMap { item -> SongItem? in
-                    if case .song(let track) = item { return track }
-                    return nil
-                }
-#else
-                let rows = SearchParser.parseSearchResults(from:response.value).flatMap(\.items).compactMap { item -> SongItem? in
-                    if case .song(let track) = item { return track }
-                    return nil
-                }
-#endif
-                let carriers = DeezerCarrierHandoff.candidates(for:song,rows:rows)
-#if PM01_CAPTURE
-                if let trace {
-                    let observed = rows.prefix(24).enumerated().map { index, track in
-                        let reason = DeezerCarrierHandoff.rejection(song, track)
-                        return PM01Capture.Row(index, PM01Capture.song(track), reason: reason, eligible: reason == nil)
-                    }
-                    PM01Capture.emit(trace, .parsed, .returned, source: PM01Capture.song(song, source: true),
-                                     rows: observed, totalRows: rows.count)
-                }
-#endif
-                Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) rows=\(rows.count) verified=\(carriers.count) rejected=\(DeezerCarrierHandoff.rejectionSummary(for:song,rows:rows))")
-                for carrier in carriers where attempted.count < 5 && attempted.insert(carrier.videoId).inserted {
-                    try Task.checkCancellation()
-                    do {
-                        // Best available YouTube audio, including lower tiers,
-                        // after FLAC and High have both missed. No repeated
-                        // provider chain per bitrate; FormatSelector .auto
-                        // selects the best existing audio-quality rank.
-                        let carrierQuality: AudioQuality = !forDownload && mode.prefersLossless ? .auto : audioQuality
-                        let resolved = try await manager.resolveFromNetwork(videoId:carrier.videoId,
-                            preferredFormat:nil,forDownload:forDownload,
-                            downloadQuality:downloadQuality ?? SettingsStore.shared.downloadQuality,audioQuality:carrierQuality,bypassCache:recovery != nil)
-                        if let bound = DeezerCarrierHandoff.bindYouTube(resolved,carrier:carrier,selected:song),
-                           recovery?.rejects(bound.streamUrl) != true {
-                            if !forDownload {
-                                await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
+                if mode != .off {
+                    // Jio/addon preserve their existing 20s race. ApolloTube
+                    // starts alongside, not after its failure. For High (and
+                    // FLAC fallback), retain lower-quality audio until the
+                    // preferred tier misses; Auto accepts the first verified.
+                    let high: @Sendable () async -> PlaybackResult? = {
+                        let candidate = await CatalogueRecoveryContext.$current.withValue(recovery) {
+                            await EclipseStreamGate.$lookupPriority.withValue(lossyPriority) {
+                                await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:priority,
+                                    losslessFallbackMode:mode.prefersLossless ? mode : nil)
                             }
-#if PM01_CAPTURE
-                            if let trace { PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.song(carrier))]) }
-#endif
-                            return bound
                         }
-#if PM01_CAPTURE
-                        if let trace { PM01Capture.emit(trace, .outcome, .rejected, rows: [.init(0, PM01Capture.song(carrier))]) }
-#endif
-                        Log.player.info("CATALOGUE_AUDIO youtubeCarrier rejected")
-                    } catch is CancellationError {
-#if PM01_CAPTURE
-                        if let trace { PM01Capture.emit(trace, .outcome, .cancelled, rows: [.init(0, PM01Capture.song(carrier))]) }
-#endif
-                        throw CancellationError()
+                        guard let candidate, !Task.isCancelled, candidate.videoId == song.videoId,
+                              DeezerCarrierHandoff.audioURL(candidate) != nil,
+                              recovery?.rejects(candidate.streamUrl) != true else { return nil }
+                        return candidate
                     }
-                    catch {
-#if PM01_CAPTURE
-                        if let trace { PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .requestFailed, rows: [.init(0, PM01Capture.song(carrier))]) }
-#endif
-                        Log.player.info("CATALOGUE_AUDIO youtubeCarrier failed"); continue
+                    let youtube: @Sendable () async -> PlaybackResult? = {
+                        try? await manager.resolveCatalogueYouTube(
+                            song:song,mode:mode,audioQuality:audioQuality,forDownload:false,
+                            downloadQuality:downloadQuality,context:context,recovery:recovery)
                     }
+                    let resolved = await FirstAvailablePlaybackRace.value(
+                        timeout:.seconds(45),operations:[high,youtube],preferred:{ result in
+                            mode == .auto || Self.qualityLabel(result) == "High"
+                                || Self.isLosslessResult(result) || result.audioQuality.lowercased().contains("atmos")
+                        })
+                    try Task.checkCancellation()
+                    guard mode == SettingsStore.shared.activeStreamingMode,
+                          hiRes == SettingsStore.shared.activeStreamingPreferHiRes,
+                          atmos == SettingsStore.shared.preferAtmos,
+                          audioQuality == SettingsStore.shared.effectiveAudioQuality else { throw CancellationError() }
+                    if let resolved, resolved.videoId == song.videoId,
+                       DeezerCarrierHandoff.audioURL(resolved) != nil,
+                       recovery?.rejects(resolved.streamUrl) != true {
+                        Log.player.info("CATALOGUE_AUDIO audioRaceSource client=\(resolved.clientName) quality=\(resolved.audioQuality)")
+                        return resolved
+                    }
+                    Log.player.info("CATALOGUE_AUDIO providerMiss mode=\(mode.rawValue)")
+                    // Both branches have already been attempted; never repeat
+                    // the identical YouTube lookup as a serial fallback.
+                    if mode.prefersLossless { throw DeezerPlaybackUnavailableError.noSourceForSelectedQuality }
+                    throw MusicCatalogError.unavailableTrack
                 }
             }
-            Log.player.info("CATALOGUE_AUDIO noVerifiedSource mode=\(mode.rawValue) attempted=\(attempted.count)")
-            // Preserve the selected row for explicit retry only after all
-            // permitted quality tiers were exhausted, not at the first miss.
+            if let youtube = try await manager.resolveCatalogueYouTube(
+                song:song,mode:mode,audioQuality:audioQuality,forDownload:forDownload,
+                downloadQuality:downloadQuality,context:context,recovery:recovery) {
+                return youtube
+            }
             if !forDownload && mode.prefersLossless {
                 throw DeezerPlaybackUnavailableError.noSourceForSelectedQuality
             }
@@ -3943,6 +3874,113 @@ actor PlaybackManager {
             }
         }
         return result
+    }
+
+    /// The same verified YouTube audio-only lookup for Off, downloads and the
+    /// parallel canonical audio race. A cached hit does not renew its age.
+    private func resolveCatalogueYouTube(
+        song: SongItem, mode: MusicQualityMode, audioQuality: AudioQuality,
+        forDownload: Bool, downloadQuality: DownloadQuality?,
+        context: StreamCache.Context, recovery: CatalogueRecoveryContext.Attempt?
+    ) async throws -> PlaybackResult? {
+        try Task.checkCancellation()
+        if !forDownload, recovery == nil,
+           let cached = await StreamCache.shared.get(videoId:song.videoId,context:context),
+           cached.videoId == song.videoId, DeezerCarrierHandoff.audioURL(cached) != nil {
+            Log.player.info("CATALOGUE_AUDIO youtubeCache hit")
+            return cached
+        }
+        var attempted = Set<String>()
+        for (queryIndex, query) in DeezerCarrierHandoff.searchQueries(for:song).enumerated() {
+#if PM01_CAPTURE
+            let trace = PM01Capture.trace(song.videoId, .youtube, .search, queryIndex: queryIndex)
+#endif
+            try Task.checkCancellation()
+            guard attempted.count < 5 else { break }
+            let response: TubeJSON
+            do {
+                response = try await InnerTubeClient.apolloShared.search(query:query,client:.webRemix)
+            } catch is CancellationError {
+#if PM01_CAPTURE
+                PM01Capture.emit(trace, .outcome, .cancelled)
+#endif
+                throw CancellationError()
+            }
+            catch {
+#if PM01_CAPTURE
+                PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .requestFailed)
+#endif
+                try Task.checkCancellation()
+                Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) requestFailed")
+                continue
+            }
+            try Task.checkCancellation()
+#if PM01_CAPTURE
+            let sections = PM01Capture.$current.withValue(trace) {
+                SearchParser.parseSearchResults(from:response.value)
+            }
+            let rows = sections.flatMap(\.items).compactMap { item -> SongItem? in
+                if case .song(let track) = item { return track }
+                return nil
+            }
+#else
+            let rows = SearchParser.parseSearchResults(from:response.value).flatMap(\.items).compactMap { item -> SongItem? in
+                if case .song(let track) = item { return track }
+                return nil
+            }
+#endif
+            let carriers = DeezerCarrierHandoff.candidates(for:song,rows:rows)
+#if PM01_CAPTURE
+            if let trace {
+                let observed = rows.prefix(24).enumerated().map { index, track in
+                    let reason = DeezerCarrierHandoff.rejection(song, track)
+                    return PM01Capture.Row(index, PM01Capture.song(track), reason: reason, eligible: reason == nil)
+                }
+                PM01Capture.emit(trace, .parsed, .returned, source: PM01Capture.song(song, source: true),
+                                 rows: observed, totalRows: rows.count)
+            }
+#endif
+            Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) rows=\(rows.count) verified=\(carriers.count) rejected=\(DeezerCarrierHandoff.rejectionSummary(for:song,rows:rows))")
+            for carrier in carriers where attempted.count < 5 && attempted.insert(carrier.videoId).inserted {
+                try Task.checkCancellation()
+                do {
+                    // Preserve the existing YouTube-only audio quality selection.
+                    // The race can retain a lower-quality verified result as fallback.
+                    let carrierQuality: AudioQuality = !forDownload && mode.prefersLossless ? .auto : audioQuality
+                    let resolved = try await resolveFromNetwork(videoId:carrier.videoId,
+                        preferredFormat:nil,forDownload:forDownload,
+                        downloadQuality:downloadQuality ?? SettingsStore.shared.downloadQuality,audioQuality:carrierQuality,bypassCache:recovery != nil)
+                    if let bound = DeezerCarrierHandoff.bindYouTube(resolved,carrier:carrier,selected:song),
+                       recovery?.rejects(bound.streamUrl) != true {
+                        try Task.checkCancellation()
+                        if !forDownload {
+                            await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
+                        }
+#if PM01_CAPTURE
+                        if let trace { PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
+                        return bound
+                    }
+#if PM01_CAPTURE
+                    if let trace { PM01Capture.emit(trace, .outcome, .rejected, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
+                    Log.player.info("CATALOGUE_AUDIO youtubeCarrier rejected")
+                } catch is CancellationError {
+#if PM01_CAPTURE
+                    if let trace { PM01Capture.emit(trace, .outcome, .cancelled, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
+                    throw CancellationError()
+                }
+                catch {
+#if PM01_CAPTURE
+                    if let trace { PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .requestFailed, rows: [.init(0, PM01Capture.song(carrier))]) }
+#endif
+                    Log.player.info("CATALOGUE_AUDIO youtubeCarrier failed"); continue
+                }
+            }
+        }
+        Log.player.info("CATALOGUE_AUDIO youtubeNoVerifiedSource attempted=\(attempted.count)")
+        return nil
     }
 
     private func resolveFromNetwork(videoId: String, preferredFormat: Format?, forDownload: Bool, downloadQuality: DownloadQuality, audioQuality: AudioQuality, bypassCache: Bool = false) async throws -> PlaybackResult {

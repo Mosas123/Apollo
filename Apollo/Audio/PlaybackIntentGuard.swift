@@ -370,10 +370,11 @@ enum PlaybackBudgetWait {
 /// winner or the next quality tier. Losing tasks receive cancellation only.
 enum FirstAvailablePlaybackRace {
     static func value<Value: Sendable>(
-        timeout: Duration, operations: [@Sendable () async -> Value?]
+        timeout: Duration, operations: [@Sendable () async -> Value?],
+        preferred: (@Sendable (Value) -> Bool)? = nil
     ) async -> Value? {
         guard !Task.isCancelled, timeout > .zero, !operations.isEmpty else { return nil }
-        let race = Race<Value>()
+        let race = Race<Value>(preferred: preferred)
         let deadline = ContinuousClock.now + timeout
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -392,6 +393,10 @@ enum FirstAvailablePlaybackRace {
         private var deadline = ContinuousClock.now
         private var remaining = 0
         private var finished = false
+        private let preferred: (@Sendable (Value) -> Bool)?
+        private var fallback: Value?
+
+        init(preferred: (@Sendable (Value) -> Bool)?) { self.preferred = preferred }
 
         func start(_ continuation: CheckedContinuation<Value?, Never>,
                    deadline: ContinuousClock.Instant,
@@ -406,7 +411,7 @@ enum FirstAvailablePlaybackRace {
             timer = Task { [weak self] in
                 do { try await ContinuousClock().sleep(until: deadline) }
                 catch { return }
-                await self?.finish(nil)
+                await self?.finishAtDeadline()
             }
             for operation in operations {
                 workers.append(Task { [weak self] in
@@ -418,11 +423,16 @@ enum FirstAvailablePlaybackRace {
 
         private func completed(_ value: Value?) {
             guard !finished else { return }
-            guard deadline > .now else { finish(nil); return }
+            guard deadline > .now else { finishAtDeadline(); return }
             remaining -= 1
-            if let value { finish(value) }
-            else if remaining == 0 { finish(nil) }
+            if let value {
+                if preferred?(value) ?? true { finish(value); return }
+                if fallback == nil { fallback = value }
+            }
+            if remaining == 0 { finish(fallback) }
         }
+
+        private func finishAtDeadline() { finish(fallback) }
 
         func finish(_ value: Value?) {
             guard !finished else { return }
@@ -431,6 +441,7 @@ enum FirstAvailablePlaybackRace {
             timer = nil
             workers.forEach { $0.cancel() }
             workers.removeAll()
+            fallback = nil
             let pending = continuation
             continuation = nil
             pending?.resume(returning: value)

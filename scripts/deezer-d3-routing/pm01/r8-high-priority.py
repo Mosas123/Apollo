@@ -8,7 +8,7 @@ manager = Path("Apollo/Audio/PlaybackManager.swift").read_text()
 client = Path("Apollo/Core/MusicAddons/MusicAddonClient.swift").read_text()
 assert 'promoteExisting:urgent' in manager
 assert 'onPromotion:{ lossyPriority.promote() }' in manager
-assert 'EclipseStreamGate.$lookupPriority.withValue(lossyPriority, operation:' in manager
+assert 'EclipseStreamGate.$lookupPriority.withValue(lossyPriority)' in manager
 assert 'key:key + (recovery?.keySuffix ?? "")' in manager
 assert 'if promoteExisting { existing.onPromotion?() }' in manager
 assert 'timeout: .seconds(20), operations: hasAddonAAC ? [jio, addon] : [jio]' in manager
