@@ -84,6 +84,9 @@ private final class IdentityProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
         }
         Self.trace.append(url.path)
+        guard request.value(forHTTPHeaderField: "User-Agent") == "Apollo/0.14.0 (https://github.com/Mosas123/Apollo)" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse)); return
+        }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let resource = query.first { $0.name == "resource" }?.value ?? ""
         let includes = query.first { $0.name == "inc" }?.value ?? ""
@@ -101,6 +104,7 @@ private final class IdentityProtocol: URLProtocol, @unchecked Sendable {
             case "https://www.deezer.com/artist/777":
                 body = #"{"resource":"https://www.deezer.com/artist/777","relations":[{"type":"free streaming","target-type":"artist","artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}},{"type":"free streaming","target-type":"artist","artist":{"id":"10000000-0000-4000-8000-000000000002"}}]}"#
             case "https://www.deezer.com/artist/999": status = 429
+            case "https://www.deezer.com/artist/666": status = 503
             case "https://www.deezer.com/artist/888":
                 body = #"{"resource":"https://www.deezer.com/artist/81764332","relations":[]}"#
             default: status = 404
@@ -153,6 +157,12 @@ private func testAssembly() async throws {
         check("429 propagated no fallback", IdentityProtocol.trace.drain().count == 1)
     }
     do {
+        _ = try await client.artistIdentity(deezerArtistID:666,nativeRecording:native(artist:666))
+        fatalError("503 must not fall through")
+    } catch MusicBrainzError.http(503) {
+        check("503 propagated without retry or fallback", IdentityProtocol.trace.drain().count == 1)
+    }
+    do {
         _ = try await client.artistIdentity(deezerArtistID:888)
         fatalError("wrong resource must fail")
     } catch MusicBrainzError.invalidResponse {
@@ -160,14 +170,64 @@ private func testAssembly() async throws {
     }
 }
 
+/// Diagnostic-only: print public API route/status and Retry-After when available.
+/// No retries, alternate IPs, changing agents or other network workarounds.
+private func liveLog(_ message: String) {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+}
+private final class LiveTrace: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didFinishCollecting metrics: URLSessionTaskMetrics) {
+        for entry in metrics.transactionMetrics {
+            guard let response = entry.response as? HTTPURLResponse else { continue }
+            let route = entry.request.url?.path ?? "unknown"
+            let retryAfter = response.value(forHTTPHeaderField: "Retry-After") ?? "not provided"
+            liveLog("LIVE HTTP \(response.statusCode) route=\(route) Retry-After=\(retryAfter)")
+        }
+    }
+}
+private func runLive() async -> Int32 {
+    let config = URLSessionConfiguration.ephemeral
+    let session = URLSession(configuration: config, delegate: LiveTrace(), delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
+    let client = MusicBrainzClient(session: session)
+    var stage = "direct artist relation"
+    do {
+        liveLog("LIVE starting \(stage)")
+        let modern = try await client.artistIdentity(deezerArtistID:81764332)
+        liveLog("LIVE \(stage): \(modern)")
+        guard modern == .verified(group) else {
+            liveLog("LIVE NOT VERIFIED: direct artist proof absent or conflicting")
+            return 1
+        }
+        stage = "old artist release/ISRC relation"
+        liveLog("LIVE starting \(stage)")
+        let old = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native())
+        liveLog("LIVE \(stage): \(old)")
+        guard Policy.compare(modern,old) == .verified(group) else {
+            liveLog("LIVE NOT VERIFIED: old identity proof absent or conflicting")
+            return 1
+        }
+        liveLog("PASS live MusicBrainz cross-ID proof against captured Deezer detail")
+        return 0
+    } catch MusicBrainzError.http(let status) {
+        if status == 503 || status == 429 {
+            liveLog("LIVE INCONCLUSIVE: \(stage), HTTP \(status); provider unavailable or throttled; no retry, no evidence promotion")
+            return 75
+        }
+        liveLog("LIVE ERROR: \(stage), HTTP \(status)")
+        return 1
+    } catch {
+        liveLog("LIVE ERROR: \(stage), \(String(describing:error))")
+        return 1
+    }
+}
+
 @main private struct ArtistIdentityLab {
     static func main() async throws {
         if CommandLine.arguments.contains("--live") {
-            let client = MusicBrainzClient()
-            let modern = try await client.artistIdentity(deezerArtistID:81764332)
-            let old = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native())
-            check("live MusicBrainz cross-ID proof against captured Deezer detail", Policy.compare(modern,old) == .verified(group))
-            return
+            let status = await runLive()
+            exit(status)
         }
         let modern = identify(81764332, [relation(81764332)])
         let old = identify(249619382, [], [witness()])

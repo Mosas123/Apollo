@@ -57,5 +57,25 @@ jobs:
             -o "$RUNNER_TEMP/deezer-artist-identity"
       - name: Run native Deezer projection lab
         run: '"$RUNNER_TEMP/deezer-artist-identity"'
+  live-musicbrainz-evidence:
+    needs: artist-evidence
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile isolated Swift lab (no app or IPA)
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors \
+            Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \
+            Apollo/Catalog/Apple/AppleCatalogClient.swift \
+            Apollo/Radio/RadioDiscoveryCache.swift \
+            Apollo/Core/Metadata/TextMatch.swift \
+            Apollo/Core/Metadata/MusicVersionPolicy.swift \
+            scripts/metadata-identity/ArtistIdentityLab.swift \
+            -o "$RUNNER_TEMP/artist-identity"
       - name: Live MusicBrainz evidence against captured Deezer detail
         run: '"$RUNNER_TEMP/artist-identity" --live'

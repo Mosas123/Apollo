@@ -105,7 +105,7 @@ actor MusicBrainzGate {
 
 struct MusicBrainzClient: @unchecked Sendable {
     private let session: URLSession
-    private let userAgent = "Apollo/0.14.0 (com.cl0udly.Apollo)"
+    private let userAgent = "Apollo/0.14.0 (https://github.com/Mosas123/Apollo)"
 
     init(session: URLSession = .shared) {
         self.session = session
