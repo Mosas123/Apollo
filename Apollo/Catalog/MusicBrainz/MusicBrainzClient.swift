@@ -10,6 +10,8 @@ struct MusicBrainzRecording: Identifiable, Hashable, Sendable {
     let score: Int
     // Preserve the provider's individual artist credits; never split a joined display name.
     var creditedPerformers: [String] = []
+    // Keep the atomic MusicBrainz IDs; nil if any credit did not carry a valid ID.
+    var creditedArtistIDs: [UUID]? = nil
 }
 
 enum MusicBrainzError: Error, Sendable {
@@ -202,7 +204,8 @@ struct MusicBrainzClient: @unchecked Sendable {
         if candidates.count == 1, let row = candidates.first {
             result = .init(id:row.id,title:row.title,artistCredit:row.artistCredit.map(\.name).joined(separator:", "),
                            lengthMS:row.length,isrcs:[code],releaseDate:nil,score:row.score ?? 0,
-                           creditedPerformers:row.artistCredit.map(\.name))
+                           creditedPerformers:row.artistCredit.map(\.name),
+                           creditedArtistIDs:Self.creditIDs(row.artistCredit))
         } else { result = nil }
         try Task.checkCancellation()
         await MusicBrainzCache.shared.store(result,for:key)
@@ -425,7 +428,8 @@ struct MusicBrainzClient: @unchecked Sendable {
                 isrcs: candidate.isrcs ?? [],
                 releaseDate: candidate.releases?.first?.date,
                 score: candidate.score ?? 0,
-                creditedPerformers: candidate.artistCredit.map(\.name)
+                creditedPerformers: candidate.artistCredit.map(\.name),
+                creditedArtistIDs: Self.creditIDs(candidate.artistCredit)
             )
         }
         return nil
@@ -465,6 +469,14 @@ struct MusicBrainzClient: @unchecked Sendable {
         }
     }
 
+    private static func creditIDs(_ credits: [Response.Recording.ArtistCredit]) -> [UUID]? {
+        let ids = credits.compactMap { credit -> UUID? in
+            guard let id = credit.artist?.id else { return nil }
+            return UUID(uuidString: id)
+        }
+        return !ids.isEmpty && ids.count == credits.count ? ids : nil
+    }
+
     private struct Response: Decodable {
         let recordings: [Recording]
 
@@ -484,6 +496,8 @@ struct MusicBrainzClient: @unchecked Sendable {
 
             struct ArtistCredit: Decodable {
                 let name: String
+                let artist: Artist?
+                struct Artist: Decodable { let id: String? }
             }
 
             struct Release: Decodable {

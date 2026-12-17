@@ -44,6 +44,27 @@ class BaselineFixtureTests(unittest.TestCase):
         self.assertEqual(next(r for r in recordings if r["id"] == "841897052")["seconds"], 46)
         self.assertNotEqual(recordings[0]["primaryArtistID"], recordings[2]["primaryArtistID"])
 
+    def test_m1_relationship_transcription(self):
+        proof = FIXTURE["m1Evidence"]
+        artist = proof["artist"]
+        old = proof["oldRecording"]
+        capture = next(r for r in OBSERVED["recordings"] if r["id"] == old["deezerTrackID"])
+        self.assertEqual(old["deezerArtistIDs"], [capture["primaryArtistID"]])
+        self.assertEqual(old["deezerReleaseID"], capture["albumID"])
+        self.assertEqual(old["isrc"], capture["isrc"])
+        self.assertEqual(old["deezerDurationMS"], capture["seconds"] * 1000)
+        self.assertEqual(old["musicBrainzRecordingArtistIDs"], [artist["musicBrainzID"]])
+        self.assertIn(artist["musicBrainzID"], old["musicBrainzReleaseArtistIDs"])
+        self.assertEqual(artist["directDeezerArtistURL"], "https://www.deezer.com/artist/81764332")
+        self.assertEqual(old["musicBrainzReleaseDeezerURL"], "https://www.deezer.com/album/" + capture["albumID"])
+        self.assertTrue(old["uniqueRecordingAtCapture"])
+        self.assertLessEqual(abs(old["musicBrainzDurationMS"] - old["deezerDurationMS"]), 3000)
+        self.assertEqual(old["musicBrainzRecordingTitle"], capture["title"])
+        self.assertNotEqual(old["releaseTrackTitle"], old["musicBrainzRecordingTitle"])
+        uuid.UUID(old["musicBrainzRecordingID"])
+        uuid.UUID(old["musicBrainzReleaseID"])
+        self.assertIn(OBSERVED["apple2019CollectionID"], proof["appleCorroboration"]["collections"])
+
     def test_case_matrix_contract(self):
         self.assertEqual(len(CASES), len(FIXTURE["cases"]))
         self.assertEqual(set(CASES), {

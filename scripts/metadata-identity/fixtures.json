@@ -198,5 +198,58 @@
       "input": "Same numeric ID across provider or entity type; different Apple storefront",
       "expected": "distinct-cache-keys"
     }
-  ]
+  ],
+  "m1Evidence": {
+    "note": "Manually transcribed provider web relationships and archived Deezer exact detail, not live API JSON. M0 A01 remains the before-proof control.",
+    "date": "2026-12-17",
+    "artist": {
+      "musicBrainzID": "55814ae1-f5aa-4481-9878-05d9faf98c5a",
+      "directDeezerArtistURL": "https://www.deezer.com/artist/81764332",
+      "source": "https://musicbrainz.org/artist/55814ae1-f5aa-4481-9878-05d9faf98c5a"
+    },
+    "oldRecording": {
+      "deezerTrackID": "841897052",
+      "deezerArtistIDs": [
+        "249619382"
+      ],
+      "deezerReleaseID": "124362732",
+      "isrc": "USSM11915312",
+      "deezerDurationMS": 46000,
+      "musicBrainzDurationMS": 47000,
+      "musicBrainzRecordingID": "682fcb93-48c1-4c7a-9771-3d5afddd001f",
+      "musicBrainzRecordingArtistIDs": [
+        "55814ae1-f5aa-4481-9878-05d9faf98c5a"
+      ],
+      "musicBrainzRecordingTitle": "JACKBOYS",
+      "releaseTrackTitle": "INTRO",
+      "musicBrainzReleaseID": "4ea1844b-5c23-4446-bec0-9e1e2e4d7467",
+      "musicBrainzReleaseArtistIDs": [
+        "55814ae1-f5aa-4481-9878-05d9faf98c5a",
+        "e4a51f17-a57b-47b1-b37b-f552d0f8e9e6"
+      ],
+      "musicBrainzReleaseDeezerURL": "https://www.deezer.com/album/124362732",
+      "uniqueRecordingAtCapture": true,
+      "sources": [
+        "https://github.com/Mosas123/Apollo/actions/runs/49849742993",
+        "https://musicbrainz.org/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467",
+        "https://musicbrainz.org/recording/682fcb93-48c1-4c7a-9771-3d5afddd001f",
+        "https://musicbrainz.org/isrc/USSM11915312"
+      ]
+    },
+    "appleCorroboration": {
+      "artistID": "1492785998",
+      "collections": [
+        "1492785997",
+        "1826343589",
+        "1887965185"
+      ],
+      "sources": [
+        "https://music.apple.com/us/artist/jackboys/1492785998",
+        "https://music.apple.com/us/album/jackboys/1492785997",
+        "https://music.apple.com/us/album/jackboys-2/1826343589",
+        "https://music.apple.com/us/album/jackboys-2/1887965185"
+      ],
+      "note": "Public Apple artist/collection page evidence; not iTunes Search or Lookup JSON. No automatic promotion based on Apple names."
+    }
+  }
 }
