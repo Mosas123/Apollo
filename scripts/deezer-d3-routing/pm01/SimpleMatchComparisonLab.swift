@@ -171,11 +171,13 @@ struct SimpleMatchComparisonLab {
         precondition(conflict("GBBBB2600002","Song",["Other"]) != nil)
         precondition(conflict("GBBBB2600002","Song (Remix)") != nil)
         precondition(conflict("GBBBB2600002","Song (Instrumental)") != nil)
-        func rank(_ code: String?) -> Int {
-            TextMatch.cataloguePlaybackRank(wantedTitle:"Song",wantedAlbum:"Album",wantedDuration:200,wantedISRC:"USAAA2600001",candidateTitle:"Song",candidateAlbum:"Compilation",candidateDuration:200,candidateISRC:code)
+        func rank(_ code: String?, _ duration: Int = 200) -> Int {
+            TextMatch.cataloguePlaybackRank(wantedTitle:"Song",wantedAlbum:"Album",wantedDuration:200,wantedISRC:"USAAA2600001",candidateTitle:"Song",candidateAlbum:"Compilation",candidateDuration:duration,candidateISRC:code)
         }
         precondition(rank("USAAA2600001") > rank(nil) && rank(nil) > rank("GBBBB2600002"))
-        print("R5_ISRC_FALLBACK_PASS controls=9")
+        precondition(rank(nil,200) > rank("USAAA2600001",205))
+        precondition(conflict("USAAA2600002","Song",["Other"]) == "performer")
+        print("R5_ISRC_FALLBACK_PASS controls=11")
         print("R5_CENTRAL_MATCH_LAB_PASS corpus=130 providerReleaseControls=27 metadataOnly=true")
     }
 }

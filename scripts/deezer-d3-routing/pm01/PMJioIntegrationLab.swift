@@ -7,13 +7,14 @@ import Foundation
     }
     static func carrier(artists:[String], featured:[String] = [], title:String = "A &amp; B",
                         album:String = "Release", code:String? = "USAAA2600001",
-                        rootAlbum:String? = nil, duration:String = "201") async throws -> MusicCatalogTrack {
+                        rootAlbum:String? = nil, rootCode:String? = nil, duration:String = "201") async throws -> MusicCatalogTrack {
         var more:[String:Any] = ["album":album,"duration":duration,
             "artistMap":["primary_artists":artists.map { ["name":$0] },
                          "featured_artists":featured.map { ["name":$0] }]]
         if let code { more["isrc"] = code }
         var row:[String:Any] = ["id":"fixture","title":title,"artist":"display","more_info":more]
         if let rootAlbum { row["album"] = rootAlbum }
+        if let rootCode { row["isrc"] = rootCode }
         let data = try JSONSerialization.data(withJSONObject:["results":[row]])
         let client = JioSaavnClient(transport:{request in
             guard let url = request.url else { throw Failure.invalid }
@@ -34,6 +35,12 @@ import Foundation
         try check(DeezerCarrierHandoff.jioRejection(selected,good) == nil,"structured same metadata")
         let noCode = try await carrier(artists:["Band, Inc."],featured:["Singer"],code:nil)
         try check(noCode.isrc == nil && DeezerCarrierHandoff.jioRejection(selected,noCode) == nil,"missing code not fabricated")
+        let malformed = try await carrier(artists:["Band, Inc."],featured:["Singer"],code:"invalid")
+        try check(malformed.isrc == nil && DeezerCarrierHandoff.jioRejection(selected,malformed) == nil,"malformed code treated as absent")
+        let contradictory = try await carrier(artists:["Band, Inc."],featured:["Singer"],rootCode:"GBBBB2600002")
+        try check(contradictory.isrc == nil && DeezerCarrierHandoff.jioRejection(selected,contradictory) == nil,"contradictory code treated as absent")
+        let wrongArtistBadCode = try await carrier(artists:["Other"],code:"invalid")
+        try check(DeezerCarrierHandoff.jioRejection(selected,wrongArtistBadCode) == "performer","bad code cannot rescue wrong artist")
         let solo = try await carrier(artists:["Band, Inc."])
         try check(DeezerCarrierHandoff.jioRejection(selected,solo) == "performer","solo")
         let split = try await carrier(artists:["Band","Inc."],featured:["Singer"])
@@ -58,8 +65,10 @@ import Foundation
         let ordered = DeezerCarrierHandoff.jioRankedCandidates(selected,rows:[wrongAlbum,noCode,codeOtherAlbum,good])
         try check(ordered.map{$0.jioMetadata?.album ?? ""} == ["Release","Compilation","Release","Other release"],"code then album ranking")
         try check(ordered.map{$0.isrc != nil} == [true,true,false,false],"code preference")
+        let lessPrecise = try await carrier(artists:["Band, Inc."],featured:["Singer"],duration:"206")
+        try check(DeezerCarrierHandoff.jioRankedCandidates(selected,rows:[lessPrecise,noCode]).first == noCode,"timing outranks ISRC")
         let stable = DeezerCarrierHandoff.jioRankedCandidates(selected,rows:[good,good])
         try check(stable.count == 2 && stable[0] == good && stable[1] == good,"stable tie order")
-        print("PM13_JIO_INTEGRATION_PASS checks=18 playback=false")
+        print("PM13_JIO_INTEGRATION_PASS checks=22 playback=false")
     }
 }

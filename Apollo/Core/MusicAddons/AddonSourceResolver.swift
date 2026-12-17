@@ -75,7 +75,7 @@ enum AddonSourceResolver {
     private static func canonicalCreditCacheScope(_ criteria: Criteria) -> String {
         guard let artists = criteria.canonicalArtists else { return "" }
         // Length-prefixed components prevent joined-credit collisions.
-        return "|canonical-v5:" + artists.map { name in
+        return "|canonical-v6:" + artists.map { name in
             "\(name.utf8.count):\(name)"
         }.joined(separator: "|")
     }
@@ -440,7 +440,7 @@ enum AddonSourceResolver {
             fallback.removeAll { $0.id == preferred.id }
         }
         guard !Task.isCancelled else { return nil }
-        let unique = dedupe(fallback, preferAtmos: false, preferHiRes: false, wantedISRC: criteria.isrc)
+        let unique = dedupe(fallback, preferAtmos: false, preferHiRes: false, wantedISRC: criteria.isrc, preserveProviderAlternates: criteria.canonicalArtists != nil)
         if criteria.canonicalArtists == nil {
             guard let top = unique.max(by: {
                 score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
@@ -612,7 +612,7 @@ enum AddonSourceResolver {
             collected.removeAll { $0.id == preferred.id }
         }
         guard !Task.isCancelled else { return nil }
-        let unique = dedupe(collected, preferAtmos: preferAtmos, preferHiRes: preferHiRes, wantedISRC: criteria.isrc)
+        let unique = dedupe(collected, preferAtmos: preferAtmos, preferHiRes: preferHiRes, wantedISRC: criteria.isrc, preserveProviderAlternates: criteria.canonicalArtists != nil)
         guard !unique.isEmpty else { return nil }
         let ranked = unique
             .sorted {
@@ -846,7 +846,8 @@ enum AddonSourceResolver {
         _ tracks: [AddonTrack],
         preferAtmos: Bool,
         preferHiRes: Bool,
-        wantedISRC: String?
+        wantedISRC: String?,
+        preserveProviderAlternates: Bool = false
     ) -> [AddonTrack] {
         // Same-code, absent-code, conflicting-code tiers survive dedup.
         func codeRank(_ track: AddonTrack) -> Int {
@@ -856,6 +857,11 @@ enum AddonSourceResolver {
             + tracks.filter { codeRank($0) == 0 }
             + tracks.filter { codeRank($0) < 0 }
         var seenIDs = Set<String>()
+        if preserveProviderAlternates {
+            // Distinct provider IDs can expose different playable carriers.
+            // Retain them within the existing bounded stream-attempt budget.
+            return ordered.filter { seenIDs.insert($0.id).inserted }
+        }
         var byRecording: [String: AddonTrack] = [:]
         var order: [String] = []
         for track in ordered {
@@ -911,12 +917,11 @@ enum AddonSourceResolver {
         preferAtmos: Bool,
         preferHiRes: Bool
     ) -> Int {
-        // Larger than the sum of all other scoring terms; hard metadata
-        // and actual stream quality gates still apply.
+        // Canonical identity rank precedes edition quality preferences.
         if criteria.canonicalArtists != nil {
             return TextMatch.cataloguePlaybackRank(wantedTitle:criteria.title,wantedAlbum:criteria.album,
                 wantedDuration:criteria.duration,wantedISRC:criteria.isrc,candidateTitle:track.title,
-                candidateAlbum:track.album,candidateDuration:track.durationSeconds,candidateISRC:track.isrc)
+                candidateAlbum:track.album,candidateDuration:track.durationSeconds,candidateISRC:track.isrc) * 20
                 + (preferAtmos && track.isAtmos ? 10 : 0) + (preferHiRes && track.isHiRes ? 8 : 0)
         }
         var score = positiveISRC(track, wanted: criteria.isrc) ? 200 : 0

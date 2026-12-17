@@ -616,7 +616,7 @@ extension TextMatch {
     /// the weakest tier even when independent recording evidence admits it.
     static func cataloguePlaybackCodeRank(wanted: String?, candidate: String?) -> Int {
         guard let w = cataloguePlaybackISRC(wanted), let c = cataloguePlaybackISRC(candidate) else { return 0 }
-        return w == c ? 200 : -200
+        return w == c ? 1 : -1
     }
 
     static func cataloguePlaybackRejection(
@@ -625,19 +625,6 @@ extension TextMatch {
         candidateCreditsAreAtomic: Bool = false, requiresTiming: Bool = false
     ) -> String? {
         let wCode = cataloguePlaybackISRC(wantedISRC), cCode = cataloguePlaybackISRC(candidateISRC)
-        // A different allocation series can occur across catalogues or
-        // editions. It is not proof of equivalence: allow a fallback only
-        // with literal normalized title, tight timing and the full strict
-        // recording checks below. Different serials in the same series
-        // remain ambiguous (known counterexamples in the holdout corpus).
-        if let wCode, let cCode, wCode != cCode {
-            guard wCode.prefix(7) != cCode.prefix(7),
-                  let w = wantedDuration, let c = candidateDuration,
-                  (1...86400).contains(w), (1...86400).contains(c),
-                  abs(w-c) <= 2,
-                  !normalize(wantedTitle).isEmpty,
-                  normalize(wantedTitle) == normalize(candidateTitle) else { return "isrc" }
-        }
         for duration in [wantedDuration,candidateDuration].compactMap({ $0 }) {
             if duration < 0 || duration > 86400 { return "duration" }
         }
@@ -653,16 +640,30 @@ extension TextMatch {
             candidateAlbum:timed ? nil : candidateAlbum,candidateDuration:candidateDuration,
             confirmedSameCode:sameCode,candidateCreditsAreAtomic:candidateCreditsAreAtomic)
         if requiresTiming && !timed && reason == nil { return "missingEvidence" }
-        return reason?.rawValue
+        if let reason { return reason.rawValue }
+        // A different allocation series can occur across catalogues or
+        // editions. It is not proof of equivalence: allow a fallback only
+        // with literal normalized title, tight timing and the full strict
+        // recording checks above. Different serials in the same series
+        // remain ambiguous (known counterexamples in the holdout corpus).
+        if let wCode, let cCode, wCode != cCode {
+            guard wCode.prefix(7) != cCode.prefix(7),
+                  let w = wantedDuration, let c = candidateDuration,
+                  (1...86400).contains(w), (1...86400).contains(c),
+                  abs(w-c) <= 2,
+                  !normalize(wantedTitle).isEmpty,
+                  normalize(wantedTitle) == normalize(candidateTitle) else { return "isrc" }
+        }
+        return nil
     }
 
     /// Rank independently accepted rows. No quality or transport preference
-    /// belongs here. Exact recording code dominates release/timing hints.
+    /// belongs here. ISRC breaks ties in independently corroborated identity.
     static func cataloguePlaybackRank(
         wantedTitle: String, wantedAlbum: String?, wantedDuration: Int?, wantedISRC: String?,
         candidateTitle: String, candidateAlbum: String?, candidateDuration: Int?, candidateISRC: String?
     ) -> Int {
-        var rank = cataloguePlaybackCodeRank(wanted:wantedISRC,candidate:candidateISRC)
+        var rank = 0
         let title = normalize(wantedTitle)
         if !title.isEmpty && title == normalize(candidateTitle) { rank += 60 }
         if let w = wantedDuration, let c = candidateDuration, (1...86400).contains(w), (1...86400).contains(c) {
@@ -670,8 +671,8 @@ extension TextMatch {
             if difference <= 2 { rank += 25 } else if difference <= 6 { rank += 15 } else if difference <= 20 { rank += 5 }
         }
         let album = normalize(wantedAlbum ?? "")
-        if !album.isEmpty && album == normalize(candidateAlbum ?? "") { rank += 5 }
-        return rank
+        let releaseHint = !album.isEmpty && album == normalize(candidateAlbum ?? "") ? 1 : 0
+        return rank * 10 + cataloguePlaybackCodeRank(wanted:wantedISRC,candidate:candidateISRC) * 2 + releaseHint
     }
 
     /// A carrier (a YouTube upload, say) may only stand in for a catalogue

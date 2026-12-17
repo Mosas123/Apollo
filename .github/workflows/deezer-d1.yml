@@ -815,6 +815,7 @@ jobs:
             printf 'import Foundation\nenum AddonSourceResolver {\n'
             sed -n '/^    private struct Criteria: Sendable {/,/^    }$/p' "$source" | sed 's/private struct Criteria/struct Criteria/'
             sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$source" | sed 's/private static func/static func/'
+            sed -n '/^    private static func dedupe(/,/^    }$/p; /^    private static func recordingKey(/,/^    }$/p; /^    private static func editionPriority(/,/^    }$/p' "$source" | sed 's/private static func/static func/'
             sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$RUNNER_TEMP/AddonBaseline.swift" | sed 's/private static func canonicalRejection/static func baselineRejection/'
             printf '}\n'
             sed -n '/^enum EclipseRecordingIdentity {/,/^}$/p; /^struct AddonTrack: Sendable, Equatable {/,/^}$/p' "$client"
@@ -992,6 +993,7 @@ jobs:
             printf 'import Foundation\nenum AddonSourceResolver {\n'
             sed -n '/^    private struct Criteria: Sendable {/,/^    }$/p' "$source" | sed 's/private struct Criteria/struct Criteria/'
             sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$source" | sed 's/private static func/static func/'
+            sed -n '/^    private static func dedupe(/,/^    }$/p; /^    private static func recordingKey(/,/^    }$/p; /^    private static func editionPriority(/,/^    }$/p' "$source" | sed 's/private static func/static func/'
             sed -n '/^    private static func canonicalRejection(/,/^    }$/p' "$RUNNER_TEMP/AddonBaseline.swift" | sed 's/private static func canonicalRejection/static func baselineRejection/'
             printf '}\n'
             sed -n '/^enum EclipseRecordingIdentity {/,/^}$/p; /^struct AddonTrack: Sendable, Equatable {/,/^}$/p' "$client"

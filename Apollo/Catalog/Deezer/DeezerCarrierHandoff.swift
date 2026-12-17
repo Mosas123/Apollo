@@ -40,7 +40,9 @@ enum DeezerCarrierHandoff {
     static func jioRejection(_ selected: SongItem, _ candidate: MusicCatalogTrack) -> String? {
         guard candidate.isStreamable, candidate.id.source == .jiosaavn else { return "unavailable" }
         let evidence = candidate.jioMetadata
-        if let evidence, !evidence.conflicts.isEmpty { return "metadataConflict" }
+        // The parser clears invalid or contradictory ISRC; treat that code as absent.
+        // Other contradictory structured metadata still fails closed.
+        if let evidence, !evidence.conflicts.subtracting(["isrc"]).isEmpty { return "metadataConflict" }
         let title = TextMatch.decodeProviderEntities(candidate.title)
         guard MusicVersionPolicy.isCompatible(candidateTitle: title, requestedExplicit: selected.isExplicit) else { return "explicit" }
         return TextMatch.cataloguePlaybackRejection(
@@ -52,8 +54,8 @@ enum DeezerCarrierHandoff {
             candidateISRC:candidate.isrc,candidateCreditsAreAtomic:evidence?.atomicCredits != nil,requiresTiming:true)
     }
 
-    /// Stable ordering of verified Jio candidates only. Strong code first,
-    /// then matching album; absence or difference is not a recording veto.
+    /// Stable ordering of verified Jio candidates only. Title and timing first,
+    /// code and album as tie-breaks; ambiguous conflicts still fail closed.
     /// The caller retains its existing query and stream-attempt budgets.
     static func jioRankedCandidates(_ selected: SongItem, rows: [MusicCatalogTrack]) -> [MusicCatalogTrack] {
         func rank(_ candidate: MusicCatalogTrack) -> Int {

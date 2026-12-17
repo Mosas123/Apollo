@@ -15,8 +15,8 @@ import Foundation
               isExplicit:t.explicit ?? false,isrc:EclipseRecordingIdentity.normalizedISRC(t.isrc),
               queries:[],canonicalArtists:t.artists,canonicalID:"deezer:track:fixture")
     }
-    static func carrier(_ t:Track) -> AddonTrack {
-        AddonTrack(installationKey:"fixture",type:"music",id:"fixture",title:t.title,poster:nil,detail:nil,
+    static func carrier(_ t:Track, id:String = "fixture") -> AddonTrack {
+        AddonTrack(installationKey:"fixture",type:"music",id:id,title:t.title,poster:nil,detail:nil,
                    artist:t.artists.joined(separator:", "),album:t.album,durationSeconds:t.duration,isrc:t.isrc)
     }
     static func check(_ condition: Bool,_ name:String) throws {
@@ -55,7 +55,13 @@ import Foundation
         try check(verdict(base,fixture("Track","Release","GBBBB2600002",nil)) != nil,"conflict timing absent")
         try check(verdict(base,fixture("Track","Compilation","GBBBB2600002",200,["Other"])) != nil,"conflict wrong artist")
         try check(verdict(base,fixture("Track (Instrumental)","Compilation","GBBBB2600002")) != nil,"conflict wrong version")
-        print("PM11_ADDON_GUARDS_PASS checks=24")
+        let primary = carrier(base,id:"primary")
+        let alternate = carrier(fixture("Track","Compilation",nil),id:"alternate")
+        let other = carrier(fixture("Track","Compilation","GBBBB2600002"),id:"other")
+        let rows = [alternate,primary,primary,other]
+        try check(AddonSourceResolver.dedupe(rows,preferAtmos:false,preferHiRes:false,wantedISRC:base.isrc,preserveProviderAlternates:true).map(\.id) == ["primary","alternate","other"],"distinct verified carriers retained")
+        try check(AddonSourceResolver.dedupe(rows,preferAtmos:false,preferHiRes:false,wantedISRC:base.isrc).map(\.id) == ["primary"],"legacy dedup unchanged")
+        print("PM11_ADDON_GUARDS_PASS checks=26")
     }
     static func main() throws {
         try controls()
