@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
       - name: Compile isolated Swift lab (no app or IPA)
         run: |
-          swiftc -swift-version 6 -warnings-as-errors \
+          swiftc -swift-version 6 -warnings-as-errors -D METADATA_IDENTITY_LIVE_PACING \
             Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \

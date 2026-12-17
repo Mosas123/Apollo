@@ -521,6 +521,9 @@ extension MusicBrainzClient {
         guard deezerArtistID > 0 else { return .unknown }
         let artistURL = URL(string: "https://www.deezer.com/artist/\(deezerArtistID)")!
         let artistLinks = try await identityURL(artistURL, target: "artist")
+        #if METADATA_IDENTITY_LIVE_PACING
+        print("M1_PACE_ARTIST_LINKS native=\(deezerArtistID) count=\(artistLinks.count)")
+        #endif
         if !artistLinks.isEmpty {
             return Identity.identify(deezerArtistID: deezerArtistID,
                 relations: artistLinks.map { .init(musicBrainzID: $0, deezerURL: artistURL) },
@@ -534,6 +537,9 @@ extension MusicBrainzClient {
         else { return .unknown }
         let albumURL = URL(string: "https://www.deezer.com/album/\(native.albumID)")!
         let releaseLinks = try await identityURL(albumURL, target: "release")
+        #if METADATA_IDENTITY_LIVE_PACING
+        print("M1_PACE_RELEASE_LINKS native=\(native.albumID) count=\(releaseLinks.count) ids=\(releaseLinks.map { $0.uuidString }.sorted())")
+        #endif
         // One Deezer URL may link two MusicBrainz release entries. Neither is
         // selected as the canonical edition. For artist identity, require every
         // linked release to independently support the same exact recording witness.
@@ -541,6 +547,9 @@ extension MusicBrainzClient {
         guard let rawRecording = try await identityRequest("isrc/\(code)",
                 items: [.init(name: "inc", value: "artist-credits+isrcs")]) else { return .unknown }
         let rows = try JSONDecoder().decode(Response.self, from: rawRecording).recordings
+        #if METADATA_IDENTITY_LIVE_PACING
+        print("M1_PACE_ISRC_ROWS code=\(code) count=\(rows.count)")
+        #endif
         // Stronger than general audio matching: require a singleton ISRC result.
         guard rows.count == 1, let row = rows.first,
               let recordingID = UUID(uuidString: row.id),
@@ -600,9 +609,27 @@ extension MusicBrainzClient {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        #if METADATA_IDENTITY_LIVE_PACING
+        let sentAt = Date()
+        let sentClock = ContinuousClock.now
+        print("M1_PACE_SEND unix=\(sentAt.timeIntervalSince1970) path=\(path)")
+        #endif
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw MusicBrainzError.invalidResponse }
+        #if METADATA_IDENTITY_LIVE_PACING
+        let receivedAt = Date()
+        let elapsed = sentClock.duration(to: ContinuousClock.now)
+        let retryAfter = http.value(forHTTPHeaderField: "Retry-After") ?? "none"
+        print("M1_PACE_RECEIVE unix=\(receivedAt.timeIntervalSince1970) path=\(path) HTTP=\(http.statusCode) elapsed=\(elapsed) Retry-After=\(retryAfter)")
+        // Isolated live diagnostic only. Wait after receiving the whole response,
+        // in addition to the unchanged shared gate. Never retry any refusal.
+        if http.statusCode == 404 || (200..<300).contains(http.statusCode) {
+            let pauseClock = ContinuousClock.now
+            try await Task.sleep(for: .seconds(2))
+            print("M1_PACE_WAIT elapsed=\(pauseClock.duration(to: ContinuousClock.now)) path=\(path)")
+        }
+        #endif
         if http.statusCode == 404 { return nil }
         guard (200..<300).contains(http.statusCode) else { throw MusicBrainzError.http(http.statusCode) }
         return data
