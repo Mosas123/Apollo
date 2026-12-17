@@ -1166,3 +1166,7 @@ Keep the original roadmap as the primary navigation: Home/Search/Explore → per
 ### R6.4 — compilación consolidada #191 SUCCESS
 - Run 49949952753, SHA `850b4c58682f8db7895795afe0c16c867448ab77`: PM-01B capture y compilación iOS SUCCESS. Logs confirman PM01_CAPTURE_LINKED_BINARY_PASS, APOLLO_INTEGRATION_COMPILE_PASS y PM01B_INTEGRATION_COMPILE_PASS; cero artifacts, no IPA. Pin ApoloEngine 6b6a77a7a79dac85a7d70b2078b8c4bd801192c913 verificado en preflight.
 - R6.1–R6.4 validados en CI; pendiente autorización expresa de Mosa para una IPA diagnóstica y validación física. No prometer corrección de reproducción sin evidencia del iPhone. Revisar Home, transiciones, pérdida de FLAC y fallback, 429, radio exclusivamente Deezer, incidentes de matching y captura PM01.
+
+
+### R6 — autorización beta diagnóstica
+- Mosa autoriza expresamente una única IPA tras #191 SUCCESS. Reutilizar workflow con preflight R5/Jio/addons y guard exacto de código respecto a #191. Sin cambios de producción, motor, ApoloFF ni main. Una tentativa, artifact diagnóstico único; verificar checksum e integridad antes de entregar. Prueba física sigue pendiente.

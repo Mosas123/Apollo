@@ -935,6 +935,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$GITHUB_REF" = refs/heads/pm01b-diagnostics
           test "$GITHUB_RUN_ATTEMPT" = 1
+          # R6.4 authorized beta: exact source tree already compiled in #191.
+          if [[ "${{ contains(github.event.head_commit.message, '[verified-191]') }}" == true ]]; then
+            git diff --exit-code 850b4c58682f8db7895795afe0c16c867448ab77 HEAD -- . \
+              ':(exclude).github/workflows/deezer-d1.yml' \
+              ':(exclude)docs/DEEZER_NEW_WAY_CHECKPOINT.md' \
+              ':(exclude)docs/DEEZER_NEW_WAY_ROADMAP.md'
+          fi
           # The previous one-off gate still requires the exact #181 tree.
           # New diagnostic betas are gated by the actual policy tests below.
           if [[ "${{ (contains(github.event.head_commit.message, '[r5-isrc-ipa]') || contains(github.event.head_commit.message, '[radio-ipa]')) }}" != true ]]; then
