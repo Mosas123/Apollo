@@ -21,6 +21,16 @@ private struct AudioSelectionState: Sendable {
     var desiredPlaying = false
 }
 
+/// Exact verified resolution associated with a single prepared native item.
+struct PreparedCatalogueSource: Sendable {
+    let ownership: PreparedCatalogueOwnership
+    let result: PlaybackResult
+    let url: URL
+    let sourceName: String
+    let qualityLabel: String?
+    let losslessLabel: String?
+}
+
 @MainActor
 final class PlayerController {
     static let shared = PlayerController()
@@ -183,6 +193,9 @@ final class PlayerController {
     private var apoloBackend: ApoloAudioBackend?
     private var activeStagedCarrier: StagedCatalogueCarrier?
     private var preparedStagedCarrier: StagedCatalogueCarrier?
+    private var preparedCatalogueSource: PreparedCatalogueSource?
+    private var preparedManualEnqueueCount = 0
+    private var manualPreparedAdvanceID: String?
     private final class RetiredBackend {
         weak var backend: ApoloAudioBackend?
         init(_ backend: ApoloAudioBackend) { self.backend = backend }
@@ -504,6 +517,8 @@ extension PlayerController {
         NowPlaying.shared.currentLosslessLabel = losslessLabel
         activeStagedCarrier = StagedCatalogueCarrier(videoId:videoId,playbackURL:url,sourceURL:canonicalSourceURL)
         preparedStagedCarrier = nil
+        preparedCatalogueSource = nil
+        preparedManualEnqueueCount = 0
 
         // The three Apolo beta routes are independent. Apollo still owns
         // queue, session and remote commands. Podcasts are finite/seekeable;
@@ -949,6 +964,50 @@ extension PlayerController {
             && backend.preparedNextExternalID == videoId
     }
 
+    /// Snapshot exactly the quality/configuration inputs used by canonical resolution.
+    static func preparedCatalogueConfiguration() -> [String] {
+        let settings = SettingsStore.shared
+        return [settings.activeStreamingMode.rawValue, String(settings.activeStreamingPreferHiRes),
+                String(settings.preferAtmos), String(describing:settings.effectiveAudioQuality),
+                String(MusicAddonsStore.shared.configurationRevision), String(settings.upgradeDuringPlayback),
+                String(settings.hasMusicAddons), settings.downloadQuality.rawValue]
+    }
+
+    static func preparedCatalogueMetadata(_ song: SongItem) -> [String] {
+        [song.videoId, song.catalogID ?? "", song.title, song.album ?? "", String(song.duration),
+         song.isrc ?? "", String(song.isExplicit)] + song.artists.map(\.name)
+    }
+
+    /// Called synchronously before advancing the queue; the engine's existing
+    /// callback commits the selection. Never wake a paused/interrupted renderer.
+    func tryManualPreparedCatalogueNext() -> Bool {
+        let now = NowPlaying.shared
+        guard let current = now.videoId, let prepared = preparedCatalogueSource,
+              now.hasNext, now.playbackKind == .music, now.isPlaying,
+              !now.isResolvingNext, !activeBackendHasPendingOperation,
+              apoloUpgradeToken == nil, pendingSeek == nil,
+              canAdvanceQueueAutomatically, isBackendAlignedWithSelection,
+              apoloIsActive, let backend = apoloBackend, !backend.usesLibavcodecRoute,
+              case .playing = backend.state, backend.currentExternalID == current,
+              backend.preparedNextExternalID == prepared.result.videoId,
+              now.catalogueWarmupAllowed(videoId:current,generation:now.playbackGeneration),
+              DownloadManager.shared.isLoaded,
+              !DownloadManager.shared.isDownloaded(videoId:prepared.result.videoId) else { return false }
+        let next = now.queueSongs[now.queueIndex + 1]
+        guard prepared.ownership.allows(currentID:current,nextID:next.videoId,
+                  generation:now.playbackGeneration,queueIndex:now.queueIndex,
+                  metadata:Self.preparedCatalogueMetadata(next),
+                  configuration:Self.preparedCatalogueConfiguration(),
+                  now:ProcessInfo.processInfo.systemUptime),
+              !prepared.url.isFileURL || FileManager.default.fileExists(atPath:prepared.url.path) else { return false }
+        let expectedIndex = now.queueIndex + 1
+        manualPreparedAdvanceID = next.videoId
+        defer { manualPreparedAdvanceID = nil }
+        guard backend.skipToPreparedNext() else { return false }
+        // Pinned engine invokes onTrackChange synchronously on success.
+        return now.videoId == next.videoId && now.queueIndex == expectedIndex
+    }
+
     @discardableResult
     /// Preloads the next finite track in the Apolo native queue.
     func enqueueApoloNext(
@@ -962,7 +1021,8 @@ extension PlayerController {
         isAtmos: Bool = false,
         canonicalSourceURL: String? = nil,
         expectedCurrentID: String? = nil,
-        expectedSelectionGeneration: Int? = nil
+        expectedSelectionGeneration: Int? = nil,
+        preparedSource: PreparedCatalogueSource? = nil
     ) async {
         guard !Task.isCancelled, apoloIsActive, let backend = apoloBackend else { return }
         if let expectedCurrentID {
@@ -972,6 +1032,10 @@ extension PlayerController {
                   expectedSelectionGeneration.map({ now.catalogueWarmupAllowed(videoId:expectedCurrentID,generation:$0) }) ?? true else { return }
         }
         preparedStagedCarrier = StagedCatalogueCarrier(videoId:videoId,playbackURL:url,sourceURL:canonicalSourceURL)
+        preparedCatalogueSource = nil
+        preparedManualEnqueueCount += 1
+        let enqueueGeneration = apoloGeneration
+        let firstAttempt = preparedManualEnqueueCount == 1 && !backend.hasPreparedNext
         await backend.enqueueNext(
             audioURL: url,
             title: title,
@@ -982,6 +1046,15 @@ extension PlayerController {
             sourceMIMEType: sourceMIMEType,
             isAtmos: isAtmos
         )
+        // Native queue appends; a second enqueue may refer to a different
+        // item than its exposed first external ID. Do not reuse it manually.
+        if firstAttempt, !Task.isCancelled, preparedManualEnqueueCount == 1,
+           apoloGeneration == enqueueGeneration, apoloBackend === backend,
+           backend.currentExternalID == expectedCurrentID, backend.preparedNextExternalID == videoId,
+           NowPlaying.shared.playbackGeneration == expectedSelectionGeneration,
+           let preparedSource, preparedSource.result.videoId == videoId, preparedSource.url == url {
+            preparedCatalogueSource = preparedSource
+        }
     }
 
     func assertAudioSession(reason: String = "unspecified") -> Bool {
@@ -2128,7 +2201,29 @@ extension PlayerController {
             }
             self.activeStagedCarrier = self.preparedStagedCarrier?.matches(videoId:videoId,playbackURL:track.url.absoluteString) == true ? self.preparedStagedCarrier : nil
             self.preparedStagedCarrier = nil
-            NowPlaying.shared.engineAdvanced(to: videoId)
+            let manual = self.manualPreparedAdvanceID == videoId
+            let prepared = self.preparedCatalogueSource
+            self.preparedCatalogueSource = nil
+            self.preparedManualEnqueueCount = self.preparedManualEnqueueCount == 1 ? 0 : 2
+            NowPlaying.shared.engineAdvanced(to: videoId, manualPrepared: manual)
+            if manual, let prepared, prepared.result.videoId == videoId, prepared.url == track.url {
+                let now = NowPlaying.shared
+                self.playRequestSerial &+= 1
+                self.lastStartedSelectionGeneration = now.playbackGeneration
+                self.lastStartedSelectionVideoId = videoId
+                self.currentLoudnessDb = prepared.result.loudnessDb
+                now.currentStreamURL = track.url.absoluteString
+                now.currentLosslessLabel = prepared.losslessLabel
+                now.losslessFormatLabel = prepared.losslessLabel
+                now.isLosslessStream = prepared.losslessLabel != nil
+                now.qualityBadgeLabel = prepared.qualityLabel ?? prepared.losslessLabel
+                now.currentSourceName = prepared.sourceName
+                now.currentResult = prepared.result
+                now.updateVideoAvailability(musicVideoType: prepared.result.musicVideoType)
+                self.scheduleApoloTracking(isNewSong:true,videoId:videoId,generation:self.apoloGeneration)
+                self.setNowPlayingMetadata()
+                Log.player.info("GAPLESS_MANUAL_REUSE videoId=\(videoId) gen=\(now.playbackGeneration)")
+            }
             // The engine advanced inside its own queue; the old monitor ends
             // on the videoId guard, so start one for the new track and prepare
             // its successor. Without this the next EOF has no observer and no
@@ -2137,7 +2232,8 @@ extension PlayerController {
                 url: track.url,
                 videoId: videoId,
                 generation: self.apoloGeneration,
-                isLiveRadio: false
+                isLiveRadio: false,
+                selectionGeneration: manual ? NowPlaying.shared.playbackGeneration : nil
             )
             if DeezerPlaybackBoundary.trackID(videoId) == nil {
                 Task {
@@ -2310,11 +2406,13 @@ extension PlayerController {
     ) {
         apoloTrackingTask?.cancel()
         apoloTrackingTask = Task { @MainActor [weak self] in
-            guard let self, self.apoloGeneration == generation else { return }
+            guard let self, !Task.isCancelled, self.apoloGeneration == generation,
+                  NowPlaying.shared.videoId == videoId else { return }
             if isNewSong {
                 await PlaybackStateService.shared.stopTracking()
             }
-            guard self.apoloGeneration == generation else { return }
+            guard !Task.isCancelled, self.apoloGeneration == generation,
+                  NowPlaying.shared.videoId == videoId else { return }
             if let videoId {
                 await PlaybackStateService.shared.startTracking(
                     videoId: videoId,
@@ -2670,6 +2768,8 @@ extension PlayerController {
         let failedStreamURL = activeStagedCarrier?.failedSource(videoId:videoId,playbackURL:failedStreamURL) ?? failedStreamURL
         activeStagedCarrier = nil
         preparedStagedCarrier = nil
+        preparedCatalogueSource = nil
+        preparedManualEnqueueCount = 0
         let previousTracking = apoloTrackingTask
         deactivateApoloPlayback()
         pendingMetadata = nil

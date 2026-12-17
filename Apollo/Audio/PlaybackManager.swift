@@ -500,6 +500,10 @@ actor PlaybackManager {
                 Log.player.info("GAPLESS_PREPARE_SKIP videoId=\(videoId) reason=noNext")
                 return
             }
+            let preparedContext = await MainActor.run {
+                (NowPlaying.shared.queueIndex, PlayerController.preparedCatalogueMetadata(next),
+                 PlayerController.preparedCatalogueConfiguration(), ProcessInfo.processInfo.systemUptime)
+            }
             let source = await resolveGaplessSource(
                 expectedCurrent: videoId,
                 next: next, expectedGeneration: expectedGeneration
@@ -530,6 +534,20 @@ actor PlaybackManager {
             Log.player.info(
                 "GAPLESS_SOURCE videoId=\(next.videoId) client=\(source.result.clientName) cached=\(source.cached ? 1 : 0)"
             )
+            let preparedSource: PreparedCatalogueSource?
+            if canonicalNext, let expectedGeneration, DeezerPlaybackBoundary.trackID(videoId) != nil,
+               ["jiosaavn","addon"].contains(source.result.clientName.lowercased()),
+               source.result.videoId == next.videoId {
+                let lifetime = source.result.expiresInSeconds > 0
+                    ? min(90, max(0, Double(source.result.expiresInSeconds) - 5)) : 90
+                preparedSource = PreparedCatalogueSource(
+                    ownership: PreparedCatalogueOwnership(currentID:videoId,nextID:next.videoId,
+                        generation:expectedGeneration,queueIndex:preparedContext.0,
+                        metadata:preparedContext.1,configuration:preparedContext.2,
+                        preparedAt:preparedContext.3,lifetime:lifetime),
+                    result:source.result,url:url,sourceName:self.sourceName(for:source.result,videoId:next.videoId),
+                    qualityLabel:Self.qualityLabel(source.result),losslessLabel:Self.losslessLabel(source.result))
+            } else { preparedSource = nil }
             await PlayerController.shared.enqueueApoloNext(
                 url: url,
                 title: self.cleanedTitle(
@@ -541,7 +559,8 @@ actor PlaybackManager {
                 sourceMIMEType: source.result.mimeType,
                 isAtmos: source.result.audioQuality.lowercased().contains("atmos"),
                 canonicalSourceURL: canonicalNext && staging.url != nil ? source.result.streamUrl : nil,
-                expectedCurrentID: videoId, expectedSelectionGeneration: expectedGeneration
+                expectedCurrentID: videoId, expectedSelectionGeneration: expectedGeneration,
+                preparedSource: preparedSource
             )
             guard !Task.isCancelled else { return }
             // The engine now opens the decoder off its audio queue. Do not

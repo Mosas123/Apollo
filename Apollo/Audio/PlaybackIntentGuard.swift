@@ -501,3 +501,25 @@ struct StagedCatalogueCarrier {
         matches(videoId:videoId,playbackURL:playbackURL) ? sourceURL : nil
     }
 }
+
+
+/// A manual native skip can use only the first successfully prepared successor
+/// of this renderer/selection. No identity, queue, preference or age guesses.
+struct PreparedCatalogueOwnership: Sendable {
+    let currentID: String
+    let nextID: String
+    let generation: Int
+    let queueIndex: Int
+    let metadata: [String]
+    let configuration: [String]
+    let preparedAt: TimeInterval
+    let lifetime: TimeInterval
+
+    func allows(currentID: String?, nextID: String?, generation: Int, queueIndex: Int,
+                metadata: [String], configuration: [String], now: TimeInterval) -> Bool {
+        self.currentID == currentID && self.nextID == nextID && self.currentID != self.nextID
+            && self.generation == generation && self.queueIndex == queueIndex
+            && self.metadata == metadata && self.configuration == configuration
+            && now >= preparedAt && now - preparedAt < lifetime
+    }
+}

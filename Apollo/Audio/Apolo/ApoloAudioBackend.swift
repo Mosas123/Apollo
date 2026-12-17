@@ -187,6 +187,9 @@ final class ApoloAudioBackend {
         )
     }
 
+    /// Only advances an already opened native item; false keeps the normal app path.
+    func skipToPreparedNext() -> Bool { engine.skipToPreparedNext() }
+
     func play() { engine.play() }
     func pause() { engine.pause() }
     func seek(to seconds: TimeInterval) async { await engine.seek(to: seconds) }

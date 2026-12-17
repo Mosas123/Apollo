@@ -512,22 +512,37 @@ final class NowPlaying {
                 TasteProfileStore.shared.recordSkip(artist: artist)
             }
         }
+        if !automatic, PlayerController.shared.tryManualPreparedCatalogueNext() { return }
         queueIndex += 1
         playCurrentSong(logContext: automatic ? "playNextAutomatic" : "playNext")
     }
 
     /// Keeps the queue/UI in sync when Apolo advances on its own.
-    func engineAdvanced(to videoId: String) {
-        guard let index = queueSongs.firstIndex(where: { $0.videoId == videoId })
-        else { return }
+    func engineAdvanced(to videoId: String, manualPrepared: Bool = false) {
+        let index: Int
+        if manualPrepared {
+            guard hasNext, queueSongs[queueIndex + 1].videoId == videoId else { return }
+            index = queueIndex + 1
+            playbackResolutionTask?.cancel()
+            playbackResolutionTask = nil
+            RadioSession.shared.noteTrackStarted()
+            invalidateAddonRecovery()
+        } else {
+            guard let found = queueSongs.firstIndex(where: { $0.videoId == videoId }) else { return }
+            index = found
+        }
         resetCatalogueWarmup()
         playbackGeneration += 1
         queueIndex = index
+        if manualPrepared {
+            PlaybackPerf.begin(generation:playbackGeneration,trigger:"playNextPrepared",videoId:videoId,startedAt:nil)
+            beginTransition(to:videoId)
+        }
         update(with: queueSongs[index])
         currentTime = 0
         duration = queueSongs[index].duration > 0
             ? TimeInterval(queueSongs[index].duration) : 0
-        isPlaying = true
+        isPlaying = !manualPrepared
         isResolvingNext = false
         persistQueueState()
         Log.nowPlaying.info(
