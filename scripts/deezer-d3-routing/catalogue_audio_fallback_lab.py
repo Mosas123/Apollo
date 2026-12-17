@@ -14,6 +14,12 @@ gate = source[start:end].replace("private func permitsAddonAAC(", "func permitsA
 race = source[source.index("    private func resolveLossyBest("):source.index("    private func resolveLossyBestWithinBudget(")]
 aac = source[source.index("    private func resolveAddonAAC("):source.index("    private func cacheUpgradeResult(")]
 assert "losslessFallbackMode: losslessFallbackMode" in race
+warm = source[source.index("    private func warmStreamSlice("):source.index("    private func warmHeadStreams(")]
+assert "self.warmSearchJioSaavn(for:song,videoId:song.videoId)" in warm
+assert "self.resolve(videoId:song.videoId,song:song)" not in warm
+queue_warm = source[source.index("    private func prefetchUpcomingUpgrades("):source.index("    private static func losslessLabel(")]
+assert "resolve(videoId: song.videoId, song: song)" not in queue_warm
+assert "cataloguePriority: .background" in Path("Apollo/Audio/NowPlaying.swift").read_text()
 assert "resolveAddonLossless(videoId: videoId, song: providedSong, preference: preference" in source
 assert "guard let song = await enrichedLookupSong(for: videoId, provided: providedSong)" in source
 assert aac.count("permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode)") == 2
@@ -108,12 +114,13 @@ enum Log {
     struct Logger: Sendable { func info(_ line: String) {} }
     static let player = Logger()
 }
-enum EclipseStreamGate { enum Priority: Sendable { case urgent } }
+enum EclipseStreamGate { enum Priority: Sendable, Equatable { case background, urgent } }
 
 actor PlaybackManager {
     let hasFLAC: Bool, hasHigh: Bool, hasTube: Bool, cancelAfterFLAC: Bool
     let changeModeAfterFLAC: Bool
     var calls: [String] = []
+    var tierPriorities: [EclipseStreamGate.Priority] = []
     private var catalogueFallbackCache: [String: (result: PlaybackResult, at: Date)] = [:]
     func upgradeTTL(for result: PlaybackResult) -> TimeInterval { 240 }
     func expireFallbacks() { catalogueFallbackCache = catalogueFallbackCache.mapValues { ($0.result, Date().addingTimeInterval(-91)) } }
@@ -124,6 +131,7 @@ actor PlaybackManager {
         hasFLAC = flac; hasHigh = high; hasTube = tube
         cancelAfterFLAC = cancel; changeModeAfterFLAC = changeMode
     }
+    func promoteCatalogueLossless(videoId: String, priority: EclipseStreamGate.Priority) {}
     func resolutionKey(videoId: String, forDownload: Bool) -> String { videoId }
     private(set) var requestedTimeout: Duration?
     func sharedResolution(key: String, timeout: Duration? = nil, operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult) async throws -> PlaybackResult {
@@ -141,6 +149,7 @@ actor PlaybackManager {
     static func isLosslessResult(_ result: PlaybackResult) -> Bool { result.audioQuality == "addon-cd" }
     func sharedAddonLosslessTask(videoId: String, song: SongItem? = nil, preference: Bool, priority: EclipseStreamGate.Priority) async -> Task<PlaybackResult?, Never> {
         precondition(song?.videoId == videoId, "canonical metadata must reach FLAC")
+        tierPriorities.append(priority)
         calls.append("flac")
         let value: PlaybackResult? = hasFLAC ? .init(videoId: videoId, clientName: "addon", audioQuality: "addon-cd") : nil
         return Task { value }
@@ -153,6 +162,7 @@ actor PlaybackManager {
     }
     func resolveLossyBest(videoId: String, song: SongItem, priority: EclipseStreamGate.Priority,
                           losslessFallbackMode: MusicQualityMode?) async -> PlaybackResult? {
+        tierPriorities.append(priority)
         calls.append("high:" + (losslessFallbackMode?.rawValue ?? "normal"))
         if let mode = losslessFallbackMode, SettingsStore.shared.hasMusicAddons {
             precondition(permitsAddonAAC(videoId: videoId, losslessFallbackMode: mode))
@@ -257,6 +267,10 @@ actor PlaybackManager {
         precondition(preferred.audioQuality == "addon-cd")
         let afterLate = await warm.calls
         precondition(afterLate == changedModeCalls)
+        let background = PlaybackManager(flac: false, high: true, tube: true)
+        _ = try await background.resolveCatalogueSong(seed, forDownload: false, downloadQuality: nil, priority: .background)
+        let bgPriorities = await background.tierPriorities
+        precondition(bgPriorities == [.background, .background])
         print("QA007_CATALOGUE_AUDIO_FALLBACK_PASS")
     }
 }

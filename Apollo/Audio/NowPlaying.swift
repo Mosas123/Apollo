@@ -1768,7 +1768,7 @@ final class NowPlaying {
                 guard !DownloadManager.shared.isDownloaded(videoId: targetId) else { continue }
                 let resolveStart = PlaybackPerf.now()
                 do {
-                    let res = try await PlaybackManager.shared.resolve(videoId: targetId, song: targetSong)
+                    let res = try await PlaybackManager.shared.resolve(videoId: targetId, song: targetSong, cataloguePriority: .background)
                     guard !Task.isCancelled, self.playbackGeneration == generation,
                           targetIndex > self.queueIndex,
                           self.queueSongs.indices.contains(targetIndex),

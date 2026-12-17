@@ -245,6 +245,7 @@ struct Checks {
             (URLError(.cancelled), "cancelled"),
             (URLError(.timedOut), "transport"),
             (EclipseStreamGate.AdmissionError.queueFull, "queue_full"),
+            (EclipseStreamGate.AdmissionError.rateLimited, "rate_limit_deferred"),
             (EclipsePreparationPolicy.Failure.preparationExhausted, "preparation_exhausted"),
             (MusicAddonClientError.expiredStream, "expired"),
             (MusicAddonClientError.invalidExpiry, "invalid_expiry"),
@@ -264,7 +265,7 @@ struct Checks {
             precondition(!message.contains("SECRET_SENTINEL"))
             precondition(!message.contains("https://"))
         }
-        print("ECLIPSE_DIAGNOSTIC_PASS cases=16 privacy=16")
+        print("ECLIPSE_DIAGNOSTIC_PASS cases=17 privacy=17")
     }
 
     static func main() async throws {

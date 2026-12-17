@@ -887,10 +887,17 @@ actor MusicAddonClient {
         try await EclipsePreparationPolicy.resolve { 
             // Each attempt owns its gate slot only while the HTTP request runs.
             try await EclipseStreamGate.shared.run(priority: priority) {
+                let key = self.installation.key
+                guard !(await AddonHealth.shared.isRateLimited(key)) else {
+                    throw EclipseStreamGate.AdmissionError.rateLimited
+                }
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 15
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
                 let (data, http) = try await Self.boundedJSON(request)
+                if http.statusCode == 429 {
+                    await AddonHealth.shared.recordRateLimit(key, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
+                }
                 return EclipsePreparationPolicy.Reply(
                     status: http.statusCode,
                     retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
@@ -1022,7 +1029,7 @@ actor EclipseStreamGate {
     private func effectivePriority(_ priority: Priority, context: LookupPriority?) -> Priority {
         context?.effective(priority) ?? priority
     }
-    enum AdmissionError: Error { case queueFull }
+    enum AdmissionError: Error { case queueFull, rateLimited }
     static let shared = EclipseStreamGate()
     private let limit: Int
     private let maxQueued: Int
@@ -1155,7 +1162,7 @@ enum EclipsePreparationPolicy {
 // Only fixed labels and bounded numeric HTTP status are emitted.
 // Never stringify arbitrary errors or include provider data.
 enum EclipseResolutionDiagnostic: Sendable, Equatable {
-    case cancelled, queueFull, preparationExhausted, expired, invalidExpiry
+    case cancelled, queueFull, rateLimited, preparationExhausted, expired, invalidExpiry
     case invalidResponse, invalidURL, transport, other
     case http(Int)
 
@@ -1164,7 +1171,12 @@ enum EclipseResolutionDiagnostic: Sendable, Equatable {
         if let error = error as? URLError {
             return error.code == .cancelled ? .cancelled : .transport
         }
-        if error is EclipseStreamGate.AdmissionError { return .queueFull }
+        if let admission = error as? EclipseStreamGate.AdmissionError {
+            switch admission {
+            case .queueFull: return .queueFull
+            case .rateLimited: return .rateLimited
+            }
+        }
         if let error = error as? EclipsePreparationPolicy.Failure {
             switch error {
             case .http(let status): return .http(status)
@@ -1187,6 +1199,7 @@ enum EclipseResolutionDiagnostic: Sendable, Equatable {
         switch self {
         case .cancelled: outcome = "cancelled"
         case .queueFull: outcome = "queue_full"
+        case .rateLimited: outcome = "rate_limit_deferred"
         case .preparationExhausted: outcome = "preparation_exhausted"
         case .expired: outcome = "expired"
         case .invalidExpiry: outcome = "invalid_expiry"

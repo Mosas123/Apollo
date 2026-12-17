@@ -531,7 +531,7 @@ actor PlaybackManager {
         }
         switch DeezerPlaybackBoundary.route(playbackID:next.videoId,catalogueID:next.catalogID) {
         case .catalogueTrack:
-            guard await stillCurrent(), let result = try? await resolve(videoId:next.videoId,song:next),
+            guard await stillCurrent(), let result = try? await resolve(videoId:next.videoId,song:next,cataloguePriority:.background),
                   await stillCurrent(), !Task.isCancelled else { return nil }
             return (result, false)
         case .other: break
@@ -1968,7 +1968,8 @@ actor PlaybackManager {
         for (offsetIndex, song) in upcomingSongs.enumerated() {
             guard !Task.isCancelled else { return }
             if case .catalogueTrack = DeezerPlaybackBoundary.route(playbackID:song.videoId,catalogueID:song.catalogID) {
-                _ = try? await resolve(videoId: song.videoId, song: song)
+                // NowPlaying owns canonical queue preloads; gapless joins its
+                // shared resolver. The legacy observer must not start a third.
                 continue
             }
             guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID: song.videoId, catalogueID: song.catalogID) else { continue }
@@ -3121,7 +3122,10 @@ actor PlaybackManager {
                 group.addTask {
                     guard !Task.isCancelled, allowLossyWarm else { return (index,nil) }
                     if DeezerPlaybackBoundary.trackID(song.videoId) != nil {
-                        _ = try? await self.resolve(videoId:song.videoId,song:song)
+                        // Visible Home/Search rows are not queued playback.
+                        // Warm only Jio when allowed; do not run the entire
+                        // FLAC/AAC/Tube chain or ask addons to prepare audio.
+                        _ = await self.warmSearchJioSaavn(for:song,videoId:song.videoId)
                         return (index,nil)
                     }
                     guard !DeezerPlaybackBoundary.blocksLegacyPlayback(playbackID:song.videoId,catalogueID:song.catalogID) else { return (index,nil) }
@@ -3257,7 +3261,8 @@ actor PlaybackManager {
         preferredFormat: Format? = nil,
         forDownload: Bool = false,
         downloadQuality: DownloadQuality? = nil,
-        song: SongItem? = nil
+        song: SongItem? = nil,
+        cataloguePriority: EclipseStreamGate.Priority = .urgent
     ) async throws -> PlaybackResult {
         switch DeezerPlaybackBoundary.route(playbackID:videoId,catalogueID:song?.catalogID) {
         case .catalogueTrack:
@@ -3265,7 +3270,7 @@ actor PlaybackManager {
                   selected.videoId == videoId, selected.catalogID == videoId else {
                 throw MusicCatalogError.unavailableTrack
             }
-            return try await resolveCatalogueSong(selected,forDownload:forDownload,downloadQuality:downloadQuality)
+            return try await resolveCatalogueSong(selected,forDownload:forDownload,downloadQuality:downloadQuality,priority:cataloguePriority)
         case .other:
             guard !DeezerPlaybackBoundary.reserves(song?.videoId) else { throw MusicCatalogError.unavailableTrack }
         default: throw MusicCatalogError.unavailableTrack
@@ -3328,6 +3333,10 @@ actor PlaybackManager {
         return sharedResult
     }
 
+    private func promoteCatalogueLossless(videoId: String, priority: EclipseStreamGate.Priority) {
+        if case .urgent = priority { inflightLosslessPriority[videoId]?.promote() }
+    }
+
     // Keep recording evidence in the key: a sparse Home row must not reuse a
     // fallback verified against different credits or a different version.
     private func catalogueMetadataKey(_ song: SongItem) -> String {
@@ -3355,7 +3364,8 @@ actor PlaybackManager {
     }
 
     private func resolveCatalogueSong(_ song: SongItem, forDownload: Bool,
-                                      downloadQuality: DownloadQuality?) async throws -> PlaybackResult {
+                                      downloadQuality: DownloadQuality?,
+                                      priority: EclipseStreamGate.Priority = .urgent) async throws -> PlaybackResult {
         try Task.checkCancellation()
         let mode = SettingsStore.shared.activeStreamingMode
         let hiRes = SettingsStore.shared.activeStreamingPreferHiRes
@@ -3368,6 +3378,9 @@ actor PlaybackManager {
             + ":\(mode.rawValue):\(hiRes):\(atmos):\(audioQuality):\(revision):\(scope.clientID):\(scope.revision)"
             + ":\((downloadQuality ?? SettingsStore.shared.downloadQuality).rawValue)"
             + ":metadata:" + catalogueMetadataKey(song)
+        // A manual tap joining a queued FLAC lookup promotes the existing
+        // gate waiter instead of spawning a duplicate provider operation.
+        promoteCatalogueLossless(videoId:song.videoId, priority:priority)
         let result = try await sharedResolution(key:key, timeout: forDownload ? nil : .seconds(45)) { manager in
             if !forDownload {
                 if let cached = await manager.cachedUpgrade(videoId:song.videoId)?.result,
@@ -3382,7 +3395,7 @@ actor PlaybackManager {
                     return fallback
                 }
                 if (mode.prefersLossless || mode == .auto), let preference = manager.addonPreference {
-                    let task = await manager.sharedAddonLosslessTask(videoId:song.videoId,song:song,preference:preference,priority:.urgent)
+                    let task = await manager.sharedAddonLosslessTask(videoId:song.videoId,song:song,preference:preference,priority:priority)
                     if let lossless = await manager.awaitWithBudget(task,seconds:mode.prefersLossless ? 12 : 3),
                        (Self.isLosslessResult(lossless) || (atmos && lossless.audioQuality.contains("atmos"))),
                        DeezerCarrierHandoff.audioURL(lossless) != nil {
@@ -3400,7 +3413,7 @@ actor PlaybackManager {
                     Log.player.info("CATALOGUE_AUDIO losslessMiss tryingHigh mode=\(mode.rawValue)")
                 }
                 if mode != .off,
-                   let lossy = await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:.urgent,
+                   let lossy = await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:priority,
                        losslessFallbackMode:mode.prefersLossless ? mode : nil),
                    lossy.videoId == song.videoId,
                    DeezerCarrierHandoff.audioURL(lossy) != nil {

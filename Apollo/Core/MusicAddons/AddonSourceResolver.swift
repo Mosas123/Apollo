@@ -239,12 +239,16 @@ enum AddonSourceResolver {
         from installations: [MusicAddonInstallation]
     ) async -> [MusicAddonInstallation] {
         var available: [MusicAddonInstallation] = []
+        var notRateLimited: [MusicAddonInstallation] = []
         for installation in installations {
+            if await AddonHealth.shared.isRateLimited(installation.key) { continue }
+            notRateLimited.append(installation)
             if await AddonHealth.shared.isCoolingDown(installation.key) { continue }
             available.append(installation)
         }
-        // Everything parked: still try once rather than giving up completely.
-        if available.isEmpty { available = installations }
+        // Soft health cooldown can be probed if everything is parked, but
+        // never bypass a server's active 429 cooldown.
+        if available.isEmpty { available = notRateLimited }
         let order = await AddonHealth.shared.ordered(available.map(\.key))
         return order.compactMap { key in available.first { $0.key == key } }
     }

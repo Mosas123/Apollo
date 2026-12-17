@@ -11,6 +11,11 @@ swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library \
   -o "$tmp_dir/addon-quality-checks"
 "$tmp_dir/addon-quality-checks"
 
+swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library \
+  Apollo/Core/MusicAddons/AddonHealth.swift \
+  tests/MusicAddons/AddonRateLimitChecks.swift -o "$tmp_dir/addon-rate-limit-checks"
+"$tmp_dir/addon-rate-limit-checks"
+
 # Capture each entry path: directly selected streams, source matching,
 # previously cached matches and Stremio's multi-URL selection.
 grep -Fq 'policy.accepts(stream)' Apollo/Audio/PlaybackManager.swift
