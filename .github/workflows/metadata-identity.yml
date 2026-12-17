@@ -79,3 +79,33 @@ jobs:
             -o "$RUNNER_TEMP/artist-identity"
       - name: Live MusicBrainz evidence against captured Deezer detail
         run: '"$RUNNER_TEMP/artist-identity" --live'
+  native-release-evidence:
+    if: contains(github.event.head_commit.message, '[m2-native-evidence]')
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile isolated native release capture (no app or IPA)
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors \
+            Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \
+            Apollo/Radio/RadioDiscoveryCache.swift \
+            Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift \
+            Apollo/Catalog/Deezer/DeezerCatalogueCore.swift \
+            Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift \
+            Apollo/Catalog/Deezer/DeezerDiscovery.swift \
+            Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift \
+            Apollo/Catalog/Deezer/DeezerNativeTransport.swift \
+            Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift \
+            Apollo/Catalog/Deezer/DeezerArtistIdentityEvidence.swift \
+            Apollo/Catalog/CatalogueCarrierMatching.swift \
+            Apollo/Core/MusicSources/MusicCatalog.swift \
+            Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift \
+            scripts/metadata-identity/DeezerReleaseEvidenceLab.swift \
+            -o "$RUNNER_TEMP/deezer-release-evidence"
+      - name: Capture exact native release metadata
+        run: '"$RUNNER_TEMP/deezer-release-evidence"'

@@ -23,22 +23,45 @@
       {
         "id": "787248701",
         "title": "JACKBOYS 2",
-        "trackCount": 17
+        "trackCount": 17,
+        "releaseDate": "2025-07-13",
+        "artistID": "81764332",
+        "recordType": "album",
+        "mainArtistIDs": [
+          "81764332",
+          "4495513"
+        ]
       },
       {
         "id": "947476781",
         "title": "JACKBOYS 2",
-        "trackCount": 18
+        "trackCount": 18,
+        "releaseDate": "2025-07-11",
+        "artistID": "81764332",
+        "recordType": "album",
+        "mainArtistIDs": [
+          "81764332",
+          "4495513"
+        ]
       },
       {
         "id": "124362732",
         "title": "JACKBOYS",
-        "trackCount": 7
+        "trackCount": 7,
+        "releaseDate": "2019-12-27",
+        "artistID": "249619382",
+        "recordType": "album",
+        "mainArtistIDs": [
+          "249619382",
+          "4495513"
+        ]
       },
       {
-        "id": "372565261",
+        "id": "991511541",
         "title": "jackboys 2",
-        "artist": "spiderboyjay"
+        "artist": "spiderboyjay",
+        "artistID": "372565261",
+        "recordType": "single"
       }
     ],
     "recordings": [
@@ -48,7 +71,11 @@
         "title": "JACKBOYS",
         "seconds": 46,
         "isrc": "USSM11915312",
-        "primaryArtistID": "249619382"
+        "primaryArtistID": "249619382",
+        "mainArtistIDs": [
+          "249619382"
+        ],
+        "featuredArtistIDs": []
       },
       {
         "id": "841897062",
@@ -57,21 +84,27 @@
         "seconds": 244,
         "isrc": "USSM11914990",
         "primaryArtistID": "249619382",
-        "featuredArtistIDs": [
+        "featuredArtistIDs": [],
+        "mainArtistIDs": [
+          "249619382",
           "13200787"
         ]
       },
       {
         "id": "841897042",
         "albumID": "124362732",
-        "title": "HIGHEST IN THE ROOM REMIX",
+        "title": "HIGHEST IN THE ROOM (feat. ROSALÍA & Lil Baby) (REMIX)",
         "seconds": 244,
         "isrc": "USSM11914991",
         "primaryArtistID": "4495513",
         "featuredArtistIDs": [
           "554792",
           "398521"
-        ]
+        ],
+        "mainArtistIDs": [
+          "4495513"
+        ],
+        "titleVersion": "(REMIX)"
       }
     ],
     "musicBrainzArtistMBID": "55814ae1-f5aa-4481-9878-05d9faf98c5a",
@@ -250,6 +283,53 @@
         "https://music.apple.com/us/album/jackboys-2/1887965185"
       ],
       "note": "Public Apple artist/collection page evidence; not iTunes Search or Lookup JSON. No automatic promotion based on Apple names."
+    }
+  },
+  "m2Evidence": {
+    "note": "Public web relationships plus archived exact Deezer album detail, not live UPC JSON. Candidate date/count agreement is not authoritative. No runtime release association.",
+    "group2019": {
+      "id": "90c51cee-0079-4d87-9fac-5c2683a438ac",
+      "nativeID": "124362732",
+      "type": "EP",
+      "source": "https://musicbrainz.org/artist/55814ae1-f5aa-4481-9878-05d9faf98c5a"
+    },
+    "group2025": {
+      "id": "7e9b11f2-4625-45e9-96b3-247e8982a270",
+      "source": "https://musicbrainz.org/release-group/7e9b11f2-4625-45e9-96b3-247e8982a270",
+      "observations": [
+        {
+          "mbReleaseID": "2fe39570-22cf-4e88-b2c6-29cc76fc9be0",
+          "linkedDeezerID": "787248701",
+          "barcode": "196873402772",
+          "trackCount": 17,
+          "status": "withdrawn",
+          "source": "https://musicbrainz.org/release/2fe39570-22cf-4e88-b2c6-29cc76fc9be0"
+        },
+        {
+          "mbReleaseID": "1296e39a-8982-42cf-9df7-1b8f14a17b3c",
+          "barcode": "196873402772",
+          "trackCount": 17,
+          "status": "official",
+          "note": "Replacement has longer intro; not proof of identical edition."
+        },
+        {
+          "mbReleaseID": "f3a90dc9-923f-4cd4-9f91-4fed24adb948",
+          "candidateDeezerID": "947476781",
+          "barcode": "196874255995",
+          "trackCount": 18,
+          "releaseDate": "2025-07-11",
+          "status": "unknown",
+          "note": "No exact Deezer URL or captured native UPC; do not promote."
+        },
+        {
+          "mbReleaseID": "cc80dac8-83d0-4764-b0e0-835f15775bfe",
+          "linkedDeezerID": "789878991",
+          "barcode": "196873441108",
+          "trackCount": 20,
+          "status": "official",
+          "source": "https://musicbrainz.org/release/cc80dac8-83d0-4764-b0e0-835f15775bfe"
+        }
+      ]
     }
   }
 }

@@ -32,6 +32,28 @@ class BaselineFixtureTests(unittest.TestCase):
         self.assertEqual(next(r for r in releases if r["id"] == "124362732")["trackCount"], 7)
         self.assertEqual(CASES["R01"]["expected"], "preserve-separate")
 
+    def test_negative_control_release_and_artist_are_distinct(self):
+        other = next(r for r in OBSERVED["releases"] if r.get("artist") == "spiderboyjay")
+        self.assertEqual(other["id"], "991511541")
+        self.assertEqual(other["artistID"], "372565261")
+        self.assertNotEqual(other["id"], other["artistID"])
+
+    def test_m2_group_evidence_does_not_prove_edition(self):
+        proof = FIXTURE["m2Evidence"]
+        uuid.UUID(proof["group2019"]["id"])
+        uuid.UUID(proof["group2025"]["id"])
+        self.assertNotEqual(proof["group2019"]["id"], proof["group2025"]["id"])
+        rows = proof["group2025"]["observations"]
+        for row in rows:
+            uuid.UUID(row["mbReleaseID"])
+        self.assertEqual(rows[0]["barcode"], rows[1]["barcode"])
+        self.assertNotEqual(rows[0]["mbReleaseID"], rows[1]["mbReleaseID"])
+        self.assertEqual(rows[0]["linkedDeezerID"], "787248701")
+        self.assertEqual(rows[2]["candidateDeezerID"], "947476781")
+        self.assertNotIn("linkedDeezerID", rows[2])
+        self.assertEqual(rows[3]["linkedDeezerID"], "789878991")
+        self.assertEqual(CASES["R01"]["expected"], "preserve-separate")
+
     def test_selected_recording_evidence_shape(self):
         recordings = OBSERVED["recordings"]
         self.assertEqual(len({r["id"] for r in recordings}), len(recordings))
@@ -40,7 +62,11 @@ class BaselineFixtureTests(unittest.TestCase):
             self.assertRegex(recording["isrc"], r"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
             self.assertEqual(recording["albumID"], "124362732")
             self.assertGreater(recording["seconds"], 0)
-            self.assertNotIn(recording["primaryArtistID"], recording.get("featuredArtistIDs", []))
+            self.assertIn(recording["primaryArtistID"], recording["mainArtistIDs"])
+            self.assertFalse(set(recording["mainArtistIDs"]) & set(recording["featuredArtistIDs"]))
+        gang = next(r for r in recordings if r["id"] == "841897062")
+        self.assertEqual(gang["mainArtistIDs"], ["249619382", "13200787"])
+        self.assertEqual(gang["featuredArtistIDs"], [])
         self.assertEqual(next(r for r in recordings if r["id"] == "841897052")["seconds"], 46)
         self.assertNotEqual(recordings[0]["primaryArtistID"], recordings[2]["primaryArtistID"])
 
