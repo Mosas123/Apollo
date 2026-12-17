@@ -117,7 +117,11 @@ enum Log {
     struct Logger: Sendable { func info(_ line: String) {} }
     static let player = Logger()
 }
-enum EclipseStreamGate { enum Priority: Sendable, Equatable { case background, urgent } }
+enum EclipseStreamGate {
+    enum Priority: Sendable, Equatable { case background, urgent }
+    final class LookupPriority: Sendable { func promote() {} }
+    @TaskLocal static var lookupPriority: LookupPriority?
+}
 
 actor PlaybackManager {
     let hasFLAC: Bool, hasHigh: Bool, hasTube: Bool, cancelAfterFLAC: Bool
@@ -137,7 +141,7 @@ actor PlaybackManager {
     func promoteCatalogueLossless(videoId: String, priority: EclipseStreamGate.Priority) {}
     func resolutionKey(videoId: String, forDownload: Bool) -> String { videoId }
     private(set) var requestedTimeout: Duration?
-    func sharedResolution(key: String, timeout: Duration? = nil, operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult) async throws -> PlaybackResult {
+    func sharedResolution(key: String, timeout: Duration? = nil, promoteExisting: Bool = false, onPromotion: (@Sendable () -> Void)? = nil, operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult) async throws -> PlaybackResult {
         // This deterministic harness tests routing, not wall-clock expiry.
         // Retain the actual timeout argument for the contract assertion below.
         requestedTimeout = timeout

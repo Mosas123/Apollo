@@ -955,6 +955,12 @@ jobs:
           python3 scripts/deezer-d3-routing/pm01/r8-manual-prepared.py
           swiftc -frontend -parse Apollo/Audio/Apolo/ApoloAudioBackend.swift Apollo/Audio/NowPlaying.swift Apollo/Audio/PlayerController/PlayerController.swift Apollo/Audio/PlaybackManager.swift
 
+      - name: Exact shared High priority promotion (offline)
+        if: contains(github.event.head_commit.message, '[r8-high-priority]')
+        run: |
+          set -euo pipefail
+          python3 scripts/deezer-d3-routing/pm01/r8-high-priority.py
+
   pm12-credit-evidence:
     name: PM-12 automatic public credit evidence (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm12-credit]')

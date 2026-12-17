@@ -3425,9 +3425,12 @@ actor PlaybackManager {
     private func sharedResolution(
         key: String,
         timeout: Duration? = nil,
+        promoteExisting: Bool = false,
+        onPromotion: (@Sendable () -> Void)? = nil,
         operation: @escaping @Sendable (isolated PlaybackManager) async throws -> PlaybackResult
     ) async throws -> PlaybackResult {
-        try await resolutionRegistry.resolve(key: key, timeout: timeout) { [self] in
+        try await resolutionRegistry.resolve(key: key, timeout: timeout,
+                                             promoteExisting: promoteExisting, onPromotion: onPromotion) { [self] in
             try await operation(self)
         }
     }
@@ -3756,7 +3759,15 @@ actor PlaybackManager {
         // A manual tap joining a queued FLAC lookup promotes the existing
         // gate waiter instead of spawning a duplicate provider operation.
         promoteCatalogueLossless(videoId:song.videoId, priority:priority)
-        let result = try await sharedResolution(key:key + (recovery?.keySuffix ?? ""), timeout: forDownload ? nil : .seconds(45)) { manager in
+        // Canonical High does not use sharedLossyTask. Its provider race must
+        // carry the shared registry worker's own priority context, promoted by
+        // an urgent join on the complete recording/configuration/recovery key.
+        let lossyPriority = EclipseStreamGate.LookupPriority()
+        let urgent = !forDownload && priority == .urgent
+        if urgent { lossyPriority.promote() }
+        let result = try await sharedResolution(key:key + (recovery?.keySuffix ?? ""),
+            timeout: forDownload ? nil : .seconds(45), promoteExisting:urgent,
+            onPromotion:{ lossyPriority.promote() }) { manager in
             if !forDownload {
                 if recovery == nil, let cached = await manager.cachedUpgrade(videoId:song.videoId,metadataKey:metadataKey)?.result,
                    cached.videoId == song.videoId,
@@ -3790,8 +3801,10 @@ actor PlaybackManager {
                     Log.player.info("CATALOGUE_AUDIO losslessMiss tryingHigh mode=\(mode.rawValue)")
                 }
                 if mode != .off,
-                   let lossy = await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:priority,
-                       losslessFallbackMode:mode.prefersLossless ? mode : nil),
+                   let lossy = await EclipseStreamGate.$lookupPriority.withValue(lossyPriority, operation: {
+                       await manager.resolveLossyBest(videoId:song.videoId,song:song,priority:priority,
+                           losslessFallbackMode:mode.prefersLossless ? mode : nil)
+                   }),
                    lossy.videoId == song.videoId,
                    DeezerCarrierHandoff.audioURL(lossy) != nil,
                    recovery?.rejects(lossy.streamUrl) != true {
@@ -3984,6 +3997,7 @@ actor SharedPlaybackResolution<Value: Sendable> {
     private struct SharedResolution {
         let token: UUID
         let worker: Task<Void, Never>
+        let onPromotion: (@Sendable () -> Void)?
         var consumers: [UUID: Consumer]
     }
     private var inflightResolutions: [String: SharedResolution] = [:]
@@ -3997,6 +4011,8 @@ actor SharedPlaybackResolution<Value: Sendable> {
     func resolve(
         key: String,
         timeout: Duration? = nil,
+        promoteExisting: Bool = false,
+        onPromotion: (@Sendable () -> Void)? = nil,
         operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
         let consumer = UUID()
@@ -4021,6 +4037,9 @@ actor SharedPlaybackResolution<Value: Sendable> {
                 }
                 let pending = Consumer(continuation: continuation, deadline: deadline, timer: timer)
                 if var existing = inflightResolutions[key] {
+                    // Promotion belongs to the registered worker, never the
+                    // joining caller's unused context or another key/epoch.
+                    if promoteExisting { existing.onPromotion?() }
                     existing.consumers[consumer] = pending
                     inflightResolutions[key] = existing
                     return
@@ -4033,7 +4052,7 @@ actor SharedPlaybackResolution<Value: Sendable> {
                     self.finishSharedResolution(key: key, token: token, outcome: outcome)
                 }
                 inflightResolutions[key] = SharedResolution(
-                    token: token, worker: worker, consumers: [consumer: pending]
+                    token: token, worker: worker, onPromotion: onPromotion, consumers: [consumer: pending]
                 )
             }
         } onCancel: {
