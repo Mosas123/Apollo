@@ -66,7 +66,40 @@
         },
         "reason": "performer"
       }
-    ]
+    ],
+    "detail": {
+      "id": 3640140922,
+      "title": "Porcelana",
+      "title_version": "",
+      "duration": 248,
+      "isrc": "USSM12504032",
+      "explicit_lyrics": false,
+      "readable": true,
+      "artist": {
+        "id": 554792,
+        "name": "ROSALÍA",
+        "role": null
+      },
+      "contributors": [
+        {
+          "id": 554792,
+          "name": "ROSALÍA",
+          "role": "Main"
+        },
+        {
+          "id": 5452965,
+          "name": "Dougie F",
+          "role": "Main"
+        }
+      ],
+      "album": {
+        "id": 851013072,
+        "title": "LUX",
+        "record_type": null,
+        "release_date": "2025-11-07",
+        "artist": null
+      }
+    }
   },
   {
     "id": 3640140942,
@@ -235,7 +268,45 @@
         },
         "reason": "performer"
       }
-    ]
+    ],
+    "detail": {
+      "id": 3640140942,
+      "title": "Berghain",
+      "title_version": "",
+      "duration": 178,
+      "isrc": "USSM12504034",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 554792,
+        "name": "ROSALÍA",
+        "role": null
+      },
+      "contributors": [
+        {
+          "id": 554792,
+          "name": "ROSALÍA",
+          "role": "Main"
+        },
+        {
+          "id": 630,
+          "name": "Björk",
+          "role": "Main"
+        },
+        {
+          "id": 8849774,
+          "name": "Yves Tumor",
+          "role": "Main"
+        }
+      ],
+      "album": {
+        "id": 851013072,
+        "title": "LUX",
+        "record_type": null,
+        "release_date": "2025-11-07",
+        "artist": null
+      }
+    }
   },
   {
     "id": 3640140952,
@@ -317,7 +388,40 @@
         },
         "reason": "performer"
       }
-    ]
+    ],
+    "detail": {
+      "id": 3640140952,
+      "title": "La Perla",
+      "title_version": "",
+      "duration": 195,
+      "isrc": "USSM12504035",
+      "explicit_lyrics": true,
+      "readable": true,
+      "artist": {
+        "id": 554792,
+        "name": "ROSALÍA",
+        "role": null
+      },
+      "contributors": [
+        {
+          "id": 554792,
+          "name": "ROSALÍA",
+          "role": "Main"
+        },
+        {
+          "id": 164599407,
+          "name": "Yahritza Y Su Esencia",
+          "role": "Main"
+        }
+      ],
+      "album": {
+        "id": 851013072,
+        "title": "LUX",
+        "record_type": null,
+        "release_date": "2025-11-07",
+        "artist": null
+      }
+    }
   },
   {
     "id": 841897042,

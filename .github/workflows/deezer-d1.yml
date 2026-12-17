@@ -863,7 +863,7 @@ jobs:
 
   r8-root-evidence:
     name: R8 device incident root evidence (no IPA)
-    if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[r8-root]')
+    if: github.ref == 'refs/heads/pm01b-diagnostics' && (contains(github.event.head_commit.message, '[r8-root]') || contains(github.event.head_commit.message, '[r8-evidence]'))
     runs-on: macos-15
     timeout-minutes: 6
     permissions:
@@ -878,7 +878,13 @@ jobs:
           set -euo pipefail
           swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-routing/pm01/R8IncidentLab.swift -o "$RUNNER_TEMP/r8-incidents"
           "$RUNNER_TEMP/r8-incidents" scripts/deezer-d3-routing/pm01/r8-device-incidents.json
+      - name: Selected recording enrichment and quality routing
+        if: contains(github.event.head_commit.message, '[r8-evidence]')
+        run: |
+          python3 scripts/deezer-d3-routing/pm01/r8-catalogue-evidence.py
+          python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
       - name: Verify exact LUX collaboration metadata (read only)
+        if: contains(github.event.head_commit.message, '[r8-root]')
         run: python3 scripts/deezer-d5-screens/r8_lux_credit_probe.py
 
   pm12-credit-evidence:

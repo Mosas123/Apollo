@@ -70,7 +70,7 @@ struct DeezerRecordingEvidence: Sendable {
 }
 
 /// Lazy enrichment of a selected catalogue row; no automatic audio requests.
-/// This injected client is not connected to any live view or playback caller.
+/// Playback uses this injected client without coupling detail requests to UI composition.
 struct DeezerRecordingEvidenceLoader: Sendable {
     let catalogue: DeezerUnifiedCatalogue
 

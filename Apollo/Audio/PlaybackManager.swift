@@ -15,6 +15,7 @@ actor PlaybackManager {
 
     private let resolutionRegistry = SharedPlaybackResolution<PlaybackResult>()
     private let canonicalJioRegistry = SharedPlaybackResolution<PlaybackResult?>()
+    private let catalogueEvidenceRegistry = SharedPlaybackResolution<DeezerRecordingEvidence>()
     private var albumAudioMatchCache: [String: (videoId: String?, at: Date)] = [:]
 
 
@@ -385,7 +386,7 @@ actor PlaybackManager {
     // MARK: - Automatic lossless upgrade
 
     /// Prefetched FLAC resolutions keyed by the YouTube videoId they upgrade.
-    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date, metadataKey: String?)] = [:]
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var canonicalJioCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var canonicalJioWarmAttempts: [String: ContinuousClock.Instant] = [:]
@@ -396,8 +397,10 @@ actor PlaybackManager {
     private var inflightLosslessRevisions: [String: UInt64] = [:]
     private var inflightLosslessTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var inflightLosslessPreferences: [String: AddonQualityPreference] = [:]
+    private var inflightLosslessMetadata: [String: String] = [:]
     private var inflightLosslessPriority: [String: EclipseStreamGate.LookupPriority] = [:]
     private var inflightLossyRevisions: [String: UInt64] = [:]
+    private var inflightLossyMetadata: [String: String] = [:]
     private var inflightLossyTasks: [String: Task<PlaybackResult?, Never>] = [:]
     private var inflightLossyPriority: [String: EclipseStreamGate.LookupPriority] = [:]
     private var recoverableLosslessMisses: Set<String> = []
@@ -638,7 +641,14 @@ actor PlaybackManager {
 
     /// Only ever returns an *already prefetched* FLAC, so the play path never
     /// touches the network for lossless. Misses go straight to YouTube.
-    private func currentUpgradeEntry(videoId: String) async -> (result: PlaybackResult, at: Date)? {
+    private func currentUpgradeEntry(videoId: String, metadataKey: String? = nil) async -> (result: PlaybackResult, at: Date)? {
+        let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil
+        let resolvedKey: String?
+        if canonical, metadataKey == nil, upgradeResultCache[videoId] != nil {
+            let selected = await enrichedLookupSong(for: videoId)
+            resolvedKey = selected.map(catalogueMetadataKey)
+        } else { resolvedKey = metadataKey }
+        guard !Task.isCancelled else { return nil }
         let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard let entry = upgradeResultCache[videoId] else { return nil }
         if entry.result.clientName == "addon",
@@ -646,13 +656,17 @@ actor PlaybackManager {
             upgradeResultCache[videoId] = nil
             return nil
         }
-        return entry
+        if canonical {
+            guard let resolvedKey, entry.metadataKey == resolvedKey else { return nil }
+        }
+        return (entry.result, entry.at)
     }
 
-    private func cachedUpgrade(videoId: String) async -> (result: PlaybackResult, age: TimeInterval)? {
+    private func cachedUpgrade(videoId: String, metadataKey: String? = nil) async -> (result: PlaybackResult, age: TimeInterval)? {
         guard !MusicPlaybackIdentity.isExternal(videoId) else { return nil }
-        let candidates = [await currentUpgradeEntry(videoId: videoId),
-                          prefers320FastStart ? searchWarmLossyCache[videoId] : nil]
+        let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil
+        let candidates = [await currentUpgradeEntry(videoId: videoId, metadataKey: metadataKey),
+                          !canonical && prefers320FastStart ? searchWarmLossyCache[videoId] : nil]
         let now = Date()
         for candidate in candidates {
             guard let cached = candidate else { continue }
@@ -823,9 +837,15 @@ actor PlaybackManager {
         preference: AddonQualityPreference,
         priority: EclipseStreamGate.Priority = .normal
     ) async -> Task<PlaybackResult?, Never> {
+        let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil
+        let selected = if canonical, providedSong == nil {
+            await enrichedLookupSong(for: videoId)
+        } else { providedSong }
+        guard !Task.isCancelled, !canonical || selected != nil else { return Task { nil } }
+        let metadataKey = canonical ? selected.map(catalogueMetadataKey) : nil
         let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         if let existing = inflightLosslessTasks[videoId] {
-            if inflightLosslessRevisions[videoId] == revision, !existing.isCancelled, inflightLosslessPreferences[videoId] == preference {
+            if inflightLosslessRevisions[videoId] == revision, !existing.isCancelled, inflightLosslessPreferences[videoId] == preference, inflightLosslessMetadata[videoId] == metadataKey {
                 if priority == .urgent { inflightLosslessPriority[videoId]?.promote() }
                 return existing
             }
@@ -833,13 +853,14 @@ actor PlaybackManager {
             clearInflightLossless(videoId: videoId)
         }
         inflightLosslessPreferences[videoId] = preference
+        inflightLosslessMetadata[videoId] = metadataKey
         inflightLosslessRevisions[videoId] = revision
         let context = EclipseStreamGate.LookupPriority()
         if priority == .urgent { context.promote() }
         inflightLosslessPriority[videoId] = context
         let task = Task { [self] () -> PlaybackResult? in
             let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
-                await self.resolveAddonLossless(videoId: videoId, song: providedSong, preference: preference, priority: priority)
+                await self.resolveAddonLossless(videoId: videoId, song: selected, preference: preference, priority: priority)
             }
             let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
             let stillRegistered = self.inflightLosslessPriority[videoId] === context
@@ -854,6 +875,7 @@ actor PlaybackManager {
 
     private func clearInflightLossless(videoId: String) {
         inflightLosslessRevisions.removeValue(forKey: videoId)
+        inflightLosslessMetadata.removeValue(forKey: videoId)
         inflightLosslessTasks.removeValue(forKey: videoId)
         inflightLosslessPreferences.removeValue(forKey: videoId)
         inflightLosslessPriority.removeValue(forKey: videoId)
@@ -864,9 +886,15 @@ actor PlaybackManager {
         song: SongItem? = nil,
         priority: EclipseStreamGate.Priority = .normal
     ) async -> Task<PlaybackResult?, Never> {
+        let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil
+        let selected = if canonical, song == nil {
+            await enrichedLookupSong(for: videoId)
+        } else { song }
+        guard !Task.isCancelled, !canonical || selected != nil else { return Task { nil } }
+        let metadataKey = canonical ? selected.map(catalogueMetadataKey) : nil
         let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         if let existing = inflightLossyTasks[videoId] {
-            if inflightLossyRevisions[videoId] == revision, !existing.isCancelled {
+            if inflightLossyRevisions[videoId] == revision, !existing.isCancelled, inflightLossyMetadata[videoId] == metadataKey {
                 if priority == .urgent { inflightLossyPriority[videoId]?.promote() }
                 return existing
             }
@@ -874,12 +902,13 @@ actor PlaybackManager {
             clearInflightLossy(videoId: videoId)
         }
         inflightLossyRevisions[videoId] = revision
+        inflightLossyMetadata[videoId] = metadataKey
         let context = EclipseStreamGate.LookupPriority()
         if priority == .urgent { context.promote() }
         inflightLossyPriority[videoId] = context
         let task = Task { [self] () -> PlaybackResult? in
             let result = await EclipseStreamGate.$lookupPriority.withValue(context) {
-                await self.resolveLossyBest(videoId: videoId, song: song, priority: priority)
+                await self.resolveLossyBest(videoId: videoId, song: selected, priority: priority)
             }
             let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
             let stillRegistered = self.inflightLossyPriority[videoId] === context
@@ -894,6 +923,7 @@ actor PlaybackManager {
 
     private func clearInflightLossy(videoId: String) {
         inflightLossyRevisions.removeValue(forKey: videoId)
+        inflightLossyMetadata.removeValue(forKey: videoId)
         inflightLossyTasks.removeValue(forKey: videoId)
         inflightLossyPriority.removeValue(forKey: videoId)
     }
@@ -1287,7 +1317,7 @@ actor PlaybackManager {
         if let sourceName { rememberSourceName(sourceName, for: videoId) }
         // A late FLAC result may already have populated the upgrade cache.
         // Never replace it with the lower tier requested after a FLAC miss.
-        if losslessFallbackMode == nil { cacheUpgradeResult(result, for: videoId) }
+        if losslessFallbackMode == nil { cacheUpgradeResult(result, for: videoId, song: song) }
         if DeezerPlaybackBoundary.trackID(videoId) == nil,
            MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
             url: finalURL,
@@ -1301,13 +1331,18 @@ actor PlaybackManager {
         return result
     }
 
-    private func cacheUpgradeResult(_ result: PlaybackResult, for videoId: String) {
+    private func cacheUpgradeResult(_ result: PlaybackResult, for videoId: String, song: SongItem? = nil) {
         guard result.clientName != "addon" || result.addonConfigurationRevision != nil else { return }
+        var metadataKey: String? = nil
+        if DeezerPlaybackBoundary.trackID(videoId) != nil {
+            guard let song, song.videoId == videoId, song.catalogID == videoId else { return }
+            metadataKey = catalogueMetadataKey(song)
+        }
         if upgradeResultCache[videoId] == nil, upgradeResultCache.count >= 100,
            let oldest = upgradeResultCache.min(by: { $0.value.at < $1.value.at })?.key {
             upgradeResultCache.removeValue(forKey: oldest)
         }
-        upgradeResultCache[videoId] = (result, Date())
+        upgradeResultCache[videoId] = (result, Date(), metadataKey)
     }
 
     /// Same track as a lossless stream on one of the installed add-ons.
@@ -1378,7 +1413,7 @@ actor PlaybackManager {
         )
         let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !Task.isCancelled, revision == currentRevision, addonPreference == preference else { return nil }
-        cacheUpgradeResult(result, for: videoId)
+        cacheUpgradeResult(result, for: videoId, song: song)
         return result
     }
 
@@ -1723,11 +1758,9 @@ actor PlaybackManager {
         catalogueFallbackCache = catalogueFallbackCache.filter { $0.value.result.videoId != videoId }
         recoverableLosslessMisses.remove(videoId)
         inflightLosslessTasks[videoId]?.cancel()
-        inflightLosslessTasks[videoId] = nil
-        inflightLosslessPriority[videoId] = nil
+        clearInflightLossless(videoId: videoId)
         inflightLossyTasks[videoId]?.cancel()
-        inflightLossyTasks[videoId] = nil
-        inflightLossyPriority[videoId] = nil
+        clearInflightLossy(videoId: videoId)
         upgradePrefetchTask?.cancel()
         upgradePrefetchTask = nil
 
@@ -3294,6 +3327,7 @@ actor PlaybackManager {
     func expireCatalogueResolutionDeadlines() async {
         await resolutionRegistry.expireDue()
         await canonicalJioRegistry.expireDue()
+        await catalogueEvidenceRegistry.expireDue()
     }
 
     /// Queue song for resolve-time metadata (artists, artwork, video type).
@@ -3346,7 +3380,58 @@ actor PlaybackManager {
                 song.album = album
             }
         }
+        if provided == nil, DeezerPlaybackBoundary.trackID(videoId) != nil {
+            return await enrichedCatalogueSelection(song)
+        }
         return song
+    }
+
+    /// Pure projection onto a matching-only copy. Never publishes or rewrites a queue row.
+    private func projectCatalogueEvidence(_ selected: SongItem, evidence: DeezerRecordingEvidence) -> SongItem {
+        guard selected.videoId == evidence.catalogueID, selected.catalogID == evidence.catalogueID,
+              DeezerPlaybackBoundary.trackID(selected.videoId) != nil,
+              !evidence.performers.isEmpty else { return selected }
+        var song = selected
+        song.title = evidence.matchingTitle
+        song.artists = evidence.performers.map { YTArtist(name: $0.name, id: $0.id) }
+        if let album = evidence.album {
+            song.album = album.title
+            song.albumId = album.id
+        }
+        if let duration = evidence.durationSeconds, duration > 0 { song.duration = duration }
+        if let code = evidence.isrc { song.isrc = code }
+        if let explicit = evidence.explicit { song.isExplicit = explicit }
+        return song
+    }
+
+    /// Coalesce exact track detail for playback/queue/download only. The
+    /// native catalogue remains the single cache and admission owner.
+    private func enrichedCatalogueSelection(_ selected: SongItem) async -> SongItem {
+        guard !Task.isCancelled, selected.catalogID == selected.videoId,
+              let trackID = DeezerPlaybackBoundary.trackID(selected.videoId),
+              let catalogue = DeezerNativeTransport.sharedCatalogue else { return selected }
+        do {
+            let evidence = try await catalogueEvidenceRegistry.resolve(key: selected.videoId, timeout: .seconds(4)) {
+                let loader = DeezerRecordingEvidenceLoader(catalogue: catalogue)
+                // A concurrent catalogue screen may briefly occupy both slots.
+                // Wait only for local admission, never retry an HTTP failure.
+                for delay in [100, 200, 400, 800] {
+                    try Task.checkCancellation()
+                    do { return try await loader.load(trackID: trackID) }
+                    catch let error as DeezerSearchCacheError where error == .busy || error == .duplicateInFlight {
+                        try await Task.sleep(for: .milliseconds(delay))
+                    }
+                }
+                return try await loader.load(trackID: trackID)
+            }
+            try Task.checkCancellation()
+            let song = projectCatalogueEvidence(selected, evidence: evidence)
+            Log.player.info("CATALOGUE_AUDIO detail id=\(selected.videoId) credits=\(song.artists.count)")
+            return song
+        } catch {
+            if !Task.isCancelled { Log.player.info("CATALOGUE_AUDIO detailUnavailable id=\(selected.videoId)") }
+            return selected
+        }
     }
 
     /// Stable per-launch session id for PoToken minting.
@@ -3366,7 +3451,9 @@ actor PlaybackManager {
                   selected.videoId == videoId, selected.catalogID == videoId else {
                 throw MusicCatalogError.unavailableTrack
             }
-            return try await resolveCatalogueSong(selected,forDownload:forDownload,downloadQuality:downloadQuality,priority:cataloguePriority)
+            let verifiedSelection = await enrichedCatalogueSelection(selected)
+            try Task.checkCancellation()
+            return try await resolveCatalogueSong(verifiedSelection,forDownload:forDownload,downloadQuality:downloadQuality,priority:cataloguePriority)
         case .other:
             guard !DeezerPlaybackBoundary.reserves(song?.videoId) else { throw MusicCatalogError.unavailableTrack }
         default: throw MusicCatalogError.unavailableTrack
@@ -3469,17 +3556,18 @@ actor PlaybackManager {
         let audioQuality = SettingsStore.shared.effectiveAudioQuality
         let scope = await InnerTubeClient.apolloShared.streamSessionSnapshot().scope
         let revision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
-        let context = StreamCache.Context(audioQuality:audioQuality,sessionScope:scope)
+        let metadataKey = catalogueMetadataKey(song)
+        let context = StreamCache.Context(audioQuality:audioQuality,sessionScope:scope,recordingEvidenceKey:metadataKey)
         let key = resolutionKey(videoId:song.videoId,forDownload:forDownload)
             + ":\(mode.rawValue):\(hiRes):\(atmos):\(audioQuality):\(revision):\(scope.clientID):\(scope.revision)"
             + ":\((downloadQuality ?? SettingsStore.shared.downloadQuality).rawValue)"
-            + ":metadata:" + catalogueMetadataKey(song)
+            + ":metadata:" + metadataKey
         // A manual tap joining a queued FLAC lookup promotes the existing
         // gate waiter instead of spawning a duplicate provider operation.
         promoteCatalogueLossless(videoId:song.videoId, priority:priority)
         let result = try await sharedResolution(key:key, timeout: forDownload ? nil : .seconds(45)) { manager in
             if !forDownload {
-                if let cached = await manager.cachedUpgrade(videoId:song.videoId)?.result,
+                if let cached = await manager.cachedUpgrade(videoId:song.videoId,metadataKey:metadataKey)?.result,
                    cached.videoId == song.videoId,
                    (!mode.prefersLossless || Self.isLosslessResult(cached) || (atmos && cached.audioQuality.contains("atmos"))),
                    DeezerCarrierHandoff.audioURL(cached) != nil {

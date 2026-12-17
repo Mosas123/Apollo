@@ -22,6 +22,7 @@ public actor StreamCache {
 
     public struct Context: Hashable, Sendable {
         public let sessionScope: SessionScope?
+        public let recordingEvidenceKey: String?
         public let audioQuality: AudioQuality
         public let videoQuality: VideoQuality
         public let chain: [FallbackClient]
@@ -31,8 +32,10 @@ public actor StreamCache {
                     videoQuality: VideoQuality = .auto,
                     chain: [FallbackClient] = ClientFallbackChain.preferred,
                     validateStreams: Bool = true,
-                    sessionScope: SessionScope? = nil) {
+                    sessionScope: SessionScope? = nil,
+                    recordingEvidenceKey: String? = nil) {
             self.sessionScope = sessionScope
+            self.recordingEvidenceKey = recordingEvidenceKey
             self.audioQuality = audioQuality
             self.videoQuality = videoQuality
             self.chain = chain

@@ -20,10 +20,10 @@ assert "self.resolve(videoId:song.videoId,song:song)" not in warm
 queue_warm = source[source.index("    private func prefetchUpcomingUpgrades("):source.index("    private static func losslessLabel(")]
 assert "resolve(videoId: song.videoId, song: song)" not in queue_warm
 assert "cataloguePriority: .background" in Path("Apollo/Audio/NowPlaying.swift").read_text()
-assert "resolveAddonLossless(videoId: videoId, song: providedSong, preference: preference" in source
+assert "resolveAddonLossless(videoId: videoId, song: selected, preference: preference" in source
 assert "guard let song = await enrichedLookupSong(for: videoId, provided: providedSong)" in source
 assert aac.count("permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode)") == 2
-assert "if losslessFallbackMode == nil { cacheUpgradeResult(result, for: videoId) }" in aac
+assert "if losslessFallbackMode == nil { cacheUpgradeResult(result, for: videoId, song: song) }" in aac
 
 harness = """
 import Foundation
@@ -89,6 +89,7 @@ actor StreamCache {
     struct Context: Sendable {
         let audioQuality: AudioQuality
         let sessionScope: Scope
+        let recordingEvidenceKey: String?
     }
     func get(videoId: String, context: Context) -> PlaybackResult? { nil }
     func set(videoId: String, result: PlaybackResult, context: Context) {}
@@ -142,7 +143,7 @@ actor PlaybackManager {
     }
     private var lateFLAC: PlaybackResult?
     func installLateFLAC(videoId: String) { lateFLAC = .init(videoId: videoId, clientName: "addon", audioQuality: "addon-cd") }
-    func cachedUpgrade(videoId: String) async -> (result: PlaybackResult, age: TimeInterval)? {
+    func cachedUpgrade(videoId: String, metadataKey: String? = nil) async -> (result: PlaybackResult, age: TimeInterval)? {
         guard let lateFLAC, lateFLAC.videoId == videoId else { return nil }
         return (lateFLAC, 0)
     }

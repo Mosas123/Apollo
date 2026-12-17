@@ -71,8 +71,12 @@ private struct Incident: Decodable {
                 print("R8_ROW id=\(incident.id) provider=\(c.provider) captured=\(c.reason ?? "eligible") baseline=\(before ?? "eligible") detail=\(detail == nil ? "notCaptured" : after ?? "eligible")")
             }
             if detail != nil {
-                if [841897062,841897092,841897102,841897112].contains(incident.id) {
+                if [841897062,841897072,841897092,841897102,841897112,3640140922,3640140952].contains(incident.id) {
                     precondition(baselineEligible == 0 && detailedEligible > 0,"credit projection did not recover \(incident.id)")
+                    recovered += 1
+                }
+                if incident.id == 3640140942 {
+                    precondition(detailedEligible > 0, "Berghain full credits must match")
                     recovered += 1
                 }
                 if incident.id == 841897112 {
@@ -94,8 +98,8 @@ private struct Incident: Decodable {
             }
             print("R8_INCIDENT id=\(incident.id) candidates=\(incident.candidates.count) baselineEligible=\(baselineEligible) detailEligible=\(detail == nil ? -1 : detailedEligible) detailCredits=\(detail?.evidence.performers.count ?? 0)")
         }
-        precondition(detailed == 7 && recovered == 4 && total == 39, "fixture count drift")
-        print("R8_INCIDENT_ROOT_PASS tracks=10 detailed=7 recoveredControls=4 metadataOnly=true")
+        precondition(detailed == 10 && recovered == 8 && total == 39, "fixture count drift")
+        print("R8_INCIDENT_ROOT_PASS tracks=10 detailed=10 recoveredControls=8 metadataOnly=true")
     }
     private struct Support { let evidence: DeezerRecordingEvidence }
 }
