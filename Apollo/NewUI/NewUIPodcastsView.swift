@@ -209,7 +209,7 @@ struct NewUIPodcastShowView: View {
                         .padding(.bottom, 6)
                         NewUISectionHeader(title: "Episodes")
                         ForEach(Array(show.episodes.enumerated()), id: \.offset) { index, episode in
-                            let song = PodcastEpisodeArtwork.song(episode, show: show.artwork)
+                            let song = podcastSong(episode, show: show.artwork)
                             NewUISongRow(
                                 song: song,
                                 leading: nowPlaying.videoId == song.videoId ? .equalizer : .index(index),
@@ -241,6 +241,17 @@ struct NewUIPodcastShowView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Mono.black, for: .navigationBar)
         .task(id: browseId) { await load() }
+    }
+
+    private func podcastSong(_ episode: EpisodeItem, show: String?) -> SongItem {
+        var song = episode.toSongItem()
+        if let existing = song.thumbnailUrl, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return song
+        }
+        if let show, !show.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            song.thumbnailUrl = show
+        }
+        return song
     }
 
     private func episodeSubtitle(_ episode: EpisodeItem) -> String {
@@ -290,7 +301,7 @@ struct NewUIPodcastShowView: View {
     private func play(episodeIndex: Int, in show: PodcastShowContent) {
         guard show.episodes.indices.contains(episodeIndex) else { return }
         let episodes = show.episodes
-        let songs = episodes.map { PodcastEpisodeArtwork.song($0, show: show.artwork) }
+        let songs = episodes.map { podcastSong($0, show: show.artwork) }
         guard songs.indices.contains(episodeIndex) else { return }
         let song = songs[episodeIndex]
         Task { @MainActor in
