@@ -1396,3 +1396,7 @@ Keep the original roadmap as the primary navigation: Home/Search/Explore → per
 - Requeue the same authorized diagnostic IPA once via a new documentation-only commit using the unchanged #216 source gate. Do not change app code, engine, workflow or first-attempt guard; no duplicate IPA was produced. Physical QA remains pending.
 
 - The docs-only requeue commit `79f3230` did not trigger Actions: the workflow's push path filters intentionally exclude docs. Corrected with a workflow comment-only change (a watched path), retaining the exact same executable gate and first-attempt guard. No app source or build logic changes.
+
+### R8.8 — #218 compile error: actor hop in native prepared successor
+- [#218](https://github.com/Mosas123/Apollo/actions/runs/50010605437): capture safety PASS; exact #216 source gate PASS; actual Xcode Release iphoneos compile failed (exit 65), job 154159038451, PlaybackManager.swift:548:66: actor-isolated instance method sourceName(for:videoId:) cannot be called from outside of the actor. No IPA artifact. This was missed by parse-only/offline policy labs, not an engine or packaging failure.
+- Minimal fix: add await to self.sourceName in PreparedCatalogueSource construction within the gapless task; retain actor ownership of resolvedSourceNames and keep all other code identical. Gate now proves byte-for-byte #216 plus this exact one-line substitution, and no other production deltas. Repeat #216 full offline scope and prepared/peer checks before the single authorized build. Compile and physical QA pending.

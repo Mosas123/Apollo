@@ -1072,10 +1072,17 @@ jobs:
           if [[ "${{ contains(github.event.head_commit.message, '[r8-8-ipa-once]') }}" == true ]]; then
             test "${{ contains(github.event.head_commit.message, '[verified-216]') }}" = true
             git diff --exit-code 66e1f8675cd1149a7bd4888f00ee1059a7518b57 HEAD -- . \
+              ':(exclude)Apollo/Audio/PlaybackManager.swift' \
               ':(exclude).github/workflows/deezer-d1.yml' \
               ':(exclude)docs/DEEZER_NEW_WAY_CHECKPOINT.md' \
               ':(exclude)docs/DEEZER_NEW_WAY_ROADMAP.md'
-            echo 'R8_VERIFIED_216_TREE_PASS'
+            # #218 showed one missing actor hop in the prepared-next source label.
+            # Require EXACTLY the single await correction, not arbitrary source changes.
+            test "$(git show 66e1f8675cd1149a7bd4888f00ee1059a7518b57:Apollo/Audio/PlaybackManager.swift | grep -Fc 'sourceName:self.sourceName(for:source.result,videoId:next.videoId)')" = 1
+            git show 66e1f8675cd1149a7bd4888f00ee1059a7518b57:Apollo/Audio/PlaybackManager.swift | \
+              sed 's/sourceName:self.sourceName(for:source.result,videoId:next.videoId)/sourceName:await self.sourceName(for:source.result,videoId:next.videoId)/' | \
+              cmp - Apollo/Audio/PlaybackManager.swift
+            echo 'R8_VERIFIED_216_TREE_PLUS_EXACT_ACTOR_FIX_PASS'
           fi
           # R8.6: exact regression-validated tree; compile/link before packaging.
           if [[ "${{ contains(github.event.head_commit.message, '[r8-ipa-once]') }}" == true ]]; then
@@ -1204,6 +1211,12 @@ jobs:
           print("RADIO_DEEZER_ONLY_INTEGRATION_PASS")
           PY
           swiftc -frontend -parse -swift-version 6 Apollo/Radio/RadioPoolBuilder.swift Apollo/Radio/RadioSession.swift Apollo/Settings/SettingsStore.swift Apollo/Settings/PlayerSettingsView.swift
+      - name: Recheck prepared successor and peer routing before packaging
+        if: contains(github.event.head_commit.message, '[r8-8-ipa-once]')
+        run: |
+          set -euo pipefail
+          python3 scripts/deezer-d3-routing/pm01/r8-manual-prepared.py
+          python3 scripts/deezer-d3-routing/pm01/r8-high-priority.py
       - name: Build one unsigned diagnostic IPA
         env:
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}

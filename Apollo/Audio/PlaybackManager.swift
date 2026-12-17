@@ -545,7 +545,7 @@ actor PlaybackManager {
                         generation:expectedGeneration,queueIndex:preparedContext.0,
                         metadata:preparedContext.1,configuration:preparedContext.2,
                         preparedAt:preparedContext.3,lifetime:lifetime),
-                    result:source.result,url:url,sourceName:self.sourceName(for:source.result,videoId:next.videoId),
+                    result:source.result,url:url,sourceName:await self.sourceName(for:source.result,videoId:next.videoId),
                     qualityLabel:Self.qualityLabel(source.result),losslessLabel:Self.losslessLabel(source.result))
             } else { preparedSource = nil }
             await PlayerController.shared.enqueueApoloNext(
