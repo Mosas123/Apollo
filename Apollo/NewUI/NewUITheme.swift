@@ -208,22 +208,35 @@ struct NewUIChip: View {
 struct NewUISectionHeader: View {
     let title: String
     var action: String? = nil
+    var actionIcon: String? = nil
     var onAction: (() -> Void)? = nil
 
     var body: some View {
         HStack {
             Text(title).mono(.titleLarge).foregroundStyle(Mono.text)
             Spacer()
-            if let action, let onAction {
-                Button(action, action: onAction)
-                    .mono(.labelLarge)
-                    .foregroundStyle(Mono.muted)
+            if let onAction {
+                if let actionIcon {
+                    Button(action: onAction) {
+                        Image(systemName: actionIcon)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Mono.muted)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle(scale: 0.88))
+                    .accessibilityLabel(action ?? title)
+                } else if let action {
+                    Button(action, action: onAction)
+                        .mono(.labelLarge)
+                        .foregroundStyle(Mono.muted)
+                }
             }
         }
         .padding(.leading, 20)
-        .padding(.trailing, 16)
+        .padding(.trailing, 12)
         .padding(.top, 26)
-        .padding(.bottom, 12)
+        .padding(.bottom, 10)
     }
 }
 
@@ -358,7 +371,7 @@ struct NewUIMessageState: View {
 
 struct NewUIMediaCard: Identifiable, Hashable, Sendable {
     enum Kind: String, Hashable, Sendable {
-        case album, artist, playlist
+        case album, artist, playlist, podcast
     }
 
     let kind: Kind
@@ -372,6 +385,7 @@ struct NewUIMediaCard: Identifiable, Hashable, Sendable {
         case .album: .album(id)
         case .artist: .artist(id)
         case .playlist: .playlist(id)
+        case .podcast: .podcastShow(id)
         }
     }
 

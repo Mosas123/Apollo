@@ -29,6 +29,8 @@ enum NewUIRoute: Hashable {
     case radio
     case explore
     case playlistImport
+    case podcasts
+    case podcastShow(String)
 }
 
 struct NewUIAlbumContent: Sendable {
@@ -366,6 +368,161 @@ enum NewUIData {
 
     static func playlistExists(id: String) async -> Bool {
         (try? await DatabaseService.shared.fetchOne(PlaylistEntity.self, key: id)) != nil
+    }
+
+    // MARK: - Search history
+
+    private static let searchHistoryKey = "Search.history"
+    private static let searchHistoryNewestFirstKey = "Search.historyNewestFirst"
+    private static let maxSearchHistory = 20
+
+    static func recentSearches() -> [String] {
+        var queries = UserDefaults.standard.stringArray(forKey: searchHistoryKey) ?? []
+        if !UserDefaults.standard.bool(forKey: searchHistoryNewestFirstKey) {
+            queries.reverse()
+            UserDefaults.standard.set(queries, forKey: searchHistoryKey)
+            UserDefaults.standard.set(true, forKey: searchHistoryNewestFirstKey)
+        }
+        return queries
+    }
+
+    static func recordSearch(_ query: String) {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, SettingsStore.shared.trackSearchHistory else { return }
+        var queries = recentSearches()
+        queries.removeAll { $0 == text }
+        queries.insert(text, at: 0)
+        if queries.count > maxSearchHistory { queries.removeLast(queries.count - maxSearchHistory) }
+        UserDefaults.standard.set(queries, forKey: searchHistoryKey)
+        UserDefaults.standard.set(true, forKey: searchHistoryNewestFirstKey)
+    }
+
+    static func removeSearch(_ query: String) {
+        var queries = recentSearches()
+        queries.removeAll { $0 == query }
+        UserDefaults.standard.set(queries, forKey: searchHistoryKey)
+    }
+
+    static func clearSearchHistory() {
+        UserDefaults.standard.set([String](), forKey: searchHistoryKey)
+    }
+
+    // MARK: - Podcasts
+
+    static func podcastCards(limit: Int = 20) async -> [NewUIMediaCard] {
+        let items = await LocalDiscoveryService.podcasts(limit: max(1, limit))
+        var cards: [NewUIMediaCard] = []
+        var seen = Set<String>()
+        for item in items {
+            guard case .podcast(let show) = item, seen.insert(show.browseId).inserted else { continue }
+            cards.append(NewUIMediaCard(
+                kind: .podcast,
+                id: show.browseId,
+                title: show.title,
+                subtitle: show.author,
+                artwork: show.thumbnailUrl
+            ))
+        }
+        return cards
+    }
+
+    static func searchPodcastCards(_ query: String, limit: Int = 20) async -> [NewUIMediaCard] {
+        let items = await LocalDiscoveryService.searchPodcasts(query, limit: max(1, limit))
+        var cards: [NewUIMediaCard] = []
+        var seen = Set<String>()
+        for item in items {
+            guard case .podcast(let show) = item, seen.insert(show.browseId).inserted else { continue }
+            cards.append(NewUIMediaCard(
+                kind: .podcast,
+                id: show.browseId,
+                title: show.title,
+                subtitle: show.author,
+                artwork: show.thumbnailUrl
+            ))
+        }
+        return cards
+    }
+
+    // MARK: - Explore
+
+    struct ExploreResult: Sendable {
+        var shelves: [NewUICatalogShelf]
+        var note: String?
+    }
+
+    static func exploreShelves(session: DeezerCatalogueScreenSession?) async -> ExploreResult {
+        var loaded: [NewUICatalogShelf] = []
+        var seenIds = Set<String>()
+        var note: String?
+
+        if let session {
+            let viewModel = ExploreViewModel(
+                deezerDiscovery: DeezerProgressiveDiscovery(client: session.client)
+            )
+            await viewModel.refresh()
+            if Task.isCancelled { return ExploreResult(shelves: [], note: nil) }
+            switch viewModel.phase {
+            case .loaded, .empty:
+                for section in viewModel.sections {
+                    if case .moods = section.kind { continue }
+                    let shelf = shelf(title: section.title, items: section.items)
+                    guard !shelf.cards.isEmpty || !shelf.songs.isEmpty else { continue }
+                    if seenIds.insert(shelf.id).inserted { loaded.append(shelf) }
+                }
+            default:
+                break
+            }
+        }
+
+        if loaded.isEmpty {
+            note = session == nil ? "Showing local discovery" : "Catalogue unavailable · showing local discovery"
+            loaded = await localDiscoverySections()
+        }
+        return ExploreResult(shelves: loaded, note: note)
+    }
+
+    private static func localDiscoverySections() async -> [NewUICatalogShelf] {
+        var result: [NewUICatalogShelf] = []
+
+        let liked = await likedSongs()
+        if !liked.isEmpty {
+            result.append(NewUICatalogShelf(
+                id: "made-for-you",
+                title: "Made for you",
+                songs: Array(liked.shuffled().prefix(12)),
+                cards: []
+            ))
+        }
+
+        let artists = await LocalDiscoveryService.artists(limit: 12)
+        if !artists.isEmpty {
+            let cards = artists.map {
+                NewUIMediaCard(kind: .artist, id: $0.browseId, title: $0.name, subtitle: "Artist", artwork: $0.thumbnailUrl)
+            }
+            result.append(NewUICatalogShelf(id: "artists-for-you", title: "Artists for you", songs: [], cards: cards))
+        }
+
+        let albums = (try? await DatabaseService.shared.fetchAlbums(limit: 12)) ?? []
+        if !albums.isEmpty {
+            let cards = albums.map {
+                NewUIMediaCard(kind: .album, id: $0.id, title: $0.title,
+                               subtitle: $0.songCount > 0 ? newUIPlural($0.songCount, "song") : nil,
+                               artwork: $0.thumbnailUrl)
+            }
+            result.append(NewUICatalogShelf(id: "albums", title: "Your albums", songs: [], cards: cards))
+        }
+
+        let playlists = (try? await DatabaseService.shared.fetchPlaylists(limit: 12)) ?? []
+        if !playlists.isEmpty {
+            let cards = playlists.map {
+                NewUIMediaCard(kind: .playlist, id: $0.id, title: $0.name,
+                               subtitle: $0.remoteSongCount.map { newUIPlural($0, "song") },
+                               artwork: $0.thumbnailUrl)
+            }
+            result.append(NewUICatalogShelf(id: "playlists", title: "Your playlists", songs: [], cards: cards))
+        }
+
+        return result
     }
 
     // MARK: - External search (installed add-ons + free catalogues)

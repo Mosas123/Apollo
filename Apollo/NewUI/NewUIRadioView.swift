@@ -22,7 +22,7 @@ struct NewUIRadioView: View {
                 searchField
                 tagChips
                 content
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollDismissesKeyboard(.interactively)

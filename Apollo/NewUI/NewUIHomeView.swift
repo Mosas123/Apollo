@@ -1,4 +1,24 @@
+import Combine
 import SwiftUI
+
+enum NewUIHomeCategory: String, CaseIterable, Identifiable {
+    case home = "Home"
+    case explore = "Explore"
+    case editorsPicks = "Editor's picks"
+    case podcasts = "Podcasts"
+
+    var id: String { rawValue }
+}
+
+private struct NewUIMixTile: Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String?
+    let artwork: String?
+    let fallbackIcon: String
+    let fallbackTint: Color
+    let route: NewUIRoute
+}
 
 struct NewUIHomeView: View {
     let deezerSession: DeezerCatalogueScreenSession?
@@ -14,6 +34,18 @@ struct NewUIHomeView: View {
     @State private var playlists: [PlaylistEntity] = []
     @State private var catalogueShelves: [NewUICatalogShelf] = []
     @State private var isLoading = true
+    @State private var selectedCategory: NewUIHomeCategory = .home
+
+    @State private var exploreShelves: [NewUICatalogShelf] = []
+    @State private var exploreNote: String?
+    @State private var exploreLoaded = false
+    @State private var exploreLoading = false
+
+    @State private var podcastCards: [NewUIMediaCard] = []
+    @State private var podcastsLoaded = false
+    @State private var podcastsLoading = false
+
+    @ObservedObject private var likeStore = LikeStore.shared
 
     private var accent: Color { settings.accentColor }
 
@@ -26,20 +58,18 @@ struct NewUIHomeView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header
-                    shortcuts
-                    if isLoading {
-                        NewUILoadingState()
-                    } else {
-                        if !catalogueShelves.isEmpty {
-                            catalogueContent
-                        }
-                        if hasActivity {
-                            localContent
-                        } else if catalogueShelves.isEmpty {
-                            welcome
-                        }
+                    categoryChips
+                    switch selectedCategory {
+                    case .home:
+                        homeTabContent
+                    case .explore:
+                        exploreTabContent
+                    case .editorsPicks:
+                        editorsPicksTabContent
+                    case .podcasts:
+                        podcastsTabContent
                     }
-                    Color.clear.frame(height: 32)
+                    Color.clear.frame(height: 112)
                 }
             }
             .scrollIndicators(.hidden)
@@ -48,15 +78,22 @@ struct NewUIHomeView: View {
             .navigationDestination(for: NewUIRoute.self) { route in
                 NewUIDestinationView(route: route, session: deezerSession)
             }
-            .refreshable { await load() }
+            .refreshable {
+                await load()
+                await loadCategory(selectedCategory, force: true)
+            }
             .task { await load() }
+            .task(id: selectedCategory) { await loadCategory(selectedCategory) }
             .onReceive(NotificationCenter.default.publisher(for: NewUIData.playlistsChanged)) { _ in
-                Task { await load() }
+                Task { await loadLocal() }
+            }
+            .onReceive(likeStore.$liked.dropFirst()) { _ in
+                Task { await loadLocal() }
             }
         }
     }
 
-    // MARK: - Header
+    // MARK: - Header & categories
 
     private var header: some View {
         HStack(spacing: 0) {
@@ -87,66 +124,276 @@ struct NewUIHomeView: View {
         }
     }
 
-    // MARK: - Shortcuts
+    private var categoryChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(NewUIHomeCategory.allCases) { category in
+                    NewUIChip(title: category.rawValue, selected: selectedCategory == category) {
+                        withAnimation(.spring(ratio: 0.85, stiffness: 420)) {
+                            selectedCategory = category
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+        }
+        .scrollClipDisabled()
+    }
 
-    private var shortcuts: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            shortcutTile(title: "Liked Songs", subtitle: newUIPlural(liked.count, "song"), icon: "heart.fill", tint: Color(hex: 0xFF4D6D)) {
-                path.append(.likedSongs)
+    // MARK: - Home tab
+
+    @ViewBuilder private var homeTabContent: some View {
+        if isLoading {
+            NewUILoadingState()
+        } else {
+            mixesGrid
+            if !catalogueShelves.isEmpty {
+                catalogueContent
             }
-            shortcutTile(title: "Downloads", subtitle: "Offline", icon: "arrow.down.circle.fill", tint: Color(hex: 0x38BDF8)) {
-                path.append(.downloads)
+            if !quickPicks.isEmpty {
+                NewUISectionHeader(title: "Recommended songs", action: "Shuffle", actionIcon: "arrow.clockwise") {
+                    withAnimation(.spring(ratio: 0.9, stiffness: 320)) {
+                        quickPicks = Array(liked.shuffled().prefix(10))
+                    }
+                }
+                ForEach(Array(quickPicks.enumerated()), id: \.element.videoId) { index, song in
+                    NewUISongRow(song: song, onTap: {
+                        NewUIData.play(quickPicks, index: index, context: "Home recommended songs")
+                    })
+                }
             }
-            shortcutTile(title: "Playlists", subtitle: newUIPlural(playlists.count, "playlist"), icon: "music.note.list", tint: Color(hex: 0xA78BFA)) {
-                path.append(.library(.playlists))
+            if !recent.isEmpty {
+                NewUISectionHeader(title: "Recently played", action: "History") {
+                    path.append(.history)
+                }
+                let rows = Array(recent.prefix(8))
+                ForEach(Array(rows.enumerated()), id: \.element.videoId) { index, song in
+                    NewUISongRow(song: song, onTap: {
+                        NewUIData.play(recent, index: index, context: "Home recently played")
+                    })
+                }
             }
-            shortcutTile(title: "Recently played", subtitle: newUIPlural(recent.count, "song"), icon: "clock.fill", tint: Color(hex: 0x34D399)) {
-                path.append(.history)
+            if !albums.isEmpty {
+                NewUISectionHeader(title: "Recommended albums", action: "Refresh", actionIcon: "arrow.clockwise") {
+                    Task { await load() }
+                }
+                NewUIHScroller {
+                    ForEach(albumCards) { card in
+                        NavigationLink(value: card.route) {
+                            NewUIMediaCardView(card: card, width: 172)
+                        }
+                        .buttonStyle(PressStyle(scale: 0.96))
+                    }
+                }
             }
-            shortcutTile(title: "Radio", subtitle: "Live stations", icon: "dot.radiowaves.left.and.right", tint: Color(hex: 0xF59E0B)) {
-                path.append(.radio)
+            if !playlists.isEmpty {
+                NewUISectionHeader(title: "Your playlists", action: "See all") {
+                    path.append(.library(.playlists))
+                }
+                NewUIHScroller {
+                    ForEach(playlistCards) { card in
+                        NavigationLink(value: card.route) {
+                            NewUIMediaCardView(card: card)
+                        }
+                        .buttonStyle(PressStyle(scale: 0.96))
+                    }
+                }
             }
-            shortcutTile(title: "Explore", subtitle: "Charts & moods", icon: "flame.fill", tint: Color(hex: 0xFB7185)) {
-                path.append(.explore)
+            if !artists.isEmpty {
+                NewUISectionHeader(title: "Artists", action: "See all") {
+                    path.append(.library(.artists))
+                }
+                NewUIHScroller {
+                    ForEach(artistCards) { card in
+                        NavigationLink(value: card.route) {
+                            NewUIMediaCardView(card: card)
+                        }
+                        .buttonStyle(PressStyle(scale: 0.96))
+                    }
+                }
+            }
+            if !hasActivity && catalogueShelves.isEmpty && quickPicks.isEmpty && recent.isEmpty {
+                NewUIMessageState(
+                    icon: "sparkles",
+                    title: "Your music, in one place",
+                    message: "Like songs, save albums and playlists. Your mixes and recommendations will show up here."
+                )
+            }
+        }
+    }
+
+    private var mixesGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+            spacing: 10
+        ) {
+            ForEach(mixTiles) { tile in
+                NavigationLink(value: tile.route) {
+                    mixTileView(tile)
+                }
+                .buttonStyle(PressStyle(scale: 0.97))
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.top, 10)
     }
 
-    private func shortcutTile(title: String, subtitle: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(tint.opacity(0.18))
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(tint)
+    private func mixTileView(_ tile: NewUIMixTile) -> some View {
+        HStack(spacing: 0) {
+            Group {
+                if let artwork = tile.artwork, !artwork.isEmpty {
+                    AsyncImageView(url: artwork)
+                } else {
+                    ZStack {
+                        LinearGradient(
+                            colors: [tile.fallbackTint.opacity(0.42), Mono.elevated],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        Image(systemName: tile.fallbackIcon)
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(tile.fallbackTint)
+                    }
                 }
-                .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .mono(.titleSmall)
-                        .foregroundStyle(Mono.text)
-                        .lineLimit(1)
+            }
+            .frame(width: 82, height: 82)
+            .clipped()
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tile.title)
+                    .mono(.titleMedium)
+                    .foregroundStyle(Mono.text)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let subtitle = tile.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .mono(.bodySmall)
                         .foregroundStyle(Mono.muted)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Mono.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Mono.line, lineWidth: 0.5))
+            Spacer(minLength: 0)
         }
-        .buttonStyle(PressStyle(scale: 0.97))
+        .frame(height: 82)
+        .background(Mono.raised)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Mono.line, lineWidth: 0.5))
     }
 
-    // MARK: - Content
+    private var lastAlbumCards: [NewUIMediaCard] {
+        albums.prefix(2).map {
+            NewUIMediaCard(kind: .album, id: $0.id, title: $0.title,
+                           subtitle: $0.songCount > 0 ? newUIPlural($0.songCount, "song") : nil,
+                           artwork: $0.thumbnailUrl)
+        }
+    }
+
+    private var lastPlaylistCards: [NewUIMediaCard] {
+        playlists.prefix(2).map {
+            NewUIMediaCard(kind: .playlist, id: $0.id, title: $0.name,
+                           subtitle: $0.remoteSongCount.map { newUIPlural($0, "song") },
+                           artwork: $0.thumbnailUrl)
+        }
+    }
+
+    private var mixTiles: [NewUIMixTile] {
+        var tiles: [NewUIMixTile] = []
+
+        tiles.append(NewUIMixTile(
+            id: "liked",
+            title: "Liked Songs",
+            subtitle: liked.isEmpty ? "Your favorites" : newUIPlural(liked.count, "song"),
+            artwork: liked.first?.thumbnailUrl,
+            fallbackIcon: "heart.fill",
+            fallbackTint: Color(hex: 0xFF4D6D),
+            route: .likedSongs
+        ))
+        tiles.append(NewUIMixTile(
+            id: "recent",
+            title: "Recently played",
+            subtitle: recent.isEmpty ? "Your history" : newUIPlural(recent.count, "song"),
+            artwork: recent.first?.thumbnailUrl,
+            fallbackIcon: "clock.fill",
+            fallbackTint: Color(hex: 0x34D399),
+            route: .history
+        ))
+
+        let albumTiles = lastAlbumCards.map { card in
+            NewUIMixTile(id: "album-\(card.id)", title: card.title, subtitle: "Album", artwork: card.artwork,
+                         fallbackIcon: "square.stack.fill", fallbackTint: Color(hex: 0xA78BFA), route: card.route)
+        }
+        let playlistTiles = lastPlaylistCards.map { card in
+            NewUIMixTile(id: "playlist-\(card.id)", title: card.title, subtitle: "Playlist", artwork: card.artwork,
+                         fallbackIcon: "music.note.list", fallbackTint: Color(hex: 0xA78BFA), route: card.route)
+        }
+        let libraryTiles = albumTiles + playlistTiles
+        for tile in libraryTiles.prefix(2) { tiles.append(tile) }
+        if tiles.count < 4 {
+            tiles.append(NewUIMixTile(
+                id: "playlists",
+                title: "Playlists",
+                subtitle: newUIPlural(playlists.count, "playlist"),
+                artwork: nil,
+                fallbackIcon: "music.note.list",
+                fallbackTint: Color(hex: 0xA78BFA),
+                route: .library(.playlists)
+            ))
+        }
+        if tiles.count < 4 {
+            tiles.append(NewUIMixTile(
+                id: "explore",
+                title: "Explore",
+                subtitle: "Charts & moods",
+                artwork: nil,
+                fallbackIcon: "flame.fill",
+                fallbackTint: Color(hex: 0xFB7185),
+                route: .explore
+            ))
+        }
+        tiles.append(NewUIMixTile(
+            id: "downloads",
+            title: "Downloads",
+            subtitle: "Offline",
+            artwork: nil,
+            fallbackIcon: "arrow.down.circle.fill",
+            fallbackTint: Color(hex: 0x38BDF8),
+            route: .downloads
+        ))
+        tiles.append(NewUIMixTile(
+            id: "radio",
+            title: "Radio",
+            subtitle: "Live stations",
+            artwork: nil,
+            fallbackIcon: "dot.radiowaves.left.and.right",
+            fallbackTint: Color(hex: 0xF59E0B),
+            route: .radio
+        ))
+        return Array(tiles.prefix(6))
+    }
+
+    private var albumCards: [NewUIMediaCard] {
+        albums.map {
+            NewUIMediaCard(kind: .album, id: $0.id, title: $0.title,
+                           subtitle: $0.songCount > 0 ? newUIPlural($0.songCount, "song") : nil,
+                           artwork: $0.thumbnailUrl)
+        }
+    }
+
+    private var playlistCards: [NewUIMediaCard] {
+        playlists.map {
+            NewUIMediaCard(kind: .playlist, id: $0.id, title: $0.name,
+                           subtitle: $0.remoteSongCount.map { newUIPlural($0, "song") },
+                           artwork: $0.thumbnailUrl)
+        }
+    }
+
+    private var artistCards: [NewUIMediaCard] {
+        artists.map {
+            NewUIMediaCard(kind: .artist, id: $0.id, title: $0.name, subtitle: "Artist", artwork: $0.thumbnailUrl)
+        }
+    }
 
     @ViewBuilder private var catalogueContent: some View {
         ForEach(catalogueShelves) { shelf in
@@ -164,7 +411,7 @@ struct NewUIHomeView: View {
             if !shelf.songs.isEmpty {
                 NewUISectionHeader(title: shelf.cards.isEmpty ? shelf.title : "\(shelf.title) · songs")
                 ForEach(Array(shelf.songs.prefix(5).enumerated()), id: \.element.videoId) { index, song in
-                    NewUITrackRow(song: song, index: index, onTap: {
+                    NewUISongRow(song: song, onTap: {
                         NewUIData.play(shelf.songs, index: index, context: "Home \(shelf.title)")
                     })
                 }
@@ -172,97 +419,88 @@ struct NewUIHomeView: View {
         }
     }
 
-    @ViewBuilder private var localContent: some View {
-        if !quickPicks.isEmpty {
-            NewUISectionHeader(title: "Quick picks", action: "Shuffle", onAction: {
-                NewUIData.playShuffled(liked, context: "Home quick picks")
-            })
-            ForEach(Array(quickPicks.enumerated()), id: \.element.videoId) { index, song in
-                NewUITrackRow(song: song, index: index, onTap: {
-                    NewUIData.play(quickPicks, index: index, context: "Home quick picks")
-                })
-            }
-        }
+    // MARK: - Explore tab content
 
-        if !recent.isEmpty {
-            NewUISectionHeader(title: "Recently played", action: "History") { path.append(.history) }
-            ForEach(Array(recent.prefix(8).enumerated()), id: \.element.videoId) { index, song in
-                NewUITrackRow(song: song, index: nil, onTap: {
-                    NewUIData.play(recent, index: index, context: "Home recently played")
-                })
+    @ViewBuilder private var exploreTabContent: some View {
+        if exploreLoading && exploreShelves.isEmpty {
+            NewUILoadingState()
+        } else {
+            if let exploreNote {
+                Text(exploreNote)
+                    .mono(.bodySmall)
+                    .foregroundStyle(Mono.muted)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
             }
-        }
-
-        if !playlists.isEmpty {
-            NewUISectionHeader(title: "Playlists", action: "See all") { path.append(.library(.playlists)) }
-            let cards = playlists.map {
-                NewUIMediaCard(kind: .playlist, id: $0.id, title: $0.name,
-                               subtitle: $0.remoteSongCount.map { newUIPlural($0, "song") }, artwork: $0.thumbnailUrl)
-            }
-            NewUIHScroller {
-                ForEach(cards) { card in
-                    NavigationLink(value: card.route) {
-                        NewUIMediaCardView(card: card)
+            if exploreShelves.isEmpty {
+                NewUIMessageState(
+                    icon: "flame",
+                    title: "Nothing to explore yet",
+                    message: "Play or like a few songs and local discovery will show up here."
+                )
+            } else {
+                ForEach(exploreShelves) { shelf in
+                    if !shelf.cards.isEmpty {
+                        NewUISectionHeader(title: shelf.title)
+                        NewUIHScroller {
+                            ForEach(shelf.cards) { card in
+                                NavigationLink(value: card.route) {
+                                    NewUIMediaCardView(card: card, width: 166)
+                                }
+                                .buttonStyle(PressStyle(scale: 0.96))
+                            }
+                        }
                     }
-                    .buttonStyle(PressStyle(scale: 0.96))
-                }
-            }
-        }
-
-        if !albums.isEmpty {
-            NewUISectionHeader(title: "Albums", action: "See all") { path.append(.library(.albums)) }
-            let cards = albums.map {
-                NewUIMediaCard(kind: .album, id: $0.id, title: $0.title,
-                               subtitle: $0.songCount > 0 ? newUIPlural($0.songCount, "song") : nil, artwork: $0.thumbnailUrl)
-            }
-            NewUIHScroller {
-                ForEach(cards) { card in
-                    NavigationLink(value: card.route) {
-                        NewUIMediaCardView(card: card)
+                    if !shelf.songs.isEmpty {
+                        NewUISectionHeader(title: shelf.cards.isEmpty ? shelf.title : "\(shelf.title) · songs")
+                        ForEach(Array(shelf.songs.prefix(6).enumerated()), id: \.element.videoId) { index, song in
+                            NewUISongRow(song: song, onTap: {
+                                NewUIData.play(shelf.songs, index: index, context: "Home explore \(shelf.title)")
+                            })
+                        }
                     }
-                    .buttonStyle(PressStyle(scale: 0.96))
-                }
-            }
-        }
-
-        if !artists.isEmpty {
-            NewUISectionHeader(title: "Artists", action: "See all") { path.append(.library(.artists)) }
-            let cards = artists.map {
-                NewUIMediaCard(kind: .artist, id: $0.id, title: $0.name, subtitle: "Artist", artwork: $0.thumbnailUrl)
-            }
-            NewUIHScroller {
-                ForEach(cards) { card in
-                    NavigationLink(value: card.route) {
-                        NewUIMediaCardView(card: card)
-                    }
-                    .buttonStyle(PressStyle(scale: 0.96))
                 }
             }
         }
     }
 
-    private var welcome: some View {
-        VStack(spacing: 0) {
-            NewUIArtwork(url: nil, size: 88, radius: 24)
-                .overlay(Image(systemName: "sparkles").font(.system(size: 30)).foregroundStyle(accent))
-            Text("Your music, in one place")
-                .mono(.headlineSmall)
-                .foregroundStyle(Mono.text)
-                .padding(.top, 18)
-            Text("Like songs, save albums and play them offline. Your library will show up here.")
-                .mono(.bodyMedium)
-                .foregroundStyle(Mono.muted)
-                .multilineTextAlignment(.center)
-                .padding(.top, 6)
+    // MARK: - Editor's picks
+
+    private var editorsPicksTabContent: some View {
+        NewUIMessageState(
+            icon: "sparkles",
+            title: "Editor's picks",
+            message: deezerSession == nil
+                ? "Editor's picks need the music catalogue, which is not available right now."
+                : "No editorial picks are available from the catalogue right now."
+        )
+    }
+
+    // MARK: - Podcasts tab content
+
+    @ViewBuilder private var podcastsTabContent: some View {
+        if podcastsLoading && podcastCards.isEmpty {
+            NewUILoadingState()
+        } else if podcastCards.isEmpty {
+            NewUIMessageState(
+                icon: "mic",
+                title: "No podcasts found",
+                message: "The podcast directory didn't return any shows. Pull to refresh or try again later.",
+                actionTitle: "Open Podcasts"
+            ) {
+                path.append(.podcasts)
+            }
+        } else {
+            NewUISectionHeader(title: "Top shows", action: "See all") {
+                path.append(.podcasts)
+            }
+            NewUIMediaGrid(cards: podcastCards)
         }
-        .padding(.horizontal, 32)
-        .padding(.vertical, 32)
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Loading
 
-    private func load() async {
+    private func loadLocal() async {
         async let likedTask = NewUIData.likedSongs()
         async let recentTask = NewUIData.recentSongs()
         async let albumsTask = DatabaseService.shared.fetchAlbums(limit: 12)
@@ -276,15 +514,43 @@ struct NewUIHomeView: View {
         let loadedPlaylists = (try? await playlistsTask) ?? []
 
         liked = loadedLiked
-        quickPicks = Array(loadedLiked.shuffled().prefix(10))
+        let pickSource = loadedLiked.isEmpty ? loadedRecent : loadedLiked
+        quickPicks = Array(pickSource.prefix(10))
         recent = loadedRecent
         albums = loadedAlbums
         artists = loadedArtists
         playlists = loadedPlaylists
         isLoading = false
+    }
 
+    private func load() async {
+        await loadLocal()
         if let deezerSession {
             await loadCatalogue(deezerSession)
+        }
+    }
+
+    private func loadCategory(_ category: NewUIHomeCategory, force: Bool = false) async {
+        switch category {
+        case .explore:
+            if exploreLoaded && !force { return }
+            exploreLoading = true
+            let result = await NewUIData.exploreShelves(session: deezerSession)
+            guard !Task.isCancelled, selectedCategory == .explore else { return }
+            exploreShelves = result.shelves
+            exploreNote = result.note
+            exploreLoaded = true
+            exploreLoading = false
+        case .podcasts:
+            if podcastsLoaded && !force { return }
+            podcastsLoading = true
+            let loaded = await NewUIData.podcastCards(limit: 12)
+            guard !Task.isCancelled, selectedCategory == .podcasts else { return }
+            podcastCards = loaded
+            podcastsLoaded = true
+            podcastsLoading = false
+        default:
+            break
         }
     }
 
@@ -309,7 +575,7 @@ struct NewUIHomeView: View {
     }
 }
 
- struct NewUIHScroller<Content: View>: View {
+struct NewUIHScroller<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {

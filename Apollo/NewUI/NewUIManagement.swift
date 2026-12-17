@@ -132,7 +132,7 @@ struct NewUIDownloadsView: View {
                         )
                     }
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)
@@ -325,7 +325,7 @@ struct NewUIPlaylistImportView: View {
                         .padding(.horizontal, 20)
                         .padding(.top, 16)
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)

@@ -28,15 +28,19 @@ struct NewUIDestinationView: View {
             NewUIExploreView(session: session)
         case .playlistImport:
             NewUIPlaylistImportView()
+        case .podcasts:
+            NewUIPodcastsView()
+        case .podcastShow(let id):
+            NewUIPodcastShowView(browseId: id)
         }
     }
 }
 
-private struct NewUIDetailHeader: View {
+struct NewUIDetailHeader: View {
     let artwork: String?
     let title: String
     let subtitle: String
-    var meta: String?
+    var meta: String? = nil
     var circle = false
 
     var body: some View {
@@ -137,7 +141,7 @@ struct NewUIAlbumDetailView: View {
                 } else {
                     NewUIMessageState(icon: "square.stack", title: "Album unavailable", message: "Couldn't load this album.")
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)
@@ -210,7 +214,7 @@ struct NewUIArtistDetailView: View {
                 } else {
                     NewUIMessageState(icon: "person.2", title: "Artist unavailable", message: "Couldn't load this artist.")
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)
@@ -309,7 +313,7 @@ struct NewUIPlaylistDetailView: View {
                 } else {
                     NewUIMessageState(icon: "music.note.list", title: "Playlist unavailable", message: "Couldn't load this playlist.")
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)

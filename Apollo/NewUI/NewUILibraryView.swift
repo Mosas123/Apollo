@@ -42,7 +42,7 @@ struct NewUILibraryView: View {
                         case .playlists: playlistsContent
                         }
                     }
-                    Color.clear.frame(height: 32)
+                    Color.clear.frame(height: 112)
                 }
             }
             .scrollIndicators(.hidden)
@@ -400,7 +400,7 @@ struct NewUILibraryFilterView: View {
                         playlistsList
                     }
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)
@@ -506,7 +506,7 @@ struct NewUILikedSongsView: View {
                         })
                     }
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)

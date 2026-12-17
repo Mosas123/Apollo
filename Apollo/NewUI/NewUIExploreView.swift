@@ -43,7 +43,7 @@ struct NewUIExploreView: View {
                         }
                     }
                 }
-                Color.clear.frame(height: 32)
+                Color.clear.frame(height: 112)
             }
         }
         .scrollIndicators(.hidden)
@@ -70,98 +70,19 @@ struct NewUIExploreView: View {
         if !shelf.songs.isEmpty {
             NewUISectionHeader(title: shelf.cards.isEmpty ? shelf.title : "\(shelf.title) · songs")
             ForEach(Array(shelf.songs.prefix(8).enumerated()), id: \.element.videoId) { index, song in
-                NewUITrackRow(
-                    song: song,
-                    index: index,
-                    isCurrent: nowPlaying.videoId == song.videoId,
-                    isPlaying: nowPlaying.isPlaying,
-                    onTap: { NewUIData.play(shelf.songs, index: index, context: "Explore \(shelf.title)") }
-                )
+                NewUISongRow(song: song, onTap: {
+                    NewUIData.play(shelf.songs, index: index, context: "Explore \(shelf.title)")
+                })
             }
         }
     }
 
     private func load() async {
         isLoading = shelves.isEmpty
-        note = nil
-        errorMessage = nil
-        var loaded: [NewUICatalogShelf] = []
-        var seenIds = Set<String>()
-
-        if let session {
-            let viewModel = ExploreViewModel(
-                deezerDiscovery: DeezerProgressiveDiscovery(client: session.client)
-            )
-            await viewModel.refresh()
-            guard !Task.isCancelled else { return }
-            switch viewModel.phase {
-            case .loaded, .empty:
-                for section in viewModel.sections {
-                    if case .moods = section.kind { continue }
-                    let shelf = NewUIData.shelf(title: section.title, items: section.items)
-                    guard !shelf.cards.isEmpty || !shelf.songs.isEmpty else { continue }
-                    if seenIds.insert(shelf.id).inserted { loaded.append(shelf) }
-                }
-            default:
-                break
-            }
-        }
-
-        if loaded.isEmpty {
-            if let session {
-                note = "Catalogue unavailable · showing local discovery"
-            } else {
-                note = "Showing local discovery"
-            }
-            loaded = await localDiscoverySections()
-        }
-
+        let result = await NewUIData.exploreShelves(session: session)
         guard !Task.isCancelled else { return }
-        shelves = loaded
+        note = result.note
+        shelves = result.shelves
         isLoading = false
-    }
-
-    private func localDiscoverySections() async -> [NewUICatalogShelf] {
-        var result: [NewUICatalogShelf] = []
-
-        let liked = await NewUIData.likedSongs()
-        if !liked.isEmpty {
-            result.append(NewUICatalogShelf(
-                id: "made-for-you",
-                title: "Made for you",
-                songs: Array(liked.shuffled().prefix(12)),
-                cards: []
-            ))
-        }
-
-        let artists = await LocalDiscoveryService.artists(limit: 12)
-        if !artists.isEmpty {
-            let cards = artists.map {
-                NewUIMediaCard(kind: .artist, id: $0.browseId, title: $0.name, subtitle: "Artist", artwork: $0.thumbnailUrl)
-            }
-            result.append(NewUICatalogShelf(id: "artists-for-you", title: "Artists for you", songs: [], cards: cards))
-        }
-
-        let albums = (try? await DatabaseService.shared.fetchAlbums(limit: 12)) ?? []
-        if !albums.isEmpty {
-            let cards = albums.map {
-                NewUIMediaCard(kind: .album, id: $0.id, title: $0.title,
-                               subtitle: $0.songCount > 0 ? newUIPlural($0.songCount, "song") : nil,
-                               artwork: $0.thumbnailUrl)
-            }
-            result.append(NewUICatalogShelf(id: "albums", title: "Your albums", songs: [], cards: cards))
-        }
-
-        let playlists = (try? await DatabaseService.shared.fetchPlaylists(limit: 12)) ?? []
-        if !playlists.isEmpty {
-            let cards = playlists.map {
-                NewUIMediaCard(kind: .playlist, id: $0.id, title: $0.name,
-                               subtitle: $0.remoteSongCount.map { newUIPlural($0, "song") },
-                               artwork: $0.thumbnailUrl)
-            }
-            result.append(NewUICatalogShelf(id: "playlists", title: "Your playlists", songs: [], cards: cards))
-        }
-
-        return result
     }
 }

@@ -7,7 +7,7 @@ struct NewUISearchView: View {
     @State private var query = ""
     @State private var submittedQuery = ""
     @State private var bundle = NewUISearchBundle()
-    @State private var recentSongs: [SongItem] = []
+    @State private var recentSearches: [String] = []
     @State private var isSearching = false
     @State private var statusNote: String?
     @State private var errorText: String?
@@ -17,6 +17,13 @@ struct NewUISearchView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    Text("Search")
+                        .mono(.headlineLarge)
+                        .foregroundStyle(Mono.text)
+                        .padding(.leading, 20)
+                        .padding(.trailing, 20)
+                        .padding(.top, 14)
+                        .padding(.bottom, 10)
                     searchField
                     if let statusNote, !submittedQuery.isEmpty {
                         Text(statusNote)
@@ -33,7 +40,7 @@ struct NewUISearchView: View {
                             .padding(.top, 10)
                     }
                     content
-                    Color.clear.frame(height: 32)
+                    Color.clear.frame(height: 112)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -44,7 +51,7 @@ struct NewUISearchView: View {
                 NewUIDestinationView(route: route, session: deezerSession)
             }
             .task {
-                recentSongs = await NewUIData.recentSongs()
+                recentSearches = NewUIData.recentSearches()
             }
         }
     }
@@ -59,7 +66,7 @@ struct NewUISearchView: View {
             TextField(
                 "",
                 text: $query,
-                prompt: Text("Songs, albums, artists").foregroundStyle(Mono.faint)
+                prompt: Text("Artists, songs or albums").foregroundStyle(Mono.faint)
             )
             .mono(.bodyLarge)
             .foregroundStyle(Mono.text)
@@ -71,19 +78,13 @@ struct NewUISearchView: View {
             .onSubmit { submit() }
             .onChange(of: query) { _, newValue in
                 if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    submittedQuery = ""
-                    bundle = NewUISearchBundle()
-                    statusNote = nil
-                    errorText = nil
+                    resetSearch()
                 }
             }
             if !query.isEmpty {
                 Button {
                     query = ""
-                    submittedQuery = ""
-                    bundle = NewUISearchBundle()
-                    statusNote = nil
-                    errorText = nil
+                    resetSearch()
                     focused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -95,11 +96,10 @@ struct NewUISearchView: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 46)
-        .background(Mono.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Mono.line, lineWidth: 0.5))
+        .frame(height: 48)
+        .background(Mono.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Mono.line, lineWidth: 0.5))
         .padding(.horizontal, 16)
-        .padding(.top, 12)
         .padding(.bottom, 4)
     }
 
@@ -123,43 +123,119 @@ struct NewUISearchView: View {
 
     private var idleContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            NewUISectionHeader(title: "Search your library")
-            if recentSongs.isEmpty {
-                NewUIMessageState(
-                    icon: "music.note",
-                    title: "Find something to play",
-                    message: "Search by song, album or artist. Your local library is searched first."
-                )
-            } else {
-                Text("Recently played")
-                    .mono(.labelSmall)
-                    .foregroundStyle(Mono.faint)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 6)
-                ForEach(Array(recentSongs.prefix(10).enumerated()), id: \.element.videoId) { index, song in
-                    NewUITrackRow(song: song, index: nil, onTap: {
-                        NewUIData.play(recentSongs, index: index, context: "Search recently played")
-                    })
+            podcastsCard
+            if !recentSearches.isEmpty {
+                HStack {
+                    Text("Recent searches")
+                        .mono(.titleMedium)
+                        .foregroundStyle(Mono.text)
+                    Spacer()
+                    Button("Clear") {
+                        NewUIData.clearSearchHistory()
+                        recentSearches = []
+                    }
+                    .mono(.bodyMedium)
+                    .foregroundStyle(Mono.muted)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 24)
+                .padding(.bottom, 8)
+
+                ForEach(recentSearches, id: \.self) { term in
+                    recentRow(term)
                 }
             }
         }
+    }
+
+    private var podcastsCard: some View {
+        NavigationLink(value: NewUIRoute.podcasts) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Mono.elevated)
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Mono.text)
+                }
+                .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Podcasts")
+                        .mono(.titleMedium)
+                        .foregroundStyle(Mono.text)
+                    Text("Top shows, genres and episodes")
+                        .mono(.bodySmall)
+                        .foregroundStyle(Mono.muted)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Mono.faint)
+            }
+            .padding(12)
+            .background(Mono.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Mono.line, lineWidth: 0.5))
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+        }
+        .buttonStyle(PressStyle(scale: 0.985))
+    }
+
+    private func recentRow(_ term: String) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                startSearch(term)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Mono.muted)
+                        .frame(width: 22)
+                    Text(term)
+                        .mono(.bodyLarge)
+                        .foregroundStyle(Mono.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                NewUIData.removeSearch(term)
+                recentSearches = NewUIData.recentSearches()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Mono.faint)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(term) from recent searches")
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .frame(height: 52)
     }
 
     @ViewBuilder private var resultsContent: some View {
         if !bundle.songs.isEmpty {
             NewUISectionHeader(title: "Songs")
             ForEach(Array(bundle.songs.enumerated()), id: \.element.videoId) { index, song in
-                NewUITrackRow(song: song, index: nil, onTap: {
-                    NewUIData.play(bundle.songs, index: index, context: "Search songs")
-                })
+                NewUISongRow(
+                    song: song,
+                    isPlaying: false,
+                    onTap: { NewUIData.play(bundle.songs, index: index, context: "Search songs") }
+                )
             }
         }
         if !bundle.externalSongs.isEmpty {
             NewUISectionHeader(title: "From add-ons & open catalogues")
             ForEach(Array(bundle.externalSongs.enumerated()), id: \.element.videoId) { index, song in
-                NewUITrackRow(song: song, index: nil, onTap: {
-                    NewUIData.play(bundle.externalSongs, index: index, context: "Search external")
-                })
+                NewUISongRow(
+                    song: song,
+                    onTap: { NewUIData.play(bundle.externalSongs, index: index, context: "Search external") }
+                )
             }
         }
         if !bundle.albums.isEmpty {
@@ -189,11 +265,26 @@ struct NewUISearchView: View {
 
     // MARK: - Search execution
 
+    private func resetSearch() {
+        submittedQuery = ""
+        bundle = NewUISearchBundle()
+        statusNote = nil
+        errorText = nil
+        isSearching = false
+    }
+
     private func submit() {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        startSearch(query)
+    }
+
+    private func startSearch(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        query = text
         focused = false
         submittedQuery = text
+        NewUIData.recordSearch(text)
+        recentSearches = NewUIData.recentSearches()
         Task { await runSearch(text) }
     }
 
