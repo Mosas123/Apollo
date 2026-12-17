@@ -14,6 +14,16 @@ struct MusicBrainzRecording: Identifiable, Hashable, Sendable {
     var creditedArtistIDs: [UUID]? = nil
 }
 
+/// Strict raw lookup evidence, separate from legacy title/artist-ranked recordings.
+/// The query ISRC is never inserted into the returned code list.
+struct MusicBrainzIdentityRecording: Sendable {
+    let id: UUID
+    let title: String
+    let artistIDs: [UUID]
+    let isrcs: [String]
+    let durationMS: Int?
+}
+
 enum MusicBrainzError: Error, Sendable {
     case invalidResponse
     case http(Int)
@@ -544,14 +554,8 @@ extension MusicBrainzClient {
         // selected as the canonical edition. For artist identity, require every
         // linked release to independently support the same exact recording witness.
         guard (1...2).contains(releaseLinks.count) else { return .unknown }
-        guard let rawRecording = try await identityRequest("isrc/\(code)",
-                items: [.init(name: "inc", value: "artist-credits+isrcs")]) else { return .unknown }
-        let rows = try JSONDecoder().decode(Response.self, from: rawRecording).recordings
-        #if METADATA_IDENTITY_LIVE_PACING
-        print("M1_PACE_ISRC_ROWS code=\(code) count=\(rows.count)")
-        #endif
-        // Stronger than general audio matching: require a singleton ISRC result.
-        guard rows.count == 1, let row = rows.first,
+        // Reuse the same exact, unfiltered singleton transport as M3.
+        guard let row = try await identityRecordingRow(code: code),
               let recordingID = UUID(uuidString: row.id),
               let recordingArtists = Self.creditIDs(row.artistCredit), recordingArtists.count == 1,
               let duration = row.length, duration > 0,
@@ -578,6 +582,47 @@ extension MusicBrainzClient {
             else { return .unknown }
         }
         return .verified(recordingArtists[0])
+    }
+
+    /// No filtering into a singleton; this lookup returns a list, not a ranked search.
+    private func identityRecordingRow(code: String) async throws -> Response.Recording? {
+        guard let data = try await identityRequest("isrc/\(code)",
+            items: [.init(name: "inc", value: "artist-credits+isrcs")]) else { return nil }
+        let payload = try JSONDecoder().decode(IdentityRecordingResponse.self, from: data)
+        #if METADATA_IDENTITY_LIVE_PACING
+        print("M1_PACE_ISRC_ROWS code=\(code) count=\(payload.recordings.count)")
+        #endif
+        guard payload.offset.map({ $0 == 0 }) ?? true,
+              payload.count.map({ $0 == payload.recordings.count }) ?? true,
+              payload.recordingCount.map({ $0 == payload.recordings.count }) ?? true,
+              payload.recordings.count == 1 else { return nil }
+        return payload.recordings.first
+    }
+
+    /// Scoped evidence for metadata identity only. No title search, retry,
+    /// legacy cache read/write, or inferred ISRC/credit. One network request.
+    func exactIdentityRecording(isrc: String) async throws -> MusicBrainzIdentityRecording? {
+        try Task.checkCancellation()
+        guard let code = TextMatch.cataloguePlaybackISRC(isrc),
+              let row = try await identityRecordingRow(code: code),
+              let id = UUID(uuidString: row.id),
+              !TextMatch.normalize(row.title).isEmpty,
+              let ids = Self.creditIDs(row.artistCredit), Set(ids).count == ids.count,
+              let codes = row.isrcs,
+              codes.contains(where: { TextMatch.cataloguePlaybackISRC($0) == code }),
+              let duration = row.length, duration > 0 else { return nil }
+        return .init(id: id, title: row.title, artistIDs: ids, isrcs: codes, durationMS: duration)
+    }
+
+    private struct IdentityRecordingResponse: Decodable {
+        let recordings: [Response.Recording]
+        let count: Int?
+        let offset: Int?
+        let recordingCount: Int?
+        enum CodingKeys: String, CodingKey {
+            case recordings, count, offset
+            case recordingCount = "recording-count"
+        }
     }
 
     func identityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
@@ -631,7 +676,8 @@ extension MusicBrainzClient {
         }
         #endif
         if http.statusCode == 404 { return nil }
-        guard (200..<300).contains(http.statusCode) else { throw MusicBrainzError.http(http.statusCode) }
+        // Partial/no-content success is not a complete identity response.
+        guard http.statusCode == 200 else { throw MusicBrainzError.http(http.statusCode) }
         return data
     }
 

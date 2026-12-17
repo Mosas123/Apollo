@@ -17,13 +17,7 @@ enum CatalogRecordingIdentityPolicy {
 
     /// Exact provider response, NOT a name-search or cached best-match result.
     /// Raw ISRCs must be supplied by the response, never synthesized from query.
-    struct Witness: Sendable {
-        let id: UUID
-        let title: String
-        let artistIDs: [UUID]
-        let isrcs: [String]
-        let durationMS: Int?
-    }
+    typealias Witness = MusicBrainzIdentityRecording
 
     enum Decision: Equatable, Sendable {
         case verified(UUID)
@@ -42,32 +36,51 @@ enum CatalogRecordingIdentityPolicy {
         return ids
     }
 
-    static func identify(_ left: NativeRecording, _ right: NativeRecording,
-                         artists: [ArtistEvidence], witnesses: [Witness], complete: Bool) -> Decision {
-        guard complete, left.trackID > 0, right.trackID > 0,
+    enum Preparation: Sendable {
+        case ready(code: String, credits: [UUID])
+        case stop(Decision)
+    }
+
+    /// Evaluate native conflict/unknown before spending a provider request.
+    static func prepare(_ left: NativeRecording, _ right: NativeRecording,
+                        artists: [ArtistEvidence]) -> Preparation {
+        guard left.trackID > 0, right.trackID > 0,
               left.albumID > 0, right.albumID > 0,
               !left.artistIDs.isEmpty, !right.artistIDs.isEmpty,
               left.artistIDs.allSatisfy({ $0 > 0 }), right.artistIDs.allSatisfy({ $0 > 0 }),
               Set(left.artistIDs).count == left.artistIDs.count,
-              Set(right.artistIDs).count == right.artistIDs.count else { return .unknown }
+              Set(right.artistIDs).count == right.artistIDs.count else { return .stop(.unknown) }
         guard let a = TextMatch.cataloguePlaybackISRC(left.isrc),
-              let b = TextMatch.cataloguePlaybackISRC(right.isrc) else { return .unknown }
-        guard a == b else { return .unknown } // conflicting codes not reconciled here
+              let b = TextMatch.cataloguePlaybackISRC(right.isrc) else { return .stop(.unknown) }
+        guard a == b else { return .stop(.unknown) } // conflicting codes not reconciled here
         guard let le = left.explicit, let re = right.explicit,
               let ld = left.durationMS, ld > 0, let rd = right.durationMS, rd > 0
-        else { return .unknown }
-        guard !TextMatch.normalize(left.title).isEmpty, !TextMatch.normalize(right.title).isEmpty else { return .unknown }
+        else { return .stop(.unknown) }
+        guard !TextMatch.normalize(left.title).isEmpty, !TextMatch.normalize(right.title).isEmpty else { return .stop(.unknown) }
         guard le == re, MusicVersionPolicy.isCompatible(candidateTitle: left.title, requestedExplicit: le),
               MusicVersionPolicy.isCompatible(candidateTitle: right.title, requestedExplicit: re),
               TextMatch.versionsCompatible(left.title, right.title),
               TextMatch.recordingsMatch(left.title, right.title),
               TextMatch.normalize(left.title) == TextMatch.normalize(right.title),
-              abs(ld - rd) <= 3000 else { return .conflict }
+              abs(ld - rd) <= 3000 else { return .stop(.conflict) }
         // Missing credits cannot be made complete from a joined display name.
-        guard let lc = verifiedCredits(left, artists), let rc = verifiedCredits(right, artists) else { return .unknown }
+        guard let lc = verifiedCredits(left, artists), let rc = verifiedCredits(right, artists) else { return .stop(.unknown) }
         // A missing collaborator is unknown, not a verified subset match.
-        guard lc.count == rc.count else { return .unknown }
-        guard lc.first == rc.first, Set(lc) == Set(rc) else { return .conflict }
+        guard lc.count == rc.count else { return .stop(.unknown) }
+        guard lc.first == rc.first, Set(lc) == Set(rc) else { return .stop(.conflict) }
+        return .ready(code: a, credits: lc)
+    }
+
+    static func identify(_ left: NativeRecording, _ right: NativeRecording,
+                         artists: [ArtistEvidence], witnesses: [Witness], complete: Bool) -> Decision {
+        guard complete else { return .unknown }
+        let preparation = prepare(left, right, artists: artists)
+        let a: String, lc: [UUID]
+        switch preparation {
+        case .stop(let decision): return decision
+        case .ready(let code, let credits): a = code; lc = credits
+        }
+        guard let le = left.explicit, let ld = left.durationMS, let rd = right.durationMS else { return .unknown }
         // Do not filter multiple responses into a synthetic singleton.
         guard witnesses.count == 1, let row = witnesses.first,
               row.isrcs.contains(where: { TextMatch.cataloguePlaybackISRC($0) == a }),
@@ -119,5 +132,25 @@ extension DeezerRecordingEvidence {
         let duration: Int? = durationSeconds.flatMap { $0 > 0 && $0 <= Int.max / 1000 ? $0 * 1000 : nil }
         return .init(trackID: trackID, albumID: albumID, artistIDs: ids, title: matchingTitle,
                      isrc: isrc, durationMS: duration, explicit: explicit)
+    }
+}
+
+extension MusicBrainzClient {
+    /// M3 orchestration over already loaded exact native selections.
+    /// Artist evidence must already be scoped/verified; no additional calls
+    /// to Deezer, artist search, release search, audio or playback.
+    func recordingIdentity(_ left: CatalogRecordingIdentityPolicy.NativeRecording,
+                           _ right: CatalogRecordingIdentityPolicy.NativeRecording,
+                           artists: [CatalogRecordingIdentityPolicy.ArtistEvidence]) async throws
+        -> CatalogRecordingIdentityPolicy.Decision {
+        typealias P = CatalogRecordingIdentityPolicy
+        try Task.checkCancellation()
+        switch P.prepare(left, right, artists: artists) {
+        case .stop(let decision): return decision
+        case .ready(let code, _):
+            guard let witness = try await exactIdentityRecording(isrc: code) else { return .unknown }
+            try Task.checkCancellation()
+            return P.identify(left, right, artists: artists, witnesses: [witness], complete: true)
+        }
     }
 }

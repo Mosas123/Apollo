@@ -67,6 +67,7 @@ jobs:
             scripts/metadata-identity/ReleaseAssemblyLab.swift \
             scripts/metadata-identity/AppleReleaseLab.swift \
             scripts/metadata-identity/RecordingIdentityLab.swift \
+            scripts/metadata-identity/RecordingAssemblyLab.swift \
             scripts/metadata-identity/DeezerArtistIdentityLab.swift \
             -o "$RUNNER_TEMP/deezer-artist-identity"
       - name: Run native Deezer projection lab
