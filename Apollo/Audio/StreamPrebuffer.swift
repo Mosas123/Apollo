@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Rolling background pre-buffer for the next upcoming audio stream.
 /// Downloads only complete audio files into `Caches/StreamPrebuffer` (capped at
@@ -20,7 +21,7 @@ actor StreamPrebuffer {
 
     private let cacheDirectory: URL?
     private var entries: [String: Entry] = [:]
-    private var inflight: [String: (sourceURL: String, task: Task<Void, Never>)] = [:]
+    private var inflight: [String: (sourceURL: String, token: UUID, task: Task<Void, Never>)] = [:]
     private var currentTaskVideoId: String?
 
     private init() {
@@ -33,6 +34,13 @@ actor StreamPrebuffer {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
+    }
+
+    /// Separate canonical staging files by exact carrier, not just selection ID.
+    nonisolated static func canonicalCacheID(videoId: String, sourceURL: String) -> String {
+        let digest = SHA256.hash(data:Data(sourceURL.utf8))
+        let fingerprint = digest.map { String(format:"%02x",Int($0)) }.joined()
+        return videoId + "_carrier_" + fingerprint
     }
 
     /// Returns a verified local `file://` URL when the exact `expectedSourceURL`
@@ -107,6 +115,15 @@ actor StreamPrebuffer {
         return localURL(for: videoId, expectedSourceURL: result.streamUrl)
     }
 
+    func invalidateCanonicalStaging(videoId: String, sourceURL: String) {
+        let key = Self.canonicalCacheID(videoId:videoId,sourceURL:sourceURL)
+        cancelInflight(videoId:key,sourceURL:sourceURL)
+        if let entry = entries[key], entry.sourceURL == sourceURL {
+            entries.removeValue(forKey:key)
+            try? FileManager.default.removeItem(at:entry.localURL)
+        }
+    }
+
     private func enqueueWarm(
         videoId: String,
         result: PlaybackResult,
@@ -150,13 +167,15 @@ actor StreamPrebuffer {
 
         let ext = Self.preferredExtension(for: mime, remoteURL: remoteURL)
         let destination = dir.appendingPathComponent("\(Self.safeFilename(videoId)).\(ext)")
+        let token = UUID()
+        let attemptFile = dir.appendingPathComponent("\(token.uuidString).\(ext)")
         let sourceURL = result.streamUrl
         let clientName = result.clientName
 
         let task = Task.detached(priority: .utility) { [weak self] in
             let outcome = await Self.downloadAudio(
                 from: remoteURL,
-                to: destination
+                to: attemptFile
             )
             if let outcome, !Task.isCancelled {
                 await self?.store(
@@ -167,13 +186,15 @@ actor StreamPrebuffer {
                         clientName: clientName,
                         lastTouched: ProcessInfo.processInfo.systemUptime
                     ),
+                    attemptFile: attemptFile, token: token,
                     bytes: outcome.bytes,
                     elapsedMs: outcome.elapsedMs
                 )
             }
-            await self?.clearInflight(videoId: videoId, sourceURL: sourceURL)
+            try? FileManager.default.removeItem(at: attemptFile)
+            await self?.clearInflight(videoId: videoId, token: token)
         }
-        inflight[videoId] = (sourceURL, task)
+        inflight[videoId] = (sourceURL, token, task)
         return task
     }
 
@@ -213,16 +234,23 @@ actor StreamPrebuffer {
         }
     }
 
-    private func clearInflight(videoId: String, sourceURL: String) {
-        if inflight[videoId]?.sourceURL == sourceURL {
-            inflight.removeValue(forKey: videoId)
-        }
+    private func clearInflight(videoId: String, token: UUID) {
+        guard inflight[videoId]?.token == token else { return }
+        inflight.removeValue(forKey: videoId)
         if currentTaskVideoId == videoId {
             currentTaskVideoId = nil
         }
     }
 
-    private func store(videoId: String, entry: Entry, bytes: Int64, elapsedMs: Int) {
+    private func store(videoId: String, entry: Entry, attemptFile: URL, token: UUID, bytes: Int64, elapsedMs: Int) {
+        guard inflight[videoId]?.token == token else { return }
+        do {
+            if FileManager.default.fileExists(atPath:entry.localURL.path) {
+                _ = try FileManager.default.replaceItemAt(entry.localURL,withItemAt:attemptFile)
+            } else {
+                try FileManager.default.moveItem(at:attemptFile,to:entry.localURL)
+            }
+        } catch { return }
         entries[videoId] = entry
         evictIfNeeded(keeping: videoId)
         Log.perf.info(

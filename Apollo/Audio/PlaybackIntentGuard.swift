@@ -475,3 +475,29 @@ struct CatalogueWarmupGate {
         return true
     }
 }
+
+/// A local staging path is not the failed provider URL. Retain provenance only
+/// for the exact catalogue ID and exact local file dispatched to the renderer.
+struct StagedCatalogueCarrier {
+    let videoId: String
+    let playbackURL: URL
+    let sourceURL: String
+
+    init?(videoId: String?, playbackURL: URL, sourceURL: String?) {
+        guard let videoId, videoId.hasPrefix("deezer:track:"), playbackURL.isFileURL,
+              let sourceURL, let remote = URL(string:sourceURL),
+              ["http","https"].contains(remote.scheme?.lowercased() ?? ""),
+              let host = remote.host, !host.isEmpty else { return nil }
+        self.videoId = videoId
+        self.playbackURL = playbackURL
+        self.sourceURL = sourceURL
+    }
+
+    func matches(videoId: String?, playbackURL: String) -> Bool {
+        self.videoId == videoId && self.playbackURL.absoluteString == playbackURL
+    }
+
+    func failedSource(videoId: String?, playbackURL: String) -> String? {
+        matches(videoId:videoId,playbackURL:playbackURL) ? sourceURL : nil
+    }
+}

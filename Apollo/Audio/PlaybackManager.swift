@@ -40,6 +40,7 @@ actor PlaybackManager {
         recoverableLosslessMisses.remove(videoId)
         await StreamCache.shared.remove(videoId: videoId)
         await AddonMatchCache.shared.removeFailedURL(recovery.failedURL)
+        await StreamPrebuffer.shared.invalidateCanonicalStaging(videoId:videoId,sourceURL:recovery.failedURL)
         guard await isCurrentIntent(intentGeneration) else { throw CancellationError() }
         Log.player.info("CATALOGUE_AUDIO recovery invalidated selected carrier")
     }
@@ -504,10 +505,19 @@ actor PlaybackManager {
                 next: next, expectedGeneration: expectedGeneration
             )
             guard let source,
-                  let url = URL(string: source.result.streamUrl) else {
+                  let remoteURL = URL(string: source.result.streamUrl) else {
                 Log.player.warning("GAPLESS_PREPARE_FAILED videoId=\(next.videoId)")
                 return
             }
+            let canonicalNext = DeezerPlaybackBoundary.trackID(next.videoId) != nil
+            let staging: (url: URL?, required: Bool)
+            if canonicalNext { staging = await self.canonicalM4AURLIfRequired(for:next.videoId,result:source.result) }
+            else { staging = (nil,false) }
+            guard !Task.isCancelled, !staging.required || staging.url != nil else { return }
+            if canonicalNext {
+                guard await self.isCurrentAddonResult(source.result) else { return }
+            }
+            let url = staging.url ?? remoteURL
             let isCurrent = await MainActor.run {
                 NowPlaying.shared.videoId == videoId
                     && (expectedGeneration.map { NowPlaying.shared.catalogueWarmupAllowed(videoId:videoId,generation:$0) } ?? true)
@@ -529,7 +539,9 @@ actor PlaybackManager {
                 artist: next.artistNamesDisplay,
                 videoId: next.videoId,
                 sourceMIMEType: source.result.mimeType,
-                isAtmos: source.result.audioQuality.lowercased().contains("atmos")
+                isAtmos: source.result.audioQuality.lowercased().contains("atmos"),
+                canonicalSourceURL: canonicalNext && staging.url != nil ? source.result.streamUrl : nil,
+                expectedCurrentID: videoId, expectedSelectionGeneration: expectedGeneration
             )
             guard !Task.isCancelled else { return }
             // The engine now opens the decoder off its audio queue. Do not
@@ -1520,6 +1532,19 @@ actor PlaybackManager {
             )
         }
         return (localURL, true)
+    }
+
+    /// Restore the existing compatibility gate only on extensionless carriers.
+    /// Ordinary canonical MP4, FLAC, HLS and explicit MIME hints remain direct.
+    private func canonicalM4AURLIfRequired(
+        for videoId: String, result: PlaybackResult, generation: Int? = nil
+    ) async -> (url: URL?, required: Bool) {
+        guard result.videoId == videoId, let remote = URL(string:result.streamUrl),
+              MusicRecordingSelectionPolicy.requiresLocalM4APrebuffer(
+                url:remote,mimeType:result.mimeType,clientName:result.clientName) else { return (nil,false) }
+        let cacheID = StreamPrebuffer.canonicalCacheID(videoId:videoId,sourceURL:result.streamUrl)
+        let staged = await localM4AURLIfRequired(for:cacheID,result:result,timeoutSeconds:5.0,generation:generation)
+        return (staged.url,true)
     }
 
     /// Optional mid-track upgrade (user setting). Pre-buffers and verifies the
@@ -3168,7 +3193,9 @@ actor PlaybackManager {
         let rawTitle = usableQueueTitle ?? usableResultTitle ?? queueSong?.title ?? result.title ?? ""
         let canonical = DeezerPlaybackBoundary.trackID(videoId) != nil
         let localCheck: (url: URL?, required: Bool)
-        if canonical { localCheck = (nil, false) }
+        if canonical {
+            localCheck = await canonicalM4AURLIfRequired(for:videoId,result:audioResult,generation:intentGeneration)
+        }
         else {
             localCheck = await localM4AURLIfRequired(for: videoId, result: audioResult,
                 timeoutSeconds: 5.0, generation: intentGeneration)
@@ -3233,7 +3260,8 @@ actor PlaybackManager {
                 || audioResult.videoId != videoId
                 || queueSong?.contentKind == .episode
                 || queueSong?.contentKind == .podcast,
-            expectedScope: expectedScope
+            expectedScope: expectedScope,
+            canonicalSourceURL: canonical && prebufferedURL != nil ? audioResult.streamUrl : nil
         )
         if let expectedScope {
             guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == expectedScope else { throw CancellationError() }

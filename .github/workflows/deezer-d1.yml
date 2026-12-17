@@ -941,6 +941,13 @@ jobs:
           swiftc -frontend -parse Apollo/Audio/NowPlaying.swift
           swiftc -frontend -parse Apollo/Core/MusicAddons/AddonSourceResolver.swift
 
+      - name: Canonical extensionless staging and carrier provenance (offline)
+        if: contains(github.event.head_commit.message, '[r8-staging]')
+        run: |
+          set -euo pipefail
+          python3 scripts/deezer-d3-routing/pm01/r8-canonical-staging.py
+          swiftc -frontend -parse Apollo/Audio/StreamPrebuffer.swift Apollo/Audio/PlaybackManager.swift Apollo/Audio/PlayerController/PlayerController.swift
+
   pm12-credit-evidence:
     name: PM-12 automatic public credit evidence (no IPA)
     if: github.ref == 'refs/heads/pm01b-diagnostics' && contains(github.event.head_commit.message, '[pm12-credit]')

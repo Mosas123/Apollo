@@ -181,6 +181,8 @@ final class PlayerController {
 
     // Opt-in audio-only beta. Apollo retains queue, system commands and session.
     private var apoloBackend: ApoloAudioBackend?
+    private var activeStagedCarrier: StagedCatalogueCarrier?
+    private var preparedStagedCarrier: StagedCatalogueCarrier?
     private final class RetiredBackend {
         weak var backend: ApoloAudioBackend?
         init(_ backend: ApoloAudioBackend) { self.backend = backend }
@@ -356,7 +358,8 @@ extension PlayerController {
         isAtmos: Bool = false,
         bypassSponsorBlock: Bool = false,
         addonRecoveryTicket: AddonRecoveryTicket? = nil,
-        expectedScope: StreamCache.SessionScope? = nil
+        expectedScope: StreamCache.SessionScope? = nil,
+        canonicalSourceURL: String? = nil
     ) async {
         guard !Task.isCancelled else { return }
         if let expectedScope {
@@ -499,6 +502,8 @@ extension PlayerController {
         NowPlaying.shared.qualityBadgeLabel = qualityLabel ?? losslessLabel
         NowPlaying.shared.currentStreamURL = url.absoluteString
         NowPlaying.shared.currentLosslessLabel = losslessLabel
+        activeStagedCarrier = StagedCatalogueCarrier(videoId:videoId,playbackURL:url,sourceURL:canonicalSourceURL)
+        preparedStagedCarrier = nil
 
         // The three Apolo beta routes are independent. Apollo still owns
         // queue, session and remote commands. Podcasts are finite/seekeable;
@@ -954,9 +959,19 @@ extension PlayerController {
         album: String? = nil,
         artworkData: Data? = nil,
         sourceMIMEType: String? = nil,
-        isAtmos: Bool = false
+        isAtmos: Bool = false,
+        canonicalSourceURL: String? = nil,
+        expectedCurrentID: String? = nil,
+        expectedSelectionGeneration: Int? = nil
     ) async {
-        guard apoloIsActive, let backend = apoloBackend else { return }
+        guard !Task.isCancelled, apoloIsActive, let backend = apoloBackend else { return }
+        if let expectedCurrentID {
+            let now = NowPlaying.shared
+            guard now.videoId == expectedCurrentID, now.hasNext,
+                  now.queueSongs[now.queueIndex + 1].videoId == videoId,
+                  expectedSelectionGeneration.map({ now.catalogueWarmupAllowed(videoId:expectedCurrentID,generation:$0) }) ?? true else { return }
+        }
+        preparedStagedCarrier = StagedCatalogueCarrier(videoId:videoId,playbackURL:url,sourceURL:canonicalSourceURL)
         await backend.enqueueNext(
             audioURL: url,
             title: title,
@@ -2111,6 +2126,8 @@ extension PlayerController {
                 $0.currentVideoId = videoId
                 $0.pendingVideoId = nil
             }
+            self.activeStagedCarrier = self.preparedStagedCarrier?.matches(videoId:videoId,playbackURL:track.url.absoluteString) == true ? self.preparedStagedCarrier : nil
+            self.preparedStagedCarrier = nil
             NowPlaying.shared.engineAdvanced(to: videoId)
             // The engine advanced inside its own queue; the old monitor ends
             // on the videoId guard, so start one for the new track and prepare
@@ -2650,6 +2667,9 @@ extension PlayerController {
     // Finish tracking before recovery; a later selection owns its own state.
     private func finishAudioFailure(videoId: String?, failedStreamURL: String) {
         guard NowPlaying.shared.videoId == videoId else { return }
+        let failedStreamURL = activeStagedCarrier?.failedSource(videoId:videoId,playbackURL:failedStreamURL) ?? failedStreamURL
+        activeStagedCarrier = nil
+        preparedStagedCarrier = nil
         let previousTracking = apoloTrackingTask
         deactivateApoloPlayback()
         pendingMetadata = nil
