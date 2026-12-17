@@ -41,11 +41,12 @@ private final class RecordingIdentityProtocol: URLProtocol, @unchecked Sendable 
         case "missing-credit": row["artist-credit"] = [["name":"Display A","artist":["id":Self.artist]],["name":"Display B"]]
         case "missing-length": row.removeValue(forKey:"length")
         case "wrong-credit": row["artist-credit"] = [["name":"Display A","artist":["id":Self.guest]],["name":"Display B","artist":["id":Self.artist]]]
-        case "partial": status = 206
+        case "206": status = 206
         case "503": status = 503
         case "429": status = 429
         case "404": status = 404
-        default: break
+        case "good", "ambiguous", "truncated": break
+        default: status = 400 // A misspelled fixture mode must never simulate success.
         }
         var payload: [String: Any] = ["recordings":[row]]
         if mode == "ambiguous" {
@@ -69,7 +70,7 @@ func runRecordingAssemblyChecks() async throws {
     typealias ProtocolFixture = RecordingIdentityProtocol
     func checkAssembly(_ name: String, _ result: Bool) {
         guard result else { fatalError("FAIL recording assembly: \(name)") }
-        print("PASS recording assembly: \(name)")
+        FileHandle.standardOutput.write(Data("PASS recording assembly: \(name)\n".utf8))
     }
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [ProtocolFixture.self]
