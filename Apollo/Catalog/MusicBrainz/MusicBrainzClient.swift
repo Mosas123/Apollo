@@ -147,6 +147,14 @@ struct MusicBrainzRecordingEvidenceKey: Hashable, Sendable {
 typealias MusicBrainzRecordingEvidenceRequests =
     CatalogEvidenceRequests<MusicBrainzRecordingEvidenceKey, MusicBrainzIdentityRecording>
 
+struct MusicBrainzURLRelationKey: Hashable, Sendable {
+    enum Target: String, Hashable, Sendable { case artist, release }
+    let resource: String
+    let target: Target
+}
+
+typealias MusicBrainzURLRelationRequests = CatalogEvidenceRequests<MusicBrainzURLRelationKey, Set<UUID>>
+
 actor MusicBrainzTagCache {
     static let shared = MusicBrainzTagCache()
     private struct Entry { let tags: [String]; let at: Date }
@@ -236,11 +244,15 @@ struct MusicBrainzClient: @unchecked Sendable {
     private let userAgent = "Apollo/0.14.0 (https://github.com/Mosas123/Apollo)"
 
     private let recordingEvidenceRequests: MusicBrainzRecordingEvidenceRequests?
+    private let urlRelationRequests: MusicBrainzURLRelationRequests?
 
     // Explicitly scoped injection for the identity laboratory; existing callers unchanged.
-    init(session: URLSession = .shared, recordingEvidenceRequests: MusicBrainzRecordingEvidenceRequests? = nil) {
+    init(session: URLSession = .shared,
+         recordingEvidenceRequests: MusicBrainzRecordingEvidenceRequests? = nil,
+         urlRelationRequests: MusicBrainzURLRelationRequests? = nil) {
         self.session = session
         self.recordingEvidenceRequests = recordingEvidenceRequests
+        self.urlRelationRequests = urlRelationRequests
     }
 
     func lookup(
@@ -757,6 +769,18 @@ extension MusicBrainzClient {
     }
 
     func identityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
+        try Task.checkCancellation()
+        if let requests = urlRelationRequests, let type = MusicBrainzURLRelationKey.Target(rawValue: target) {
+            return try await requests.value(for: .init(resource: resource.absoluteString, target: type)) {
+                let ids = try await self.loadIdentityURL(resource, target: target)
+                // Empty includes 404 and no qualifying relations; never retain it.
+                return ids.isEmpty ? nil : ids
+            } ?? []
+        }
+        return try await loadIdentityURL(resource, target: target)
+    }
+
+    private func loadIdentityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
         guard let data = try await identityRequest("url", items: [
             .init(name: "resource", value: resource.absoluteString),
             .init(name: "inc", value: target + "-rels")

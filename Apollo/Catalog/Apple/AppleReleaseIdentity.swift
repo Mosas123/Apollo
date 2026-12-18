@@ -1,7 +1,17 @@
 import Foundation
 
+/// Storefront and exact requested digits are part of the provider request scope.
+/// A canonical barcode alone does not guarantee iTunes returns the same rows for both digit forms.
+struct AppleReleaseEvidenceKey: Hashable, Sendable {
+    let canonicalUPC: String
+    let requestedUPC: String
+    let country: String
+}
+
+typealias AppleReleaseEvidenceRequests = CatalogEvidenceRequests<AppleReleaseEvidenceKey, AppleReleaseEvidence>
+
 /// Corroboration only, not artist/release-group/recording identity. No audio,
-/// artwork, cache writes or replacement of the native Deezer inventory.
+/// artwork, alias persistence or replacement of the native Deezer inventory.
 struct AppleReleaseEvidence: Encodable, Sendable {
     struct Track: Encodable, Sendable {
         let id: Int
@@ -59,16 +69,26 @@ struct AppleReleaseEvidence: Encodable, Sendable {
 extension AppleCatalogClient {
     /// Exact UPC lookup including songs, one request, no name search or retries.
     /// The query UPC is provenance, not an independently returned barcode.
-    func releaseEvidence(upc raw: String, country: String = "US") async throws -> AppleReleaseEvidence? {
+    func releaseEvidence(upc raw: String, country: String = "US",
+                         requests: AppleReleaseEvidenceRequests? = nil) async throws -> AppleReleaseEvidence? {
         try Task.checkCancellation()
         guard let normalized = DeezerExactCode.normalizedUPC(raw) else { return nil }
         let store = country.uppercased()
         guard store.utf8.count == 2, store.utf8.allSatisfy({ (65...90).contains($0) }) else { return nil }
+        let key = AppleReleaseEvidenceKey(canonicalUPC: normalized,
+            requestedUPC: raw.trimmingCharacters(in: .whitespacesAndNewlines), country: store)
+        if let requests {
+            return try await requests.value(for: key) { try await self.loadReleaseEvidence(key) }
+        }
+        return try await loadReleaseEvidence(key)
+    }
+
+    private func loadReleaseEvidence(_ key: AppleReleaseEvidenceKey) async throws -> AppleReleaseEvidence? {
         var parts = URLComponents(string: "https://itunes.apple.com/lookup")
         parts?.queryItems = [
-            .init(name: "upc", value: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+            .init(name: "upc", value: key.requestedUPC),
             .init(name: "entity", value: "song"),
-            .init(name: "country", value: store),
+            .init(name: "country", value: key.country),
             .init(name: "limit", value: "100")
         ]
         guard let url = parts?.url else { throw AppleCatalogError.invalidResponse }
@@ -78,7 +98,7 @@ extension AppleCatalogClient {
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw AppleCatalogError.invalidResponse }
-        guard (200..<300).contains(http.statusCode) else { throw AppleCatalogError.http(http.statusCode) }
+        guard http.statusCode == 200 else { throw AppleCatalogError.http(http.statusCode) }
         let payload = try JSONDecoder().decode(AppleReleasePayload.self, from: data)
         guard payload.resultCount == payload.results.count else { throw AppleCatalogError.invalidResponse }
         let albums = payload.results.filter { $0.wrapperType == "collection" && $0.collectionType == "Album" }
@@ -107,7 +127,7 @@ extension AppleCatalogClient {
             guard track.disc == disc, track.position == position else { return nil }
             position += 1
         }
-        return .init(country: store, queriedUPC: normalized, collectionID: cid,
+        return .init(country: key.country, queriedUPC: key.canonicalUPC, collectionID: cid,
                      artistID: aid, artist: name, title: title, tracks: tracks)
     }
 }

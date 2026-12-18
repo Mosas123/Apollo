@@ -30,8 +30,16 @@ private final class M2Protocol: URLProtocol, @unchecked Sendable {
         var body: [String: Any] = [:]
         switch url.path {
         case "/ws/2/url":
-            guard inc == "release-rels", let resource = query.first(where: { $0.name == "resource" })?.value,
-                  resource == "https://www.deezer.com/album/787248701" else { status = 400; break }
+            guard let resource = query.first(where: { $0.name == "resource" })?.value else { status = 400; break }
+            if inc == "artist-rels", resource == "https://www.deezer.com/album/787248701" {
+                body = ["resource":resource,"relations":[["target-type":"artist","type":"free streaming","ended":false,"artist":["id":Self.artist]]]]
+                break
+            }
+            if inc == "release-rels", resource == "https://www.deezer.com/album/947476781" {
+                body = ["resource":resource,"relations":[["target-type":"release","type":"free streaming","ended":false,"release":["id":Self.second]]]]
+                break
+            }
+            guard inc == "release-rels", resource == "https://www.deezer.com/album/787248701" else { status = 400; break }
             if mode == "outage" { status = 503; break }
             if ["no-link", "barcode"].contains(mode) { status = 404; break }
             body = ["resource":resource, "relations":[["target-type":"release","type":"free streaming","ended":false,"release":["id":Self.first]]]]
@@ -69,7 +77,7 @@ func runReleaseAssemblyChecks() async throws {
     typealias P = CatalogReleaseIdentityPolicy
     func checkM2(_ name: String, _ result: Bool) {
         guard result else { fatalError("FAIL release assembly: \(name)") }
-        print("PASS release assembly: \(name)")
+        FileHandle.standardOutput.write(Data("PASS release assembly: \(name)\n".utf8))
     }
     let raw = #"{"id":787248701,"title":"JACKBOYS 2","upc":"196873402772","artist":{"id":81764332,"name":"JACKBOYS"},"nb_tracks":2,"tracks":{"total":2,"data":[{"id":111,"title":"First","isrc":"USSM11915312","disk_number":1,"track_position":1},{"id":222,"title":"Second","isrc":"USSM11915313","disk_number":1,"track_position":2}]}}"#
     func project(_ json: String, id: Int64 = 787248701) throws -> P.NativeRelease? {
@@ -124,4 +132,37 @@ func runReleaseAssemblyChecks() async throws {
     } catch MusicBrainzError.http(let status) {
         checkM2("503 aborts without retries", status == 503 && trace.read().count == 1)
     }
+
+    // Isolated M4.2 ownership via the existing provider transport.
+    let url = URL(string: "https://www.deezer.com/album/787248701")!
+    let otherURL = URL(string: "https://www.deezer.com/album/947476781")!
+    let requests = MusicBrainzURLRelationRequests()
+    let scoped = MusicBrainzClient(session: session, urlRelationRequests: requests)
+    let secondClient = MusicBrainzClient(session: session, urlRelationRequests: requests)
+    trace.reset("direct")
+    async let firstURL = scoped.identityURL(url, target: "release")
+    async let sameURL = secondClient.identityURL(url, target: "release")
+    let (firstIDs, sameIDs) = try await (firstURL, sameURL)
+    checkM2("M4 shared exact URL requests", firstIDs == Set([UUID(uuidString: M2Protocol.first)!]) && sameIDs == firstIDs && trace.read().count == 1)
+    let warm = try await scoped.identityURL(url, target: "release")
+    checkM2("M4 warm URL no network", warm == firstIDs && trace.read().count == 1)
+    let artistIDs = try await scoped.identityURL(url, target: "artist")
+    checkM2("M4 relation target scope isolated", artistIDs == Set([UUID(uuidString: M2Protocol.artist)!]) && trace.read().count == 2)
+    let otherIDs = try await scoped.identityURL(otherURL, target: "release")
+    checkM2("M4 distinct native URL isolated", otherIDs == Set([UUID(uuidString: M2Protocol.second)!]) && trace.read().count == 3)
+    let missingClient = MusicBrainzClient(session: session, urlRelationRequests: .init())
+    trace.reset("no-link")
+    let empty = try await missingClient.identityURL(url, target: "release")
+    trace.reset("direct")
+    let afterMissing = try await missingClient.identityURL(url, target: "release")
+    checkM2("M4 absent relation never poisons later request", empty.isEmpty && afterMissing == firstIDs && trace.read().count == 1)
+    let failedClient = MusicBrainzClient(session: session, urlRelationRequests: .init())
+    trace.reset("outage")
+    do {
+        _ = try await failedClient.identityURL(url, target: "release")
+        checkM2("M4 URL refusal propagated", false)
+    } catch MusicBrainzError.http(503) { checkM2("M4 URL refusal propagated", trace.read().count == 1) }
+    trace.reset("direct")
+    let afterFailure = try await failedClient.identityURL(url, target: "release")
+    checkM2("M4 URL failure not retained", afterFailure == firstIDs && trace.read().count == 1)
 }

@@ -1,6 +1,15 @@
 import Foundation
 
+private final class AppleReleaseTrace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requests: [String] = []
+    func record(_ value: String) { lock.withLock { requests.append(value) } }
+    func reset() { lock.withLock { requests = [] } }
+    func read() -> [String] { lock.withLock { requests } }
+}
+
 private final class AppleReleaseProtocol: URLProtocol, @unchecked Sendable {
+    static let trace = AppleReleaseTrace()
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -10,10 +19,12 @@ private final class AppleReleaseProtocol: URLProtocol, @unchecked Sendable {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard query.first(where: { $0.name == "entity" })?.value == "song",
               query.first(where: { $0.name == "limit" })?.value == "100",
-              query.first(where: { $0.name == "country" })?.value == "US",
+              let country = query.first(where: { $0.name == "country" })?.value,
+              ["US", "GB", "CA"].contains(country),
               let upc = query.first(where: { $0.name == "upc" })?.value else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
         }
+        Self.trace.record("\(country)|\(upc)")
         let album: [String: Any] = ["wrapperType":"collection","collectionType":"Album",
             "collectionId":1492785997,"artistId":1492785998,"artistName":"JACKBOYS",
             "collectionName":"JACKBOYS","trackCount":2]
@@ -37,6 +48,7 @@ private final class AppleReleaseProtocol: URLProtocol, @unchecked Sendable {
         case "0827425613499": rows[1] = track(1002,"SECOND",1,180000,"notExplicit")
         default: status = 400
         }
+        if country == "CA" { status = 206 }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
                                        headerFields: ["Content-Type":"application/json"])!
         let body: [String: Any] = ["resultCount": count ?? rows.count, "results": rows]
@@ -50,7 +62,7 @@ private final class AppleReleaseProtocol: URLProtocol, @unchecked Sendable {
 func runAppleReleaseChecks() async throws {
     func checkApple(_ name: String, _ result: Bool) {
         guard result else { fatalError("FAIL Apple release: \(name)") }
-        print("PASS Apple release: \(name)")
+        FileHandle.standardOutput.write(Data("PASS Apple release: \(name)\n".utf8))
     }
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [AppleReleaseProtocol.self]
@@ -102,6 +114,39 @@ func runAppleReleaseChecks() async throws {
         _ = try await client.releaseEvidence(upc: "827425613499")
         checkApple("503 surfaced", false)
     } catch AppleCatalogError.http(let status) { checkApple("503 surfaced", status == 503) }
+
+    let requests = AppleReleaseEvidenceRequests()
+    let trace = AppleReleaseProtocol.trace
+    trace.reset()
+    async let first = client.releaseEvidence(upc: "886448209393", requests: requests)
+    async let same = client.releaseEvidence(upc: " 886448209393 ", country: "us", requests: requests)
+    let (one, two) = try await (first, same)
+    checkApple("M4 equivalent UPC/storefront requests share one call",
+        one?.collectionID == 1492785997 && two?.collectionID == one?.collectionID && trace.read() == ["US|886448209393"])
+    let cached = try await client.releaseEvidence(upc: "886448209393", requests: requests)
+    checkApple("M4 complete inventory no warm request", cached?.tracks.count == 2 && trace.read().count == 1)
+    let british = try await client.releaseEvidence(upc: "886448209393", country: "GB", requests: requests)
+    checkApple("M4 storefront scoped independently", british?.country == "GB" && trace.read().last == "GB|886448209393" && trace.read().count == 2)
+    let ambiguous = try await client.releaseEvidence(upc: "0886448209393", requests: requests)
+    checkApple("M4 distinct wire UPC form cannot borrow evidence", ambiguous == nil && trace.read().last == "US|0886448209393" && trace.read().count == 3)
+    let again = try await client.releaseEvidence(upc: "0886448209393", requests: requests)
+    checkApple("M4 ambiguous result not retained", again == nil && trace.read().count == 4)
+    let invalidCountry = try await client.releaseEvidence(upc: "886448209393", country: "USA", requests: requests)
+    checkApple("M4 invalid storefront zero network", invalidCountry == nil && trace.read().count == 4)
+    for _ in 0..<2 {
+        do {
+            _ = try await client.releaseEvidence(upc: "886448209393", country: "CA", requests: requests)
+            fatalError("FAIL Apple release: HTTP 206 accepted")
+        } catch AppleCatalogError.http(206) {}
+    }
+    checkApple("M4 HTTP 206 not accepted or retained", trace.read().filter { $0 == "CA|886448209393" }.count == 2)
+    for _ in 0..<2 {
+        do {
+            _ = try await client.releaseEvidence(upc: "827425613499", requests: requests)
+            fatalError("FAIL Apple release: HTTP 503 accepted")
+        } catch AppleCatalogError.http(503) {}
+    }
+    checkApple("M4 HTTP 503 not retained or automatically retried", trace.read().filter { $0 == "US|827425613499" }.count == 2)
 }
 
 /// Explicit one-off capture against public iTunes, independent of MusicBrainz.
