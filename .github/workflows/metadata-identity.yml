@@ -31,6 +31,10 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerArtistIdentityEvidence.swift'
       - 'Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift'
       - 'scripts/metadata-identity/**'
+      - 'tests/**'
+      - 'scripts/test-*.sh'
+      - 'scripts/deezer-d3-matching/**'
+      - 'scripts/deezer-d3-routing/**'
       - '.github/workflows/metadata-identity.yml'
 permissions:
   contents: read
