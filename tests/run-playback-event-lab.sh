@@ -246,7 +246,10 @@ grep -Fq 'inflightLossyRevisions[videoId] == revision' "$root/Apollo/Audio/Playb
 test "$(grep -Fc 'return stillRegistered && revision == currentRevision && !Task.isCancelled ? result : nil' "$root/Apollo/Audio/PlaybackManager.swift")" -eq 2
 echo 'ECLIPSE_UPPER_CACHE_OWNERSHIP_STATIC_PASS'
 {
-  printf 'import Foundation\nactor UpperCacheExtract {\n'
+  printf 'import Foundation\n'
+  sed -n '/^struct RecentCataloguePlayback {/,/^}$/p' "$root/Apollo/Audio/PlaybackManager.swift"
+  printf 'actor UpperCacheExtract {\n'
+  printf '    private var recentCatalogue = RecentCataloguePlayback()\n'
   printf '    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date, metadataKey: String?)] = [:]\n'
   sed -n '/^    private func currentUpgradeEntry(/,/^    }$/p; /^    private func cacheUpgradeResult(/,/^    }$/p; /^    private func catalogueMetadataKey(/,/^    }$/p' "$root/Apollo/Audio/PlaybackManager.swift"
   cat <<'SWIFT'
