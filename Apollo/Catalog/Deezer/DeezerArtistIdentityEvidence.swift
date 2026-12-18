@@ -1,5 +1,27 @@
 import Foundation
 
+/// Reuse the bounded identity request primitive for in-flight sharing only.
+/// The native catalogue owns its existing LRU, TTL and global admission.
+struct DeezerNativeEvidenceSharing: DeezerExactRequestSharing {
+    private let requests = CatalogEvidenceRequests<String, DeezerUnifiedResult>(
+        retain: { _ in false }
+    )
+
+    func share(key: String, load: @escaping @Sendable () async throws -> DeezerUnifiedResult) async throws -> DeezerUnifiedResult {
+        do {
+            guard let result = try await requests.value(for: key, load: { try await load() }) else {
+                throw DeezerHTTPError.invalidResponse
+            }
+            return result
+        } catch CatalogEvidenceCapacityError.busy {
+            throw DeezerSearchCacheError.busy
+        }
+    }
+
+    func pendingWaiters(for key: String) async -> Int { await requests.pendingWaiters(for: key) }
+    func hasFlight(for key: String) async -> Bool { await requests.hasFlight(for: key) }
+}
+
 extension DeezerRecordingEvidence {
     /// Strict sole credit from exact detail. Missing or ambiguous contributor
     /// data is not a sole credit; this intentionally does not use UI names.
