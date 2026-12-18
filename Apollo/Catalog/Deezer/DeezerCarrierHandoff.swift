@@ -139,6 +139,31 @@ enum DeezerCarrierHandoff {
         return nil
     }
 
+    /// A MusicBrainz relation only nominates a provider ID. Require the
+    /// freshly resolved row's independent title, credits, duration and an
+    /// explicit audio type before the existing canonical handoff.
+    static func bindWitnessYouTube(_ result: PlaybackResult, selected: SongItem,
+                                   witness: CatalogueRecordingWitness) -> PlaybackResult? {
+        guard result.videoId == witness.youtubeID,
+              witness.matchesSelection(title:selected.title,artists:selected.artists.map(\.name),duration:selected.duration,code:TextMatch.cataloguePlaybackISRC(selected.isrc)),
+              let title = result.title, let author = result.author, !author.isEmpty,
+              let duration = result.duration, (1...86400).contains(duration),
+              selected.duration == witness.duration, abs(duration - witness.duration) <= 2,
+              let type = result.musicVideoType,
+              ["MUSIC_VIDEO_TYPE_ATV","MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"].contains(type) else { return nil }
+        var carrier = selected
+        carrier.videoId = result.videoId
+        carrier.catalogID = nil
+        carrier.title = title
+        carrier.artists = [YTArtist(name:author,id:nil)]
+        carrier.album = nil
+        carrier.duration = duration
+        carrier.isrc = nil
+        carrier.isVideo = nil
+        carrier.musicVideoType = type
+        return bindYouTube(result,carrier:carrier,selected:selected)
+    }
+
     static func bindYouTube(_ result: PlaybackResult, carrier: SongItem, selected: SongItem) -> PlaybackResult? {
         guard youtubeBindingRejection(result, carrier: carrier, selected: selected) == nil else { return nil }
         return PlaybackResult(streamUrl: result.streamUrl, itag: result.itag,

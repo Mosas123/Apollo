@@ -109,6 +109,28 @@ import Foundation
               TextMatch.catalogueAudioRejection(wantedTitle:"Sanctum of the Stars (Original Mix)",wantedArtists:["Global Influence"],
                   wantedAlbum:nil,wantedDuration:400,candidateTitle:"Sanctum of the Stars (UCast Remix)",
                   candidateArtists:["Global Influence"],candidateAlbum:nil,candidateDuration:400) == .version)
+        let artists = ["Justice", "The Band & Friends", "Guest"]
+        check("atomic ampersand credit preserved in joined collaboration",
+            TextMatch.catalogueAudioRejection(wantedTitle:"Flower In A Hurricane",wantedArtists:artists,
+                wantedAlbum:nil,wantedDuration:221,candidateTitle:"Flower In A Hurricane",
+                candidateArtists:["Justice, The Band & Friends & Guest"],candidateAlbum:nil,candidateDuration:221) == nil)
+        check("structured collaboration query retains every atomic artist",
+            TextMatch.catalogueCollaborationQuery(title:"Flower In A Hurricane",artists:artists) ==
+                "Justice Flower In A Hurricane The Band & Friends Guest")
+        let witness = CatalogueRecordingWitness(recordingID:UUID(),selectedTitle:"Flower In A Hurricane",
+            selectedArtists:artists,selectedDuration:221,selectedISRC:"USAT22606566",
+            recordingTitle:"Flower In A Hurricane",recordingArtists:artists,recordingDurationMS:221000,
+            rawISRCs:["USAT22606566","USAT22606646"],youtubeIDs:["vUw0fWWWP1Y"],exactDeezerRelation:true)
+        check("unique recording witness permits exact raw alias but not score or wrong duration",
+            witness?.permitsAlias(title:"Flower In A Hurricane",artists:artists,duration:221,
+                requested:"USAT22606566",candidate:"USAT22606646",candidateDuration:221) == true &&
+            witness?.permitsAlias(title:"Flower In A Hurricane",artists:artists,duration:221,
+                requested:"USAT22606566",candidate:"FR6P12602660",candidateDuration:225) == false &&
+            witness?.permitsAlias(title:"Flower In A Hurricane",artists:artists,duration:221,
+                requested:"USAT22606566",candidate:"USAT22606646",candidateDuration:225) == false)
+        check("relationship ID accepts only exact music URL",
+            CatalogueRecordingWitness.youtubeMusicID("https://music.youtube.com/watch?v=vUw0fWWWP1Y") == "vUw0fWWWP1Y" &&
+            CatalogueRecordingWitness.youtubeMusicID("https://example.invalid/watch?v=vUw0fWWWP1Y") == nil)
         let original = result(a.videoId)
         let bound = DeezerCarrierHandoff.bindYouTube(original,carrier:a,selected:selected)
         check("original audio URL and canonical queue ID preserved",

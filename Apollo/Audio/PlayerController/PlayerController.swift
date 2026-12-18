@@ -968,7 +968,7 @@ extension PlayerController {
     static func preparedCatalogueConfiguration() -> [String] {
         let settings = SettingsStore.shared
         return [settings.activeStreamingMode.rawValue, String(settings.activeStreamingPreferHiRes),
-                String(settings.preferAtmos), String(describing:settings.effectiveAudioQuality),
+                String(settings.activeStreamingAllowsLossless), String(settings.preferAtmos), String(describing:settings.effectiveAudioQuality),
                 String(MusicAddonsStore.shared.configurationRevision), String(settings.upgradeDuringPlayback),
                 String(settings.hasMusicAddons), settings.downloadQuality.rawValue]
     }

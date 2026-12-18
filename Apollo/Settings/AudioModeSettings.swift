@@ -21,6 +21,7 @@ enum AtmosMode: String, CaseIterable, Identifiable, SettingsOption {
 /// Apple Music-style streaming/download tiers. The lossy tiers always exist;
 /// the lossless ones are only offered when Lossless Audio is on.
 enum StreamingTier: String, CaseIterable, Identifiable {
+    case auto
     case highEfficiency
     case highQuality
     case lossless
@@ -30,6 +31,7 @@ enum StreamingTier: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .auto: return "Auto"
         case .highEfficiency: return "High Efficiency"
         case .highQuality: return "High Quality"
         case .lossless: return "Lossless"
@@ -39,6 +41,7 @@ enum StreamingTier: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
+        case .auto: return "Any available quality within your audio limits"
         case .highEfficiency: return "HE-AAC with low data usage"
         case .highQuality: return "AAC 256 kbps"
         case .lossless: return "ALAC up to 24-bit/48 kHz"
@@ -49,6 +52,7 @@ enum StreamingTier: String, CaseIterable, Identifiable {
     /// Approximate size of a three-minute song.
     var sizeHint: String {
         switch self {
+        case .auto: return "Varies"
         case .highEfficiency: return "1.5 MB"
         case .highQuality: return "6 MB"
         case .lossless: return "36 MB"

@@ -636,9 +636,10 @@ struct MusicBrainzClient: @unchecked Sendable {
             let score: Int?
             let artistCredit: [ArtistCredit]
             let releases: [Release]?
+            let relations: [PlaybackURLRelation]?
 
             enum CodingKeys: String, CodingKey {
-                case id, title, length, isrcs, score, releases
+                case id, title, length, isrcs, score, releases, relations
                 case artistCredit = "artist-credit"
             }
 
@@ -778,6 +779,59 @@ extension MusicBrainzClient {
               codes.contains(where: { TextMatch.cataloguePlaybackISRC($0) == code }),
               let duration = row.length, duration > 0 else { return nil }
         return .init(id: id, title: row.title, artistIDs: ids, isrcs: codes, durationMS: duration)
+    }
+
+    private struct PlaybackURLRelation: Decodable {
+        let type: String
+        let targetType: String
+        let ended: Bool?
+        let url: Resource?
+        struct Resource: Decodable { let resource: String }
+        enum CodingKeys: String, CodingKey {
+            case type, ended, url
+            case targetType = "target-type"
+        }
+    }
+
+    /// One rate-gated exact-ISRC request, not a title search. Raw aliases and
+    /// links must come from the same unique recording row.
+    func playbackWitness(trackID: String, title: String, artists: [String], duration: Int,
+                         isrc: String) async throws -> CatalogueRecordingWitness? {
+        guard let code = TextMatch.cataloguePlaybackISRC(isrc),
+              trackID.range(of:#"^[1-9][0-9]{0,18}$"#,options:.regularExpression) != nil,
+              (1...86400).contains(duration), (1...16).contains(artists.count) else { return nil }
+        guard let data = try await identityRequest("isrc/\(code)", items:[
+            .init(name:"inc",value:"artist-credits+isrcs+url-rels")
+        ]) else { return nil }
+        try Task.checkCancellation()
+        return try Self.decodePlaybackWitness(data,trackID:trackID,title:title,artists:artists,duration:duration,code:code)
+    }
+
+    static func decodePlaybackWitness(_ data: Data, trackID: String, title: String, artists: [String],
+                                      duration: Int, code: String) throws -> CatalogueRecordingWitness? {
+        let payload = try JSONDecoder().decode(IdentityRecordingResponse.self,from:data)
+        guard payload.offset.map({ $0 == 0 }) ?? true,
+              payload.count.map({ $0 == 1 }) ?? true,
+              payload.recordingCount.map({ $0 == 1 }) ?? true,
+              payload.recordings.count == 1, let row = payload.recordings.first,
+              let recordingID = UUID(uuidString:row.id),
+              let artistIDs = Self.creditIDs(row.artistCredit), Set(artistIDs).count == artistIDs.count,
+              let rawCodes = row.isrcs, let length = row.length else { return nil }
+        var youtube = Set<String>()
+        var deezer = false
+        for relation in row.relations ?? [] where relation.targetType == "url" &&
+                relation.ended != true && ["free streaming","streaming"].contains(relation.type) {
+            guard let raw = relation.url?.resource else { continue }
+            if let id = CatalogueRecordingWitness.youtubeMusicID(raw) { youtube.insert(id) }
+            if let parts = URLComponents(string:raw), parts.scheme == "https",
+               ["deezer.com","www.deezer.com"].contains(parts.host?.lowercased() ?? ""),
+               parts.user == nil, parts.password == nil, parts.port == nil,
+               parts.query == nil, parts.path == "/track/" + trackID { deezer = true }
+        }
+        return CatalogueRecordingWitness(recordingID:recordingID,selectedTitle:title,selectedArtists:artists,
+            selectedDuration:duration,selectedISRC:code,recordingTitle:row.title,
+            recordingArtists:row.artistCredit.map(\.name),recordingDurationMS:length,
+            rawISRCs:rawCodes,youtubeIDs:youtube,exactDeezerRelation:deezer)
     }
 
     private struct IdentityRecordingResponse: Decodable {

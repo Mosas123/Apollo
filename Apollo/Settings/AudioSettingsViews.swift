@@ -46,12 +46,12 @@ struct AudioQualitySettingsView: View {
 
     private var cellularOptions: [StreamingTier] {
         settings.losslessEnabled
-            ? [.highEfficiency, .highQuality, .lossless, .hiRes]
-            : [.highEfficiency, .highQuality]
+            ? [.auto, .highEfficiency, .highQuality, .lossless]
+            : [.auto, .highEfficiency, .highQuality]
     }
 
     private var wifiOptions: [StreamingTier] {
-        settings.losslessEnabled ? [.highQuality, .lossless, .hiRes] : [.highQuality]
+        settings.losslessEnabled ? [.auto, .highQuality, .lossless] : [.auto, .highQuality]
     }
 
     private var sizeFooter: String {
@@ -70,8 +70,11 @@ struct AudioQualitySettingsView: View {
             Section {
                 Toggle("Lossless Audio", isOn: $settings.losslessEnabled)
                     .tint(settings.accentColor)
+                Toggle("Hi-Res Lossless", isOn: $settings.preferHiRes)
+                    .tint(settings.accentColor)
+                    .disabled(!settings.losslessEnabled)
             } footer: {
-                Text("Lossless files preserve every detail of the original audio. Turning this on will consume significantly more data.")
+                Text("Auto uses any available quality within these limits. Lossless and Hi-Res use more data; Hi-Res requires Lossless Audio.")
             }
 
             Section {
@@ -91,10 +94,7 @@ struct AudioQualitySettingsView: View {
                             get: { settings.cellularStreaming },
                             set: { settings.cellularStreaming = $0 }
                         ),
-                        footer: "Lossless streaming will consume significantly more data.\n\n" + sizeFooter,
-                        hiResTitle: "Confirm Hi-Res Lossless",
-                        hiResMessage: "Hi-Res Lossless streaming will consume significantly more data than High Quality and is not recommended " +
-                            "for cellular connections.\n\nAutoMix and Crossfade are not available while Hi-Res Lossless is turned on."
+                        footer: "Lossless streaming will consume significantly more data.\n\n" + sizeFooter
                     )
                 } label: {
                     audioRow("Cellular Streaming", settings.cellularStreaming.displayName)
@@ -108,10 +108,7 @@ struct AudioQualitySettingsView: View {
                             get: { settings.wifiStreamingTier },
                             set: { settings.wifiStreamingTier = $0 }
                         ),
-                        footer: "Lossless streaming will consume significantly more data.\n\n" + sizeFooter,
-                        hiResTitle: "About Hi-Res Lossless",
-                        hiResMessage: "Getting the most from Hi-Res Lossless requires an external digital-to-analog converter.\n\n" +
-                            "AutoMix and Crossfade are not available while Hi-Res Lossless is turned on."
+                        footer: "Lossless streaming will consume significantly more data.\n\n" + sizeFooter
                     )
                 } label: {
                     audioRow("5G & Wi-Fi Streaming", settings.wifiStreamingTier.displayName)
@@ -153,21 +150,13 @@ struct StreamingTierPickerView: View {
     let options: [StreamingTier]
     @Binding var selection: StreamingTier
     let footer: String
-    let hiResTitle: String
-    let hiResMessage: String
-
-    @State private var pendingHiRes = false
-
+ 
     var body: some View {
         List {
             Section {
                 ForEach(options) { tier in
                     Button {
-                        if tier == .hiRes {
-                            pendingHiRes = true
-                        } else {
-                            selection = tier
-                        }
+                        selection = tier
                     } label: {
                         tierLabel(tier)
                     }
@@ -178,12 +167,7 @@ struct StreamingTierPickerView: View {
             }
         }
         .navigationTitle(title)
-        .alert(hiResTitle, isPresented: $pendingHiRes) {
-            Button("Continue in Hi-Res Lossless") { selection = .hiRes }
-            Button("Not Now", role: .cancel) {}
-        } message: {
-            Text(LocalizedStringKey(hiResMessage))
-        }
+
     }
 
     private func tierLabel(_ tier: StreamingTier) -> some View {

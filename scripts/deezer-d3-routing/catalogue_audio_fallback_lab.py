@@ -7,7 +7,7 @@ import tempfile
 source = Path("Apollo/Audio/PlaybackManager.swift").read_text()
 start = source.index("    private func catalogueMetadataKey(")
 end = source.index("    private func resolveFromNetwork(", start)
-recovery = source[source.index("struct RecentCataloguePlayback {"):source.index("// MARK: - Shared resolution lifecycle")]
+recovery = source[source.index("actor CatalogueProviderAttempts {"):source.index("// MARK: - Shared resolution lifecycle")]
 resolver = source[start:end].replace("private func resolveCatalogueSong(", "func resolveCatalogueSong(", 1)
 lossless_label = source[source.index("    private static func losslessLabel("):source.index("    /// Lossless always beats lossy.")]
 quality_label = source[source.index("    private static func qualityLabel("):source.index("    /// A catalogue search is not evidence")]
@@ -38,6 +38,8 @@ final class SettingsStore: @unchecked Sendable {
     static let shared = SettingsStore()
     var activeStreamingMode: MusicQualityMode = .lossless
     var activeStreamingPreferHiRes = false
+    var allowAutoLossless = true
+    var activeStreamingAllowsLossless: Bool { activeStreamingMode.prefersLossless || (activeStreamingMode == .auto && allowAutoLossless) }
     var preferAtmos = false
     var effectiveAudioQuality: AudioQuality = .auto
     var downloadQuality: DownloadQuality = .high
@@ -98,6 +100,7 @@ actor StreamCache {
     func get(videoId: String, context: Context) -> PlaybackResult? { nil }
     func set(videoId: String, result: PlaybackResult, context: Context) {}
 }
+struct CatalogueRecordingWitness: Sendable { @TaskLocal static var current: Self? }
 enum DeezerCarrierHandoff {
     static func audioURL(_ result: PlaybackResult) -> URL? { URL(string: "https://example.invalid/audio") }
     static func searchQueries(for song: SongItem) -> [String] { ["fixture"] }
@@ -138,7 +141,10 @@ actor PlaybackManager {
     func expireFallbacks() { catalogueFallbackCache = catalogueFallbackCache.mapValues { ($0.result, Date().addingTimeInterval(-91)) } }
     var allowsFastLossyStart = false
     var prefers320FastStart = false
-    var addonPreference: Bool? { SettingsStore.shared.hasMusicAddons ? true : nil }
+    var addonPreference: Bool? { SettingsStore.shared.hasMusicAddons && (SettingsStore.shared.activeStreamingMode != .auto || SettingsStore.shared.activeStreamingAllowsLossless) ? true : nil }
+    func cachedCatalogueWitness(_ song: SongItem) -> CatalogueRecordingWitness? { nil }
+    func resolveCatalogueWitnessFallback(song: SongItem, audioQuality: AudioQuality, downloadQuality: DownloadQuality?, context: StreamCache.Context, recovery: CatalogueRecoveryContext.Attempt?, attempts: CatalogueProviderAttempts) async -> PlaybackResult? { nil }
+    static func isHiResResult(_ result: PlaybackResult) -> Bool { false }
     init(flac: Bool, high: Bool, tube: Bool, cancel: Bool = false, changeMode: Bool = false, tubeHigh: Bool = false) {
         hasFLAC = flac; hasHigh = high; hasTube = tube
         cancelAfterFLAC = cancel; changeModeAfterFLAC = changeMode
@@ -216,7 +222,7 @@ actor PlaybackManager {
         precondition(timeout == (download ? nil : Duration.seconds(45)), "unexpected canonical resolution timeout")
         let actual = await playback.calls
         precondition(actual.sorted() == expected.sorted(), "calls: " + actual.joined(separator: ","))
-        if expected.first == "flac" { precondition(actual.first == "flac") }
+        if expected.first == "flac" && mode != .auto { precondition(actual.first == "flac") }
         precondition(SettingsStore.shared.activeStreamingMode == mode)
     }
     static func main() async throws {
@@ -228,6 +234,9 @@ actor PlaybackManager {
         }
         try await run(mode: .lossless, flac: false, high: true, tube: true, expected: ["high:lossless", "tube:auto"], expectedQuality: "jiosaavn-320", addons: false)
         try await run(mode: .high, flac: true, high: true, tube: true, expected: ["high:normal", "tube:high"], expectedQuality: "addon-aac-320")
+        SettingsStore.shared.allowAutoLossless = false
+        try await run(mode: .auto, flac: true, high: false, tube: true, expected: ["high:normal", "tube:auto"], expectedQuality: "AUDIO_QUALITY_LOW")
+        SettingsStore.shared.allowAutoLossless = true
         try await run(mode: .off, flac: true, high: true, tube: true, expected: ["tube:auto"], expectedQuality: "AUDIO_QUALITY_LOW")
         try await run(mode: .lossless, flac: true, high: true, tube: true, expected: ["tube:auto:download"], expectedQuality: "AUDIO_QUALITY_LOW", download: true)
         SettingsStore.shared.activeStreamingMode = .lossless

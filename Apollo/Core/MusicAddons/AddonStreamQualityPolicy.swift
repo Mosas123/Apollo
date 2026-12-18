@@ -9,17 +9,19 @@ struct AddonStreamQualityPolicy: Sendable {
     let mode: MusicQualityMode
     let allowHiRes: Bool
     let allowAtmos: Bool
+    let allowLossless: Bool
 
-    init(mode: MusicQualityMode, preferHiRes: Bool, preferAtmos: Bool) {
+    init(mode: MusicQualityMode, preferHiRes: Bool, preferAtmos: Bool, allowLossless: Bool = true) {
         self.mode = mode
         let permitsAdvanced = mode == .auto || mode == .lossless
-        allowHiRes = permitsAdvanced && preferHiRes
+        self.allowLossless = allowLossless
+        allowHiRes = permitsAdvanced && preferHiRes && allowLossless
         allowAtmos = permitsAdvanced && preferAtmos
     }
 
     /// Ask for CD unless the user explicitly unlocked an advanced tier.
     var requestedQuality: AddonStreamQuality {
-        if mode == .high { return .high }
+        if mode == .high || (mode == .auto && !allowLossless) { return .high }
         // "max" can fall back to the provider's hi-res master when no Atmos
         // copy exists, so only ask for it when Hi-Res is also allowed. With
         // Atmos alone the boolean `atmos` flag selects E-AC3 over the FLAC
@@ -66,7 +68,9 @@ struct AddonStreamQualityPolicy: Sendable {
         if Self.isAtmos(stream) { return allowAtmos }
         if Self.isHiRes(stream) && !allowHiRes { return false }
 
-        let lossless = Self.isDeclaredLossless(stream)
+        let mime = stream.mimeType.lowercased()
+        let lossless = Self.isDeclaredLossless(stream) || ["flac","alac","wav","aiff","pcm"].contains(where: { mime.contains($0) })
+        if lossless && !allowLossless { return false }
         switch mode {
         case .cd:
             // 16/44.1 only when the provider supplies this metadata. An
@@ -86,8 +90,15 @@ struct AddonStreamQualityPolicy: Sendable {
     /// The AAC fallback must use the same declared-quality gate for fresh
     /// and cached streams; High alone is not sufficient.
     static func acceptsHighFallback(_ stream: AddonStream) -> Bool {
-        !stream.isEncrypted && stream.qualityTier == "High"
+        !stream.isEncrypted && stream.qualityTier.trimmingCharacters(in:.whitespacesAndNewlines).caseInsensitiveCompare("High") == .orderedSame
             && Self(mode: .high, preferHiRes: false, preferAtmos: false).accepts(stream)
+    }
+
+    /// Auto may accept Standard/Low but never silently lift the lossless cap.
+    static func acceptsAutoLossy(_ stream: AddonStream) -> Bool {
+        !stream.isEncrypted &&
+            Self(mode:.auto,preferHiRes:false,preferAtmos:false,allowLossless:false).accepts(stream) &&
+            !Self.isDeclaredLossless(stream)
     }
 
     /// Rank *accepted* sources. Atmos and Hi-Res are never implicitly better

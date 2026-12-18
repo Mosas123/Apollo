@@ -178,6 +178,8 @@ private enum AddonSearchQualityHint {
             value = "high"
         case .cd:
             value = "lossless"
+        case .auto where !settings.activeStreamingAllowsLossless:
+            value = "high"
         case .auto, .lossless:
             if settings.preferAtmos && settings.activeStreamingPreferHiRes {
                 // "max" only with both opt-ins: alone it may return hi-res

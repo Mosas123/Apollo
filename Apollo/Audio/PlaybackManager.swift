@@ -17,6 +17,7 @@ actor PlaybackManager {
     private let canonicalJioRegistry = SharedPlaybackResolution<PlaybackResult?>()
     private let catalogueEvidenceRegistry = SharedPlaybackResolution<DeezerRecordingEvidence>()
     private let catalogueSecondaryEvidenceRegistry = SharedPlaybackResolution<MusicBrainzRecording?>()
+    private var playbackWitnessCache: [String:(witness:CatalogueRecordingWitness,at:Date)] = [:]
     private var albumAudioMatchCache: [String: (videoId: String?, at: Date)] = [:]
 
 
@@ -301,7 +302,8 @@ actor PlaybackManager {
         let policy = AddonStreamQualityPolicy(
             mode: SettingsStore.shared.activeStreamingMode,
             preferHiRes: SettingsStore.shared.activeStreamingPreferHiRes,
-            preferAtmos: SettingsStore.shared.preferAtmos
+            preferAtmos: SettingsStore.shared.preferAtmos,
+            allowLossless: SettingsStore.shared.activeStreamingMode != .auto || SettingsStore.shared.activeStreamingAllowsLossless
         )
         let stream = try await client.resolveStream(
             type: ref.t,
@@ -315,7 +317,10 @@ actor PlaybackManager {
         )
         try await validateAddonConfiguration(installation)
         guard stream.isFresh() else { throw MusicAddonClientError.expiredStream }
-        guard !stream.isEncrypted, policy.accepts(stream) else {
+        let currentPolicy = AddonStreamQualityPolicy(mode:SettingsStore.shared.activeStreamingMode,
+            preferHiRes:SettingsStore.shared.activeStreamingPreferHiRes, preferAtmos:SettingsStore.shared.preferAtmos,
+            allowLossless:SettingsStore.shared.activeStreamingMode != .auto || SettingsStore.shared.activeStreamingAllowsLossless)
+        guard !stream.isEncrypted, policy.accepts(stream), currentPolicy.accepts(stream) else {
             Log.player.info(
                 "ADDON_QUALITY_REJECT mode=\(policy.mode.rawValue) " +
                 "hiresAllowed=\(policy.allowHiRes) atmosAllowed=\(policy.allowAtmos) " +
@@ -689,6 +694,7 @@ actor PlaybackManager {
         let requireCD: Bool
         let preferHiRes: Bool
         let preferAtmos: Bool
+        var allowLossless: Bool = true
     }
 
     /// What the add-ons should look for. Nil means no add-ons (or no upgrade).
@@ -709,12 +715,14 @@ actor PlaybackManager {
                 preferHiRes: SettingsStore.shared.activeStreamingPreferHiRes,
                 preferAtmos: SettingsStore.shared.preferAtmos
             )
-        case .auto, .high:
-            return AddonQualityPreference(
-                requireCD: false,
-                preferHiRes: SettingsStore.shared.activeStreamingPreferHiRes,
-                preferAtmos: SettingsStore.shared.preferAtmos
-            )
+        case .auto:
+            let allows = SettingsStore.shared.activeStreamingAllowsLossless
+            let atmos = SettingsStore.shared.preferAtmos
+            guard allows || atmos else { return nil }
+            return AddonQualityPreference(requireCD:false,preferHiRes:SettingsStore.shared.activeStreamingPreferHiRes,
+                                          preferAtmos:atmos,allowLossless:allows)
+        case .high:
+            return AddonQualityPreference(requireCD:false,preferHiRes:false,preferAtmos:SettingsStore.shared.preferAtmos)
         }
     }
 
@@ -787,7 +795,7 @@ actor PlaybackManager {
             )
         }
         if quality.contains("atmos") { return preference.preferAtmos }
-        guard isLosslessResult(result) else { return false }
+        guard preference.allowLossless, isLosslessResult(result) else { return false }
         if isHiResResult(result), !preference.preferHiRes { return false }
         if preference.requireCD, isHiResResult(result) { return false }
         return true
@@ -1373,7 +1381,9 @@ actor PlaybackManager {
 #if PM01_CAPTURE
         let handoff = PM01Capture.trace(videoId, .addon, .handoff)
 #endif
-        guard let match = await AddonSourceResolver.bestLossyMatch(for: song, priority: priority, verifyURL: { url in
+        let anyLossy = SettingsStore.shared.activeStreamingMode == .auto && losslessFallbackMode == nil
+        guard let match = await AddonSourceResolver.bestLossyMatch(for: song, priority: priority,
+            allowAnyLossy:anyLossy, verifyURL: { url in
             await Self.verifiedStreamURL(url.absoluteString)
         }) else {
 #if PM01_CAPTURE
@@ -1411,8 +1421,8 @@ actor PlaybackManager {
             streamUrl: finalURL.absoluteString,
             itag: 0,
             mimeType: match.stream.mimeType,
-            bitrate: match.stream.bitrate > 0 ? match.stream.bitrate : 320_000,
-            audioQuality: "addon-aac-320",
+            bitrate: anyLossy ? max(0,match.stream.bitrate) : (match.stream.bitrate > 0 ? match.stream.bitrate : 320_000),
+            audioQuality: anyLossy ? "addon-aac-auto" : "addon-aac-320",
             videoId: videoId,
             title: song.title,
             author: song.artistNamesDisplay,
@@ -1427,6 +1437,7 @@ actor PlaybackManager {
         )
         let currentRevision = await MainActor.run { MusicAddonsStore.shared.configurationRevision }
         guard !Task.isCancelled, revision == currentRevision,
+              anyLossy == (SettingsStore.shared.activeStreamingMode == .auto && losslessFallbackMode == nil),
               permitsAddonAAC(videoId: videoId, losslessFallbackMode: losslessFallbackMode) else {
 #if PM01_CAPTURE
             PM01Capture.emit(handoff, .outcome, Task.isCancelled ? .cancelled : .rejected,
@@ -1502,7 +1513,7 @@ actor PlaybackManager {
             }
             return nil
         }
-        guard match.stream.qualityTier == "Lossless"
+        guard (preference.allowLossless && match.stream.qualityTier == "Lossless")
                   || (preference.preferAtmos && match.stream.qualityTier == "Atmos") else {
             return nil
         }
@@ -3767,6 +3778,59 @@ actor PlaybackManager {
         if case .urgent = priority { inflightLosslessPriority[videoId]?.promote() }
     }
 
+    private func cachedCatalogueWitness(_ song: SongItem) -> CatalogueRecordingWitness? {
+        let key = song.videoId + "|" + catalogueMetadataKey(song)
+        guard let entry = playbackWitnessCache[key],
+              PlaybackCachePolicy.isFresh(age:Date().timeIntervalSince(entry.at),ttl:600) else {
+            playbackWitnessCache[key] = nil
+            return nil
+        }
+        return entry.witness
+    }
+
+    /// One exact, rate-gated MusicBrainz request after the ordinary peer race
+    /// missed, followed by at most one independently verified new carrier.
+    private func resolveCatalogueWitnessFallback(song: SongItem, audioQuality: AudioQuality,
+        downloadQuality: DownloadQuality?, context: StreamCache.Context,
+        recovery: CatalogueRecoveryContext.Attempt?, attempts: CatalogueProviderAttempts) async -> PlaybackResult? {
+        guard !Task.isCancelled, let track = DeezerPlaybackBoundary.trackID(song.videoId),
+              let code = TextMatch.cataloguePlaybackISRC(song.isrc) else { return nil }
+        let witness: CatalogueRecordingWitness?
+        if let cached = cachedCatalogueWitness(song) { witness = cached }
+        else {
+            let title = song.title, artists = song.artists.map(\.name), duration = song.duration
+            witness = await FirstAvailablePlaybackRace.value(timeout:.seconds(3),operations:[{
+                try? await MusicBrainzClient().playbackWitness(trackID:String(track),title:title,artists:artists,duration:duration,isrc:code)
+            }])
+            guard !Task.isCancelled else { return nil }
+            if let witness {
+                let key = song.videoId + "|" + catalogueMetadataKey(song)
+                if playbackWitnessCache[key] == nil, playbackWitnessCache.count >= 40,
+                   let oldest = playbackWitnessCache.min(by:{$0.value.at < $1.value.at})?.key {
+                    playbackWitnessCache[oldest] = nil
+                }
+                playbackWitnessCache[key] = (witness,Date())
+                Log.player.info("CATALOGUE_AUDIO recordingWitness verified id=\(song.videoId)")
+            }
+        }
+        guard let witness, let providerID = witness.youtubeID, await attempts.insert(providerID),
+              !Task.isCancelled else { return nil }
+        let quality = downloadQuality ?? SettingsStore.shared.downloadQuality
+        let raw = await FirstAvailablePlaybackRace.value(timeout:.seconds(5),operations:[{ [self] in
+            try? await self.resolveFromNetwork(videoId:providerID,preferredFormat:nil,forDownload:false,
+                downloadQuality:quality,audioQuality:audioQuality,bypassCache:recovery != nil)
+        }])
+        guard !Task.isCancelled, let raw,
+              let bound = DeezerCarrierHandoff.bindWitnessYouTube(raw,selected:song,witness:witness),
+              recovery?.rejects(bound.streamUrl) != true else {
+            Log.player.info("CATALOGUE_AUDIO recordingWitness carrierRejected id=\(song.videoId)")
+            return nil
+        }
+        await StreamCache.shared.set(videoId:song.videoId,result:bound,context:context)
+        Log.player.info("CATALOGUE_AUDIO recordingWitness carrierVerified id=\(song.videoId)")
+        return bound
+    }
+
     // Keep recording evidence in the key: a sparse Home row must not reuse a
     // fallback verified against different credits or a different version.
     private func catalogueMetadataKey(_ song: SongItem) -> String {
@@ -3800,6 +3864,7 @@ actor PlaybackManager {
         let recovery = forDownload ? nil : CatalogueRecoveryContext.attempt(for: song.videoId)
         let mode = SettingsStore.shared.activeStreamingMode
         let hiRes = SettingsStore.shared.activeStreamingPreferHiRes
+        let allowsLossless = SettingsStore.shared.activeStreamingAllowsLossless
         let atmos = SettingsStore.shared.preferAtmos
         let audioQuality = SettingsStore.shared.effectiveAudioQuality
         let scope = await InnerTubeClient.apolloShared.streamSessionSnapshot().scope
@@ -3807,7 +3872,7 @@ actor PlaybackManager {
         let metadataKey = catalogueMetadataKey(song)
         let context = StreamCache.Context(audioQuality:audioQuality,sessionScope:scope,recordingEvidenceKey:metadataKey)
         let key = resolutionKey(videoId:song.videoId,forDownload:forDownload)
-            + ":\(mode.rawValue):\(hiRes):\(atmos):\(audioQuality):\(revision):\(scope.clientID):\(scope.revision)"
+            + ":\(mode.rawValue):\(hiRes):\(allowsLossless):\(atmos):\(audioQuality):\(revision):\(scope.clientID):\(scope.revision)"
             + ":\((downloadQuality ?? SettingsStore.shared.downloadQuality).rawValue)"
             + ":metadata:" + metadataKey
         // A manual tap joining a queued FLAC lookup promotes the existing
@@ -3819,12 +3884,17 @@ actor PlaybackManager {
         let lossyPriority = EclipseStreamGate.LookupPriority()
         let urgent = !forDownload && priority == .urgent
         if urgent { lossyPriority.promote() }
-        let result = try await sharedResolution(key:key + (recovery?.keySuffix ?? ""),
+        let witness = forDownload ? nil : cachedCatalogueWitness(song)
+        let attempts = CatalogueProviderAttempts()
+        let result = try await CatalogueRecordingWitness.$current.withValue(witness) {
+        try await sharedResolution(key:key + (recovery?.keySuffix ?? ""),
             timeout: forDownload ? nil : .seconds(45), promoteExisting:urgent,
             onPromotion:{ lossyPriority.promote() }) { manager in
             if !forDownload {
                 if recovery == nil, let cached = await manager.cachedUpgrade(videoId:song.videoId,metadataKey:metadataKey)?.result,
                    cached.videoId == song.videoId,
+                   (allowsLossless || !Self.isLosslessResult(cached)),
+                   (hiRes || !Self.isHiResResult(cached)),
                    (!mode.prefersLossless || Self.isLosslessResult(cached) || (atmos && cached.audioQuality.contains("atmos"))),
                    DeezerCarrierHandoff.audioURL(cached) != nil {
                     Log.player.info("CATALOGUE_AUDIO upgradeCache hit")
@@ -3834,7 +3904,7 @@ actor PlaybackManager {
                     Log.player.info("CATALOGUE_AUDIO fallbackCache hit id=\(song.videoId)")
                     return fallback
                 }
-                if (mode.prefersLossless || mode == .auto), let preference = manager.addonPreference {
+                if mode.prefersLossless, let preference = manager.addonPreference {
                     let task = await manager.sharedAddonLosslessTask(videoId:song.videoId,song:song,preference:preference,priority:priority)
                     if let lossless = await manager.awaitWithBudget(task,seconds:mode.prefersLossless ? 12 : 3),
                        (Self.isLosslessResult(lossless) || (atmos && lossless.audioQuality.contains("atmos"))),
@@ -3849,6 +3919,7 @@ actor PlaybackManager {
                 try Task.checkCancellation()
                 guard mode == SettingsStore.shared.activeStreamingMode,
                       hiRes == SettingsStore.shared.activeStreamingPreferHiRes,
+                      allowsLossless == SettingsStore.shared.activeStreamingAllowsLossless,
                       atmos == SettingsStore.shared.preferAtmos,
                       audioQuality == SettingsStore.shared.effectiveAudioQuality else { throw CancellationError() }
                 if mode.prefersLossless {
@@ -3874,16 +3945,30 @@ actor PlaybackManager {
                     let youtube: @Sendable () async -> PlaybackResult? = {
                         try? await manager.resolveCatalogueYouTube(
                             song:song,mode:mode,audioQuality:audioQuality,forDownload:false,
-                            downloadQuality:downloadQuality,context:context,recovery:recovery)
+                            downloadQuality:downloadQuality,context:context,recovery:recovery,attempts:attempts)
+                    }
+                    var operations = [high,youtube]
+                    if mode == .auto, let preference = manager.addonPreference {
+                        operations.append {
+                            let task = await manager.sharedAddonLosslessTask(videoId:song.videoId,song:song,preference:preference,priority:priority)
+                            guard let candidate = await manager.awaitWithBudget(task,seconds:12),
+                                  !Task.isCancelled, candidate.videoId == song.videoId,
+                                  (allowsLossless || !Self.isLosslessResult(candidate)),
+                                  (hiRes || !Self.isHiResResult(candidate)),
+                                  DeezerCarrierHandoff.audioURL(candidate) != nil,
+                                  recovery?.rejects(candidate.streamUrl) != true else { return nil }
+                            return candidate
+                        }
                     }
                     let resolved = await FirstAvailablePlaybackRace.value(
-                        timeout:.seconds(45),operations:[high,youtube],preferred:{ result in
+                        timeout:.seconds(45),operations:operations,preferred:{ result in
                             mode == .auto || Self.qualityLabel(result) == "High"
                                 || Self.isLosslessResult(result) || result.audioQuality.lowercased().contains("atmos")
                         })
                     try Task.checkCancellation()
                     guard mode == SettingsStore.shared.activeStreamingMode,
                           hiRes == SettingsStore.shared.activeStreamingPreferHiRes,
+                      allowsLossless == SettingsStore.shared.activeStreamingAllowsLossless,
                           atmos == SettingsStore.shared.preferAtmos,
                           audioQuality == SettingsStore.shared.effectiveAudioQuality else { throw CancellationError() }
                     if let resolved, resolved.videoId == song.videoId,
@@ -3891,6 +3976,11 @@ actor PlaybackManager {
                        recovery?.rejects(resolved.streamUrl) != true {
                         Log.player.info("CATALOGUE_AUDIO audioRaceSource client=\(resolved.clientName) quality=\(resolved.audioQuality)")
                         return resolved
+                    }
+                    if urgent, let rescued = await manager.resolveCatalogueWitnessFallback(
+                        song:song,audioQuality:audioQuality,downloadQuality:downloadQuality,
+                        context:context,recovery:recovery,attempts:attempts) {
+                        return rescued
                     }
                     Log.player.info("CATALOGUE_AUDIO providerMiss mode=\(mode.rawValue)")
                     // Both branches have already been attempted; never repeat
@@ -3909,14 +3999,18 @@ actor PlaybackManager {
             }
             throw MusicCatalogError.unavailableTrack
         }
+        }
         try Task.checkCancellation()
         guard await InnerTubeClient.apolloShared.streamSessionSnapshot().scope == scope,
               await MainActor.run(body:{ MusicAddonsStore.shared.configurationRevision }) == revision,
               forDownload || (mode == SettingsStore.shared.activeStreamingMode &&
                 hiRes == SettingsStore.shared.activeStreamingPreferHiRes &&
+                allowsLossless == SettingsStore.shared.activeStreamingAllowsLossless &&
                 atmos == SettingsStore.shared.preferAtmos &&
                 audioQuality == SettingsStore.shared.effectiveAudioQuality) else { throw CancellationError() }
         guard result.videoId == song.videoId, DeezerCarrierHandoff.audioURL(result) != nil,
+              forDownload || ((allowsLossless || !Self.isLosslessResult(result)) &&
+                  (hiRes || !Self.isHiResResult(result))),
               recovery?.rejects(result.streamUrl) != true else {
             throw MusicCatalogError.unavailableTrack
         }
@@ -3935,7 +4029,8 @@ actor PlaybackManager {
     private func resolveCatalogueYouTube(
         song: SongItem, mode: MusicQualityMode, audioQuality: AudioQuality,
         forDownload: Bool, downloadQuality: DownloadQuality?,
-        context: StreamCache.Context, recovery: CatalogueRecoveryContext.Attempt?
+        context: StreamCache.Context, recovery: CatalogueRecoveryContext.Attempt?,
+        attempts: CatalogueProviderAttempts? = nil
     ) async throws -> PlaybackResult? {
         try Task.checkCancellation()
         if !forDownload, recovery == nil,
@@ -3997,6 +4092,7 @@ actor PlaybackManager {
             Log.player.info("CATALOGUE_AUDIO youtubeSearch id=\(song.videoId) rows=\(rows.count) verified=\(carriers.count) rejected=\(DeezerCarrierHandoff.rejectionSummary(for:song,rows:rows))")
             for carrier in carriers where attempted.count < 5 && attempted.insert(carrier.videoId).inserted {
                 try Task.checkCancellation()
+                if let attempts, !(await attempts.insert(carrier.videoId)) { continue }
                 do {
                     // Preserve the existing YouTube-only audio quality selection.
                     // The race can retain a lower-quality verified result as fallback.
@@ -4057,6 +4153,11 @@ actor PlaybackManager {
 
 // MARK: - One canonical recovery attempt (no persistent failure blacklist)
 /// Bounded in-memory priority only; nothing is downloaded or persisted.
+actor CatalogueProviderAttempts {
+    private var ids = Set<String>()
+    func insert(_ id: String) -> Bool { ids.insert(id).inserted }
+}
+
 struct RecentCataloguePlayback {
     private(set) var ids: [String] = []
     mutating func record(_ id: String) {

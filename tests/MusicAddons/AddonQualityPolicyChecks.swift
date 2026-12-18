@@ -51,6 +51,17 @@ struct AddonQualityPolicyChecks {
         let high = AddonStream(qualityTier: "High", mimeType: "audio/mp4")
         let standard = AddonStream(qualityTier: "Standard", mimeType: "audio/mpeg")
 
+        let autoLossy = AddonStreamQualityPolicy(mode:.auto,preferHiRes:true,preferAtmos:false,allowLossless:false)
+        precondition(autoLossy.requestedQuality == .high && !autoLossy.allowHiRes)
+        precondition(autoLossy.accepts(high) && autoLossy.accepts(standard))
+        precondition(!autoLossy.accepts(cd) && !autoLossy.accepts(hiRes))
+        precondition(!autoLossy.accepts(AddonStream(qualityTier:"High",mimeType:"audio/alac")))
+        precondition(!autoLossy.accepts(AddonStream(qualityTier:"High",mimeType:"audio/wav")))
+        precondition(AddonStreamQualityPolicy.acceptsAutoLossy(standard))
+        precondition(!AddonStreamQualityPolicy.acceptsHighFallback(standard))
+        precondition(AddonStreamQualityPolicy.acceptsHighFallback(AddonStream(qualityTier:" high ",mimeType:"audio/mp4")))
+        precondition(!AddonStreamQualityPolicy.acceptsAutoLossy(AddonStream(qualityTier:"Low",mimeType:"audio/mpeg",isEncrypted:true)))
+
         let defaults = AddonStreamQualityPolicy(
             mode: .auto, preferHiRes: false, preferAtmos: false
         )

@@ -21,7 +21,7 @@ def property_source(name):
 
 actual = "\n".join(property_source(name) for name in (
     "wifiStreamingTier", "activeStreamingTier", "activeStreamingMode",
-    "activeStreamingPreferHiRes",
+    "activeStreamingAllowsLossless", "activeStreamingPreferHiRes",
 ))
 harness = """
 import Foundation
@@ -42,28 +42,23 @@ protocol SettingsOption {}
         let s = ActualTierSelection()
         for isCellular in [false, true] {
             NetworkStatus.shared.isCellular = isCellular
-            for tier in [StreamingTier.highQuality, .lossless, .hiRes] {
-                if isCellular { s.cellularStreaming = tier }
-                else { s.wifiStreamingTier = tier }
-                precondition(s.activeStreamingTier == tier)
-                precondition(s.activeStreamingMode == (tier == .highQuality ? .high : .lossless))
-                precondition(s.activeStreamingPreferHiRes == (tier == .hiRes))
-                if !isCellular && tier == .lossless {
-                    precondition(s.musicQualityMode == .lossless && !s.preferHiRes)
+            for tier in [StreamingTier.highQuality, .lossless, .auto] {
+                for enabled in [false, true] {
+                    for hires in [false, true] {
+                        s.losslessEnabled = enabled
+                        s.preferHiRes = hires
+                        if isCellular { s.cellularStreaming = tier }
+                        else { s.wifiStreamingTier = tier }
+                        let expected: StreamingTier = !enabled && tier == .lossless ? .highQuality : tier
+                        precondition(s.activeStreamingTier == expected)
+                        precondition(s.activeStreamingMode == (expected == .auto ? .auto : expected == .lossless ? .lossless : .high))
+                        precondition(s.activeStreamingAllowsLossless == (enabled && tier != .highQuality))
+                        precondition(s.activeStreamingPreferHiRes == (enabled && hires && tier != .highQuality))
+                    }
                 }
-                s.losslessEnabled = false
-                precondition(s.activeStreamingMode == .high && !s.activeStreamingPreferHiRes)
-                s.losslessEnabled = true
             }
         }
-        // Existing installations that saved Auto in the Wi-Fi Lossless
-        // picker still render as Lossless and now take the strict route.
-        NetworkStatus.shared.isCellular = false
-        s.musicQualityMode = .auto
-        s.preferHiRes = false
-        precondition(s.activeStreamingTier == .lossless)
-        precondition(s.activeStreamingMode == .lossless && !s.activeStreamingPreferHiRes)
-        print("STREAMING_TIER_SELECTION_PASS Wi-Fi/cellular, old Auto, master opt-out")
+        print("STREAMING_TIER_SELECTION_PASS Auto, Wi-Fi/cellular, independent opt-ins")
     }
 }
 """

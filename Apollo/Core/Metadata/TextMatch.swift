@@ -464,8 +464,16 @@ extension TextMatch {
     /// can surface the solo release. Preserve existing query order otherwise.
     static func catalogueCollaborationQuery(title: String, artists: [String]) -> String? {
         let parts = catalogueTitleParts(title, allowEmbeddedGuest: false)
-        guard let guest = parts.guest, let first = artists.first, !first.isEmpty else { return nil }
-        return [first, parts.base, guest].joined(separator: " ")
+        guard let first = artists.first, !first.isEmpty else { return nil }
+        if let guest = parts.guest { return [first, parts.base, guest].joined(separator: " ") }
+        // Catalogue detail often keeps the title bare and the guests atomic.
+        // One bounded alternative, not a permutation of credits.
+        let names = Array(artists.prefix(16)).filter { !catalogueCreditKey($0).isEmpty }
+        guard names.count > 1, Set(names.map(catalogueCreditKey)).count == names.count else { return nil }
+        let base = queryTitle(title)
+        guard !base.isEmpty else { return nil }
+        let query = ([first, base] + Array(names.dropFirst())).joined(separator: " ")
+        return query.utf8.count <= 512 ? query : nil
     }
 
     /// Resolve joined provider credits ONLY when every fragment is an expected
@@ -476,12 +484,35 @@ extension TextMatch {
             let key = catalogueCreditKey(value)
             guard !key.isEmpty else { continue }
             if expected.contains(key) { result.insert(key); continue }
-            let fragments = value.replacingOccurrences(
-                of: #"(?i)\s+(?:featuring|feat\.?|ft\.?|&|and|x)\s+|,"#,
-                with: "|", options: .regularExpression
-            ).components(separatedBy: "|").map(catalogueCreditKey)
-            guard fragments.count > 1, fragments.allSatisfy({ !$0.isEmpty && expected.contains($0) }) else { return nil }
-            result.formUnion(fragments)
+            // Keep delimiter positions so a known atomic band may span several
+            // fragments. Accept only one complete segmentation; no substring
+            // guessing, missing credits, or ambiguous split is permitted.
+            guard value.utf16.count <= 512, expected.count <= 32,
+                  let regex = try? NSRegularExpression(pattern: #"(?i)\s+(?:featuring|feat\.?|ft\.?|&|and|x)\s+|,"#) else { return nil }
+            let ns = value as NSString
+            let separators = regex.matches(in: value, range: NSRange(location: 0, length: ns.length))
+            guard !separators.isEmpty, separators.count <= 32 else { return nil }
+            let starts = [0] + separators.map { NSMaxRange($0.range) }
+            let ends = separators.map { $0.range.location } + [ns.length]
+            var memo: [Int: [[String]]] = [:]
+            func segment(_ index: Int) -> [[String]] {
+                if index == starts.count { return [[]] }
+                if let cached = memo[index] { return cached }
+                var paths: [[String]] = []
+                for end in index..<ends.count {
+                    let candidate = catalogueCreditKey(ns.substring(with: NSRange(location: starts[index], length: ends[end] - starts[index])))
+                    guard expected.contains(candidate) else { continue }
+                    for tail in segment(end + 1) {
+                        paths.append([candidate] + tail)
+                        if paths.count == 2 { memo[index] = paths; return paths }
+                    }
+                }
+                memo[index] = paths
+                return paths
+            }
+            let paths = segment(0)
+            guard paths.count == 1, let path = paths.first, path.count > 1 else { return nil }
+            result.formUnion(path)
         }
         return result
     }
@@ -612,6 +643,21 @@ extension TextMatch {
                versionMarkers(wantedTitle).isEmpty, recheck(wantedTitle,right) == nil { return nil }
         }
 
+        // A soundtrack attribution can be placed after a feature clause.
+        // Only an independently corroborated code allows removing this
+        // narrow label; edits, named mixes and other version markers survive.
+        func attributionBase(_ value: String) -> String? {
+            let pattern = #"(?i)\s*[\[(]\s*from\s+[^\[\]()]{1,100}[\])]\s*$"#
+            guard let range = value.range(of: pattern, options:.regularExpression),
+                  versionMarkers(String(value[range])).isEmpty else { return nil }
+            let base = String(value[..<range.lowerBound])
+            return base.isEmpty ? nil : base
+        }
+        if baseline == .title || baseline == .performer {
+            let left = attributionBase(wantedTitle), right = attributionBase(candidateTitle)
+            if left != nil || right != nil, recheck(left ?? wantedTitle,right ?? candidateTitle) == nil { return nil }
+        }
+
         // Only the generic explicit "(Original Mix)" label may be omitted,
         // not a named remix, extended/radio edit, live or other version.
         func originalBase(_ value:String) -> String? {
@@ -661,6 +707,9 @@ extension TextMatch {
         }
         let timed = (wantedDuration ?? 0) > 0 && (candidateDuration ?? 0) > 0
         let sameCode = wCode != nil && wCode == cCode
+        let witnessedAlias = CatalogueRecordingWitness.current?.permitsAlias(
+            title:wantedTitle,artists:wantedArtists,duration:wantedDuration,requested:wCode,candidate:cCode,
+            candidateDuration:candidateDuration) == true
         // An observed release is a hint, not a mandatory identity attribute.
         // With timing present, compare the recording, not its packaging.
         // Without timing preserve the existing exact-release evidence path
@@ -669,7 +718,7 @@ extension TextMatch {
             wantedTitle:wantedTitle,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,wantedDuration:wantedDuration,
             candidateTitle:candidateTitle,candidateArtists:candidateArtists,
             candidateAlbum:timed ? nil : candidateAlbum,candidateDuration:candidateDuration,
-            confirmedSameCode:sameCode,candidateCreditsAreAtomic:candidateCreditsAreAtomic)
+            confirmedSameCode:sameCode || witnessedAlias,candidateCreditsAreAtomic:candidateCreditsAreAtomic)
         if requiresTiming && !timed && reason == nil { return "missingEvidence" }
         if let reason { return reason.rawValue }
         // A different allocation series can occur across catalogues or
@@ -678,6 +727,7 @@ extension TextMatch {
         // recording checks above. Different serials in the same series
         // remain ambiguous (known counterexamples in the holdout corpus).
         if let wCode, let cCode, wCode != cCode {
+            if witnessedAlias { return nil }
             guard wCode.prefix(7) != cCode.prefix(7),
                   let w = wantedDuration, let c = candidateDuration,
                   (1...86400).contains(w), (1...86400).contains(c),
@@ -745,5 +795,74 @@ extension TextMatch {
     /// list of performers is sent verbatim. Validate credits after retrieval.
     static func catalogueArtist(_ artist: String) -> String {
         queryArtist(artist.components(separatedBy: ",").first ?? artist)
+    }
+}
+
+
+/// A unique recording-level witness, never a work/title alias. The caller
+/// must supply raw codes and relations from the same complete provider row.
+struct CatalogueRecordingWitness: Sendable {
+    @TaskLocal static var current: CatalogueRecordingWitness?
+    let recordingID: UUID
+    let requestedCode: String
+    let aliases: Set<String>
+    let youtubeID: String?
+    let duration: Int
+    private let selectedTitle: String
+    private let selectedArtists: [String]
+
+    init?(recordingID: UUID, selectedTitle: String, selectedArtists: [String], selectedDuration: Int,
+          selectedISRC: String, recordingTitle: String, recordingArtists: [String], recordingDurationMS: Int,
+          rawISRCs: [String], youtubeIDs: Set<String>, exactDeezerRelation: Bool) {
+        guard let code = TextMatch.cataloguePlaybackISRC(selectedISRC),
+              (1...86400).contains(selectedDuration), recordingDurationMS > 0,
+              abs(Double(recordingDurationMS) - Double(selectedDuration)*1000) <= 3000,
+              (1...16).contains(selectedArtists.count), selectedArtists.count == recordingArtists.count,
+              let primary = selectedArtists.first, let observedPrimary = recordingArtists.first,
+              TextMatch.normalize(primary) == TextMatch.normalize(observedPrimary),
+              Set(selectedArtists.map(TextMatch.normalize)) == Set(recordingArtists.map(TextMatch.normalize)),
+              Set(recordingArtists.map(TextMatch.normalize)).count == recordingArtists.count,
+              !recordingArtists.contains(where: { TextMatch.normalize($0).isEmpty }),
+              TextMatch.catalogueAudioRejection(wantedTitle:selectedTitle,wantedArtists:selectedArtists,
+                  wantedAlbum:nil,wantedDuration:selectedDuration,candidateTitle:recordingTitle,
+                  candidateArtists:recordingArtists,candidateAlbum:nil,candidateDuration:Int((Double(recordingDurationMS)/1000).rounded())) == nil,
+              (1...32).contains(rawISRCs.count) else { return nil }
+        let codes = Set(rawISRCs.compactMap(TextMatch.cataloguePlaybackISRC))
+        guard rawISRCs.allSatisfy({ TextMatch.cataloguePlaybackISRC($0) != nil }), codes.contains(code) else { return nil }
+        self.recordingID = recordingID
+        requestedCode = code
+        aliases = codes
+        duration = selectedDuration
+        self.selectedTitle = TextMatch.normalize(selectedTitle)
+        self.selectedArtists = selectedArtists.map(TextMatch.normalize)
+        youtubeID = exactDeezerRelation && youtubeIDs.count == 1 ? youtubeIDs.first : nil
+    }
+
+    func matchesSelection(title: String, artists: [String], duration: Int?, code: String?) -> Bool {
+        code == requestedCode && duration == self.duration &&
+            TextMatch.normalize(title) == selectedTitle && artists.map(TextMatch.normalize) == selectedArtists
+    }
+
+    func permitsAlias(title: String, artists: [String], duration: Int?, requested: String?, candidate: String?,
+                      candidateDuration: Int?) -> Bool {
+        guard requested == requestedCode, let candidate, candidate != requestedCode,
+              aliases.contains(candidate), duration == self.duration,
+              let candidateDuration, (1...86400).contains(candidateDuration),
+              abs(candidateDuration - self.duration) <= 2,
+              TextMatch.normalize(title) == selectedTitle,
+              artists.map(TextMatch.normalize) == selectedArtists else { return false }
+        return true
+    }
+
+    /// Strict link shape; never fetch arbitrary MusicBrainz URLs.
+    static func youtubeMusicID(_ raw: String) -> String? {
+        guard let parts = URLComponents(string:raw), parts.scheme == "https",
+              parts.host?.lowercased() == "music.youtube.com",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.path == "/watch",
+              let items = parts.queryItems, items.count == 1, items[0].name == "v",
+              let id = items[0].value,
+              id.range(of:#"^[A-Za-z0-9_-]{11}$"#,options:.regularExpression) != nil else { return nil }
+        return id
     }
 }

@@ -268,17 +268,18 @@ final class SettingsStore: @unchecked Sendable {
     /// playback keeps one source of truth.
     var wifiStreamingTier: StreamingTier {
         get {
+            if musicQualityMode == .auto { return .auto }
             if musicQualityMode == .high || musicQualityMode == .off { return .highQuality }
-            return preferHiRes ? .hiRes : .lossless
+            return .lossless
         }
         set {
             switch newValue {
+            case .auto:
+                musicQualityMode = .auto
             case .highEfficiency, .highQuality:
                 musicQualityMode = .high
-                preferHiRes = false
             case .lossless:
                 musicQualityMode = .lossless
-                preferHiRes = false
             case .hiRes:
                 musicQualityMode = .lossless
                 preferHiRes = true
@@ -319,6 +320,7 @@ final class SettingsStore: @unchecked Sendable {
         didSet {
             Self.defaults.set(losslessEnabled, forKey: Keys.losslessEnabled)
             guard !losslessEnabled else { return }
+            preferHiRes = false
             if wifiStreamingTier.requiresLossless { wifiStreamingTier = .highQuality }
             if cellularStreaming.requiresLossless { cellularStreaming = .highQuality }
         }
@@ -327,11 +329,13 @@ final class SettingsStore: @unchecked Sendable {
     /// Tier in effect for this playback; cellular overrides 5G & Wi-Fi.
     var activeStreamingTier: StreamingTier {
         let selected = NetworkStatus.shared.isCellular ? cellularStreaming : wifiStreamingTier
-        return !losslessEnabled && selected.requiresLossless ? .highQuality : selected
+        if !losslessEnabled && selected.requiresLossless { return .highQuality }
+        return selected == .hiRes ? .lossless : selected
     }
 
     var activeStreamingMode: MusicQualityMode {
         switch activeStreamingTier {
+        case .auto: return .auto
         case .highEfficiency, .highQuality: return .high
         // CD/HiFi needs the lossless provider path too. Auto accepts lossy
         // offers; Hi-Res remains a separate opt-in below, as does Atmos.
@@ -339,8 +343,12 @@ final class SettingsStore: @unchecked Sendable {
         }
     }
 
+    var activeStreamingAllowsLossless: Bool {
+        losslessEnabled && (activeStreamingMode == .auto || activeStreamingMode.prefersLossless)
+    }
+
     var activeStreamingPreferHiRes: Bool {
-        activeStreamingTier == .hiRes
+        activeStreamingAllowsLossless && preferHiRes
     }
 
     /// Lossy quality for streaming requests. Downloads keep using
@@ -349,7 +357,7 @@ final class SettingsStore: @unchecked Sendable {
         switch activeStreamingTier {
         case .highEfficiency: return .medium
         case .highQuality: return .high
-        case .lossless, .hiRes: return .auto
+        case .auto, .lossless, .hiRes: return .auto
         }
     }
 
@@ -667,11 +675,14 @@ final class SettingsStore: @unchecked Sendable {
         } else {
             atmosMode = .automatic
         }
-        cellularStreaming = Self.loadEnum(Keys.cellularStreaming, default: .highEfficiency)
+        let storedCellular: StreamingTier = Self.loadEnum(Keys.cellularStreaming, default: .highEfficiency)
+        cellularStreaming = (d.object(forKey: Keys.losslessEnabled) != nil && !d.bool(forKey: Keys.losslessEnabled) && storedCellular.requiresLossless) ? .highQuality : (storedCellular == .hiRes ? .lossless : storedCellular)
         // Hi-Res is a SEPARATE opt-in from the old Lossless preference.
         // Never turn on 24-bit/hi-rate files merely because a previous build
         // saved "preferLossless". Preserve an explicit modern choice.
-        preferHiRes = Self.load(Keys.preferHiRes, default: false)
+        let savedHiRes = Self.load(Keys.preferHiRes, default: false) || storedCellular == .hiRes
+        let migratedHiRes = savedHiRes && (d.object(forKey: Keys.losslessEnabled) == nil || d.bool(forKey: Keys.losslessEnabled))
+        preferHiRes = migratedHiRes
         if d.object(forKey: Keys.losslessEnabled) != nil {
             losslessEnabled = d.bool(forKey: Keys.losslessEnabled)
         } else {
@@ -681,6 +692,10 @@ final class SettingsStore: @unchecked Sendable {
             losslessEnabled = storedMode == MusicQualityMode.auto.rawValue
                 || storedMode == MusicQualityMode.cd.rawValue
                 || storedMode == MusicQualityMode.lossless.rawValue
+        }
+        if storedCellular == .hiRes {
+            d.set(StreamingTier.lossless.rawValue, forKey: Keys.cellularStreaming)
+            d.set(migratedHiRes, forKey: Keys.preferHiRes)
         }
         upgradeDuringPlayback = Self.load(Keys.upgradeDuringPlayback, default: true)
         aiProvider = Self.loadString(Keys.aiProvider, default: AIProvider.off.rawValue)
