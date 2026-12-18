@@ -181,5 +181,22 @@ struct EclipseResolverFlowChecks {
             budgetCount += 1
         }
         print("ECLIPSE_RESOLVER_BUDGET_PASS cases=\(budgetCount)")
+        // Provider reports a valid AAC offer, but its URL is not reachable.
+        // Continue through the existing candidate budget instead of publishing it.
+        let dead = URL(string: "https://example.invalid/dead")!
+        let live = URL(string: "https://example.invalid/live")!
+        let redirected = URL(string: "https://example.invalid/final")!
+        let first = AddonStream(kind: .url(dead), mimeType: "audio/mp4", bitrate: 320000, qualityTier: "High")
+        let second = AddonStream(kind: .url(live), mimeType: "audio/mp4", bitrate: 320000, qualityTier: "High")
+        let fixture = ProviderFixture(direct: track("a"), tracks: [track("b")], lookup: nil, streams: ["a": first, "b": second])
+        let winner = await ResolverFlowExtract.run(installation: .init(fixture: fixture), lossy: true, isrc: code,
+            verifyURL: { $0 == live ? redirected : nil })
+        precondition(winner?.track.id == "b" && winner?.verifiedURL == redirected)
+        let calls = await fixture.snapshot()
+        precondition(calls == ["resolve", "stream:a:high", "search", "stream:b:high"])
+        let allFail = ProviderFixture(direct: track("a"), tracks: [track("b")], lookup: nil, streams: ["a": first, "b": second])
+        let none = await ResolverFlowExtract.run(installation: .init(fixture: allFail), lossy: true, isrc: code, verifyURL: { _ in nil })
+        precondition(none == nil)
+        print("ECLIPSE_VERIFIED_CARRIER_PASS cases=2")
     }
 }

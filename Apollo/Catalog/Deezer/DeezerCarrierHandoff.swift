@@ -116,22 +116,37 @@ enum DeezerCarrierHandoff {
         return parts.url
     }
 
-    static func bindYouTube(_ result: PlaybackResult, carrier: SongItem, selected: SongItem) -> PlaybackResult? {
-        guard matches(selected, carrier), result.videoId == carrier.videoId,
-              audioURL(result) != nil,
-              !MusicRecordingSelectionPolicy.isVideoRecording(result.musicVideoType),
-              result.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" || !result.hasRealVideo
-        else { return nil }
+    /// Search establishes recording identity; a player response can omit its
+    /// music type even for an exact, verified art track with cover-still video.
+    /// Never accept an explicit conflicting video type or an untyped video
+    /// without positive audio identity from the exact search row.
+    static func youtubeBindingRejection(_ result: PlaybackResult, carrier: SongItem, selected: SongItem) -> String? {
+        if let reason = rejection(selected, carrier) { return "row_" + reason }
+        guard result.videoId == carrier.videoId else { return "providerID" }
+        guard audioURL(result) != nil else { return "audioURL" }
+        guard !MusicRecordingSelectionPolicy.isVideoRecording(result.musicVideoType) else { return "videoType" }
+        let officialAudioTypes: Set<String> = ["MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"]
+        let resolvedAudio = result.musicVideoType.map { officialAudioTypes.contains($0) } == true
+        let rowAudio = carrier.musicVideoType.map { officialAudioTypes.contains($0) } == true
+        // Inherit only missing typing, never override a non-nil contradictory type.
+        guard resolvedAudio || !result.hasRealVideo || (result.musicVideoType == nil && rowAudio) else {
+            return "unverifiedVideo"
+        }
         if let duration = result.duration, duration > 0, selected.duration > 0,
            abs(Double(duration) - Double(selected.duration)) > Double(max(8, selected.duration / 30)) {
-            return nil
+            return "duration"
         }
+        return nil
+    }
+
+    static func bindYouTube(_ result: PlaybackResult, carrier: SongItem, selected: SongItem) -> PlaybackResult? {
+        guard youtubeBindingRejection(result, carrier: carrier, selected: selected) == nil else { return nil }
         return PlaybackResult(streamUrl: result.streamUrl, itag: result.itag,
             mimeType: result.mimeType, bitrate: result.bitrate, audioQuality: result.audioQuality,
             videoId: selected.videoId, title: selected.title, author: selected.artists.filter { !$0.name.isEmpty }.map(\.name).joined(separator: ", "),
             duration: selected.duration > 0 ? selected.duration : result.duration,
             expiresInSeconds: result.expiresInSeconds, clientName: result.clientName,
-            musicVideoType: result.musicVideoType, hasVideoContent: false, muxedStreamUrl: nil,
+            musicVideoType: result.musicVideoType ?? carrier.musicVideoType, hasVideoContent: false, muxedStreamUrl: nil,
             loudnessDb: result.loudnessDb)
     }
 }

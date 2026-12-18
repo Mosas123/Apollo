@@ -6,6 +6,15 @@ enum AddonSourceResolver {
     struct Match: Sendable {
         let track: AddonTrack
         let stream: AddonStream
+        // Only the lossy playback route sets this after validating the exact
+        // media URL. Keep the original offer for expiry and recovery ownership.
+        let verifiedURL: URL?
+
+        init(track: AddonTrack, stream: AddonStream, verifiedURL: URL? = nil) {
+            self.track = track
+            self.stream = stream
+            self.verifiedURL = verifiedURL
+        }
     }
 
     private static func cacheKey(
@@ -328,7 +337,8 @@ enum AddonSourceResolver {
     /// AAC 320 fallback: same metadata matching, but asks the addon for its
     /// lossy 320 copy. Used when no FLAC worked and JioSaavn may not have it.
     @MainActor
-    static func bestLossyMatch(for song: SongItem, priority: EclipseStreamGate.Priority = .normal) async -> Match? {
+    static func bestLossyMatch(for song: SongItem, priority: EclipseStreamGate.Priority = .normal,
+                               verifyURL: @escaping @Sendable (URL) async -> URL?) async -> Match? {
         let installations = Array(MusicAddonsStore.shared.enabledStremioInstallations.prefix(4))
             .filter(\.audioCapabilities.aac320)
         guard !installations.isEmpty else { return nil }
@@ -353,8 +363,14 @@ enum AddonSourceResolver {
            !Task.isCancelled,
            revision == MusicAddonsStore.shared.configurationRevision,
            configurationIsCurrent(installations, lossy: true) {
-            return cached
+            if let checked = await verifyLossyMatch(cached, verifyURL: verifyURL) {
+                guard !Task.isCancelled, revision == MusicAddonsStore.shared.configurationRevision,
+                      configurationIsCurrent(installations, lossy: true) else { return nil }
+                return checked
+            }
         }
+        guard !Task.isCancelled, revision == MusicAddonsStore.shared.configurationRevision,
+              configurationIsCurrent(installations, lossy: true) else { return nil }
 
         let sorted = await orderedAvailableInstallations(from: installations)
         return await withTaskGroup(of: (String, Match?, Double).self) { group in
@@ -364,10 +380,10 @@ enum AddonSourceResolver {
 #if PM01_CAPTURE
                     let attemptTrace = PM01Capture.trace(criteria.canonicalID, .addon, .carrier)
                     let match = await PM01Capture.$current.withValue(attemptTrace) {
-                        await bestLossyMatch(in: installation, criteria: criteria, priority: priority)
+                        await bestLossyMatch(in: installation, criteria: criteria, priority: priority, verifyURL: verifyURL)
                     }
 #else
-                    let match = await bestLossyMatch(in: installation, criteria: criteria, priority: priority)
+                    let match = await bestLossyMatch(in: installation, criteria: criteria, priority: priority, verifyURL: verifyURL)
 #endif
                     return (installation.key, match, CFAbsoluteTimeGetCurrent() - started)
                 }
@@ -400,7 +416,8 @@ enum AddonSourceResolver {
     private static func bestLossyMatch(
         in installation: MusicAddonInstallation,
         criteria: Criteria,
-        priority: EclipseStreamGate.Priority
+        priority: EclipseStreamGate.Priority,
+        verifyURL: @escaping @Sendable (URL) async -> URL?
     ) async -> Match? {
         guard !Task.isCancelled,
               let client = try? MusicAddonClient(installation: installation) else { return nil }
@@ -425,7 +442,7 @@ enum AddonSourceResolver {
         guard !Task.isCancelled else { return nil }
         if let resolved, Self.verified(resolved, for: criteria),
            TextMatch.cataloguePlaybackCodeRank(wanted:criteria.isrc,candidate:resolved.isrc) >= 0,
-           let exact = await resolveLossy(resolved, in: client, priority: priority) {
+           let exact = await resolveLossy(resolved, in: client, priority: priority, verifyURL: verifyURL) {
             return exact
         }
         guard !Task.isCancelled else { return nil }
@@ -458,7 +475,7 @@ enum AddonSourceResolver {
         guard !Task.isCancelled else { return nil }
         var fallback = remaining + (deferred.map { [$0] } ?? [])
         if let preferred = await corroboratedLookupCandidate(fallback, in: client, criteria: criteria) {
-            if let match = await resolveLossy(preferred, in: client, priority: priority) { return match }
+            if let match = await resolveLossy(preferred, in: client, priority: priority, verifyURL: verifyURL) { return match }
             fallback.removeAll { $0.id == preferred.id }
         }
         guard !Task.isCancelled else { return nil }
@@ -468,7 +485,7 @@ enum AddonSourceResolver {
                 score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
                     < score($1, criteria: criteria, preferAtmos: false, preferHiRes: false)
             }) else { return nil }
-            return await resolveLossy(top, in: client, priority: priority)
+            return await resolveLossy(top, in: client, priority: priority, verifyURL: verifyURL)
         }
         let ranked = unique.sorted {
             score($0, criteria: criteria, preferAtmos: false, preferHiRes: false)
@@ -476,7 +493,7 @@ enum AddonSourceResolver {
         }
         for track in ranked.prefix(2) {
             guard !Task.isCancelled else { return nil }
-            if let match = await resolveLossy(track, in: client, priority: priority) { return match }
+            if let match = await resolveLossy(track, in: client, priority: priority, verifyURL: verifyURL) { return match }
         }
         return nil
     }
@@ -490,7 +507,8 @@ enum AddonSourceResolver {
     private static func resolveLossy(
         _ track: AddonTrack,
         in client: MusicAddonClient,
-        priority: EclipseStreamGate.Priority
+        priority: EclipseStreamGate.Priority,
+        verifyURL: @Sendable (URL) async -> URL?
     ) async -> Match? {
         guard !Task.isCancelled else { return nil }
         let stream = try? await client.resolveStream(
@@ -503,6 +521,8 @@ enum AddonSourceResolver {
               )
         guard let stream, !Task.isCancelled,
               acceptsRecoveryStream(stream), AddonStreamQualityPolicy.acceptsHighFallback(stream) else {
+            let reason = Task.isCancelled ? "cancelled" : (stream == nil ? "streamUnavailable" : "qualityOrRecoveryRejected")
+            Log.player.info("CATALOGUE_AUDIO addonCarrier rejected reason=\(reason)")
 #if PM01_CAPTURE
             if let trace = PM01Capture.current {
                 PM01Capture.emit(trace, .outcome, Task.isCancelled ? .cancelled : .unavailable,
@@ -515,11 +535,33 @@ enum AddonSourceResolver {
         }
 #if PM01_CAPTURE
         if let trace = PM01Capture.current {
-            PM01Capture.emit(trace, .outcome, .bound, rows: [.init(0, PM01Capture.addon(track),
+            PM01Capture.emit(trace, .outcome, .returned, rows: [.init(0, PM01Capture.addon(track),
                                  stream: PM01Capture.offer(stream, requested: .high))])
         }
 #endif
-        return Match(track: track, stream: stream)
+        return await verifyLossyMatch(Match(track: track, stream: stream), verifyURL: verifyURL)
+    }
+
+    /// Evaluate reachability BEFORE publishing a provider winner or cancelling
+    /// alternate installations. A stale cache hit must also pass this check.
+    private static func verifyLossyMatch(_ match: Match, verifyURL: @Sendable (URL) async -> URL?) async -> Match? {
+        guard !Task.isCancelled, case .url(let original) = match.stream.kind,
+              match.stream.isFresh(at: Date().addingTimeInterval(5)),
+              acceptsRecoveryStream(match.stream),
+              match.stream.mimeType.lowercased().hasPrefix("audio/") ||
+                  match.stream.mimeType.lowercased().hasPrefix("application/ogg") else {
+            Log.player.info("CATALOGUE_AUDIO addonCarrier rejected reason=offerInvalid")
+            return nil
+        }
+        guard let final = await verifyURL(original), !Task.isCancelled,
+              match.stream.isFresh(at: Date().addingTimeInterval(5)),
+              ["http", "https"].contains(final.scheme?.lowercased() ?? ""),
+              let host = final.host, !host.isEmpty, final.user == nil, final.password == nil, final.fragment == nil,
+              CatalogueRecoveryContext.current?.rejects(final.absoluteString) != true else {
+            Log.player.info("CATALOGUE_AUDIO addonCarrier rejected reason=urlVerificationFailed")
+            return nil
+        }
+        return Match(track: match.track, stream: match.stream, verifiedURL: final)
     }
 
     /// Collects candidates for one addon (both queries + the album route) in
@@ -1013,7 +1055,7 @@ actor AddonMatchCache {
     func removeFailedURL(_ failedURL: String) {
         entries = entries.filter { _, entry in
             guard case .url(let url) = entry.match.stream.kind else { return true }
-            return url.absoluteString != failedURL
+            return url.absoluteString != failedURL && entry.match.verifiedURL?.absoluteString != failedURL
         }
     }
 

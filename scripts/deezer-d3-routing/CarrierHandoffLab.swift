@@ -13,11 +13,12 @@ import Foundation
             catalogID:id.hasPrefix("deezer:") ? id : nil,isrc:"USSM12503074")
     }
 
-    static func result(_ id: String, mime: String = "audio/webm", type: String? = "MUSIC_VIDEO_TYPE_ATV") -> PlaybackResult {
+    static func result(_ id: String, mime: String = "audio/webm", type: String? = "MUSIC_VIDEO_TYPE_ATV",
+                       hasVideo: Bool = false, duration: Int = 240) -> PlaybackResult {
         PlaybackResult(streamUrl:"https://example.invalid/audio?fixture=1",itag:251,
             mimeType:mime,bitrate:160000,audioQuality:"high",videoId:id,title:"GANG GANG",
-            author:"JACKBOYS",duration:240,expiresInSeconds:3600,clientName:"fixture",
-            musicVideoType:type,hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
+            author:"JACKBOYS",duration:duration,expiresInSeconds:3600,clientName:"fixture",
+            musicVideoType:type,hasVideoContent:hasVideo,muxedStreamUrl:nil,loudnessDb:nil)
     }
 
     static func main() {
@@ -117,6 +118,18 @@ import Foundation
             DeezerCarrierHandoff.bindYouTube(result(b.videoId),carrier:a,selected:selected) == nil &&
             DeezerCarrierHandoff.bindYouTube(result(a.videoId,mime:"video/mp4"),carrier:a,selected:selected) == nil &&
             DeezerCarrierHandoff.bindYouTube(result(a.videoId,type:"MUSIC_VIDEO_TYPE_OMV"),carrier:a,selected:selected) == nil)
+        let missingType = result(a.videoId,type:nil,hasVideo:true)
+        check("verified art track survives untyped player response with cover-still formats",
+            DeezerCarrierHandoff.bindYouTube(missingType,carrier:a,selected:selected)?.musicVideoType == "MUSIC_VIDEO_TYPE_ATV")
+        check("missing row and response type cannot authorize video-bearing source",
+            DeezerCarrierHandoff.youtubeBindingRejection(result(b.videoId,type:nil,hasVideo:true),carrier:b,selected:selected) == "unverifiedVideo")
+        check("explicit conflicting video response still rejected",
+            DeezerCarrierHandoff.youtubeBindingRejection(result(a.videoId,type:"MUSIC_VIDEO_TYPE_OMV",hasVideo:true),carrier:a,selected:selected) == "videoType" &&
+            DeezerCarrierHandoff.youtubeBindingRejection(result(a.videoId,type:"MUSIC_VIDEO_TYPE_UGC"),carrier:a,selected:selected) == "videoType")
+        check("duration mismatch cannot be rescued by verified type",
+            DeezerCarrierHandoff.youtubeBindingRejection(result(a.videoId,type:nil,hasVideo:true,duration:280),carrier:a,selected:selected) == "duration")
+        check("official music audio with cover still is distinct from video",
+            DeezerCarrierHandoff.bindYouTube(result(a.videoId,type:"MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC",hasVideo:true),carrier:a,selected:selected) != nil)
         check("downloaded and streaming formats share audio identity",
             ["audio/webm","audio/ogg","audio/flac","audio/mp4"].allSatisfy {
                 DeezerCarrierHandoff.audioURL(result(a.videoId,mime:$0)) != nil
