@@ -234,7 +234,8 @@ public actor InnerTubeClient {
         let visitorData = auth.visitorData != nil ? "yes" : "no"
         let dataSyncId = auth.dataSyncId != nil ? "yes" : "no"
         let poToken = body["serviceIntegrityDimensions"] != nil ? "yes" : "no"
-        let url = request.url?.absoluteString ?? "?"
+        // Continuation tokens are request metadata, not suitable for logs.
+        let url = request.url.map { String($0.absoluteString.split(separator: "?", maxSplits: 1)[0]) } ?? "?"
         ApolloTubeLog.debug(
             "[HTTP][\(requestID)] → \(endpoint) url=\(url)"
                 + " client=\(client.clientName)/\(client.clientVersion) clientId=\(client.clientId)"

@@ -145,6 +145,17 @@ public enum DurationFormat: Sendable {
             }
         }
 
+        // Filtered music search can place release/timing in a third column.
+        if let columns = renderer["flexColumns"] as? [[String: Any]], columns.count > 2 {
+            for col in columns.dropFirst(2) {
+                let flex = (col["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])
+                    ?? (col["musicResponsiveListItemColumnRenderer"] as? [String: Any])
+                if let text = flex?["text"] as? [String: Any],
+                   let runs = text["runs"] as? [[String: Any]], let found = firstClock(in: runs) {
+                    return found
+                }
+            }
+        }
         return 0
     }
 

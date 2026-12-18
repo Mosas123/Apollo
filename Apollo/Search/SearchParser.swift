@@ -133,6 +133,70 @@ enum SearchParser {
         return merged
     }
 
+    /// Catalogue-only traversal. Keep UI search unchanged; a filtered response
+    /// may contain a different selected tab or a continuation payload.
+    static func catalogueSearchPage(from json: [String: Any]) -> (sections: [SearchSection], continuation: String?) {
+        var shelves: [[String: Any]] = []
+        if let continuation = json["continuationContents"] as? [String: Any],
+           let shelf = continuation["musicShelfContinuation"] as? [String: Any] {
+            shelves = [["musicShelfRenderer": shelf]]
+        } else if let actions = json["onResponseReceivedActions"] as? [[String: Any]] {
+            for action in actions {
+                if let append = action["appendContinuationItemsAction"] as? [String: Any],
+                   let items = append["continuationItems"] as? [[String: Any]] {
+                    shelves.append(["musicShelfRenderer": ["contents": items]])
+                }
+            }
+        }
+        if shelves.isEmpty, let contents = json["contents"] as? [String: Any] {
+            if let direct = contents["sectionListRenderer"] as? [String: Any] {
+                shelves = direct["contents"] as? [[String: Any]] ?? []
+            } else if let tabbed = contents["tabbedSearchResultsRenderer"] as? [String: Any],
+                      let tabs = tabbed["tabs"] as? [[String: Any]] {
+                let renderers = tabs.compactMap { $0["tabRenderer"] as? [String: Any] }
+                let tab = renderers.first { $0["selected"] as? Bool == true && $0["content"] != nil }
+                    ?? renderers.first { $0["content"] != nil }
+                let content = tab?["content"] as? [String: Any]
+                let list = content?["sectionListRenderer"] as? [String: Any]
+                shelves = list?["contents"] as? [[String: Any]] ?? []
+            }
+        }
+        var token: String?
+        for entry in shelves {
+            guard let shelf = entry["musicShelfRenderer"] as? [String: Any] else { continue }
+            if let continuations = shelf["continuations"] as? [[String: Any]],
+               let next = continuations.first?["nextContinuationData"] as? [String: Any],
+               let value = next["continuation"] as? String, !value.isEmpty {
+                token = value
+                break
+            }
+            let items = (shelf["contents"] as? [[String: Any]]) ?? (shelf["items"] as? [[String: Any]]) ?? []
+            for item in items {
+                guard let renderer = item["continuationItemRenderer"] as? [String: Any],
+                      let endpoint = renderer["continuationEndpoint"] as? [String: Any] else { continue }
+                let direct = endpoint["continuationCommand"] as? [String: Any]
+                let executor = endpoint["commandExecutorCommand"] as? [String: Any]
+                let commands = executor?["commands"] as? [[String: Any]] ?? []
+                let nested = commands.compactMap { $0["continuationCommand"] as? [String: Any] }
+                    .first { $0["request"] as? String == "CONTINUATION_REQUEST_TYPE_SEARCH" || $0["request"] as? String == "CONTINUATION_REQUEST_TYPE_BROWSE" }
+                if let value = (direct ?? nested)?["token"] as? String, !value.isEmpty {
+                    token = value
+                    break
+                }
+            }
+            if token != nil { break }
+        }
+        // Legacy continuation payloads sometimes call the row array "items".
+        let normalized = shelves.map { entry -> [String: Any] in
+            guard var shelf = entry["musicShelfRenderer"] as? [String: Any],
+                  shelf["contents"] == nil, let items = shelf["items"] else { return entry }
+            shelf["contents"] = items
+            return ["musicShelfRenderer": shelf]
+        }
+        let sections = parseSearchResults(from: ["contents": ["sectionListRenderer": ["contents": normalized]]])
+        return (sections, token)
+    }
+
     /// Diagnostic-only traversal of the same search shelf shapes used above.
     /// Counts raw byline ambiguity; does not establish track credit coverage.
     static func creditAuditSummary(from json: [String: Any]) -> String {

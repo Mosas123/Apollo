@@ -5,6 +5,7 @@
 //  Created by 686udjie on 03/10/2026.
 //
 
+import Foundation
 import Testing
 
 @testable import ApolloTube
@@ -41,6 +42,20 @@ struct RequestBuilderTests {
         )
         #expect(request.url?.absoluteString == "https://music.youtube.com/youtubei/v1/search")
         #expect(request.value(forHTTPHeaderField: "X-Origin") == "https://music.youtube.com")
+    }
+
+    @Test("Music search continuation uses encoded query parameters without changing browse")
+    func searchContinuation() {
+        let token = "abc+def%3D"
+        let request = RequestBuilder.buildRequest(config: .music, endpoint: "search",
+            body: ["query": "test", "continuation": token], client: .webRemix, auth: .guest)
+        let components = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        #expect(components?.queryItems?.first { $0.name == "ctoken" }?.value == "abc+def=")
+        #expect(components?.queryItems?.first { $0.name == "continuation" }?.value == "abc+def=")
+        #expect(components?.percentEncodedQuery?.contains("%2B") == true)
+        let browse = RequestBuilder.buildRequest(config: .music, endpoint: "browse",
+            body: ["continuation": token], client: .webRemix, auth: .guest)
+        #expect(browse.url?.query == nil)
     }
 
     @Test("Visitor data header only when present")

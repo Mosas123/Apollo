@@ -73,21 +73,22 @@ struct PlaybackResult: Sendable, Equatable {
     var mimeType: String { audioQuality == "addon-cd" ? "audio/flac" : "audio/mp4" }
     var streamUrl: String { "https://example.invalid/" + clientName }
 }
+enum InnerTubeError: Error { case httpError(statusCode: Int, data: Data) }
 struct TubeJSON: Sendable { let value: [SongItem] }
 actor InnerTubeClient {
     static let apolloShared = InnerTubeClient()
     private let scope = Scope()
     enum Client: Sendable { case webRemix }
     func streamSessionSnapshot() async -> Snapshot { .init(scope: scope) }
-    func search(query: String, client: Client) async throws -> TubeJSON {
+    func search(query: String, params: String? = nil, continuation: String? = nil, client: Client) async throws -> TubeJSON {
         .init(value: [.init(videoId: "AAAAAAAAAAA")])
     }
 }
 enum SearchParser {
     enum Item { case song(SongItem), other }
     struct Section { let items: [Item] }
-    static func parseSearchResults(from value: [SongItem]) -> [Section] {
-        [.init(items: value.map(Item.song))]
+    static func catalogueSearchPage(from value: [SongItem]) -> (sections: [Section], continuation: String?) {
+        ([.init(items: value.map(Item.song))], nil)
     }
 }
 actor StreamCache {

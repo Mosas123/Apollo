@@ -16,7 +16,19 @@ enum RequestBuilder: Sendable {
         client: YouTubeClient,
         auth: AuthState
     ) -> URLRequest {
-        let url = config.service.baseURL.appendingPathComponent(endpoint)
+        var url = config.service.baseURL.appendingPathComponent(endpoint)
+        // Legacy music search continuations use query parameters as well as
+        // the existing body token. No change to browse/player/next requests.
+        if endpoint == "search", let token = body["continuation"] as? String,
+           !token.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            let value = token.removingPercentEncoding ?? token
+            components.queryItems = (components.queryItems ?? []) + [
+                URLQueryItem(name: "ctoken", value: value),
+                URLQueryItem(name: "continuation", value: value)
+            ]
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            if let paginated = components.url { url = paginated }
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
