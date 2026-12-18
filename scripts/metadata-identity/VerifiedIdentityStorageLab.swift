@@ -399,11 +399,19 @@ struct VerifiedIdentityStorageLab {
         let acceptedEditions = try await editions([hint, siblingHint, siblingHint])
             .otherEditions(albumID: 124362732)
         let editionCalls = await trace.take()
+        let hasOneEdition: Bool = acceptedEditions.count == 1
+        let siblingNativeID: String? = acceptedEditions.first?.album.id
+        let explicitFlag: Bool? = acceptedEditions.first?.explicitLyrics
+        let editionTrackCount: Int? = acceptedEditions.first?.trackCount
+        let siblingDetailCount: Int = editionCalls.filter { $0 == "album:124362733" }.count
+        let selectedDetailCount: Int = editionCalls.filter { $0 == "album:124362732" }.count
+        let editionChecks: [Bool] = [
+            hasOneEdition, siblingNativeID == "deezer:album:124362733",
+            explicitFlag == false, editionTrackCount == 1,
+            siblingDetailCount == 1, selectedDetailCount == 1
+        ]
         check("M5.3 exact same group and artist retains distinct native edition and explicit flag",
-              acceptedEditions.count == 1 && acceptedEditions.first?.album.id == "deezer:album:124362733" &&
-              acceptedEditions.first?.explicitLyrics == false && acceptedEditions.first?.trackCount == 1 &&
-              editionCalls.filter { $0 == "album:124362733" }.count == 1 &&
-              editionCalls.filter { $0 == "album:124362732" }.count == 1)
+              editionChecks.allSatisfy { $0 })
         let unverifiedRoot = try await editions([siblingHint], allowRootRelease: false).otherEditions(albumID: 124362732)
         let rootCalls = await trace.take()
         check("M5.3 missing root group never browses siblings", unverifiedRoot.isEmpty && !rootCalls.contains("hints"))
