@@ -528,8 +528,14 @@ final class NowPlaying {
             RadioSession.shared.noteTrackStarted()
             invalidateAddonRecovery()
         } else {
-            guard let found = queueSongs.firstIndex(where: { $0.videoId == videoId }) else { return }
-            index = found
+            // A queue may contain the same recording more than once. Prefer
+            // the actual successor position over a global first-ID lookup.
+            if hasNext, queueSongs[queueIndex + 1].videoId == videoId {
+                index = queueIndex + 1
+            } else {
+                guard let found = queueSongs.firstIndex(where: { $0.videoId == videoId }) else { return }
+                index = found
+            }
         }
         resetCatalogueWarmup()
         playbackGeneration += 1
@@ -871,7 +877,7 @@ final class NowPlaying {
             return queueSongs[index].videoId
         }
         for id in neighborIds {
-            let fallback = Self.artworkURL(for: id)
+            guard let fallback = ArtworkURLs.videoFallback(for: id) else { continue }
             for candidate in [ArtworkURLs.sdVariant(fallback), fallback].compactMap({ $0 }) {
                 if let u = URL(string: candidate) { urls.append(u) }
             }

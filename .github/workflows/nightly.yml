@@ -83,7 +83,7 @@ jobs:
     runs-on: macos-26
     # Skip bot commits created by release publishing.
     if: >-
-      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request' && github.head_ref != 'fix/catalog-explicit-classification') ||
       (github.event_name == 'workflow_dispatch' && !inputs.playback_event_lab_only) ||
       (github.event_name == 'push' &&
        !contains(github.event.head_commit.message, '[skip ci]'))

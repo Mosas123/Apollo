@@ -144,7 +144,7 @@ struct MiniPlayerBarView: View {
 
     private func page(for song: SongItem, width: CGFloat) -> some View {
         HStack(spacing: 8) {
-            barArtwork(for: song.videoId)
+            barArtwork(for: song)
 
             VStack(alignment: .leading, spacing: 0) {
                 MarqueeText(
@@ -169,15 +169,15 @@ struct MiniPlayerBarView: View {
     }
 
     @ViewBuilder
-    private func barArtwork(for videoId: String) -> some View {
-        let isCurrent = videoId == np.videoId
+    private func barArtwork(for song: SongItem) -> some View {
+        let isCurrent = song.videoId == np.videoId
         ZStack {
             if isCurrent, let uiImage = np.thumbnailUIImage {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
             } else {
-                MiniArtworkView(videoId: videoId)
+                MiniArtworkView(song: song)
             }
         }
         .frame(width: artworkSize, height: artworkSize)
@@ -435,13 +435,26 @@ private struct PlayerArtworkMatch: ViewModifier {
 
 @MainActor
 private struct MiniArtworkView: View {
-    let videoId: String
+    let song: SongItem
 
     @State private var uiImage: UIImage?
+    @State private var loadedURL: URL?
+
+    private var candidates: [URL] {
+        let original = song.thumbnailUrl
+        let fallback = ArtworkURLs.videoFallback(for: song.videoId)
+        var urls: [URL] = []
+        for raw in [original, fallback].compactMap({ $0 }) {
+            guard let url = URL(string: raw), url.scheme == "https", url.host != nil,
+                  !urls.contains(url) else { continue }
+            urls.append(url)
+        }
+        return urls
+    }
 
     var body: some View {
         ZStack {
-            if let uiImage {
+            if let uiImage, let loadedURL, candidates.contains(loadedURL) {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
@@ -452,25 +465,16 @@ private struct MiniArtworkView: View {
                     .foregroundStyle(.white.opacity(0.4))
             }
         }
-        .onAppear { load() }
-    }
-
-    private func load() {
-        if let cached = cachedArtwork(for: videoId) {
-            uiImage = cached
-            return
-        }
-        guard let url = URL(string: NowPlaying.artworkURL(for: videoId)) else { return }
-        loggedTask(Log.nowPlaying, "Mini artwork load failed") {
-            let image = try await ArtworkLoader.image(for: url)
-            let cropped = image.centerCroppedSquare()
-            await MainActor.run { uiImage = cropped }
+        .task(id: candidates) {
+            uiImage = nil
+            loadedURL = nil
+            for url in candidates {
+                guard !Task.isCancelled else { return }
+                guard let image = try? await ArtworkLoader.image(for: url), !Task.isCancelled else { continue }
+                uiImage = image.centerCroppedSquare()
+                loadedURL = url
+                return
+            }
         }
     }
-}
-
-@MainActor
-private func cachedArtwork(for videoId: String) -> UIImage? {
-    guard let url = URL(string: NowPlaying.artworkURL(for: videoId)) else { return nil }
-    return ArtworkLoader.cachedImage(for: url)?.centerCroppedSquare()
 }

@@ -2205,6 +2205,7 @@ extension PlayerController {
             let prepared = self.preparedCatalogueSource
             self.preparedCatalogueSource = nil
             self.preparedManualEnqueueCount = self.preparedManualEnqueueCount == 1 ? 0 : 2
+            let previousSelectionGeneration = NowPlaying.shared.playbackGeneration
             NowPlaying.shared.engineAdvanced(to: videoId, manualPrepared: manual)
             if manual, let prepared, prepared.result.videoId == videoId, prepared.url == track.url {
                 let now = NowPlaying.shared
@@ -2220,9 +2221,14 @@ extension PlayerController {
                 now.currentSourceName = prepared.sourceName
                 now.currentResult = prepared.result
                 now.updateVideoAvailability(musicVideoType: prepared.result.musicVideoType)
-                self.scheduleApoloTracking(isNewSong:true,videoId:videoId,generation:self.apoloGeneration)
-                self.setNowPlayingMetadata()
                 Log.player.info("GAPLESS_MANUAL_REUSE videoId=\(videoId) gen=\(now.playbackGeneration)")
+            }
+            // Both automatic and manual confirmed successors own their own history
+            // and system metadata; neither refresh activates the audio session.
+            if NowPlaying.shared.playbackGeneration != previousSelectionGeneration,
+               NowPlaying.shared.videoId == videoId {
+                self.scheduleApoloTracking(isNewSong: true, videoId: videoId, generation: self.apoloGeneration)
+                self.setNowPlayingMetadata(activateSession: false)
             }
             // The engine advanced inside its own queue; the old monitor ends
             // on the videoId guard, so start one for the new track and prepare
@@ -2405,13 +2411,16 @@ extension PlayerController {
         generation: UInt64
     ) {
         apoloTrackingTask?.cancel()
+        let selectionGeneration = NowPlaying.shared.playbackGeneration
         apoloTrackingTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.apoloGeneration == generation,
+                  NowPlaying.shared.playbackGeneration == selectionGeneration,
                   NowPlaying.shared.videoId == videoId else { return }
             if isNewSong {
                 await PlaybackStateService.shared.stopTracking()
             }
             guard !Task.isCancelled, self.apoloGeneration == generation,
+                  NowPlaying.shared.playbackGeneration == selectionGeneration,
                   NowPlaying.shared.videoId == videoId else { return }
             if let videoId {
                 await PlaybackStateService.shared.startTracking(
