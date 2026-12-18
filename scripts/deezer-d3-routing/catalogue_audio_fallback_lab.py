@@ -103,6 +103,7 @@ enum DeezerCarrierHandoff {
     static func searchQueries(for song: SongItem) -> [String] { ["fixture"] }
     static func candidates(for song: SongItem, rows: [SongItem]) -> [SongItem] { rows }
     static func rejectionSummary(for song: SongItem, rows: [SongItem]) -> String { "" }
+    static func youtubeBindingRejection(_ result: PlaybackResult, carrier: SongItem, selected: SongItem) -> String? { nil }
     static func bindYouTube(_ result: PlaybackResult, carrier: SongItem, selected: SongItem) -> PlaybackResult? {
         var bound = result; bound.videoId = selected.videoId; return bound
     }

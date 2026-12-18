@@ -1332,7 +1332,9 @@ actor PlaybackManager {
 #if PM01_CAPTURE
         let handoff = PM01Capture.trace(videoId, .addon, .handoff)
 #endif
-        guard let match = await AddonSourceResolver.bestLossyMatch(for: song, priority: priority) else {
+        guard let match = await AddonSourceResolver.bestLossyMatch(for: song, priority: priority, verifyURL: { url in
+            await Self.verifiedStreamURL(url.absoluteString)
+        }) else {
 #if PM01_CAPTURE
             PM01Capture.emit(handoff, .outcome, Task.isCancelled ? .cancelled : .noResult,
                              source: PM01Capture.song(song, source: true))
@@ -1346,7 +1348,8 @@ actor PlaybackManager {
 #endif
             return nil
         }
-        guard let finalURL = await Self.verifiedStreamURL(url.absoluteString),
+        guard let finalURL = match.verifiedURL,
+              CatalogueRecoveryContext.attempt(for: videoId)?.rejects(url.absoluteString) != true,
               CatalogueRecoveryContext.attempt(for: videoId)?.rejects(finalURL.absoluteString) != true else {
 #if PM01_CAPTURE
             PM01Capture.emit(handoff, .outcome, Task.isCancelled ? .cancelled : .unavailable,
@@ -1785,13 +1788,21 @@ actor PlaybackManager {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         guard let (_, response) = try? await session.bytes(for: request),
-              let http = response as? HTTPURLResponse else { return nil }
-        guard http.statusCode == 200 || http.statusCode == 206 else { return nil }
+              let http = response as? HTTPURLResponse else {
+            Log.player.info("CATALOGUE_AUDIO carrierProbeRejected reason=transport")
+            return nil
+        }
+        guard http.statusCode == 200 || http.statusCode == 206 else {
+            Log.player.info("CATALOGUE_AUDIO carrierProbeRejected reason=http status=\(http.statusCode)")
+            return nil
+        }
         if let type = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
            !(type.contains("audio")
              || type.contains("flac")
+             || type.split(separator: ";").first?.trimmingCharacters(in: .whitespacesAndNewlines) == "application/ogg"
              || type.contains("octet-stream")
              || type.contains("video/mp4")) {
+            Log.player.info("CATALOGUE_AUDIO carrierProbeRejected reason=contentType")
             return nil
         }
         return response.url ?? url
@@ -3966,7 +3977,8 @@ actor PlaybackManager {
 #if PM01_CAPTURE
                     if let trace { PM01Capture.emit(trace, .outcome, .rejected, rows: [.init(0, PM01Capture.song(carrier))]) }
 #endif
-                    Log.player.info("CATALOGUE_AUDIO youtubeCarrier rejected")
+                    let reason = DeezerCarrierHandoff.youtubeBindingRejection(resolved, carrier: carrier, selected: song) ?? "recoveryURL"
+                    Log.player.info("CATALOGUE_AUDIO youtubeCarrier rejected reason=\(reason)")
                 } catch is CancellationError {
 #if PM01_CAPTURE
                     if let trace { PM01Capture.emit(trace, .outcome, .cancelled, rows: [.init(0, PM01Capture.song(carrier))]) }

@@ -37,7 +37,7 @@ struct AddonStream: Sendable {
     func isFresh(at: Date) -> Bool { true }
 }
 enum AddonSourceResolver {
-    struct Match: Sendable { let track: AddonTrack; let stream: AddonStream }
+    struct Match: Sendable { let track: AddonTrack; let stream: AddonStream; var verifiedURL: URL? = nil }
 '''
 test = r'''
 @main struct Lab {
@@ -67,6 +67,10 @@ test = r'''
         let retained = await cache.get("unrelated")
         let recent = await cache.recentTrack("failed")
         precondition(removed == nil && retained?.track.id == "ok" && recent?.id == "bad")
+        await cache.store(.init(track:.init(id:"redirected"),stream:goodStream,verifiedURL:URL(string:url)),for:"redirected")
+        await cache.removeFailedURL(url)
+        let redirected = await cache.get("redirected")
+        precondition(redirected == nil)
         print("R8_CARRIER_RECOVERY_PASS urlOwnership=true attemptIsolation=true exactCacheEviction=true retainedTrack=true")
     }
 }
