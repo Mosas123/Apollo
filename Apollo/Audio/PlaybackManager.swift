@@ -3799,9 +3799,10 @@ actor PlaybackManager {
         if let cached = cachedCatalogueWitness(song) { witness = cached }
         else {
             let title = song.title, artists = song.artists.map(\.name), duration = song.duration
-            witness = await FirstAvailablePlaybackRace.value(timeout:.seconds(3),operations:[{
+            let lookupWitness: @Sendable () async -> CatalogueRecordingWitness? = {
                 try? await MusicBrainzClient().playbackWitness(trackID:String(track),title:title,artists:artists,duration:duration,isrc:code)
-            }])
+            }
+            witness = await FirstAvailablePlaybackRace.value(timeout:.seconds(3),operations:[lookupWitness])
             guard !Task.isCancelled else { return nil }
             if let witness {
                 let key = song.videoId + "|" + catalogueMetadataKey(song)
@@ -3816,10 +3817,13 @@ actor PlaybackManager {
         guard let witness, let providerID = witness.youtubeID, await attempts.insert(providerID),
               !Task.isCancelled else { return nil }
         let quality = downloadQuality ?? SettingsStore.shared.downloadQuality
-        let raw = await FirstAvailablePlaybackRace.value(timeout:.seconds(5),operations:[{ [self] in
+        // Explicit Sendable function type is required by the Xcode 26
+        // compiler when transferring the closure from this actor.
+        let resolveCarrier: @Sendable () async -> PlaybackResult? = { [self] in
             try? await self.resolveFromNetwork(videoId:providerID,preferredFormat:nil,forDownload:false,
                 downloadQuality:quality,audioQuality:audioQuality,bypassCache:recovery != nil)
-        }])
+        }
+        let raw = await FirstAvailablePlaybackRace.value(timeout:.seconds(5),operations:[resolveCarrier])
         guard !Task.isCancelled, let raw,
               let bound = DeezerCarrierHandoff.bindWitnessYouTube(raw,selected:song,witness:witness),
               recovery?.rejects(bound.streamUrl) != true else {
