@@ -413,6 +413,7 @@ actor PlaybackManager {
     /// Prefetched FLAC resolutions keyed by the YouTube videoId they upgrade.
     private var upgradeResultCache: [String: (result: PlaybackResult, at: Date, metadataKey: String?)] = [:]
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
+    private var recentCatalogue = RecentCataloguePlayback()
     private var canonicalJioCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var canonicalJioWarmAttempts: [String: ContinuousClock.Instant] = [:]
     // A completed canonical fallback is not a FLAC upgrade. Keep it separate
@@ -456,6 +457,15 @@ actor PlaybackManager {
     private var upgradePrefetchTask: Task<Void, Never>?
     private var prefetchRefreshTask: Task<Void, Never>?
     private var gaplessPrepareTask: Task<Void, Never>?
+
+    /// Only a renderer-owned first-playing confirmation enters the recent set.
+    func rememberRecentCataloguePlayback(videoId: String, generation: Int) async {
+        let owns = await MainActor.run {
+            NowPlaying.shared.catalogueWarmupAllowed(videoId:videoId,generation:generation)
+        }
+        guard owns, !Task.isCancelled else { return }
+        recentCatalogue.record(videoId)
+    }
 
     /// Engine-driven advances bypass `resolveAndPlay`, so the app must start
     /// the same prepare chain for the new current track.
@@ -1015,13 +1025,42 @@ actor PlaybackManager {
     private func cachedCanonicalJio(key: String, videoId: String) -> PlaybackResult? {
         guard let cached = canonicalJioCache[key], cached.result.videoId == videoId,
               CatalogueRecoveryContext.attempt(for: videoId)?.rejects(cached.result.streamUrl) != true,
-              PlaybackCachePolicy.isFresh(age: Date().timeIntervalSince(cached.at),
-                  ttl: min(300, upgradeTTL(for: cached.result))),
+              RecentCataloguePlayback.hasUsableExpiry(cached.result.streamUrl),
               DeezerCarrierHandoff.audioURL(cached.result) != nil else {
             canonicalJioCache.removeValue(forKey: key)
             return nil
         }
-        return cached.result
+        let age = Date().timeIntervalSince(cached.at)
+        if PlaybackCachePolicy.isFresh(age: age, ttl: min(300, upgradeTTL(for: cached.result))) {
+            return cached.result
+        }
+        // Retain an unknown-lifetime recent URL for a probe, not for playback.
+        if !recentCatalogue.canRevalidate(cached.result, age: age) {
+            canonicalJioCache.removeValue(forKey: key)
+        }
+        return nil
+    }
+
+    private func revalidateRecentCanonicalJio(key: String, videoId: String) async -> PlaybackResult? {
+        guard CatalogueRecoveryContext.attempt(for: videoId) == nil,
+              let old = canonicalJioCache[key], old.result.videoId == videoId,
+              recentCatalogue.canRevalidate(old.result, age: Date().timeIntervalSince(old.at)) else { return nil }
+        let result = old.result
+        let verified: PlaybackResult? = await FirstAvailablePlaybackRace.value(timeout: .milliseconds(800), operations: [{
+            guard let final = await Self.verifiedStreamURL(result.streamUrl),
+                  final.absoluteString == result.streamUrl else { return nil }
+            return result
+        }])
+        // A late probe must not restore an invalidated or replaced cache entry.
+        guard !Task.isCancelled, let current = canonicalJioCache[key],
+              current.at == old.at, current.result.streamUrl == result.streamUrl else { return nil }
+        guard let verified, recentCatalogue.canRevalidate(verified, age: Date().timeIntervalSince(old.at)) else {
+            canonicalJioCache.removeValue(forKey: key)
+            return nil
+        }
+        canonicalJioCache[key] = (verified, Date())
+        Log.player.info("CATALOGUE_AUDIO recentJioCache revalidated id=\(videoId)")
+        return verified
     }
 
     private func admitCanonicalJioWarm(key: String, now: ContinuousClock.Instant = .now) -> Bool {
@@ -1087,6 +1126,8 @@ actor PlaybackManager {
     private func resolveCanonicalJioWorker(videoId: String, song: SongItem, key: String) async -> PlaybackResult? {
         guard !Task.isCancelled else { return nil }
         if let cached = cachedCanonicalJio(key: key, videoId: videoId) { return cached }
+        if let recent = await revalidateRecentCanonicalJio(key: key, videoId: videoId) { return recent }
+        guard !Task.isCancelled else { return nil }
         return await resolveJioSaavnNetwork(videoId: videoId, song: song, canonicalKey: key)
     }
 
@@ -1203,7 +1244,7 @@ actor PlaybackManager {
         guard !Task.isCancelled else { return }
         if let canonicalKey {
             if canonicalJioCache[canonicalKey] == nil, canonicalJioCache.count >= 40,
-               let oldest = canonicalJioCache.min(by: { $0.value.at < $1.value.at })?.key {
+               let oldest = recentCatalogue.evictionKey(in: canonicalJioCache, id: { $0.result.videoId }, date: { $0.at }) {
                 canonicalJioCache.removeValue(forKey: oldest)
             }
             canonicalJioCache[canonicalKey] = (result, Date())
@@ -1423,7 +1464,7 @@ actor PlaybackManager {
             metadataKey = catalogueMetadataKey(song)
         }
         if upgradeResultCache[videoId] == nil, upgradeResultCache.count >= 100,
-           let oldest = upgradeResultCache.min(by: { $0.value.at < $1.value.at })?.key {
+           let oldest = recentCatalogue.evictionKey(in: upgradeResultCache, id: { $0.result.videoId }, date: { $0.at }) {
             upgradeResultCache.removeValue(forKey: oldest)
         }
         upgradeResultCache[videoId] = (result, Date(), metadataKey)
@@ -3746,7 +3787,7 @@ actor PlaybackManager {
 
     private func cacheCatalogueFallback(_ result: PlaybackResult, key: String) {
         if catalogueFallbackCache[key] == nil, catalogueFallbackCache.count >= 100,
-           let oldest = catalogueFallbackCache.min(by: { $0.value.at < $1.value.at })?.key {
+           let oldest = recentCatalogue.evictionKey(in: catalogueFallbackCache, id: { $0.result.videoId }, date: { $0.at }) {
             catalogueFallbackCache.removeValue(forKey: oldest)
         }
         catalogueFallbackCache[key] = (result, Date())
@@ -4015,6 +4056,41 @@ actor PlaybackManager {
 }
 
 // MARK: - One canonical recovery attempt (no persistent failure blacklist)
+/// Bounded in-memory priority only; nothing is downloaded or persisted.
+struct RecentCataloguePlayback {
+    private(set) var ids: [String] = []
+    mutating func record(_ id: String) {
+        ids.removeAll { $0 == id }
+        ids.insert(id, at: 0)
+        if ids.count > 10 { ids.removeLast(ids.count - 10) }
+    }
+
+    func evictionKey<Value>(in entries: [String: Value], id: (Value) -> String, date: (Value) -> Date) -> String? {
+        entries.min { lhs, rhs in
+            let leftRecent = ids.contains(id(lhs.value))
+            let rightRecent = ids.contains(id(rhs.value))
+            if leftRecent != rightRecent { return !leftRecent }
+            return date(lhs.value) < date(rhs.value)
+        }?.key
+    }
+
+    func canRevalidate(_ result: PlaybackResult, age: TimeInterval) -> Bool {
+        ids.contains(result.videoId) && result.clientName == "jiosaavn"
+            && result.expiresInSeconds == 0 && age >= 0 && age < 1800
+            && Self.hasUsableExpiry(result.streamUrl)
+    }
+
+    static func hasUsableExpiry(_ raw: String, now: Date = Date()) -> Bool {
+        // Only recognize explicit Unix expiry parameters, never infer a lifetime.
+        let items = URLComponents(string: raw)?.queryItems ?? []
+        for item in items where ["expire", "expires"].contains(item.name.lowercased()) {
+            if let value = item.value, let epoch = Double(value), epoch >= 1_000_000_000,
+               epoch < 10_000_000_000, epoch <= now.timeIntervalSince1970 + 5 { return false }
+        }
+        return true
+    }
+}
+
 enum CatalogueRecoveryContext {
     struct Attempt: Sendable {
         let videoId: String

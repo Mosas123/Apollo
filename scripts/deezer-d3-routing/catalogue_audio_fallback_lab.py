@@ -7,7 +7,7 @@ import tempfile
 source = Path("Apollo/Audio/PlaybackManager.swift").read_text()
 start = source.index("    private func catalogueMetadataKey(")
 end = source.index("    private func resolveFromNetwork(", start)
-recovery = source[source.index("enum CatalogueRecoveryContext {"):source.index("// MARK: - Shared resolution lifecycle")]
+recovery = source[source.index("struct RecentCataloguePlayback {"):source.index("// MARK: - Shared resolution lifecycle")]
 resolver = source[start:end].replace("private func resolveCatalogueSong(", "func resolveCatalogueSong(", 1)
 lossless_label = source[source.index("    private static func losslessLabel("):source.index("    /// Lossless always beats lossy.")]
 quality_label = source[source.index("    private static func qualityLabel("):source.index("    /// A catalogue search is not evidence")]
@@ -132,6 +132,7 @@ actor PlaybackManager {
     let tubeHigh: Bool
     var calls: [String] = []
     var tierPriorities: [EclipseStreamGate.Priority] = []
+    private var recentCatalogue = RecentCataloguePlayback()
     private var catalogueFallbackCache: [String: (result: PlaybackResult, at: Date)] = [:]
     func upgradeTTL(for result: PlaybackResult) -> TimeInterval { 240 }
     func expireFallbacks() { catalogueFallbackCache = catalogueFallbackCache.mapValues { ($0.result, Date().addingTimeInterval(-91)) } }

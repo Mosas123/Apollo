@@ -1779,6 +1779,7 @@ final class NowPlaying {
               queueSongs[queueIndex].videoId == videoId,
               catalogueWarmup.confirm(id:videoId,generation:generation,
                                       currentID:self.videoId,currentGeneration:playbackGeneration) else { return }
+        Task { await PlaybackManager.shared.rememberRecentCataloguePlayback(videoId:videoId,generation:generation) }
         preloadNextTrack()
         scheduleCatalogueGaplessIfReady()
     }
