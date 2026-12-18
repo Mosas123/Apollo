@@ -29,6 +29,124 @@ enum MusicBrainzError: Error, Sendable {
     case http(Int)
 }
 
+/// Request reuse for complete provider evidence, not verified cross-provider aliases.
+enum CatalogEvidenceCapacityError: Error, Sendable { case busy }
+
+actor CatalogEvidenceRequests<Key: Hashable & Sendable, Value: Sendable> {
+    private struct Entry {
+        let value: Value
+        let expiry: ContinuousClock.Instant
+    }
+    private struct Flight {
+        let token: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<Value?, Error>]
+    }
+    private let capacity: Int
+    private let maxInFlight: Int
+    private let maxWaiters: Int
+    private let ttl: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private var entries: [Key: Entry] = [:]
+    private var order: [Key] = []
+    private var flights: [Key: Flight] = [:]
+
+    init(capacity: Int = 128, maxInFlight: Int = 4, maxWaiters: Int = 16,
+         ttl: Duration = .seconds(600),
+         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock().now }) {
+        precondition(capacity > 0 && maxInFlight > 0 && maxWaiters > 0 && ttl > .zero)
+        self.capacity = capacity
+        self.maxInFlight = maxInFlight
+        self.maxWaiters = maxWaiters
+        self.ttl = ttl
+        self.now = now
+    }
+
+    func value(for key: Key, load: @escaping @Sendable () async throws -> Value?) async throws -> Value? {
+        try Task.checkCancellation()
+        if let entry = entries[key], entry.expiry > now() {
+            touch(key)
+            return entry.value
+        }
+        entries.removeValue(forKey: key)
+        order.removeAll { $0 == key }
+
+        let waiter = UUID()
+        let value: Value? = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if var flight = flights[key] {
+                    // A canceled operation still draining owns the key until it exits.
+                    guard !flight.waiters.isEmpty, flight.waiters.count < maxWaiters else {
+                        continuation.resume(throwing: CatalogEvidenceCapacityError.busy)
+                        return
+                    }
+                    flight.waiters[waiter] = continuation
+                    flights[key] = flight
+                    return
+                }
+                guard flights.count < maxInFlight else {
+                    continuation.resume(throwing: CatalogEvidenceCapacityError.busy)
+                    return
+                }
+                let token = UUID()
+                let task = Task {
+                    do {
+                        let result = try await load()
+                        try Task.checkCancellation()
+                        finish(key, token: token, result: .success(result))
+                    } catch {
+                        finish(key, token: token, result: .failure(error))
+                    }
+                }
+                flights[key] = Flight(token: token, task: task, waiters: [waiter: continuation])
+            }
+        } onCancel: {
+            Task { await self.cancel(key, waiter: waiter) }
+        }
+        try Task.checkCancellation()
+        return value
+    }
+
+    private func touch(_ key: Key) {
+        order.removeAll { $0 == key }
+        order.append(key)
+    }
+
+    private func finish(_ key: Key, token: UUID, result: Result<Value?, Error>) {
+        guard let flight = flights[key], flight.token == token else { return }
+        flights.removeValue(forKey: key)
+        // Nil includes ambiguity and absence; do not cache it or any failure.
+        if !flight.waiters.isEmpty, case .success(let value?) = result {
+            entries[key] = Entry(value: value, expiry: now().advanced(by: ttl))
+            touch(key)
+            while order.count > capacity { entries.removeValue(forKey: order.removeFirst()) }
+        }
+        for continuation in flight.waiters.values { continuation.resume(with: result) }
+    }
+
+    private func cancel(_ key: Key, waiter: UUID) {
+        guard var flight = flights[key], let continuation = flight.waiters.removeValue(forKey: waiter) else { return }
+        if flight.waiters.isEmpty { flight.task.cancel() }
+        flights[key] = flight
+        continuation.resume(throwing: CancellationError())
+    }
+
+    // Internal diagnostics for deterministic concurrency regression tests.
+    func pendingWaiters(for key: Key) -> Int { flights[key]?.waiters.count ?? 0 }
+    func hasFlight(for key: Key) -> Bool { flights[key] != nil }
+}
+
+struct MusicBrainzRecordingEvidenceKey: Hashable, Sendable {
+    let canonicalISRC: String
+}
+
+typealias MusicBrainzRecordingEvidenceRequests =
+    CatalogEvidenceRequests<MusicBrainzRecordingEvidenceKey, MusicBrainzIdentityRecording>
+
 actor MusicBrainzTagCache {
     static let shared = MusicBrainzTagCache()
     private struct Entry { let tags: [String]; let at: Date }
@@ -117,8 +235,12 @@ struct MusicBrainzClient: @unchecked Sendable {
     private let session: URLSession
     private let userAgent = "Apollo/0.14.0 (https://github.com/Mosas123/Apollo)"
 
-    init(session: URLSession = .shared) {
+    private let recordingEvidenceRequests: MusicBrainzRecordingEvidenceRequests?
+
+    // Explicitly scoped injection for the identity laboratory; existing callers unchanged.
+    init(session: URLSession = .shared, recordingEvidenceRequests: MusicBrainzRecordingEvidenceRequests? = nil) {
         self.session = session
+        self.recordingEvidenceRequests = recordingEvidenceRequests
     }
 
     func lookup(
@@ -603,8 +725,17 @@ extension MusicBrainzClient {
     /// legacy cache read/write, or inferred ISRC/credit. One network request.
     func exactIdentityRecording(isrc: String) async throws -> MusicBrainzIdentityRecording? {
         try Task.checkCancellation()
-        guard let code = TextMatch.cataloguePlaybackISRC(isrc),
-              let row = try await identityRecordingRow(code: code),
+        guard let code = TextMatch.cataloguePlaybackISRC(isrc) else { return nil }
+        if let requests = recordingEvidenceRequests {
+            return try await requests.value(for: .init(canonicalISRC: code)) {
+                try await self.loadExactIdentityRecording(code: code)
+            }
+        }
+        return try await loadExactIdentityRecording(code: code)
+    }
+
+    private func loadExactIdentityRecording(code: String) async throws -> MusicBrainzIdentityRecording? {
+        guard let row = try await identityRecordingRow(code: code),
               let id = UUID(uuidString: row.id),
               !TextMatch.normalize(row.title).isEmpty,
               let ids = Self.creditIDs(row.artistCredit), Set(ids).count == ids.count,
