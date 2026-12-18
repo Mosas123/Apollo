@@ -318,6 +318,12 @@ struct SongItem: Codable, Hashable {
     /// RSS), shown in the queue.
     var sourceAttribution: String?
 
+    /// Exact catalogue classification; never infer from a carrier or from
+    /// the conservative isExplicit filtering flag. Old queue JSON decodes nil.
+    var explicitClassification: Bool? = nil
+
+    var showsExplicitBadge: Bool { explicitClassification == true }
+
     /// The watch endpoint's music type is authoritative even when the
     /// localized subtitle omits the word "Video".
     var isMusicVideo: Bool {

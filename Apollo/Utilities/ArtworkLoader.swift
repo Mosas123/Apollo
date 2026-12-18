@@ -40,6 +40,13 @@ enum ArtworkURLs {
         ApolloTube.ArtworkURLs.fallback(for: videoId)
     }
 
+    /// Only genuine YouTube IDs may be mapped to a YouTube artwork URL.
+    /// Native catalogue IDs are not video IDs.
+    static func videoFallback(for id: String) -> String? {
+        guard id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil else { return nil }
+        return fallback(for: id)
+    }
+
     /// Rewrites a `w<N>-h<N>` thumbnail URL to the requested square size.
     static func sized(_ url: String?, width: Int, height: Int) -> String? {
         ApolloTube.ArtworkURLs.sized(url, width: width, height: height)

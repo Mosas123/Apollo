@@ -33,6 +33,9 @@ struct CatalogTrack: Identifiable, Hashable, Sendable {
     let artworkURL: URL?
     let externalURL: URL?
     let isExplicit: Bool
+    /// nil means the provider did not classify this exact recording. The
+    /// existing isExplicit flag remains the conservative filtering policy.
+    var explicitClassification: Bool? = nil
 }
 
 struct CatalogAlbum: Identifiable, Hashable, Sendable {

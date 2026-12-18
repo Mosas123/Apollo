@@ -30,6 +30,23 @@ func expectInvalid(_ run: () throws -> Void) throws {
                 try check(s.recordingPreference == .albumAudio && s.contentKind == .music && s.isVideo == false, "intent")
                 try check(s.albumId == "deezer:album:787248701" && s.artists.first?.id == "deezer:artist:4495513" && s.duration == 238 && s.isExplicit, "metadata")
             }
+            try test("explicit classification is separate from conservative filter") {
+                for classification in [true, false, nil] as [Bool?] {
+                    var native = track()
+                    native.explicitClassification = classification
+                    let song = try DeezerCatalogueUIMapper.song(from: native)
+                    try check(song.isExplicit, "existing conservative flag preserved")
+                    try check(song.explicitClassification == classification, "classification preserved")
+                    try check(song.showsExplicitBadge == (classification == true), "badge only on confirmed explicit")
+                    try check(song.videoId == native.id && song.catalogID == native.id, "identity unchanged")
+                    let decoded = try JSONDecoder().decode(SongItem.self, from: JSONEncoder().encode(song))
+                    try check(decoded.showsExplicitBadge == song.showsExplicitBadge, "queue round trip")
+                    var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(song)) as! [String: Any]
+                    old.removeValue(forKey: "explicitClassification")
+                    let restored = try JSONDecoder().decode(SongItem.self, from: JSONSerialization.data(withJSONObject: old))
+                    try check(restored.explicitClassification == nil && !restored.showsExplicitBadge, "legacy unknown")
+                }
+            }
             try test("all four sections preserve type and identity") {
                 var r = CatalogSearchResults()
                 r.tracks = [track()]
@@ -68,7 +85,7 @@ func expectInvalid(_ run: () throws -> Void) throws {
                 do { _ = try DeezerCatalogueUIMapper.searchSections(from: r); throw ProjectionLabError.assertion("accepted") }
                 catch CatalogError.unsupported {}
             }
-            print("D2.0D PASS: 7/7 cases")
+            print("D2.0D PASS: 8/8 cases")
         } catch {
             print("D2.0D FAIL: \(error)")
             exit(1)

@@ -1,7 +1,7 @@
 name: Metadata identity laboratory
 on:
   push:
-    branches: [metadata-identity]
+    branches: [metadata-identity, fix/catalog-explicit-classification]
     paths:
       - 'Apollo/Catalog/CatalogArtistIdentityPolicy.swift'
       - 'Apollo/Catalog/CatalogReleaseIdentityPolicy.swift'
@@ -48,6 +48,11 @@ jobs:
           persist-credentials: false
       - name: Check fixture integrity
         run: python3 scripts/metadata-identity/test_baseline.py
+      - name: Run catalogue UI projection and explicit marker checks
+        run: |
+          python3 scripts/deezer-d2-ui/extract_models.py
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d2-ui/ProjectionLab.swift -o "$RUNNER_TEMP/deezer-ui"
+          "$RUNNER_TEMP/deezer-ui"
       - name: Check explicit screen route wiring
         run: python3 scripts/metadata-identity/test_screen_routes.py
       - name: Compile isolated Swift lab (no app or IPA)

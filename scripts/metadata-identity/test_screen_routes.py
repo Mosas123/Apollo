@@ -53,6 +53,27 @@ class ScreenRoutes(unittest.TestCase):
         self.assertIn("SongMenuSheet(", source("Apollo/Audio/QueueView.swift"))
         self.assertIn("PlayerMenuSheet(song: song", source("Apollo/Audio/FullPlayerView.swift"))
 
+    def test_gapless_successor_updates_history_and_system_metadata(self):
+        controller = source("Apollo/Audio/PlayerController/PlayerController.swift")
+        callback = controller.split("backend.onTrackChange = ", 1)[1].split("self.monitorApolo(", 1)[0]
+        # These calls must be outside the manual-only source metadata branch.
+        self.assertRegex(callback, r'(?s)GAPLESS_MANUAL_REUSE.*?\n\s*\}\n.*?scheduleApoloTracking\(isNewSong: true')
+        self.assertIn("self.setNowPlayingMetadata(activateSession: false)", callback)
+        tracking = controller.split("private func scheduleApoloTracking(", 1)[1].split("private func monitorApolo(", 1)[0]
+        self.assertEqual(tracking.count("NowPlaying.shared.playbackGeneration == selectionGeneration"), 2)
+        self.assertIn("await PlaybackStateService.shared.stopTracking()", tracking)
+        self.assertIn("await PlaybackStateService.shared.startTracking(", tracking)
+
+    def test_mini_artwork_uses_track_reference_not_catalogue_id_as_video(self):
+        mini = source("Apollo/Audio/MiniPlayerBarView.swift")
+        self.assertIn("MiniArtworkView(song: song)", mini)
+        self.assertIn("let original = song.thumbnailUrl", mini)
+        self.assertIn("ArtworkURLs.videoFallback(for: song.videoId)", mini)
+        self.assertNotIn("NowPlaying.artworkURL(for: videoId)", mini)
+        loader = source("Apollo/Utilities/ArtworkLoader.swift")
+        self.assertIn("^[A-Za-z0-9_-]{11}$", loader)
+        self.assertIn("guard let fallback = ArtworkURLs.videoFallback(for: id)", source("Apollo/Audio/NowPlaying.swift"))
+
     def test_explicit_metadata_uses_lifetime_verifier(self):
         detail = source("Apollo/Detail/DetailRoute.swift")
         self.assertIn("@Environment(\\.catalogRecordingAliasVerifier)", detail)

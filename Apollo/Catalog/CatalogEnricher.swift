@@ -40,7 +40,8 @@ extension CatalogTrack {
             isrc: isrc ?? enrichment.isrc,
             artworkURL: ArtworkQuality.better(artworkURL, than: enrichment.artworkURL),
             externalURL: externalURL,
-            isExplicit: isExplicit
+            isExplicit: isExplicit,
+            explicitClassification: explicitClassification
         )
     }
 }

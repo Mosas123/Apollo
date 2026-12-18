@@ -445,7 +445,7 @@ actor RadioPoolBuilder {
                 title:row.title,artists:row.artist.map { [DeezerApolloMapper.artist($0)] } ?? [],
                 album:seed.album.map { CatalogAlbumRef(id:key,title:$0,artworkURL:nil) },
                 durationMS:(row.duration ?? 0)*1000,isrc:DeezerApolloMapper.normalizedISRC(row.isrc),
-                artworkURL:nil,externalURL:nil,isExplicit:row.explicitLyrics ?? true)
+                artworkURL:nil,externalURL:nil,isExplicit:row.explicitLyrics ?? true, explicitClassification:row.explicitLyrics)
             return try? DeezerCatalogueUIMapper.song(from:track)
         }
     }
