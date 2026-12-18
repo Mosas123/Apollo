@@ -5,7 +5,7 @@
 
   <p>
     A free and open source music and podcast player for iOS.<br />
-    SwiftUI iOS player - Deezer music catalogue (development cutover) - ApoloEngine / MPVKit playback
+    SwiftUI · Deezer music catalogue · ApoloEngine playback
   </p>
 
   <p>
@@ -45,20 +45,39 @@ Download the latest iOS `.ipa` from [Releases](https://github.com/Mosas123/Apoll
 
 ## Features
 
-- **Deezer music catalogue (development cutover)** for Home, Search, Explore, songs, albums, artists, playlists, likes, saves and follows; no account required.
-- **Podcasts** with publisher RSS audio, YouTube fallback race, resumable progress, downloads and official show artwork.
-- **Song radio** that stays in the vibe of the song you start it from: a pool in three rings (same artist, similar artists, discoveries) from Deezer and ListenBrainz, one artist-variety rule and an endless queue.
-- **Artwork & metadata pipeline** resolving Apple/Deezer 1000–1200 px covers, MusicBrainz genres, album artist inheritance and Unicode-safe matching, keeping rows, queue and player in sync.
-- **Import playlists** from Exportify/Soundiiz CSV into an editable local playlist.
-- **Hide explicit content** across Home, search, albums, playlists, artists and the local library.
-- **SponsorBlock** for YouTube music and YouTube-backed podcasts, with source-scoped skips.
-- **Local library**, downloads, playlists, listening history and queue management.
+- **Music discovery:** Home, Explore, global Search, artist profiles, albums and playlists powered by the Deezer catalogue.
+- **Metadata matching:** Deezer is the primary catalogue; MusicBrainz and Apple's iTunes catalogue provide independent identity evidence and metadata enrichment.
+- **Song radio:** Start a radio from a song and discover music from the seed artist, related artists and wider recommendations, with discovery and artist-variety controls in the queue.
+- **Independent audio sources:** ApolloTube (YouTube audio only), JioSaavn and compatible configured music add-ons resolve playable audio separately from the music catalogue.
+- **[ApoloEngine](https://github.com/Mosas123/ApoloEngine):** Apollo's audio engine, with native and FFmpeg playback routes, gapless transitions where supported, equalizer, limiter, ReplayGain, background playback and lock-screen controls.
+- **Audio quality & reliability:** Quality preferences, source fallback, scoped recovery of failed streams and validation of local audio containers before playback.
+- **Artwork & metadata:** Shared artwork resolution, album and artist information, and playlist cover mosaics.
+- **Podcasts:** Publisher RSS audio, YouTube fallback, resumable progress, downloads and official show artwork.
+- **Local library:** Saved music, followed artists, downloads, playlists, listening history and queue management.
+- **Playlist import:** Import Exportify/Soundiiz CSV files into editable local playlists.
+- **Hide explicit content** across Home, Search, albums, playlists, artists and the local library.
 - **Lyrics** from Musixmatch, Netease, Kugou, LRCLIB and Genius.
-- **Audio & playback controls** including equalizer, normalization, background playback and lock-screen controls.
-- **Music add-ons** (Stremio/Eclipse-style) with quality limits, retry, encrypted-stream refusal and an opt-in local-network permission per addon.
-- **Security**: API secrets in Keychain, signed stream URLs redacted from logs and private/LAN addon hosts blocked by default.
+- **SponsorBlock** for YouTube music and YouTube-backed podcasts, with source-scoped skips.
+- **Music add-ons** (Stremio/Eclipse-style) with quality limits, retry, encrypted-stream refusal and opt-in local-network permission per add-on.
+- **Security:** API secrets in Keychain, signed stream URLs redacted from logs and private/LAN add-on hosts blocked by default.
 - **Live radio** *(opt-in beta)*: native HLS/HTTP and ICY, reconnect handling and broadcaster metadata.
-- **Apolo audio engine** *(opt-in beta)*: native/FFmpeg routes, EQ, limiter, ReplayGain and Spatial Audio (with MPVKit fallback).
+
+## How Apollo works
+
+| Layer | Responsibility |
+| --- | --- |
+| Music catalogue | Deezer provides songs, albums, artists, playlists and discovery metadata; it is not an audio source. |
+| Metadata identity | MusicBrainz and iTunes provide evidence to verify artist, release and recording associations. |
+| Audio resolution | Independent audio providers and configured add-ons resolve the selected recording according to quality preferences, available sources and recording-match checks. |
+| Playback | ApoloEngine handles audio playback, buffering, supported formats and audio processing. |
+
+### Metadata identity
+
+Apollo preserves native catalogue IDs and uses typed provider identities, artist credits, release relationships and ISRCs where available. Shared names or titles alone do not establish that two artists, albums or recordings are identical.
+
+The app presents native catalogue data first and enriches eligible details on demand. Verified identities can be reused through scoped caches, and provider requests are bounded. Where evidence supports a release association, related editions can be grouped without removing access to individual editions. Ambiguous or unavailable evidence does not force a match.
+
+For implementation details, see the [metadata identity roadmap](docs/METADATA_IDENTITY_ROADMAP.md).
 
 ## Installation
 
@@ -95,22 +114,16 @@ Go to **Settings → Integrations → Import playlist** to import a CSV with son
 
 Export one CSV per playlist from your source service, unzipping any archive first. External audio URLs and identifiers are not trusted as playable tracks.
 
-## Release 0.15.1 Highlights
+## Development & releases
 
-See the full [0.15.1 release notes](docs/RELEASE_NOTES_0.15.1.md) for details.
+The current `main` branch includes the Deezer catalogue integration, ApoloEngine playback, safer recording and release matching, and local audio container validation. These changes have passed offline integration regressions and an unsigned iOS beta build. Live catalogue results and playback behavior still depend on provider availability and device testing.
 
-- **CSV playlist import:** Added playlist import and fixed the file picker for generic text/data UTIs.
-- **Podcasts:** Catalogue-ID progress/played state, RSS downloads, official show artwork, stale-artwork clearing and a true cancellable RSS/YouTube race.
-- **Radio:** Randomized intent mix, bounded JioSaavn wait with YouTube fast path, start-radio generation guard and shuffle restore by catalogue identity.
-- **Artwork:** Shared resolver for rows/player, album/artist/podcast coverage and 2–4 cover playlist mosaics.
-- **Library:** Explicit flag persisted in SQLite (migration v12) and filtered everywhere.
-- **SponsorBlock:** YouTube-backed podcasts skip sponsor/self-promo segments; RSS podcasts are never seeked.
-- **Add-ons:** Local-network opt-in, private IP blocking, download quality ceiling, retry and 8 MB response cap.
-- **Security & reliability:** Keychain secrets, redacted playback URLs, secure download filenames, non-blocking lossy-provider timeout and expanded CI checks.
+See [Releases](https://github.com/Mosas123/Apollo/releases) for published builds and their release notes, including the [0.15.1 release notes](docs/RELEASE_NOTES_0.15.1.md). Development builds may contain changes not yet present in a published release.
 
-## Known Limits
+## Known limits
 
-- Apollo uses a mosaic when at least two song covers are available.
+- Availability, metadata completeness, matching evidence and audio quality vary by provider and region.
+- Cross-provider artist and release associations are intentionally conservative; incomplete or conflicting evidence may leave profiles or editions separate.
 - SponsorBlock podcast skipping only applies when the audio carrier is YouTube; RSS ads use a different timeline.
 - Live radio artwork depends on the broadcaster's ICY/API metadata.
 
@@ -130,4 +143,4 @@ The code is licensed under [GPL-3.0](LICENSE.txt). Third-party components and th
 
 The Apollo name, icon and cl0udly branding are separate from the code license and are not granted by it. Forks must rebrand before distributing; see [TRADEMARK.md](TRADEMARK.md). Official builds are published only from this repository.
 
-Apollo is not affiliated with, endorsed, or sponsored by Google or YouTube.
+Apollo is not affiliated with, endorsed, or sponsored by Deezer, Apple, Google, YouTube or other third-party services.
