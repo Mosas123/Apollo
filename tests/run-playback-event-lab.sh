@@ -81,48 +81,8 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/tests/Metadata/SearchCreditAuditChecks.swift" \
   -o "$work/SearchCreditAuditChecks"
 "$work/SearchCreditAuditChecks"
-# S9.3.3.2: characterize current Spotify matching helpers.
-swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
-  "$root/Apollo/Core/Metadata/TextMatch.swift" \
-  "$root/tests/Metadata/SpotifyResolverBaselineChecks.swift" \
-  -o "$work/SpotifyResolverBaselineChecks"
-"$work/SpotifyResolverBaselineChecks"
-# S9.3.3.3: experimental provenance-aware Spotify credit policy.
-swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
-  "$root/Apollo/Core/Metadata/TextMatch.swift" \
-  "$root/tests/Metadata/SpotifyResolverA1Checks.swift" \
-  -o "$work/SpotifyResolverA1Checks"
-"$work/SpotifyResolverA1Checks"
-# S9.3.3.5: extract the real integrated scoring method (minimal test types).
-{
-  printf 'import Foundation\nstruct SpotifyResolverExtract {\n'
-  sed -n '/^    private func bestCandidate(for song:/,/^    }$/p' "$root/Apollo/Catalog/Spotify/SpotifyAudioResolver.swift" | sed 's/^    private func bestCandidate/    func bestCandidate/'
-  printf '}\n'
-} > "$work/SpotifyResolverExtract.swift"
-grep -q 'func bestCandidate' "$work/SpotifyResolverExtract.swift"
-swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
-  "$root/Apollo/Core/Metadata/TextMatch.swift" \
-  "$root/Apollo/Core/Metadata/MusicVersionPolicy.swift" \
-  "$work/SpotifyResolverExtract.swift" \
-  "$root/tests/Metadata/SpotifyResolverProductionChecks.swift" \
-  -o "$work/SpotifyResolverProductionChecks"
-"$work/SpotifyResolverProductionChecks"
-# S9.3.3.8: actual query and registry scoring with isolated provider fixtures.
-{
-  printf 'import Foundation\n'
-  sed -n '/^struct AudioQuery: Sendable {/,/^}$/p' "$root/Apollo/Audio/AudioProvider.swift"
-  printf '@MainActor\nstruct RegistryExtract {\n    let providers: [any AudioProvider]\n'
-  sed -n '/^    func bestCandidate(for song:/,/^    }$/p' "$root/Apollo/Audio/AudioProvider.swift"
-  printf '}\n'
-} > "$work/SpotifyFallbackExtract.swift"
-grep -q 'strictSpotifyCredits' "$work/SpotifyFallbackExtract.swift"
-swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
-  "$root/Apollo/Core/Metadata/TextMatch.swift" \
-  "$root/Apollo/Core/Metadata/MusicVersionPolicy.swift" \
-  "$work/SpotifyFallbackExtract.swift" \
-  "$root/tests/Metadata/SpotifyFallbackChecks.swift" \
-  -o "$work/SpotifyFallbackChecks"
-"$work/SpotifyFallbackChecks"
+# Current catalogue matching is covered by the Deezer carrier/boundary labs
+# in M6; retired resolver/fallback suites no longer exist in the repository.
 # S9.3.4.3: existing production queue ownership and permission policies.
 swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   "$root/Apollo/Audio/PlaybackIntentGuard.swift" \
@@ -324,4 +284,4 @@ echo 'ARTWORK_HISTORICAL_POLICY_PASS suites=1'
 test "$(grep -Fc 'artworkCDNRequestID == requestID' "$root/Apollo/Audio/NowPlaying.swift")" -eq 3
 grep -Fq 'artworkCDNRequestID = requestID' "$root/Apollo/Audio/NowPlaying.swift"
 echo 'ARTWORK_CDN_OWNERSHIP_STATIC_PASS'
-echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=8 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1 finalDispatch=1 podcastArtwork=1 artworkHistorical=1 artworkOwnership=1'
+echo 'S93_REGRESSION_LAB_PASS persistence=4 matching=4 queue=3 historicalEOF=2 terminalClock=1 eclipseIdentity=1 aacQuality=1 resolverFlow=1 matchCache=1 historicalQuality=1 configurationCache=1 configurationOwnership=1 upperCache=1 upperCacheRuntime=1 finalDispatch=1 podcastArtwork=1 artworkHistorical=1 artworkOwnership=1'

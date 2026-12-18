@@ -187,7 +187,7 @@ struct VerifiedIdentityStorageLab {
         // Real transactional rehydration, separate from the M4 raw storage tests.
         let test = try DatabaseQueue()
         try test.write { db in
-            try Store.migrate(db)
+            try DatabaseMigrations.v15(db)
             let base = try Store.snapshot(db, fingerprint: first.fingerprint, now: now)
             let restored = try Store.apply(db, evaluation: .verified(first), replacing: base, now: now)
             check("M5 artist round trip preserves observation and expiry",
@@ -230,7 +230,7 @@ struct VerifiedIdentityStorageLab {
             assessment: .init(.verified(mbid), relations: [.init(musicBrainzID: mbid,
                 deezerURL: URL(string: "https://www.deezer.com/artist/7")!)]), now: now)!
         try await queue.write { db in
-            try Store.migrate(db)
+            try DatabaseMigrations.v15(db)
             let initial = try Store.snapshot(db, fingerprint: artist.fingerprint, now: now)
             _ = try Store.apply(db, evaluation: .verified(artist), replacing: initial, now: now)
         }
@@ -303,7 +303,7 @@ struct VerifiedIdentityStorageLab {
         var strictBounds = true
         var persistedSameInstant = true
         let precisionDB = try DatabaseQueue()
-        try await precisionDB.write { db in try CatalogVerifiedIdentityPersistence.migrate(db) }
+        try await precisionDB.write { db in try DatabaseMigrations.v15(db) }
         for _ in 0..<16 {
             tick = tick.nextUp
             let instant = Date(timeIntervalSinceReferenceDate: tick)

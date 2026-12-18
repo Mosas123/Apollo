@@ -6,23 +6,6 @@ enum CatalogVerifiedIdentityPersistence {
     static let capacity = 2048
     static let maximumFingerprintBytes = 128 * 1024
 
-    static func migrate(_ db: Database) throws {
-        try db.execute(sql: """
-            CREATE TABLE catalog_verified_identity (
-                scope_key TEXT PRIMARY KEY NOT NULL,
-                fingerprint BLOB NOT NULL,
-                policy_version INTEGER NOT NULL,
-                mbid TEXT NOT NULL,
-                proof_path TEXT NOT NULL,
-                provider_ids BLOB NOT NULL,
-                observed_at DOUBLE NOT NULL,
-                expires_at DOUBLE NOT NULL,
-                revision TEXT NOT NULL
-            )
-            """)
-        try db.execute(sql: "CREATE INDEX idx_catalog_verified_expiry ON catalog_verified_identity(expires_at)")
-    }
-
     struct Value: Sendable {
         let mbid: UUID
         let path: CatalogVerifiedIdentity.Path

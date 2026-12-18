@@ -40,10 +40,8 @@ for name in RendererAdmissionPolicy SeekWatchdogBudget; do
 done
 run RendererAdmission "$work/RendererAdmissionPolicy.swift" tests/Playback/RendererAdmissionChecks.swift
 run SeekWatchdogBudget "$work/SeekWatchdogBudget.swift" tests/Playback/SeekWatchdogBudgetChecks.swift
-extract Apollo/Catalog/Spotify/SpotifyAudioResolver.swift SpotifySharedLookup "$work/SpotifySharedLookup.swift" '@MainActor'
-extract Apollo/Catalog/Spotify/SpotifyAudioResolver.swift SpotifyCarrierCache "$work/SpotifyCarrierCache.swift"
-run SpotifySharedLookup "$work/SpotifySharedLookup.swift" tests/Metadata/SpotifySharedLookupChecks.swift
-run SpotifyCarrierCache "$work/SpotifyCarrierCache.swift" tests/Metadata/SpotifyCarrierCacheChecks.swift
+# Retired catalogue lookup/cache suites are replaced by the current native
+# carrier and request-scope regressions in M6.
 for name in AddonResponseCache EclipseStreamGate EclipsePreparationPolicy MusicAddonClientError EclipseResolutionDiagnostic; do
   extract Apollo/Core/MusicAddons/MusicAddonClient.swift "$name" "$work/$name.swift"
 done
@@ -56,4 +54,4 @@ run PlaybackGuard "$policy" Apollo/Playback/ListeningTimeAccumulator.swift \
   Apollo/Audio/PlayerController/ApoloFiniteAudioWatchdog.swift \
   Apollo/SponsorBlock/SponsorBlockSkipPolicy.swift \
   tests/Playback/PlaybackGuardChecks.swift tests/Playback/ListeningTimeChecks.swift
-echo 'CONSOLIDATION_REGRESSIONS_PASS suites=17'
+echo 'CONSOLIDATION_REGRESSIONS_PASS suites=15'

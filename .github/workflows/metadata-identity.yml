@@ -181,6 +181,17 @@ jobs:
           set -euo pipefail
           bash tests/run-playback-event-lab.sh
           bash tests/run-consolidation-regressions.sh
+      - name: Current canonical carrier matching and recovery
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-matching/CarrierMatchingLab.swift -o "$RUNNER_TEMP/deezer-carrier"
+          "$RUNNER_TEMP/deezer-carrier"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-routing/PlaybackBoundaryLab.swift -o "$RUNNER_TEMP/deezer-playback-boundary"
+          "$RUNNER_TEMP/deezer-playback-boundary"
+          python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+          python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
+          python3 scripts/deezer-d3-routing/pm01/r7-jio-coalescing.py
+          python3 scripts/deezer-d3-routing/pm01/r8-carrier-recovery.py
       - name: Existing release policy suites
         run: |
           set -euo pipefail
