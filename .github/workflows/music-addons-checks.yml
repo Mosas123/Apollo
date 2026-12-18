@@ -44,3 +44,7 @@ jobs:
           python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
           python3 scripts/deezer-d3-routing/pm01/r7-jio-coalescing.py
           python3 scripts/deezer-d3-routing/streaming_settings_lab.py
+          python3 scripts/deezer-d3-routing/recording_witness_lab.py
+      - name: Parse modified production Swift sources
+        run: |
+          swiftc -frontend -parse Apollo/Audio/PlaybackManager.swift Apollo/Audio/PlayerController/PlayerController.swift Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/MusicAddons/AddonSourceResolver.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Core/MusicAddons/MusicAddonClient.swift Apollo/Settings/AudioModeSettings.swift Apollo/Settings/AudioSettingsViews.swift Apollo/Settings/SettingsStore.swift

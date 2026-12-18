@@ -21,7 +21,7 @@ assert "catalogueFallbackCache.filter { $0.value.result.videoId != videoId }" in
 assert "await invalidateCanonicalJio(videoId: videoId)" in manager
 assert "await AddonMatchCache.shared.removeFailedURL(recovery.failedURL)" in manager
 assert addon.count("CatalogueRecoveryContext.attempt(for: song.videoId) == nil") == 2
-assert addon.count("acceptsRecoveryStream(stream)") == 2
+assert addon.count("acceptsRecoveryStream(stream)") == 3  # two carrier gates and one diagnostic
 scope = manager[manager.index("enum CatalogueRecoveryContext {"):manager.index("// MARK: - Shared resolution lifecycle")]
 start = addon.index("    private static func acceptsRecoveryStream(")
 end = addon.index("    private static func resolveLossy(", start)
