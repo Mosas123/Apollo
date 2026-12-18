@@ -59,8 +59,8 @@ struct DetailRouteDestinationView: View {
         switch route {
         case .songDetails(let song):
             if DeezerNavigation.blocksSong(song) {
-                if let deezerDetails, let id = DeezerPlaybackBoundary.trackID(song.videoId),
-                   song.catalogID == song.videoId {
+                if DeezerNavigation.canSelectCanonicalSong(song), let deezerDetails,
+                   let id = DeezerPlaybackBoundary.trackID(song.videoId) {
                     DeezerTrackMetadataView(trackID:id,client:deezerDetails.client)
                 } else { deezerUnavailable }
             } else { SongDetailsView(song: song) }

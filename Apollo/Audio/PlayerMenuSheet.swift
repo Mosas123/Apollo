@@ -79,6 +79,12 @@ struct PlayerMenuSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } else if DeezerNavigation.canSelectCanonicalSong(song) {
+                    MenuCard {
+                        MenuRow(icon: "info.circle", title: "Details") {
+                            navigate(.songDetails(song))
+                        }
+                    }
                 }
                 MenuCard {
                     learningRow
@@ -98,7 +104,7 @@ struct PlayerMenuSheet: View {
                 case .equalizer:
                     EqualizerView()
                 case .details:
-                    SongDetailsView(song: song)
+                    DetailRouteDestinationView(route: .songDetails(song))
                 case .similar:
                     SimilarSongsView(
                         song: song,

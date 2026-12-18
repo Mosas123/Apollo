@@ -16,6 +16,9 @@ on:
       - 'Apollo/Detail/ArtistDetailView.swift'
       - 'Apollo/Detail/AlbumDetailView.swift'
       - 'Apollo/Detail/DetailRoute.swift'
+      - 'Apollo/Audio/PlayerMenuSheet.swift'
+      - 'Apollo/Components/SongMenuSheet.swift'
+      - 'Apollo/Components/YTItemContextMenu.swift'
       - 'Apollo/Catalog/CatalogEnricher.swift'
       - 'Apollo/Database/CatalogVerifiedIdentityPersistence.swift'
       - 'Apollo/Database/DatabaseMigrations.swift'
@@ -41,6 +44,8 @@ jobs:
           persist-credentials: false
       - name: Check fixture integrity
         run: python3 scripts/metadata-identity/test_baseline.py
+      - name: Check explicit screen route wiring
+        run: python3 scripts/metadata-identity/test_screen_routes.py
       - name: Compile isolated Swift lab (no app or IPA)
         run: |
           swiftc -swift-version 6 -warnings-as-errors \
@@ -103,7 +108,7 @@ jobs:
       - name: Test actual v15 migration and GRDB transactions (no app or IPA)
         run: bash scripts/metadata-identity/run-storage-lab.sh
       - name: Parse album and artist integration (no app or IPA)
-        run: swiftc -frontend -parse Apollo/Detail/AlbumDetailView.swift Apollo/Detail/ArtistDetailView.swift Apollo/Detail/DetailRoute.swift Apollo/ApolloApp.swift Apollo/Catalog/CatalogEnricher.swift
+        run: swiftc -frontend -parse Apollo/Detail/AlbumDetailView.swift Apollo/Detail/ArtistDetailView.swift Apollo/Detail/DetailRoute.swift Apollo/ApolloApp.swift Apollo/Catalog/CatalogEnricher.swift Apollo/Audio/PlayerMenuSheet.swift Apollo/Components/SongMenuSheet.swift Apollo/Components/YTItemContextMenu.swift
   live-musicbrainz-evidence:
     # External proof remains a roadmap gate even when this job is not requested.
     # Avoid repeated calls to a provider returning 503 on unrelated offline changes.
