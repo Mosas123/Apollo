@@ -15,6 +15,7 @@ struct ApolloApp: App {
     // The existing native factory is fail-closed. Keep one actor for the
     // app lifetime if a future approved catalogue contract enables it.
     private let deezerSession: DeezerCatalogueScreenSession?
+    private let artistReleaseExpansion: DeezerArtistReleaseExpansion?
 
     init() {
         // New process = clean Documents/log.txt; foreground transitions do not
@@ -24,10 +25,15 @@ struct ApolloApp: App {
         Log.player.info("APP_LOG_SESSION_START build=\(build)")
         // The cutover branch never falls back to the previous music catalogue.
         // When the native factory is disabled this exchange sends no requests.
-        let client = DeezerNativeTransport.sharedCatalogue ?? DeezerUnifiedCatalogue(exchange: { _ in
+        let liveCatalogue = DeezerNativeTransport.sharedCatalogue
+        let client = liveCatalogue ?? DeezerUnifiedCatalogue(exchange: { _ in
             throw CatalogError.unsupported
         })
         deezerSession = DeezerCatalogueScreenSession(client:client)
+        artistReleaseExpansion = liveCatalogue.map { catalogue in
+            let scope = CatalogIdentityRequestScope(catalogue: catalogue)
+            return CatalogIdentityStore.resolver(scope: scope).artistReleaseExpansion(catalogue: catalogue)
+        }
         Self.resetOldMusicQueueOnce()
         configureNuke()
         configureURLCache()
@@ -77,6 +83,7 @@ struct ApolloApp: App {
                 .tint(settings.accentColor)
                 .environment(settings)
                 .environment(\.downloadManager, DownloadManager.shared)
+                .environment(\.deezerArtistReleaseExpansion, artistReleaseExpansion)
         }
     }
 

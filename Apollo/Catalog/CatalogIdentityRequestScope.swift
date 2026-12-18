@@ -8,6 +8,7 @@ struct CatalogIdentityRequestScope: Sendable {
     private let catalogue: DeezerUnifiedCatalogue
     private let musicBrainz: MusicBrainzClient
     private let releases = MusicBrainzReleaseEvidenceRequests()
+    private let artistHints = CatalogEvidenceRequests<UUID, [MusicBrainzArtistReleaseHint]>(retain: { !$0.isEmpty })
     private let apple: AppleCatalogClient
     private let appleReleases = AppleReleaseEvidenceRequests()
 
@@ -83,6 +84,12 @@ struct CatalogIdentityRequestScope: Sendable {
         let assessment = try await musicBrainz.recordingAssessment(left, right, artists: evidence)
         try Task.checkCancellation()
         return try CatalogVerifiedIdentity.recording(left, right, artists: artists, assessment: assessment)
+    }
+
+    func releaseHints(artistMBID: UUID) async throws -> [MusicBrainzArtistReleaseHint] {
+        try await artistHints.value(for: artistMBID) {
+            try await self.musicBrainz.artistReleaseHints(artistID: artistMBID)
+        } ?? []
     }
 
     func appleReleaseEvidence(upc: String, country: String = "US") async throws -> AppleReleaseEvidence? {

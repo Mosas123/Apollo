@@ -64,7 +64,24 @@ struct CatalogIdentityResolver: Sendable {
     }
 
     private func currentArtist(_ proof: CatalogVerifiedIdentity) async throws -> Bool {
+        try await isCurrentProof(proof)
+    }
+
+    func isCurrentProof(_ proof: CatalogVerifiedIdentity) async throws -> Bool {
         guard proof.valid(at: Date()), let current = try await read(proof.fingerprint, Date()) else { return false }
         return current.mbid == proof.mbid && current.observedAt == proof.observedAt && current.expiresAt == proof.expiresAt
+    }
+}
+
+extension CatalogIdentityResolver {
+    func artistReleaseExpansion(catalogue: DeezerUnifiedCatalogue) -> DeezerArtistReleaseExpansion {
+        .init(artist: { id, track in try await self.artist(id: id, selectedTrackID: track) },
+              hints: { mbid in try await self.scope.releaseHints(artistMBID: mbid) },
+              album: { id in
+                  guard case .album(let detail) = try await catalogue.detail(.album, id: id) else { return nil }
+                  return detail
+              },
+              release: { native, proof in try await self.release(native, artist: proof) },
+              stillCurrent: { proof in try await self.isCurrentProof(proof) })
     }
 }

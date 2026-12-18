@@ -10,6 +10,10 @@ on:
       - 'Apollo/Catalog/CatalogVerifiedIdentity.swift'
       - 'Apollo/Catalog/CatalogIdentity.swift'
       - 'Apollo/Catalog/CatalogIdentityResolver.swift'
+      - 'Apollo/Catalog/MusicBrainz/MusicBrainzArtistReleaseHints.swift'
+      - 'Apollo/Catalog/Deezer/DeezerArtistReleaseExpansion.swift'
+      - 'Apollo/ApolloApp.swift'
+      - 'Apollo/Detail/ArtistDetailView.swift'
       - 'Apollo/Database/CatalogVerifiedIdentityPersistence.swift'
       - 'Apollo/Database/DatabaseMigrations.swift'
       - 'Apollo/Database/DatabaseService.swift'
@@ -55,6 +59,8 @@ jobs:
             Apollo/Catalog/CatalogReleaseIdentityPolicy.swift \
             Apollo/Catalog/CatalogRecordingIdentityPolicy.swift \
             Apollo/Catalog/CatalogIdentityRequestScope.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzArtistReleaseHints.swift \
+            Apollo/Catalog/Deezer/DeezerArtistReleaseExpansion.swift \
             Apollo/Catalog/CatalogVerifiedIdentity.swift \
             Apollo/Catalog/Apple/AppleCatalogClient.swift \
             Apollo/Catalog/Apple/AppleReleaseIdentity.swift \

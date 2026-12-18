@@ -17,6 +17,16 @@ private func artistDetailShareURL(_ key: String) -> URL? {
     }
 }
 
+private struct DeezerArtistReleaseExpansionKey: EnvironmentKey {
+    static let defaultValue: DeezerArtistReleaseExpansion? = nil
+}
+extension EnvironmentValues {
+    var deezerArtistReleaseExpansion: DeezerArtistReleaseExpansion? {
+        get { self[DeezerArtistReleaseExpansionKey.self] }
+        set { self[DeezerArtistReleaseExpansionKey.self] = newValue }
+    }
+}
+
 // MARK: - View Model
 
 @MainActor
@@ -40,7 +50,8 @@ final class ArtistDetailViewModel {
     }
 
     /// Fetches artist browse page from InnerTube and parses the response.
-    func load(deezerDetails: DeezerDetailComposition? = nil) async {
+    func load(deezerDetails: DeezerDetailComposition? = nil,
+              artistExpansion: DeezerArtistReleaseExpansion? = nil) async {
         catalogueGeneration = UUID()
         catalogue = nil
         initialCatalogueArtist = nil
@@ -74,6 +85,12 @@ final class ArtistDetailViewModel {
                 initialCatalogueArtist = page
                 catalogueCursors = page.cursors
                 artist = value
+                // Native profile is already visible. The optional metadata
+                // operation is tied to the existing view task/generation.
+                isLoading = false
+                if let artistExpansion {
+                    await addVerifiedReleases(artistExpansion, initial: value, generation: generation)
+                }
             } catch is CancellationError {
             } catch {
                 if catalogueGeneration == generation && !Task.isCancelled {
@@ -123,6 +140,41 @@ final class ArtistDetailViewModel {
             isLoading = false
         }
     }
+    private func addVerifiedReleases(_ expansion: DeezerArtistReleaseExpansion,
+                                     initial: ArtistDetailInfo, generation: UUID) async {
+        guard let id = try? DeezerDetailComposition.rawID(browseId, kind: .artist) else { return }
+        // Exact primary native row only; M1 reloads and checks full credits.
+        let primary = initial.songs.filter { $0.artists.first?.id == browseId }
+        let reference = primary.first { TextMatch.normalize($0.title) == TextMatch.normalize(initial.name) } ?? primary.first
+        let track = reference.flatMap { try? DeezerDetailComposition.rawID($0.videoId, kind: .track) }
+        let existing = Set((initial.albums + initial.singles).compactMap {
+            try? DeezerDetailComposition.rawID($0.browseId, kind: .album)
+        })
+        do {
+            let additions = try await expansion.additionalReleases(artistID: id, referenceTrackID: track, existingIDs: existing)
+            try Task.checkCancellation()
+            guard catalogueGeneration == generation, var latest = artist else { return }
+            // Pagination may have advanced while verification was running.
+            var seen = Set(latest.albums.map(\.browseId) + latest.singles.map(\.browseId))
+            var count = 0
+            for addition in additions {
+                let row = try DeezerCatalogueUIMapper.album(from: addition.album)
+                guard seen.insert(row.browseId).inserted else { continue }
+                if addition.isSingle { latest.singles.append(row) }
+                else { latest.albums.append(row) }
+                count += 1
+            }
+            if count > 0 { artist = latest }
+            Log.artistDetail.info("CATALOGUE_IDENTITY artist verifiedAdditionalReleases=\(count)")
+        } catch is CancellationError {
+        } catch {
+            // Metadata refusal never clears the original profile or retries.
+            if !Task.isCancelled && catalogueGeneration == generation {
+                Log.artistDetail.info("CATALOGUE_IDENTITY artist supplemental unavailable")
+            }
+        }
+    }
+
     func loadMoreCatalogue(_ relation: DeezerArtistRelation) async {
         guard let catalogue, let initialCatalogueArtist,
               let target = DeezerDetailTarget(key: browseId, kind: .artist),
@@ -424,6 +476,7 @@ struct ArtistDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.deezerDetails) private var deezerDetails
+    @Environment(\.deezerArtistReleaseExpansion) private var artistReleaseExpansion
 
     @State private var scrollOffset: CGFloat = 0
     @State private var linkCopied = false
@@ -476,7 +529,7 @@ struct ArtistDetailView: View {
             .background(artistBackdrop)
             .task {
                 guard viewModel.isLoading else { return }
-                await viewModel.load(deezerDetails: deezerDetails)
+                await viewModel.load(deezerDetails: deezerDetails, artistExpansion: artistReleaseExpansion)
             }
 
             customTopBar

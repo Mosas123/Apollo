@@ -17,6 +17,7 @@ struct VerifiedIdentityStorageLab {
     static func main() async throws {
         try storageChecks()
         try await resolverChecks()
+        try await artistExpansionChecks()
     }
 
     private static func storageChecks() throws {
@@ -257,6 +258,146 @@ struct VerifiedIdentityStorageLab {
             check("M5 cold transport failure never creates a persisted alias", absent == nil)
         }
     }
+    private static func artistExpansionChecks() async throws {
+        let mbid = UUID(uuidString: "55814ae1-f5aa-4481-9878-05d9faf98c5a")!
+        let groupID = UUID(uuidString: "7e9b11f2-4625-45e9-96b3-247e8982a270")!
+        let other = UUID(uuidString: "90c51cee-0079-4d87-9fac-5c2683a438ac")!
+        let now = Date()
+        let root = try CatalogVerifiedIdentity.artist(id: 81764332,
+            assessment: .init(.verified(mbid), relations: [.init(musicBrainzID: mbid,
+                deezerURL: URL(string: "https://www.deezer.com/artist/81764332")!)]), now: now)!
+        let nativeRecording = CatalogArtistIdentityPolicy.NativeRecording(albumID: 124362732,
+            artistID: 249619382, isrc: "USSM11915312", title: "JACKBOYS", durationMS: 46000)
+        let releaseID = UUID(uuidString: "4ea1844b-5c23-4446-bec0-9e1e2e4d7467")!
+        let recordingID = UUID(uuidString: "682fcb93-48c1-4c7a-9771-3d5afddd001f")!
+        let witness = CatalogArtistIdentityPolicy.RecordingWitness(
+            deezerAlbumID: 124362732, deezerArtistIDs: [249619382], deezerISRC: "USSM11915312",
+            deezerTitle: "JACKBOYS", deezerDurationMS: 46000,
+            musicBrainzReleaseDeezerURL: URL(string: "https://www.deezer.com/album/124362732")!,
+            musicBrainzReleaseArtistIDs: [mbid], musicBrainzReleaseRecordingIDs: [recordingID],
+            musicBrainzRecordingArtistIDs: [mbid], musicBrainzRecordingID: recordingID,
+            musicBrainzISRCs: ["USSM11915312"], musicBrainzRecordingTitle: "JACKBOYS",
+            musicBrainzDurationMS: 47000, uniqueRecording: true)
+        let alias = try CatalogVerifiedIdentity.artist(id: 249619382,
+            assessment: .init(.verified(mbid), native: nativeRecording, recordings: [witness],
+                releaseIDs: [releaseID]), now: now)!
+        let homonym = try CatalogVerifiedIdentity.artist(id: 249619382,
+            assessment: .init(.verified(other), relations: [.init(musicBrainzID: other,
+                deezerURL: URL(string: "https://www.deezer.com/artist/249619382")!)]), now: now)!
+        let detail = try JSONDecoder().decode(DeezerCatalogueAlbumDetail.self, from: Data(#"{"id":124362732,"title":"JACKBOYS","record_type":"ep","nb_tracks":1,"artist":{"id":249619382,"name":"Jackboys"},"tracks":{"data":[{"id":841897052,"title":"JACKBOYS","artist":{"id":249619382,"name":"Jackboys"}}],"total":1}}"#.utf8))
+        let native = CatalogReleaseIdentityPolicy.NativeRelease(album: detail, expectedID: 124362732)!
+        let releaseEvidence = CatalogReleaseIdentityPolicy.ReleaseEvidence(releaseID: releaseID, groupID: groupID,
+            groupArtistIDs: [mbid], releaseArtistIDs: [mbid],
+            deezerURLs: [URL(string: "https://www.deezer.com/album/124362732")!], barcode: nil,
+            trackCount: 1, orderedISRCs: nil)
+        guard case .verified(let group) = try CatalogVerifiedIdentity.release(native, artist: alias,
+            assessment: .init(.verified(groupID), candidates: [releaseEvidence]), now: now)
+        else { fatalError("Missing release proof") }
+
+        let hint = MusicBrainzArtistReleaseHint(albumID: 124362732, groupID: groupID)
+        // Synthetic payload with the actual incident IDs: not a live API replay.
+        func jsonRelease(_ id: UUID, artist: UUID, group: UUID, urls: [String]) -> [String: Any] {
+            ["id":id.uuidString, "artist-credit":[["artist":["id":artist.uuidString]]],
+             "release-group":["id":group.uuidString], "relations":urls.map {
+                ["target-type":"url", "type":"free streaming", "ended":false, "url":["resource":$0]]
+             }]
+        }
+        let rows = [
+            jsonRelease(releaseID, artist: mbid, group: groupID, urls: ["https://www.deezer.com/album/124362732",
+                "https://evil.invalid/album/99", "https://www.deezer.com/album/99?wrong=1"]),
+            jsonRelease(UUID(), artist: other, group: groupID, urls: ["https://www.deezer.com/album/777"]),
+            jsonRelease(UUID(), artist: mbid, group: other, urls: ["https://www.deezer.com/album/888"]),
+            jsonRelease(UUID(), artist: mbid, group: groupID, urls: ["https://www.deezer.com/album/888"])
+        ]
+        let payload = try JSONSerialization.data(withJSONObject: ["release-count":30,"release-offset":0,"releases":rows])
+        let hints = try MusicBrainzArtistReleaseBrowse.decode(payload, artistID: mbid)
+        check("M5.2 browse admits scoped exact URLs and drops conflicting/foreign hints", hints == [hint])
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ReleaseBrowseProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let scope = CatalogIdentityRequestScope(catalogue: DeezerUnifiedCatalogue { _ in fatalError("Unexpected native call") },
+                                               musicBrainzSession: session)
+        let coldHints = try await scope.releaseHints(artistMBID: mbid)
+        let warmHints = try await scope.releaseHints(artistMBID: mbid)
+        check("M5.2 exact artist browse uses single shared provider request", coldHints == [hint] && warmHints == coldHints && ReleaseBrowseProtocol.calls.count() == 1)
+        let trace = ExpansionTrace()
+        func make(_ candidate: CatalogVerifiedIdentity?, hints: [MusicBrainzArtistReleaseHint],
+                  groupProof: CatalogVerifiedIdentity?, stale: Bool = false) -> DeezerArtistReleaseExpansion {
+            .init(artist: { id, track in
+                await trace.record("artist:\(id):\(track ?? 0)")
+                return id == 81764332 ? root : candidate
+            }, hints: { _ in await trace.record("hints"); return hints },
+            album: { id in await trace.record("album:\(id)"); return id == 124362732 ? detail : nil },
+            release: { _, _ in await trace.record("release"); return groupProof },
+            stillCurrent: { proof in !stale || proof.fingerprint.key != root.fingerprint.key })
+        }
+        let accepted = try await make(alias, hints: [hint], groupProof: group)
+            .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [787248701, 947476781])
+        let requests = await trace.take()
+        check("M5.2 missing native EP recovered only after same artist and group proof",
+              accepted.count == 1 && accepted.first?.album.id == "deezer:album:124362732" && accepted.first?.isSingle == true &&
+              requests.contains("artist:249619382:841897052") && requests.contains("release"))
+        let already = try await make(alias, hints: [hint], groupProof: group)
+            .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [124362732])
+        let duplicateCalls = await trace.take()
+        check("M5.2 native album remains unchanged without duplicate detail", already.isEmpty && !duplicateCalls.contains("album:124362732"))
+        let wrongArtist = try await make(homonym, hints: [hint], groupProof: group)
+            .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [])
+        let wrongCalls = await trace.take()
+        check("M5.2 same-name different artist never reaches release verification", wrongArtist.isEmpty && !wrongCalls.contains("release"))
+        let unknown = try await make(nil, hints: [hint], groupProof: group)
+            .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [])
+        _ = await trace.take()
+        check("M5.2 unknown alias not added", unknown.isEmpty)
+        let wrongGroup = try await make(alias, hints: [.init(albumID: hint.albumID, groupID: other)], groupProof: group)
+            .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [])
+        _ = await trace.take()
+        check("M5.2 independently verified but different group abstains", wrongGroup.isEmpty)
+        let stale = try await make(alias, hints: [hint], groupProof: group, stale: true)
+            .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [])
+        let staleCalls = await trace.take()
+        check("M5.2 stale root never loads candidate detail", stale.isEmpty && !staleCalls.contains("album:124362732"))
+        let bounded = try await make(alias, hints: [1,2,3,4].map { .init(albumID: Int64($0), groupID: groupID) }, groupProof: group)
+            .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [])
+        let boundedCalls = await trace.take()
+        check("M5.2 candidate detail budget bounded", bounded.isEmpty && boundedCalls.filter { $0.hasPrefix("album:") }.count == 2)
+    }
+
+}
+
+private actor ExpansionTrace {
+    private var entries: [String] = []
+    func record(_ value: String) { entries.append(value) }
+    func take() -> [String] { defer { entries = [] }; return entries }
+}
+
+private final class BrowseCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func increment() { lock.withLock { value += 1 } }
+    func count() -> Int { lock.withLock { value } }
+}
+
+private final class ReleaseBrowseProtocol: URLProtocol, @unchecked Sendable {
+    static let calls = BrowseCalls()
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.calls.increment()
+        guard let url = request.url, url.host == "musicbrainz.org", url.path == "/ws/2/release",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              items.contains(URLQueryItem(name: "artist", value: "55814ae1-f5aa-4481-9878-05d9faf98c5a")),
+              items.contains(URLQueryItem(name: "inc", value: "artist-credits+release-groups+url-rels")),
+              items.contains(URLQueryItem(name: "limit", value: "25")), items.contains(URLQueryItem(name: "offset", value: "0"))
+        else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+        let body = #"{"release-count":1,"release-offset":0,"releases":[{"id":"4ea1844b-5c23-4446-bec0-9e1e2e4d7467","release-group":{"id":"7e9b11f2-4625-45e9-96b3-247e8982a270"},"artist-credit":[{"artist":{"id":"55814ae1-f5aa-4481-9878-05d9faf98c5a"}}],"relations":[{"target-type":"url","type":"free streaming","ended":false,"url":{"resource":"https://www.deezer.com/album/124362732"}}]}]}"#
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class NoNetwork: URLProtocol, @unchecked Sendable {
