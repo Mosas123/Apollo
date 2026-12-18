@@ -382,10 +382,10 @@ struct VerifiedIdentityStorageLab {
         let siblingHint = MusicBrainzArtistReleaseHint(albumID: siblingID, groupID: groupID)
         func editions(_ candidates: [MusicBrainzArtistReleaseHint], allowCandidateArtist: Bool = true,
                       allowRootRelease: Bool = true, candidateRelease: CatalogVerifiedIdentity? = nil,
-                      staleKey: String? = nil) -> DeezerArtistReleaseExpansion {
+                      staleKey: String? = nil, aliasOverride: CatalogVerifiedIdentity? = nil) -> DeezerArtistReleaseExpansion {
             .init(artist: { id, _ in
                 await trace.record("artist:\(id)")
-                return id == 249619382 ? alias : (allowCandidateArtist ? root : nil)
+                return id == 249619382 ? (aliasOverride ?? alias) : (allowCandidateArtist ? root : nil)
             }, hints: { _ in await trace.record("hints"); return candidates },
             album: { id in
                 await trace.record("album:\(id)")
@@ -441,6 +441,69 @@ struct VerifiedIdentityStorageLab {
         let boundedEditionCalls = await trace.take()
         check("M5.3 maximum two other album details", boundedEditions.isEmpty &&
               boundedEditionCalls.filter { $0.hasPrefix("album:") }.count == 3)
+
+        // M5.3b profile projection: a duplicate title is only a bounded
+        // discovery key. Both exact native releases still require proofs.
+        let profileRows: [DeezerProfileReleaseCandidate] = [
+            .init(albumID: 124362732, title: "JACKBOYS", isSingle: true),
+            .init(albumID: siblingID, title: "Jackboys", isSingle: true),
+            .init(albumID: 124362734, title: "JACKBOYS", isSingle: true)
+        ]
+        let pairIDs = DeezerArtistReleaseExpansion.existingReleasePair(profileRows).map { $0.albumID }
+        check("M5.3b deterministic bounded two native rows", pairIDs == [124362732, siblingID])
+        let crossShelf: [DeezerProfileReleaseCandidate] = [
+            .init(albumID: 124362732, title: "JACKBOYS", isSingle: true),
+            .init(albumID: 124362732, title: "JACKBOYS", isSingle: true),
+            .init(albumID: siblingID, title: "JACKBOYS", isSingle: false)
+        ]
+        let noPair = try await editions([]).groupExistingReleases(artistID: 81764332, referenceTrackID: nil, rows: crossShelf)
+        let noPairCalls = await trace.take()
+        check("M5.3b duplicate ID and cross-shelf rows never probe", noPair == nil && noPairCalls.isEmpty)
+
+        let profileGroup = try await editions([]).groupExistingReleases(artistID: 81764332, referenceTrackID: nil, rows: profileRows)
+        let profileCalls = await trace.take()
+        let members: [String] = profileGroup?.editions.map { $0.album.id } ?? []
+        let expectedMembers = ["deezer:album:124362732", "deezer:album:124362733"]
+        check("M5.3b same verified group retains both native IDs", members == expectedMembers)
+        let detailCallCount = profileCalls.filter { $0.hasPrefix("album:") }.count
+        check("M5.3b two detail requests and no browse for title discovery", detailCallCount == 2 && !profileCalls.contains("hints"))
+        guard let display = profileGroup else { fatalError("Missing verified display group") }
+        let visibleRows = expectedMembers + ["deezer:album:124362734"]
+        let expectedVisible = ["deezer:album:124362732", "deezer:album:124362734"]
+        check("M5.3b collapse only verified editions, keep unknown third row",
+              display.visibleIDs(in: visibleRows, now: now) == expectedVisible)
+        let reversed = Array(visibleRows.reversed())
+        check("M5.3b representative follows existing native ordering",
+              display.representativeID(in: reversed, now: now) == "deezer:album:124362733")
+        check("M5.3b expired group restores original rows",
+              display.visibleIDs(in: visibleRows, now: display.expiresAt) == visibleRows)
+        let partial = ["deezer:album:124362732", "deezer:album:124362734"]
+        check("M5.3b missing member restores original rows",
+              display.visibleIDs(in: partial, now: now) == partial)
+        let titleOnly = try await editions([], candidateRelease: differentGroup)
+            .groupExistingReleases(artistID: 81764332, referenceTrackID: nil, rows: profileRows)
+        _ = await trace.take()
+        check("M5.3b same titles but different verified group remain separate", titleOnly == nil)
+        let noRoot = try await editions([], allowCandidateArtist: false)
+            .groupExistingReleases(artistID: 81764332, referenceTrackID: nil, rows: profileRows)
+        let noRootCalls = await trace.take()
+        check("M5.3b missing profile artist proof never probes album",
+              noRoot == nil && !noRootCalls.contains("album:124362732"))
+        let wrongProfileArtist = try await editions([], aliasOverride: homonym)
+            .groupExistingReleases(artistID: 81764332, referenceTrackID: nil, rows: profileRows)
+        let wrongProfileCalls = await trace.take()
+        check("M5.3b homonymous native artist never reaches release proof",
+              wrongProfileArtist == nil && !wrongProfileCalls.contains("release:124362732"))
+        let staleProfile = try await editions([], staleKey: "release:124362733")
+            .groupExistingReleases(artistID: 81764332, referenceTrackID: nil, rows: profileRows)
+        _ = await trace.take()
+        check("M5.3b stale member proof cannot collapse profile", staleProfile == nil)
+        let wrongShelf = profileRows.map { DeezerProfileReleaseCandidate(albumID: $0.albumID, title: $0.title, isSingle: false) }
+        let shelfConflict = try await editions([])
+            .groupExistingReleases(artistID: 81764332, referenceTrackID: nil, rows: wrongShelf)
+        _ = await trace.take()
+        check("M5.3b contradictory native shelf classification abstains", shelfConflict == nil)
+
 
     }
 

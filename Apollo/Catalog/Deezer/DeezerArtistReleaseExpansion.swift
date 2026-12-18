@@ -146,3 +146,102 @@ extension DeezerArtistReleaseExpansion {
         return proof
     }
 }
+
+
+/// Existing visible native rows only. The title is a cheap discovery
+/// heuristic, never an identity assertion or an edition-selection rule.
+struct DeezerProfileReleaseCandidate: Sendable {
+    let albumID: Int64
+    let title: String
+    let isSingle: Bool
+}
+
+/// Ephemeral display group. Every member's original native identifier is
+/// retained; the first visible member is a display representative only.
+struct DeezerVerifiedProfileReleaseGroup: Sendable {
+    let groupID: UUID
+    let editions: [DeezerVerifiedAlbumEdition]
+    let expiresAt: Date
+
+    func representativeID(in orderedIDs: [String], now: Date = Date()) -> String? {
+        guard now < expiresAt, editions.count >= 2 else { return nil }
+        let ids = Set(editions.map { $0.album.id })
+        guard ids.count == editions.count, ids.isSubset(of: Set(orderedIDs)) else { return nil }
+        return orderedIDs.first { ids.contains($0) }
+    }
+
+    func visibleIDs(in orderedIDs: [String], now: Date = Date()) -> [String] {
+        guard let first = representativeID(in: orderedIDs, now: now) else { return orderedIDs }
+        let members = Set(editions.map { $0.album.id })
+        return orderedIDs.filter { $0 == first || !members.contains($0) }
+    }
+}
+
+extension DeezerArtistReleaseExpansion {
+    /// One bounded pair per explicit profile. No per-row fan-out or title-only
+    /// merge. More differently named editions remain reachable in album detail.
+    static func existingReleasePair(_ rows: [DeezerProfileReleaseCandidate]) -> [DeezerProfileReleaseCandidate] {
+        var seen: Set<Int64> = []
+        let unique = rows.filter { $0.albumID > 0 && seen.insert($0.albumID).inserted }
+        for (index, row) in unique.enumerated() {
+            let title = TextMatch.normalize(row.title)
+            guard !title.isEmpty else { continue }
+            if let sibling = unique.dropFirst(index + 1).first(where: {
+                $0.isSingle == row.isSingle && TextMatch.normalize($0.title) == title
+            }) {
+                return [row, sibling]
+            }
+        }
+        return []
+    }
+
+    func groupExistingReleases(artistID: Int64, referenceTrackID: Int64?,
+                               rows: [DeezerProfileReleaseCandidate]) async throws -> DeezerVerifiedProfileReleaseGroup? {
+        try Task.checkCancellation()
+        let pair = Self.existingReleasePair(rows)
+        guard pair.count == 2, artistID > 0,
+              let root = try await artist(artistID, referenceTrackID),
+              root.fingerprint.key == "artist:\(artistID)", root.valid(at: Date())
+        else { return nil }
+        var verified: [(DeezerVerifiedAlbumEdition, CatalogVerifiedIdentity, CatalogVerifiedIdentity)] = []
+        for row in pair {
+            try Task.checkCancellation()
+            guard try await stillCurrent(root),
+                  let detail = try await album(row.albumID), detail.available != false,
+                  let native = CatalogReleaseIdentityPolicy.NativeRelease(album: detail, expectedID: row.albumID),
+                  let nativeArtist = detail.artist
+            else { return nil }
+            let type = detail.recordType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard (type == "single" || type == "ep") == row.isSingle else { return nil }
+            let proof: CatalogVerifiedIdentity
+            if native.artistID == artistID {
+                proof = root
+            } else {
+                guard let candidate = try await verifiedArtist(for: native, detail: detail),
+                      candidate.mbid == root.mbid else { return nil }
+                proof = candidate
+            }
+            guard let group = try await release(native, proof),
+                  group.fingerprint.key == "release:\(native.id)",
+                  try await stillCurrent(proof), try await stillCurrent(group)
+            else { return nil }
+            if let first = verified.first, first.2.mbid != group.mbid { return nil }
+            let item = CatalogAlbum(id: DeezerApolloMapper.id(.album, detail.id), source: .deezer,
+                title: detail.title, artists: [DeezerApolloMapper.artist(nativeArtist)], releaseDate: detail.releaseDate,
+                artworkURL: DeezerApolloMapper.artwork(detail.coverXL) ?? DeezerApolloMapper.artwork(detail.coverBig),
+                externalURL: nil)
+            verified.append((.init(album: item, explicitLyrics: detail.explicitLyrics,
+                                   trackCount: detail.trackCount), proof, group))
+        }
+        try Task.checkCancellation()
+        guard let first = verified.first, verified.count == 2 else { return nil }
+        var expiry = root.expiresAt
+        for (_, proof, group) in verified {
+            guard try await stillCurrent(proof), try await stillCurrent(group) else { return nil }
+            expiry = min(expiry, min(proof.expiresAt, group.expiresAt))
+        }
+        try Task.checkCancellation()
+        guard try await stillCurrent(root), expiry > Date() else { return nil }
+        return .init(groupID: first.2.mbid, editions: verified.map { $0.0 }, expiresAt: expiry)
+    }
+}
