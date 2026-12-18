@@ -10,10 +10,13 @@ def method(name):
     end = source.index("\n    }", start) + len("\n    }")
     return source[start:end]
 methods = "\n".join(method(name) for name in (
-    "canonicalJioKey", "catalogueMetadataKey", "cachedCanonicalJio", "admitCanonicalJioWarm",
+    "canonicalJioKey", "catalogueMetadataKey", "cachedCanonicalJio", "revalidateRecentCanonicalJio", "admitCanonicalJioWarm",
     "invalidateCanonicalJio", "resolveJioSaavnFallback", "resolveCanonicalJioWorker", "cacheJioResult"
 ))
-registry = source[source.index("enum CatalogueRecoveryContext {"):]
+registry = source[source.index("struct RecentCataloguePlayback {"):]
+
+intent = Path("Apollo/Audio/PlaybackIntentGuard.swift").read_text()
+race = intent[intent.index("enum FirstAvailablePlaybackRace {"):intent.index("/// Queue warming is owned by a renderer-confirmed catalogue selection")]
 fixture = r'''
 import Foundation
 struct YTArtist: Sendable { var name: String }
@@ -30,6 +33,8 @@ struct SongItem: Sendable {
 struct PlaybackResult: Sendable {
     let videoId: String
     let version: String
+    var clientName: String { "jiosaavn" }
+    var expiresInSeconds: Int { 0 }
     var streamUrl: String { "https://example.invalid/" + version }
 }
 enum MusicPlaybackIdentity {
@@ -50,6 +55,8 @@ enum Log {
 }
 actor PlaybackManager {
     private let canonicalJioRegistry = SharedPlaybackResolution<PlaybackResult?>()
+    private var recentCatalogue = RecentCataloguePlayback()
+    private static func verifiedStreamURL(_ raw: String) async -> URL? { URL(string:raw) }
     private var canonicalJioCache: [String: (result: PlaybackResult, at: Date)] = [:]
     private var canonicalJioWarmAttempts: [String: ContinuousClock.Instant] = [:]
     private var searchWarmLossyCache: [String: (result: PlaybackResult, at: Date)] = [:]
@@ -163,7 +170,7 @@ helpers = r'''
 '''
 with tempfile.TemporaryDirectory() as d:
     path=Path(d)/"R7JioLab.swift"
-    path.write_text(fixture+methods+helpers+registry)
+    path.write_text(fixture+methods+helpers+registry+race)
     exe=Path(d)/"run"
     subprocess.run(["swiftc","-swift-version","6","-warnings-as-errors","-parse-as-library",str(path),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)

@@ -2,7 +2,7 @@ name: Music Addon Foundation Checks
 
 on:
   push:
-    branches: [fix/validated-carrier-handoff]
+    branches: [fix/validated-carrier-handoff, fix/recent-playback-cache]
   pull_request:
     paths:
       - "Apollo/Core/MusicAddons/**"
@@ -41,3 +41,5 @@ jobs:
           set -euo pipefail
           python3 scripts/deezer-d3-routing/pm01/r8-carrier-recovery.py
           python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+          python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
+          python3 scripts/deezer-d3-routing/pm01/r7-jio-coalescing.py

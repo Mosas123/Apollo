@@ -10,7 +10,10 @@ end = source.index("    /// JioSaavn and the add-on AAC", start)
 metadata_start = source.index("    private func catalogueMetadataKey(")
 metadata_end = source.index("\n    }", metadata_start) + len("\n    }")
 operation = source[metadata_start:metadata_end] + "\n" + source[start:end].replace("private func resolveJioSaavnFallback", "func resolveJioSaavnFallback", 1)
-registry = source[source.index("enum CatalogueRecoveryContext {"):]
+registry = source[source.index("struct RecentCataloguePlayback {"):]
+
+intent = Path("Apollo/Audio/PlaybackIntentGuard.swift").read_text()
+race = intent[intent.index("enum FirstAvailablePlaybackRace {"):intent.index("/// Queue warming is owned by a renderer-confirmed catalogue selection")]
 harness = """
 import Foundation
 struct Artist: Sendable { let name: String }
@@ -70,6 +73,11 @@ actor PlaybackManager {
     let song: SongItem
     init(_ id: String) { song = SongItem(videoId:id,title:"Dracula",artists:[Artist(name:"Tame Impala")],duration:209) }
     private let canonicalJioRegistry = SharedPlaybackResolution<PlaybackResult?>()
+    private var recentCatalogue = RecentCataloguePlayback()
+    func markRecentAndAge(_ seconds: Double) {
+        recentCatalogue.record(song.videoId)
+        canonicalJioCache = canonicalJioCache.mapValues { ($0.result, Date().addingTimeInterval(-seconds)) }
+    }
     private var canonicalJioCache: [String:(result: PlaybackResult, at: Date)] = [:]
     private var canonicalJioWarmAttempts: [String: ContinuousClock.Instant] = [:]
     var searchWarmLossyCache: [String:(result: PlaybackResult, at: Date)] = [:]
@@ -97,6 +105,30 @@ actor PlaybackManager {
         let cached = await player.resolveJioSaavnFallback(videoId:"deezer:track:1")
         let cacheCalls = await Recorder.shared.calls
         precondition(cached?.streamUrl == result?.streamUrl && cacheCalls == firstCalls)
+        await player.markRecentAndAge(300)
+        await Recorder.shared.reset(["second"])
+        let revalidated = await player.resolveJioSaavnFallback(videoId:"deezer:track:1")
+        let revalidationCalls = await Recorder.shared.calls
+        precondition(revalidated?.streamUrl == result?.streamUrl && revalidationCalls.isEmpty)
+        await player.markRecentAndAge(300)
+        await Recorder.shared.reset(["first"])
+        let replaced = await player.resolveJioSaavnFallback(videoId:"deezer:track:1")
+        let replacementCalls = await Recorder.shared.calls
+        precondition(replaced?.streamUrl.hasSuffix("/first") == true && replacementCalls == ["search:first","resolve:first"])
+        await player.markRecentAndAge(1801)
+        await Recorder.shared.reset(["second"])
+        let oldExpired = await player.resolveJioSaavnFallback(videoId:"deezer:track:1")
+        let oldCalls = await Recorder.shared.calls
+        precondition(oldExpired?.streamUrl.hasSuffix("/second") == true && !oldCalls.isEmpty)
+        var history = RecentCataloguePlayback()
+        for index in 0...10 { history.record("id" + String(index)) }
+        precondition(history.ids.count == 10 && !history.ids.contains("id0"))
+        history.record("id1")
+        precondition(history.ids.first == "id1" && history.ids.count == 10)
+        let dates = ["id1": Date.distantPast, "id0": Date()]
+        precondition(history.evictionKey(in: dates, id: { $0 == Date.distantPast ? "id1" : "id0" }, date: { $0 }) == "id0")
+        precondition(!RecentCataloguePlayback.hasUsableExpiry("https://example.invalid/a?expire=1700000000"))
+        print("RECENT_PLAYBACK_CACHE_PASS")
         await Recorder.shared.reset(["second"], firstQueryMiss:true)
         let alternate = await PlaybackManager("deezer:track:3").resolveJioSaavnFallback(videoId:"deezer:track:3")
         let alternateCalls = await Recorder.shared.calls
@@ -141,7 +173,7 @@ actor PlaybackManager {
 with tempfile.TemporaryDirectory() as directory:
     swift = Path(directory) / "JioRetryLab.swift"
     exe = Path(directory) / "jio-retry"
-    swift.write_text(harness + "\n" + registry)
+    swift.write_text(harness + "\n" + registry + "\n" + race)
     subprocess.run(["swiftc", "-swift-version", "6", "-parse-as-library",
                     "Apollo/Core/MusicSources/MusicCatalog.swift",
                     "ApolloTube/ApolloTube/Streaming/PlaybackResult.swift", str(swift), "-o", str(exe)], check=True)
