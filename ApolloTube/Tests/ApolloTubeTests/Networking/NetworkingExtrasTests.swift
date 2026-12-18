@@ -6,6 +6,7 @@
 //
 
 import Testing
+import os
 
 @testable import ApolloTube
 
@@ -47,13 +48,20 @@ struct NetworkingExtrasTests {
             maxDelay: .milliseconds(5),
             jitter: .milliseconds(0)
         )
-        var calls = 0
+        let calls = OSAllocatedUnfairLock(initialState: 0)
         let result = try await policy.run(
-            { calls += 1; return try Self.flaky(calls: calls) },
+            {
+                let count = calls.withLock { value in
+                    value += 1
+                    return value
+                }
+                return try Self.flaky(calls: count)
+            },
             isRetryable: { _ in true }
         )
         #expect(result == "ok")
-        #expect(calls == 3)
+        let count = calls.withLock { $0 }
+        #expect(count == 3)
     }
 
     @Test("RetryPolicy gives up on non-retryable errors")
@@ -65,15 +73,19 @@ struct NetworkingExtrasTests {
             maxDelay: .milliseconds(5),
             jitter: .milliseconds(0)
         )
-        var calls = 0
+        let calls = OSAllocatedUnfairLock(initialState: 0)
         do {
             _ = try await policy.run(
-                { calls += 1; throw InnerTubeError.decodingFailed as Error },
+                {
+                    calls.withLock { $0 += 1 }
+                    throw InnerTubeError.decodingFailed as Error
+                },
                 isRetryable: { _ in false }
             )
             Issue.record("expected throw")
         } catch {
-            #expect(calls == 1)
+            let count = calls.withLock { $0 }
+            #expect(count == 1)
         }
     }
 

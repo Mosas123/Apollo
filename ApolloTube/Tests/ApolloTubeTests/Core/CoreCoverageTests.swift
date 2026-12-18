@@ -7,6 +7,7 @@
 
 import Foundation
 import Testing
+import os
 
 @testable import ApolloTube
 
@@ -68,14 +69,18 @@ struct CoreCoverageTests {
 
     @Test("Log handler receives every level")
     func logHandler() {
-        var received: [(String, ApolloTubeLog.Level)] = []
-        ApolloTubeLog.handler = { received.append(($0, $1)) }
+        let received = OSAllocatedUnfairLock(initialState: [(String, ApolloTubeLog.Level)]())
+        let previousHandler = ApolloTubeLog.handler
+        defer { ApolloTubeLog.handler = previousHandler }
+        ApolloTubeLog.handler = { message, level in
+            received.withLock { $0.append((message, level)) }
+        }
         ApolloTubeLog.debug("d")
         ApolloTubeLog.info("i")
         ApolloTubeLog.notice("n")
         ApolloTubeLog.error("e")
-        ApolloTubeLog.handler = nil
-        #expect(received.map { $0.1 } == [.debug, .info, .notice, .error])
+        let levels = received.withLock { $0.map { $0.1 } }
+        #expect(levels == [.debug, .info, .notice, .error])
     }
 
     @Test("Error descriptions are non-empty")

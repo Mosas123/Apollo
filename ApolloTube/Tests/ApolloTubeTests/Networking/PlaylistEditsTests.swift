@@ -7,6 +7,7 @@
 
 import Foundation
 import Testing
+import os
 
 @testable import ApolloTube
 
@@ -45,19 +46,21 @@ struct PlaylistEditsTests {
 
     @Test("Optimistic mutation passes through and rolls back")
     func optimistic() async throws {
-        var rolledBack = false
-        try await OptimisticMutation.attemptingRemote({}, rollback: { rolledBack = true })
-        #expect(rolledBack == false)
+        let rolledBack = OSAllocatedUnfairLock(initialState: false)
+        try await OptimisticMutation.attemptingRemote({}, rollback: { rolledBack.withLock { $0 = true } })
+        let didRollBackOnSuccess = rolledBack.withLock { $0 }
+        #expect(didRollBackOnSuccess == false)
 
         struct Boom: Error {}
         do {
             try await OptimisticMutation.attemptingRemote(
                 { throw Boom() },
-                rollback: { rolledBack = true }
+                rollback: { rolledBack.withLock { $0 = true } }
             )
             Issue.record("expected throw")
         } catch is Boom {
-            #expect(rolledBack == true)
+            let didRollBackOnFailure = rolledBack.withLock { $0 }
+            #expect(didRollBackOnFailure == true)
         }
     }
 }
