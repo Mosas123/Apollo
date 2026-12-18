@@ -38,7 +38,7 @@ struct DeezerDetailComposition {
         let track = CatalogTrack(id:DeezerApolloMapper.id(.track,row.id),source:.deezer,title:row.title,
             artists:row.artist.map { [DeezerApolloMapper.artist($0)] } ?? [],album:album,
             durationMS:(row.duration ?? 0) * 1000,isrc:DeezerApolloMapper.normalizedISRC(row.isrc),
-            artworkURL:album?.artworkURL ?? parent?.artworkURL,externalURL:nil,isExplicit:row.explicitLyrics ?? true)
+            artworkURL:album?.artworkURL ?? parent?.artworkURL,externalURL:nil,isExplicit:row.explicitLyrics ?? true, explicitClassification:row.explicitLyrics)
         return try DeezerCatalogueUIMapper.song(from:track)
     }
 

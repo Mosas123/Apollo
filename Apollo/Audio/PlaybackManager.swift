@@ -3644,7 +3644,10 @@ actor PlaybackManager {
         }
         if let duration = evidence.durationSeconds, duration > 0 { song.duration = duration }
         if let code = evidence.isrc { song.isrc = code }
-        if let explicit = evidence.explicit { song.isExplicit = explicit }
+        if let explicit = evidence.explicit {
+            song.isExplicit = explicit
+            song.explicitClassification = explicit
+        }
         return song
     }
 

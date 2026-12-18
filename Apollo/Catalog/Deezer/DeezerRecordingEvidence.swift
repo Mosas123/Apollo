@@ -65,7 +65,7 @@ struct DeezerRecordingEvidence: Sendable {
                      artists: performers, album: album,
                      durationMS: (durationSeconds ?? 0) * 1000, isrc: isrc,
                      artworkURL: album?.artworkURL, externalURL: nil,
-                     isExplicit: explicit ?? true)
+                     isExplicit: explicit ?? true, explicitClassification: explicit)
     }
 }
 

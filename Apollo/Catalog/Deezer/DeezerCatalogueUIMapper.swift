@@ -30,7 +30,8 @@ enum DeezerCatalogueUIMapper {
             duration: track.durationMS / 1000, thumbnailUrl: track.artworkURL?.absoluteString,
             isExplicit: track.isExplicit, playlistId: nil, isVideo: false,
             recordingPreference: .albumAudio, contentKind: .music,
-            catalogID: track.id, isrc: track.isrc
+            catalogID: track.id, isrc: track.isrc,
+            explicitClassification: track.explicitClassification
         )
     }
 

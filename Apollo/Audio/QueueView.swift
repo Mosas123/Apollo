@@ -528,11 +528,14 @@ struct QueueSongRow: View {
                 )
 
                 let artistStr = playbackMetadata?.artist ?? displayMetadata?.artist ?? song.artists.map(\.name).joined(separator: ", ")
-                if !artistStr.isEmpty {
-                    Text(artistStr)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(isPlayed ? 0.35 : 0.6))
-                        .lineLimit(1)
+                if !artistStr.isEmpty || song.showsExplicitBadge {
+                    HStack(spacing: 5) {
+                        if song.showsExplicitBadge { ExplicitTrackBadge() }
+                        Text(artistStr)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(isPlayed ? 0.35 : 0.6))
+                            .lineLimit(1)
+                    }
                 }
 
                 if let attribution = song.sourceAttribution, !attribution.isEmpty {

@@ -36,6 +36,11 @@ struct YouTubeGridItemView: View {
         }
     }
 
+    private var showsExplicitBadge: Bool {
+        if case .song(let song) = item { return song.showsExplicitBadge }
+        return false
+    }
+
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 4) {
@@ -49,11 +54,14 @@ struct YouTubeGridItemView: View {
                     .foregroundColor(.primary)
                     .lineLimit(2)
 
-                if !subtitleText.isEmpty {
-                    Text(subtitleText)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+                if !subtitleText.isEmpty || showsExplicitBadge {
+                    HStack(spacing: 5) {
+                        if showsExplicitBadge { ExplicitTrackBadge() }
+                        Text(subtitleText)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
             .frame(width: artworkSize, height: 220, alignment: .top)

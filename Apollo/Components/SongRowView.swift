@@ -73,10 +73,13 @@ struct SongRowView: View {
                     .foregroundColor(.primary)
                     .lineLimit(1)
 
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if song.showsExplicitBadge { ExplicitTrackBadge() }
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
             }
 
             Spacer()
@@ -122,6 +125,16 @@ struct SongRowView: View {
         } label: {
             Label("More…", systemImage: "ellipsis")
         }
+    }
+}
+
+/// Standard explicit-content marker, using Apollo's existing typography and colors.
+struct ExplicitTrackBadge: View {
+    var body: some View {
+        Image(systemName: "e.square.fill")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(Text("Explicit"))
     }
 }
 

@@ -35,7 +35,7 @@ enum DeezerApolloMapper {
                             artists: [artist(t.artist)], album: album,
                             durationMS: t.durationMS ?? 0, isrc: normalizedISRC(t.isrc),
                             artworkURL: album?.artworkURL, externalURL: nil,
-                            isExplicit: t.explicitLyrics ?? true)
+                            isExplicit: t.explicitLyrics ?? true, explicitClassification: t.explicitLyrics)
     }
 
     /// Radio rows may be sparse; an absent artist must not be guessed from
@@ -49,7 +49,7 @@ enum DeezerApolloMapper {
         return CatalogTrack(id:id(.track,row.id),source:.deezer,title:row.title,
                             artists:[Self.artist(artist)],album:album,
                             durationMS:(row.duration ?? 0)*1000,isrc:normalizedISRC(row.isrc),
-                            artworkURL:album?.artworkURL,externalURL:nil,isExplicit:row.explicitLyrics ?? true)
+                            artworkURL:album?.artworkURL,externalURL:nil,isExplicit:row.explicitLyrics ?? true, explicitClassification:row.explicitLyrics)
     }
 
     static func album(_ a: DeezerAlbumSearchItem) -> CatalogAlbum {
