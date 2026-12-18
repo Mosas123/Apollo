@@ -127,9 +127,10 @@ struct CatalogVerifiedIdentity: Sendable {
         self.fingerprint = fingerprint; self.mbid = mbid; self.path = path
         self.providerIDs = Array(Set(providerIDs)).sorted { $0.uuidString < $1.uuidString }
         // Canonicalize dates to the persisted epoch representation.
-        observedAt = Date(timeIntervalSince1970: now.timeIntervalSince1970)
-        let expiry = ([observedAt.addingTimeInterval(24 * 60 * 60)] + dependencies.map(\.expiresAt)).min()!
-        expiresAt = Date(timeIntervalSince1970: expiry.timeIntervalSince1970)
+        let epoch = now.timeIntervalSince1970
+        observedAt = Date(timeIntervalSince1970: epoch)
+        let expiry = ([epoch + 24 * 60 * 60] + dependencies.map { $0.expiresAt.timeIntervalSince1970 }).min()!
+        expiresAt = Date(timeIntervalSince1970: expiry)
     }
     #if canImport(GRDB)
     /// Only a database snapshot can supply a persisted proof; its original
@@ -138,14 +139,21 @@ struct CatalogVerifiedIdentity: Sendable {
     init?(persisted validated: CatalogVerifiedIdentityPersistence.ValidatedSnapshot, now: Date) {
         let snapshot = validated.snapshot
         guard let value = snapshot.value, snapshot.fingerprint.accepts(value.path),
-              value.observedAt <= now, now < value.expiresAt else { return nil }
+              value.observedAt.timeIntervalSince1970 <= now.timeIntervalSince1970,
+              now.timeIntervalSince1970 < value.expiresAt.timeIntervalSince1970 else { return nil }
         fingerprint = snapshot.fingerprint
         mbid = value.mbid; path = value.path; providerIDs = value.providerIDs
         observedAt = value.observedAt; expiresAt = value.expiresAt
     }
     #endif
 
-    func valid(at now: Date) -> Bool { now >= observedAt && now < expiresAt }
+    // Date's reference-date and Unix-epoch Double representations can round
+    // differently. Compare in the same representation as SQLite, without a
+    // grace period or extending expiry.
+    func valid(at now: Date) -> Bool {
+        let epoch = now.timeIntervalSince1970
+        return epoch >= observedAt.timeIntervalSince1970 && epoch < expiresAt.timeIntervalSince1970
+    }
 
     static func artist(id: Int64, assessment: CatalogArtistIdentityPolicy.Assessment,
                        now: Date = Date()) throws -> Self? {

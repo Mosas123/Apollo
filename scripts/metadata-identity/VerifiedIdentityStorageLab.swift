@@ -295,6 +295,40 @@ struct VerifiedIdentityStorageLab {
             assessment: .init(.verified(groupID), candidates: [releaseEvidence]), now: now)
         else { fatalError("Missing release proof") }
 
+        // Date internally uses a different epoch from the persisted Double.
+        // Sweep adjacent representable reference-date values, including
+        // values which round forward in the Unix-epoch representation.
+        var tick = 819_000_000.0
+        var sameInstant = true
+        var strictBounds = true
+        var persistedSameInstant = true
+        let precisionDB = try DatabaseQueue()
+        try await precisionDB.write { db in try CatalogVerifiedIdentityPersistence.migrate(db) }
+        for _ in 0..<16 {
+            tick = tick.nextUp
+            let instant = Date(timeIntervalSinceReferenceDate: tick)
+            let proof = try CatalogVerifiedIdentity.artist(id: 249619382,
+                assessment: .init(.verified(mbid), native: nativeRecording, recordings: [witness],
+                    releaseIDs: [releaseID]), now: instant)!
+            let result = try CatalogVerifiedIdentity.release(native, artist: proof,
+                assessment: .init(.verified(groupID), candidates: [releaseEvidence]), now: instant)
+            guard case .verified(let dependent) = result else {
+                sameInstant = false
+                continue
+            }
+            let restored = try await precisionDB.write { db in
+                let initial = try CatalogVerifiedIdentityPersistence.snapshot(db, fingerprint: proof.fingerprint, now: instant)
+                return try CatalogVerifiedIdentityPersistence.apply(db, evaluation: .verified(proof), replacing: initial, now: instant)
+            }
+            persistedSameInstant = persistedSameInstant && restored?.mbid == proof.mbid && restored?.expiresAt == proof.expiresAt
+            sameInstant = sameInstant && proof.valid(at: instant) && dependent.valid(at: instant)
+            strictBounds = strictBounds && !proof.valid(at: instant.addingTimeInterval(-0.001)) &&
+                !dependent.valid(at: dependent.expiresAt) && dependent.expiresAt == proof.expiresAt
+        }
+        check("M5 epoch precision does not reject same-instant artist dependency", sameInstant)
+        check("M5 epoch precision retains strict rollback and expiry boundaries", strictBounds)
+        check("M5 epoch precision preserves same-instant persisted proof", persistedSameInstant)
+
         let hint = MusicBrainzArtistReleaseHint(albumID: 124362732, groupID: groupID)
         // Synthetic payload with the actual incident IDs: not a live API replay.
         func jsonRelease(_ id: UUID, artist: UUID, group: UUID, urls: [String]) -> [String: Any] {
