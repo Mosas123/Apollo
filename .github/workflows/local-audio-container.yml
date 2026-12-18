@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   local-audio:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local-container-ipa-once]')
     runs-on: macos-15
     timeout-minutes: 12
     steps:
@@ -51,3 +52,75 @@ jobs:
           assert 'verifiedDownloadURL(stored)' in download
           print('LOCAL_AUDIO_WIRING_PASS')
           PY
+  authorized-ipa:
+    name: Authorized local audio diagnostic IPA
+    if: github.ref == 'refs/heads/fix/local-audio-container-integrity' && github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[local-container-ipa-once]')
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      FFMPEG_KIT_TAG: v9.0.2
+      APOLLO_COMPILE_ONLY: '0'
+      APOLLO_PM01_CAPTURE_COMPILE: '1'
+      APOLLO_PM01_CAPTURE_PACKAGE: '1'
+      APOLLO_LOCAL_CONTAINER_IPA: '1'
+      CURRENT_PROJECT_VERSION: '1154'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Validate exact tested app tree and authorization
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 9cf2c4d86a7280c41c396ab3ce162e9cc4268ee6
+          test "$GITHUB_REF" = refs/heads/fix/local-audio-container-integrity
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          git diff --exit-code 9cf2c4d86a7280c41c396ab3ce162e9cc4268ee6 HEAD -- . \
+            ':(exclude).github/workflows/local-audio-container.yml' \
+            ':(exclude)docs/LOCAL_AUDIO_CONTAINER_CHECKPOINT.md' \
+            ':(exclude)build_ipa.sh'
+          grep -F 'revision = 6b6a77a79dac85a7d70b2078b8c4bd801192c913;' Apollo.xcodeproj/project.pbxproj
+          bash -n build_ipa.sh
+          test ! -e build/Apollo.ipa
+          echo 'LOCAL_AUDIO_VALIDATED_SOURCE_PASS'
+      - name: Set up Xcode as in existing Nightly
+        uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Restore existing FFmpegKit cache (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-${{ env.FFMPEG_KIT_TAG }}-arm64+sim-openssl-${{ runner.os }}
+      - name: Build one unsigned diagnostic IPA
+        run: |
+          set -euo pipefail
+          bash build_ipa.sh 2>&1 | tee "$RUNNER_TEMP/local-audio-ipa.log"
+          grep -Fx 'PM01_CAPTURE_LINKED_BINARY_PASS' "$RUNNER_TEMP/local-audio-ipa.log"
+          test -s build/Apollo.ipa
+          python3 - <<'PY'
+          import os, pathlib, plistlib, zipfile
+          ipa = pathlib.Path("build/Apollo.ipa")
+          with zipfile.ZipFile(ipa) as archive:
+              names = archive.namelist()
+              info = plistlib.loads(archive.read("Payload/Apollo.app/Info.plist"))
+              assert str(info["CFBundleVersion"]) == os.environ["CURRENT_PROJECT_VERSION"], info["CFBundleVersion"]
+              binary = archive.read("Payload/Apollo.app/" + info["CFBundleExecutable"])
+              assert b"pm01-capture.jsonl" in binary, "diagnostic capture missing after packaging"
+              assert "Payload/Apollo.app/embedded.mobileprovision" not in names
+              assert sum(n.endswith(".app/Info.plist") and n.count("/") == 2 for n in names) == 1
+              assert archive.testzip() is None
+          print(f"LOCAL_AUDIO_IPA_PASS bytes={ipa.stat().st_size} build={info['CFBundleVersion']}")
+          PY
+          shasum -a 256 build/Apollo.ipa
+      - name: Upload only the diagnostic IPA artifact
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-LocalAudio-Diagnostic-1154
+          path: build/Apollo.ipa
+          if-no-files-found: error
+          retention-days: 14

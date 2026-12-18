@@ -10,7 +10,10 @@ if [ "${APOLLO_PM01_CAPTURE_PACKAGE:-0}" = "1" ]; then
     if [ "${APOLLO_PM01_CAPTURE_COMPILE:-0}" != "1" ] ||
        [ "${APOLLO_COMPILE_ONLY:-0}" != "0" ] ||
        [ "${GITHUB_ACTIONS:-}" != "true" ] ||
-       [ "${GITHUB_REF:-}" != "refs/heads/pm01b-diagnostics" ] ||
+       { [ "${GITHUB_REF:-}" != "refs/heads/pm01b-diagnostics" ] &&
+         { [ "${GITHUB_REF:-}" != "refs/heads/fix/local-audio-container-integrity" ] ||
+           [ "${GITHUB_WORKFLOW:-}" != "Local audio container integrity" ] ||
+           [ "${APOLLO_LOCAL_CONTAINER_IPA:-0}" != "1" ]; }; } ||
        [ "${GITHUB_EVENT_NAME:-}" != "push" ] ||
        [ "${GITHUB_RUN_ATTEMPT:-}" != "1" ]; then
         echo "PM01 diagnostic packaging is restricted to its authorized CI job and first attempt" >&2

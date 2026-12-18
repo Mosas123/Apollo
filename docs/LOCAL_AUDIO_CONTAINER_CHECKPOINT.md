@@ -31,3 +31,7 @@ mislabel regression, malformed/non-audio rejection, remote invariance,
 optional real generated audio, existing local-file and R8 regression,
 production path parsing/wiring. CI result and physical iPhone playback
 pending. No IPA, main merge, or engine change in this step.
+
+## Regression and device packaging
+- [Local audio #1](https://github.com/Mosas123/Apollo/actions/runs/50212063962) SUCCESS, job 154858764560: LOCAL_AUDIO_CONTAINER_PASS headers=17 invalid=11 mislabeledOgg=true remoteUnchanged=true; existing local file checks; R8_CANONICAL_STAGING_PASS; LOCAL_AUDIO_WIRING_PASS. Real encoding checks were skipped (FFmpeg CLI unavailable on macOS runner), not a tested result. No app compilation in #1.
+- Mosa authorized one diagnostic IPA on 2026-12-17. Preserve exact tested app tree 9cf2c4d86a7280c41c396ab3ce162e9cc4268ee6, existing engine pin, branch isolation, first-attempt guard, and PM01 capture. Build number 1154 chosen as successor to reported beta 1153. Packaging pending; no changes to app source or main. Physical playback remains to be verified.
