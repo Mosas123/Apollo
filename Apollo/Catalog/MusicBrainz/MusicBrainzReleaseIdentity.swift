@@ -69,16 +69,23 @@ extension MusicBrainzClient {
                          artist: CatalogReleaseIdentityPolicy.ArtistEvidence,
                          requests: MusicBrainzReleaseEvidenceRequests? = nil) async throws
         -> CatalogReleaseIdentityPolicy.Decision {
+        try await releaseAssessment(native: native, artist: artist, requests: requests).decision
+    }
+
+    func releaseAssessment(native: CatalogReleaseIdentityPolicy.NativeRelease,
+                           artist: CatalogReleaseIdentityPolicy.ArtistEvidence,
+                           requests: MusicBrainzReleaseEvidenceRequests? = nil) async throws
+        -> CatalogReleaseIdentityPolicy.Assessment {
         typealias P = CatalogReleaseIdentityPolicy
         try Task.checkCancellation()
         guard native.id > 0, native.artistID > 0, native.artistID == artist.nativeArtistID,
               case .verified = artist.decision, native.trackCount > 0,
               native.trackIDs.count == native.trackCount,
               native.trackIDs.allSatisfy({ $0 > 0 }),
-              Set(native.trackIDs).count == native.trackCount else { return .unknown }
+              Set(native.trackIDs).count == native.trackCount else { return .init(.unknown) }
         let url = URL(string: "https://www.deezer.com/album/\(native.id)")!
         let direct = try await identityURL(url, target: "release")
-        guard direct.count <= 3 else { return .unknown }
+        guard direct.count <= 3 else { return .init(.unknown) }
         let barcode = native.upc.flatMap(DeezerExactCode.normalizedUPC)
         // No active relation and no recording inventory: a UPC search cannot
         // prove the group. Do not spend calls obtaining unpromotable metadata.
@@ -86,30 +93,30 @@ extension MusicBrainzClient {
             guard barcode != nil, let codes = native.orderedISRCs,
                   codes.count == native.trackCount,
                   codes.allSatisfy({ DeezerExactCode.normalizedISRC($0) != nil })
-            else { return .unknown }
+            else { return .init(.unknown) }
         }
         var searched = Set<UUID>()
         if let barcode {
             guard case .barcode(let ids)? = try await m2Evidence(.barcode(barcode), requests: requests)
-            else { return .unknown }
+            else { return .init(.unknown) }
             searched = ids
         }
         let candidates = direct.union(searched)
-        guard !candidates.isEmpty, candidates.count <= 3 else { return .unknown }
+        guard !candidates.isEmpty, candidates.count <= 3 else { return .init(.unknown) }
         var groups: [UUID: [UUID]] = [:]
         var evidence: [P.ReleaseEvidence] = []
         for id in candidates.sorted(by: { $0.uuidString < $1.uuidString }) {
             guard case .release(let release)? = try await m2Evidence(.release(id), requests: requests)
-            else { return .unknown }
+            else { return .init(.unknown) }
             if searched.contains(id) {
                 guard let barcode, let actual = release.barcode,
-                      DeezerExactCode.normalizedUPC(actual) == barcode else { return .unknown }
+                      DeezerExactCode.normalizedUPC(actual) == barcode else { return .init(.unknown) }
             }
             let groupID = release.group.id
-            guard let releaseArtists = M2Credit.ids(release.credits) else { return .unknown }
+            guard let releaseArtists = M2Credit.ids(release.credits) else { return .init(.unknown) }
             if groups[groupID] == nil {
                 guard case .group(let ids)? = try await m2Evidence(.group(groupID), requests: requests)
-                else { return .unknown }
+                else { return .init(.unknown) }
                 groups[groupID] = ids
             }
             let codes = release.orderedCodes
@@ -118,7 +125,8 @@ extension MusicBrainzClient {
                 deezerURLs: direct.contains(id) ? [url] : [], barcode: release.barcode,
                 trackCount: codes?.count, orderedISRCs: codes))
         }
-        return P.identify(native: native, artist: artist, candidates: evidence, complete: true)
+        try Task.checkCancellation()
+        return .init(P.identify(native: native, artist: artist, candidates: evidence, complete: true), candidates: evidence)
     }
     private func m2Evidence(_ key: M2LookupKey,
                             requests: MusicBrainzReleaseEvidenceRequests?) async throws -> M2LookupEvidence? {

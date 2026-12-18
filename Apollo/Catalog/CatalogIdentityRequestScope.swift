@@ -42,6 +42,44 @@ struct CatalogIdentityRequestScope: Sendable {
         try await musicBrainz.recordingIdentity(left, right, artists: artists)
     }
 
+    func verifiedArtist(artistID: Int64, selectedTrackID: Int64? = nil) async throws -> CatalogVerifiedIdentity? {
+        guard artistID > 0 else { return nil }
+        var native: CatalogArtistIdentityPolicy.NativeRecording?
+        if let selectedTrackID {
+            guard selectedTrackID > 0 else { return nil }
+            native = try await nativeRecording(trackID: selectedTrackID).artistIdentityRecording
+        }
+        let assessment = try await musicBrainz.artistAssessment(deezerArtistID: artistID, nativeRecording: native)
+        try Task.checkCancellation()
+        return try CatalogVerifiedIdentity.artist(id: artistID, assessment: assessment)
+    }
+
+    func verifiedRelease(native: CatalogReleaseIdentityPolicy.NativeRelease,
+                         artist: CatalogVerifiedIdentity) async throws -> CatalogIdentityEvaluation {
+        let now = Date()
+        guard try CatalogIdentityFingerprint.release(native, artist: artist, now: now) != nil else { return .unknown }
+        let assessment = try await musicBrainz.releaseAssessment(native: native,
+            artist: .init(nativeArtistID: native.artistID, decision: .verified(artist.mbid)), requests: releases)
+        try Task.checkCancellation()
+        return try CatalogVerifiedIdentity.release(native, artist: artist, assessment: assessment)
+    }
+
+    func verifiedRecording(_ left: CatalogRecordingIdentityPolicy.NativeRecording,
+                           _ right: CatalogRecordingIdentityPolicy.NativeRecording,
+                           artists: [CatalogVerifiedIdentity]) async throws -> CatalogIdentityEvaluation {
+        let now = Date()
+        guard try CatalogIdentityFingerprint.recording(left, right, artists: artists, now: now) != nil else { return .unknown }
+        let ids = Set(left.artistIDs + right.artistIDs)
+        let evidence: [CatalogRecordingIdentityPolicy.ArtistEvidence] = ids.compactMap { id in
+            artists.first { $0.fingerprint.key == "artist:\(id)" && $0.valid(at: now) }.map {
+                .init(nativeArtistID: id, decision: .verified($0.mbid))
+            }
+        }
+        let assessment = try await musicBrainz.recordingAssessment(left, right, artists: evidence)
+        try Task.checkCancellation()
+        return try CatalogVerifiedIdentity.recording(left, right, artists: artists, assessment: assessment)
+    }
+
     func appleReleaseEvidence(upc: String, country: String = "US") async throws -> AppleReleaseEvidence? {
         try await apple.releaseEvidence(upc: upc, country: country, requests: appleReleases)
     }

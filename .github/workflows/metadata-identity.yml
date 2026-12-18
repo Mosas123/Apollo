@@ -7,6 +7,11 @@ on:
       - 'Apollo/Catalog/CatalogReleaseIdentityPolicy.swift'
       - 'Apollo/Catalog/CatalogRecordingIdentityPolicy.swift'
       - 'Apollo/Catalog/CatalogIdentityRequestScope.swift'
+      - 'Apollo/Catalog/CatalogVerifiedIdentity.swift'
+      - 'Apollo/Catalog/CatalogIdentity.swift'
+      - 'Apollo/Database/CatalogVerifiedIdentityPersistence.swift'
+      - 'Apollo/Database/DatabaseMigrations.swift'
+      - 'Apollo/Database/DatabaseService.swift'
       - 'Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift'
       - 'Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift'
       - 'Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift'
@@ -49,6 +54,7 @@ jobs:
             Apollo/Catalog/CatalogReleaseIdentityPolicy.swift \
             Apollo/Catalog/CatalogRecordingIdentityPolicy.swift \
             Apollo/Catalog/CatalogIdentityRequestScope.swift \
+            Apollo/Catalog/CatalogVerifiedIdentity.swift \
             Apollo/Catalog/Apple/AppleCatalogClient.swift \
             Apollo/Catalog/Apple/AppleReleaseIdentity.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift \
@@ -77,6 +83,15 @@ jobs:
       - name: One-off iTunes exact UPC evidence capture
         if: contains(github.event.head_commit.message, '[m2-apple-evidence]')
         run: '"$RUNNER_TEMP/deezer-artist-identity" --live-apple'
+  verified-identity-storage:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test actual v15 migration and GRDB transactions (no app or IPA)
+        run: bash scripts/metadata-identity/run-storage-lab.sh
   live-musicbrainz-evidence:
     # External proof remains a roadmap gate even when this job is not requested.
     # Avoid repeated calls to a provider returning 503 on unrelated offline changes.

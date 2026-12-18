@@ -151,6 +151,16 @@ private func testAssembly() async throws {
     let old = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native())
     check("two linked releases independently agree, five requests", old == .verified(group) &&
           IdentityProtocol.trace.drain() == ["/ws/2/url","/ws/2/url","/ws/2/isrc/USSM11915312","/ws/2/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467","/ws/2/release/98ea43f4-4617-4a41-b8fa-f14bc78bfe11"])
+    let scoped = MusicBrainzClient(session: session, recordingEvidenceRequests: .init(), urlRelationRequests: .init())
+    let raw = try await scoped.exactIdentityRecording(isrc: "USSM11915312")
+    let initialTrace = IdentityProtocol.trace.drain()
+    let assessed = try await scoped.artistAssessment(deezerArtistID: 249619382, nativeRecording: native())
+    let reusedTrace = IdentityProtocol.trace.drain()
+    check("M4.6 M1 uses M3 exact ISRC witness", raw != nil && initialTrace == ["/ws/2/isrc/USSM11915312"] &&
+          assessed.decision == .verified(group) && !reusedTrace.contains("/ws/2/isrc/USSM11915312") && reusedTrace.count == 4)
+    check("M4.6 M1 retains all linked release provenance", assessed.recordings.count == 2 && assessed.releaseIDs.count == 2)
+    let warmRaw = try await scoped.exactIdentityRecording(isrc: "USSM11915312")
+    check("M4.6 scoped raw recording remains warm", warmRaw?.id == raw?.id && IdentityProtocol.trace.drain().isEmpty)
     let singleRelease = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(album:1234))
     check("single release retains four request path", singleRelease == .verified(group) && IdentityProtocol.trace.drain().count == 4)
     let conflictingRelease = try await client.artistIdentity(deezerArtistID:249619382,nativeRecording:native(album:555))

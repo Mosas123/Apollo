@@ -665,24 +665,30 @@ extension MusicBrainzClient {
     func artistIdentity(deezerArtistID: Int64,
                         nativeRecording: CatalogArtistIdentityPolicy.NativeRecording? = nil) async throws
         -> CatalogArtistIdentityPolicy.Decision {
+        try await artistAssessment(deezerArtistID: deezerArtistID, nativeRecording: nativeRecording).decision
+    }
+
+    func artistAssessment(deezerArtistID: Int64,
+                          nativeRecording: CatalogArtistIdentityPolicy.NativeRecording? = nil) async throws
+        -> CatalogArtistIdentityPolicy.Assessment {
         try Task.checkCancellation()
-        guard deezerArtistID > 0 else { return .unknown }
+        guard deezerArtistID > 0 else { return .init(.unknown) }
         let artistURL = URL(string: "https://www.deezer.com/artist/\(deezerArtistID)")!
         let artistLinks = try await identityURL(artistURL, target: "artist")
         #if METADATA_IDENTITY_LIVE_PACING
         print("M1_PACE_ARTIST_LINKS native=\(deezerArtistID) count=\(artistLinks.count)")
         #endif
         if !artistLinks.isEmpty {
-            return Identity.identify(deezerArtistID: deezerArtistID,
-                relations: artistLinks.map { .init(musicBrainzID: $0, deezerURL: artistURL) },
-                recordings: [], complete: true)
+            let relations = artistLinks.map { Identity.ArtistRelation(musicBrainzID: $0, deezerURL: artistURL) }
+            return .init(Identity.identify(deezerArtistID: deezerArtistID,
+                relations: relations, recordings: [], complete: true), relations: relations)
         }
 
         guard let native = nativeRecording, native.artistID == deezerArtistID,
-              native.albumID > 0, native.durationMS > 0, !native.title.isEmpty else { return .unknown }
+              native.albumID > 0, native.durationMS > 0, !native.title.isEmpty else { return .init(.unknown) }
         let code = native.isrc.uppercased()
         guard code.range(of: #"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#, options: .regularExpression) != nil
-        else { return .unknown }
+        else { return .init(.unknown) }
         let albumURL = URL(string: "https://www.deezer.com/album/\(native.albumID)")!
         let releaseLinks = try await identityURL(albumURL, target: "release")
         #if METADATA_IDENTITY_LIVE_PACING
@@ -691,19 +697,29 @@ extension MusicBrainzClient {
         // One Deezer URL may link two MusicBrainz release entries. Neither is
         // selected as the canonical edition. For artist identity, require every
         // linked release to independently support the same exact recording witness.
-        guard (1...2).contains(releaseLinks.count) else { return .unknown }
+        guard (1...2).contains(releaseLinks.count) else { return .init(.unknown) }
         // Reuse the same exact, unfiltered singleton transport as M3.
-        guard let row = try await identityRecordingRow(code: code),
-              let recordingID = UUID(uuidString: row.id),
-              let recordingArtists = Self.creditIDs(row.artistCredit), recordingArtists.count == 1,
-              let duration = row.length, duration > 0,
-              let isrcs = row.isrcs, isrcs.contains(where: { $0.uppercased() == code })
-        else { return .unknown }
+        let row: MusicBrainzIdentityRecording?
+        if recordingEvidenceRequests != nil {
+            row = try await exactIdentityRecording(isrc: code)
+        } else if let raw = try await identityRecordingRow(code: code),
+                  let id = UUID(uuidString: raw.id), let credits = Self.creditIDs(raw.artistCredit),
+                  let codes = raw.isrcs, let duration = raw.length {
+            // Preserve the legacy non-scoped M1 interpretation; only the scoped
+            // owner uses the stricter shared M3 raw recording evidence.
+            row = .init(id: id, title: raw.title, artistIDs: credits, isrcs: codes, durationMS: duration)
+        } else { row = nil }
+        guard let row, row.artistIDs.count == 1,
+              let duration = row.durationMS, duration > 0,
+              row.isrcs.contains(where: { $0.uppercased() == code })
+        else { return .init(.unknown) }
+        let recordingID = row.id, recordingArtists = row.artistIDs, isrcs = row.isrcs
+        var witnesses: [Identity.RecordingWitness] = []
 
         // Stable order makes requests and regression traces deterministic.
         for releaseID in releaseLinks.sorted(by: { $0.uuidString < $1.uuidString }) {
             guard let rawRelease = try await identityRequest("release/\(releaseID.uuidString.lowercased())",
-                    items: [.init(name: "inc", value: "recordings+artist-credits")]) else { return .unknown }
+                    items: [.init(name: "inc", value: "recordings+artist-credits")]) else { return .init(.unknown) }
             let release = try JSONDecoder().decode(IdentityRelease.self, from: rawRelease)
             guard release.id == releaseID,
                   let releaseArtists = Self.creditIDs(release.artistCredit) else { throw MusicBrainzError.invalidResponse }
@@ -717,9 +733,12 @@ extension MusicBrainzClient {
                 musicBrainzDurationMS: duration, uniqueRecording: true)
             guard Identity.identify(deezerArtistID: deezerArtistID, relations: [],
                                     recordings: [witness], complete: true) == .verified(recordingArtists[0])
-            else { return .unknown }
+            else { return .init(.unknown) }
+            witnesses.append(witness)
         }
-        return .verified(recordingArtists[0])
+        try Task.checkCancellation()
+        return .init(.verified(recordingArtists[0]), native: native, recordings: witnesses,
+                     releaseIDs: releaseLinks.sorted { $0.uuidString < $1.uuidString })
     }
 
     /// No filtering into a singleton; this lookup returns a list, not a ranked search.

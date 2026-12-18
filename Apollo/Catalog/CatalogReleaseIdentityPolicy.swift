@@ -3,7 +3,7 @@ import Foundation
 /// M2: release-group identity only. A confirmed group does not make editions
 /// interchangeable and never changes native release or track IDs.
 enum CatalogReleaseIdentityPolicy {
-    struct NativeRelease: Sendable {
+    struct NativeRelease: Codable, Sendable {
         let id: Int64
         let artistID: Int64
         let upc: String?
@@ -29,6 +29,14 @@ enum CatalogReleaseIdentityPolicy {
         let trackCount: Int?
         /// Exact unambiguous recording codes from full release media in order.
         let orderedISRCs: [String]?
+    }
+
+    struct Assessment: Sendable {
+        let decision: Decision
+        let candidates: [ReleaseEvidence]
+        init(_ decision: Decision, candidates: [ReleaseEvidence] = []) {
+            self.decision = decision; self.candidates = candidates
+        }
     }
 
     enum Decision: Equatable, Sendable {

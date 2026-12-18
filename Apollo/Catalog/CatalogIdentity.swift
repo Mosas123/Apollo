@@ -44,3 +44,29 @@ enum CatalogIdentityStore {
             genre:genre,releaseDate:date,youtubeID:nil,updatedAt:now))
     }
 }
+
+extension CatalogIdentityStore {
+    /// M5 owns the call sites. No automatic legacy or playback integration.
+    static func verifiedSnapshot(for fingerprint: CatalogIdentityFingerprint, now: Date = Date()) async throws
+        -> CatalogVerifiedIdentityPersistence.Snapshot {
+        try await DatabaseService.shared.read { db in
+            try CatalogVerifiedIdentityPersistence.snapshot(db, fingerprint: fingerprint, now: now)
+        }
+    }
+    static func applyVerified(_ evaluation: CatalogIdentityEvaluation,
+                              replacing snapshot: CatalogVerifiedIdentityPersistence.Snapshot,
+                              now: Date = Date()) async throws {
+        try Task.checkCancellation()
+        switch evaluation {
+        case .unknown: return
+        case .verified(let proof):
+            try await DatabaseService.shared.write { db in
+                try CatalogVerifiedIdentityPersistence.save(db, proof: proof, replacing: snapshot, now: now)
+            }
+        case .conflict(let conflict):
+            try await DatabaseService.shared.write { db in
+                try CatalogVerifiedIdentityPersistence.invalidate(db, conflict: conflict, snapshot: snapshot, now: now)
+            }
+        }
+    }
+}

@@ -380,4 +380,8 @@ enum DatabaseMigrations {
         for sql in statements { try db.execute(sql:sql) }
     }
 
+    // Additive derived metadata cache; no migration of historical aliases.
+    static let v15: @Sendable (Database) throws -> Void = logged("v15") { db in
+        try CatalogVerifiedIdentityPersistence.migrate(db)
+    }
 }

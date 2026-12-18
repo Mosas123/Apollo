@@ -3,7 +3,7 @@ import Foundation
 /// M3: recording identity across exact native selections, not audio eligibility,
 /// album equivalence, or replacement of a Deezer track ID.
 enum CatalogRecordingIdentityPolicy {
-    struct NativeRecording: Sendable {
+    struct NativeRecording: Codable, Sendable {
         let trackID: Int64
         let albumID: Int64
         let artistIDs: [Int64] // primary first; full atomic performer credits
@@ -18,6 +18,14 @@ enum CatalogRecordingIdentityPolicy {
     /// Exact provider response, NOT a name-search or cached best-match result.
     /// Raw ISRCs must be supplied by the response, never synthesized from query.
     typealias Witness = MusicBrainzIdentityRecording
+
+    struct Assessment: Sendable {
+        let decision: Decision
+        let witness: Witness?
+        init(_ decision: Decision, witness: Witness? = nil) {
+            self.decision = decision; self.witness = witness
+        }
+    }
 
     enum Decision: Equatable, Sendable {
         case verified(UUID)
@@ -143,14 +151,21 @@ extension MusicBrainzClient {
                            _ right: CatalogRecordingIdentityPolicy.NativeRecording,
                            artists: [CatalogRecordingIdentityPolicy.ArtistEvidence]) async throws
         -> CatalogRecordingIdentityPolicy.Decision {
+        try await recordingAssessment(left, right, artists: artists).decision
+    }
+
+    func recordingAssessment(_ left: CatalogRecordingIdentityPolicy.NativeRecording,
+                             _ right: CatalogRecordingIdentityPolicy.NativeRecording,
+                             artists: [CatalogRecordingIdentityPolicy.ArtistEvidence]) async throws
+        -> CatalogRecordingIdentityPolicy.Assessment {
         typealias P = CatalogRecordingIdentityPolicy
         try Task.checkCancellation()
         switch P.prepare(left, right, artists: artists) {
-        case .stop(let decision): return decision
+        case .stop(let decision): return .init(decision)
         case .ready(let code, _):
-            guard let witness = try await exactIdentityRecording(isrc: code) else { return .unknown }
+            guard let witness = try await exactIdentityRecording(isrc: code) else { return .init(.unknown) }
             try Task.checkCancellation()
-            return P.identify(left, right, artists: artists, witnesses: [witness], complete: true)
+            return .init(P.identify(left, right, artists: artists, witnesses: [witness], complete: true), witness: witness)
         }
     }
 }

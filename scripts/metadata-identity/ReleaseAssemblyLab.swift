@@ -250,6 +250,13 @@ func runReleaseAssemblyChecks() async throws {
     let scopedFirst = try await scope.releaseIdentity(native: native, artist: artist)
     let scopedWarm = try await scope.releaseIdentity(native: native, artist: artist)
     checkM2("M4.5 scoped release reuses all exact provider requests", scopedFirst == .verified(group) && scopedWarm == scopedFirst && trace.read().count == 5)
+    let proof = try await scope.verifiedArtist(artistID: native.artistID)
+    guard let proof else { fatalError("Scoped artist proof missing") }
+    checkM2("M4.6 live assembly carries direct artist path", proof.path == .artistURL && proof.mbid == UUID(uuidString: M2Protocol.artist)!)
+    let verifiedRelease = try await scope.verifiedRelease(native: native, artist: proof)
+    guard case .verified(let releaseProof) = verifiedRelease else { fatalError("Scoped release proof missing") }
+    checkM2("M4.6 scoped release proof carries provider IDs and expiry", releaseProof.path == .releaseURL &&
+        releaseProof.mbid == group && releaseProof.providerIDs.count == 2 && releaseProof.expiresAt <= proof.expiresAt && trace.read().count == 5)
     trace.reset("direct")
     let independentScope = CatalogIdentityRequestScope(catalogue: unusedNative, musicBrainzSession: session)
     let independent = try await independentScope.releaseIdentity(native: native, artist: artist)

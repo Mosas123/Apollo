@@ -5,7 +5,7 @@ import Foundation
 /// This policy has no networking, caching, playback or UI side effects.
 enum CatalogArtistIdentityPolicy {
     /// Scoped input from an exact native track detail, never from display rows.
-    struct NativeRecording: Sendable {
+    struct NativeRecording: Codable, Sendable {
         let albumID: Int64
         let artistID: Int64
         let isrc: String
@@ -36,6 +36,19 @@ enum CatalogArtistIdentityPolicy {
         let musicBrainzDurationMS: Int
         /// True only for a unique compatible exact-ISRC result, not a first search hit.
         let uniqueRecording: Bool
+    }
+
+    struct Assessment: Sendable {
+        let decision: Decision
+        let relations: [ArtistRelation]
+        let native: NativeRecording?
+        let recordings: [RecordingWitness]
+        let releaseIDs: [UUID]
+        init(_ decision: Decision, relations: [ArtistRelation] = [], native: NativeRecording? = nil,
+             recordings: [RecordingWitness] = [], releaseIDs: [UUID] = []) {
+            self.decision = decision; self.relations = relations; self.native = native
+            self.recordings = recordings; self.releaseIDs = releaseIDs
+        }
     }
 
     enum Decision: Equatable, Sendable {
