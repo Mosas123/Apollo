@@ -240,22 +240,35 @@ grep -Fq 'guard revision == configurationRevision,' "$store"
 grep -Fq 'registry.installations.first(where: { $0.key == key }) == previous' "$store"
 echo 'ECLIPSE_CONFIGURATION_OWNERSHIP_STATIC_PASS'
 # Upper playback cache must not retain addon URLs without immutable provenance.
-grep -Fq 'guard result.clientName != "addon" || result.addonConfigurationRevision != nil else { return }' "$root/Apollo/Audio/PlaybackManager.swift"
+grep -Fq 'guard !Task.isCancelled, result.clientName != "addon" || result.addonConfigurationRevision != nil else { return }' "$root/Apollo/Audio/PlaybackManager.swift"
 grep -Fq 'inflightLosslessRevisions[videoId] == revision' "$root/Apollo/Audio/PlaybackManager.swift"
 grep -Fq 'inflightLossyRevisions[videoId] == revision' "$root/Apollo/Audio/PlaybackManager.swift"
 test "$(grep -Fc 'return stillRegistered && revision == currentRevision && !Task.isCancelled ? result : nil' "$root/Apollo/Audio/PlaybackManager.swift")" -eq 2
 echo 'ECLIPSE_UPPER_CACHE_OWNERSHIP_STATIC_PASS'
 {
   printf 'import Foundation\nactor UpperCacheExtract {\n'
-  printf '    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date)] = [:]\n'
-  sed -n '/^    private func currentUpgradeEntry(/,/^    }$/p; /^    private func cacheUpgradeResult(/,/^    }$/p' "$root/Apollo/Audio/PlaybackManager.swift"
+  printf '    private var upgradeResultCache: [String: (result: PlaybackResult, at: Date, metadataKey: String?)] = [:]\n'
+  sed -n '/^    private func currentUpgradeEntry(/,/^    }$/p; /^    private func cacheUpgradeResult(/,/^    }$/p; /^    private func catalogueMetadataKey(/,/^    }$/p' "$root/Apollo/Audio/PlaybackManager.swift"
   cat <<'SWIFT'
-    func put(_ result: PlaybackResult, id: String) { cacheUpgradeResult(result, for: id) }
+    private var selected: SongItem?
+    func select(_ song: SongItem?) { selected = song }
+    private func enrichedLookupSong(for videoId: String) async -> SongItem? {
+        guard selected?.videoId == videoId else { return nil }
+        return selected
+    }
+    func put(_ result: PlaybackResult, id: String, song: SongItem? = nil) {
+        cacheUpgradeResult(result, for: id, song: song)
+    }
     func read(id: String) async -> PlaybackResult? { await currentUpgradeEntry(videoId: id)?.result }
 }
 SWIFT
 } > "$work/UpperCacheExtract.swift"
 swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  "$root/Apollo/Catalog/CatalogueCarrierMatching.swift" \
+  "$root/Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift" \
+  "$root/Apollo/Core/MusicSources/MusicCatalog.swift" \
+  "$root/Apollo/Core/Metadata/TextMatch.swift" \
+  "$root/Apollo/Core/Metadata/MusicVersionPolicy.swift" \
   "$work/UpperCacheExtract.swift" \
   "$root/ApolloTube/ApolloTube/Streaming/PlaybackResult.swift" \
   "$root/tests/Playback/EclipseUpperCacheChecks.swift" \

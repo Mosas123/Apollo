@@ -1,5 +1,18 @@
 import Foundation
 
+// Minimal queue fixture: the real cache and metadata key are extracted from
+// PlaybackManager; only selected-row/network lookup and store revision are mocked.
+struct SongItem: Sendable {
+    struct Credit: Sendable { let name: String }
+    let videoId: String
+    let catalogID: String?
+    let title: String
+    let album: String?
+    let duration: Int
+    let isrc: String?
+    let isExplicit: Bool
+    let artists: [Credit]
+}
 @MainActor
 final class MusicAddonsStore {
     static let shared = MusicAddonsStore()
@@ -10,10 +23,10 @@ final class MusicAddonsStore {
 struct EclipseUpperCacheChecks {
     static func main() async throws {
         let cache = UpperCacheExtract()
-        func result(_ client: String, revision: UInt64? = nil) -> PlaybackResult {
+        func result(_ client: String, revision: UInt64? = nil, id: String = "song") -> PlaybackResult {
             PlaybackResult(streamUrl: "https://example.invalid/audio", itag: 0,
                            mimeType: "audio/flac", bitrate: 1000000, audioQuality: "addon-cd",
-                           videoId: "song", title: nil, author: nil, duration: 180,
+                           videoId: id, title: nil, author: nil, duration: 180,
                            expiresInSeconds: 120, clientName: client, musicVideoType: nil,
                            hasVideoContent: false, muxedStreamUrl: nil, loudnessDb: nil,
                            addonConfigurationRevision: revision)
@@ -44,6 +57,32 @@ struct EclipseUpperCacheChecks {
         check(legacy.addonConfigurationRevision == nil)
         await cache.put(legacy, id: "decodedLegacy")
         check(await cache.read(id: "decodedLegacy") == nil)
+        let id = "deezer:track:42"
+        let canonical = SongItem(videoId: id, catalogID: id, title: "Track",
+            album: "Album", duration: 180, isrc: "USABC2400001", isExplicit: false,
+            artists: [.init(name: "Artist")])
+        let otherCredits = SongItem(videoId: id, catalogID: id, title: "Track",
+            album: "Album", duration: 180, isrc: "USABC2400001", isExplicit: false,
+            artists: [.init(name: "Other Artist")])
+        let wrongID = SongItem(videoId: id, catalogID: "deezer:track:43", title: "Track",
+            album: "Album", duration: 180, isrc: "USABC2400001", isExplicit: false,
+            artists: [.init(name: "Artist")])
+        let canonicalResult = result("addon", revision: 3, id: id)
+        await cache.select(canonical)
+        await cache.put(canonicalResult, id: id)
+        check(await cache.read(id: id) == nil)
+        await cache.put(canonicalResult, id: id, song: wrongID)
+        check(await cache.read(id: id) == nil)
+        await cache.put(canonicalResult, id: id, song: canonical)
+        check(await cache.read(id: id) == canonicalResult)
+        await cache.select(otherCredits)
+        check(await cache.read(id: id) == nil)
+        await cache.select(nil)
+        check(await cache.read(id: id) == nil)
+        await cache.select(canonical)
+        check(await cache.read(id: id) == canonicalResult)
+        MusicAddonsStore.shared.configurationRevision = 4
+        check(await cache.read(id: id) == nil)
         print("ECLIPSE_UPPER_CACHE_RUNTIME_PASS cases=\(count)")
     }
 }
