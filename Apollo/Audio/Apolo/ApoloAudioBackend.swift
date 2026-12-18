@@ -121,6 +121,7 @@ final class ApoloAudioBackend {
         isAtmos: Bool = false,
         externalID: String? = nil
     ) async throws {
+        let verifiedMIME = try LocalAudioFilePolicy.verifiedMIME(for: audioURL, declared: sourceMIMEType)
         try await engine.load(
             url: audioURL,
             httpHeaders: httpHeaders,
@@ -130,7 +131,7 @@ final class ApoloAudioBackend {
                 album: album,
                 artworkData: artworkData
             ),
-            sourceMIMEType: sourceMIMEType,
+            sourceMIMEType: verifiedMIME,
             isAtmos: isAtmos,
             externalID: externalID
         )
@@ -170,6 +171,13 @@ final class ApoloAudioBackend {
         sourceMIMEType: String? = nil,
         isAtmos: Bool = false
     ) async {
+        let verifiedMIME: String?
+        do {
+            verifiedMIME = try LocalAudioFilePolicy.verifiedMIME(for: audioURL, declared: sourceMIMEType)
+        } catch {
+            Log.player.info("LOCAL_AUDIO_REJECT next: \(error.localizedDescription)")
+            return
+        }
         await engine.enqueueNext(
             ApoloTrack(
                 url: audioURL,
@@ -180,7 +188,7 @@ final class ApoloAudioBackend {
                     album: album,
                     artworkData: artworkData
                 ),
-                sourceMIMEType: sourceMIMEType,
+                sourceMIMEType: verifiedMIME,
                 isAtmos: isAtmos,
                 externalID: videoId
             )

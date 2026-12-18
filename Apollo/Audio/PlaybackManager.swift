@@ -2352,8 +2352,10 @@ actor PlaybackManager {
     ) async -> PlaybackResult? {
         guard await isCurrentIntent(intentGeneration) else { return nil }
         guard let localPath = await DownloadManager.shared.localURL(for: videoId) else { return nil }
-        let isFLAC = localPath.pathExtension.lowercased() == "flac"
-        let mime = LocalAudioFilePolicy.mimeHint(for: localPath) ?? "audio/mp4"
+        guard let container = LocalAudioContainer.inspect(localPath),
+              container.matchesExtension(localPath.pathExtension) else { return nil }
+        let isFLAC = container == .flac
+        let mime = container.mimeType
         let song = await MainActor.run { NowPlaying.shared.queueSongs.first { $0.videoId == videoId } }
         await PlayerController.shared.play(
             url: localPath.absoluteString,

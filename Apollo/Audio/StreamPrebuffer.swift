@@ -12,6 +12,8 @@ actor StreamPrebuffer {
         let localURL: URL
         let sourceURL: String
         let clientName: String
+        let container: LocalAudioContainer
+        let bytes: Int64
         var lastTouched: TimeInterval
     }
 
@@ -47,8 +49,12 @@ actor StreamPrebuffer {
     /// has already finished pre-buffering. Zero network wait; returns nil otherwise.
     func localURL(for videoId: String, expectedSourceURL: String) -> URL? {
         guard var entry = entries[videoId],
-              entry.sourceURL == expectedSourceURL,
-              FileManager.default.fileExists(atPath: entry.localURL.path) else {
+              entry.sourceURL == expectedSourceURL else { return nil }
+        let size = (try? entry.localURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) }
+        guard size == entry.bytes, LocalAudioContainer.inspect(entry.localURL) == entry.container,
+              entry.container.matchesExtension(entry.localURL.pathExtension) else {
+            entries.removeValue(forKey: videoId)
+            try? FileManager.default.removeItem(at: entry.localURL)
             return nil
         }
         entry.lastTouched = ProcessInfo.processInfo.systemUptime
@@ -145,9 +151,7 @@ actor StreamPrebuffer {
         }
         if let duration = result.duration, duration > 600 { return nil }
 
-        if let existing = entries[videoId],
-           existing.sourceURL == result.streamUrl,
-           FileManager.default.fileExists(atPath: existing.localURL.path) {
+        if localURL(for: videoId, expectedSourceURL: result.streamUrl) != nil {
             return nil
         }
 
@@ -165,10 +169,8 @@ actor StreamPrebuffer {
         }
         currentTaskVideoId = videoId
 
-        let ext = Self.preferredExtension(for: mime, remoteURL: remoteURL)
-        let destination = dir.appendingPathComponent("\(Self.safeFilename(videoId)).\(ext)")
         let token = UUID()
-        let attemptFile = dir.appendingPathComponent("\(token.uuidString).\(ext)")
+        let attemptFile = dir.appendingPathComponent("\(token.uuidString).part")
         let sourceURL = result.streamUrl
         let clientName = result.clientName
 
@@ -178,12 +180,15 @@ actor StreamPrebuffer {
                 to: attemptFile
             )
             if let outcome, !Task.isCancelled {
+                let destination = dir.appendingPathComponent("\(token.uuidString).\(outcome.container.fileExtension)")
                 await self?.store(
                     videoId: videoId,
                     entry: Entry(
                         localURL: destination,
                         sourceURL: sourceURL,
                         clientName: clientName,
+                        container: outcome.container,
+                        bytes: outcome.bytes,
                         lastTouched: ProcessInfo.processInfo.systemUptime
                     ),
                     attemptFile: attemptFile, token: token,
@@ -210,7 +215,7 @@ actor StreamPrebuffer {
     private nonisolated static func downloadAudio(
         from remoteURL: URL,
         to destination: URL
-    ) async -> (bytes: Int64, elapsedMs: Int)? {
+    ) async -> (bytes: Int64, elapsedMs: Int, container: LocalAudioContainer)? {
         let started = PlaybackPerf.now()
         var req = URLRequest(url: remoteURL)
         req.timeoutInterval = 20
@@ -218,17 +223,19 @@ actor StreamPrebuffer {
             let (tempURL, response) = try await URLSession.shared.download(for: req)
             defer { try? FileManager.default.removeItem(at: tempURL) }
             guard !Task.isCancelled else { return nil }
-            if let http = response as? HTTPURLResponse,
-               !(200..<300).contains(http.statusCode) {
-                return nil
-            }
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             let attrs = try? FileManager.default.attributesOfItem(atPath: tempURL.path)
             let bytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-            guard bytes >= minFileBytes, bytes <= maxFileBytes else { return nil }
+            guard bytes >= minFileBytes, bytes <= maxFileBytes,
+                  (http.expectedContentLength <= 0 || http.value(forHTTPHeaderField: "Content-Encoding") != nil || bytes == http.expectedContentLength),
+                  let container = LocalAudioContainer.inspect(tempURL) else {
+                Log.perf.info("LOCAL_AUDIO_STAGE_REJECT invalid or incomplete payload")
+                return nil
+            }
 
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: tempURL, to: destination)
-            return (bytes, PlaybackPerf.elapsedMs(since: started))
+            return (bytes, PlaybackPerf.elapsedMs(since: started), container)
         } catch {
             return nil
         }
@@ -251,10 +258,12 @@ actor StreamPrebuffer {
                 try FileManager.default.moveItem(at:attemptFile,to:entry.localURL)
             }
         } catch { return }
-        entries[videoId] = entry
+        if let previous = entries.updateValue(entry, forKey: videoId), previous.localURL != entry.localURL {
+            try? FileManager.default.removeItem(at: previous.localURL)
+        }
         evictIfNeeded(keeping: videoId)
         Log.perf.info(
-            "PERF_PREBUFFER_READY videoId=\(videoId) client=\(entry.clientName) kb=\(bytes / 1024) ms=\(elapsedMs)"
+            "PERF_PREBUFFER_READY videoId=\(videoId) client=\(entry.clientName) container=\(entry.container.rawValue) kb=\(bytes / 1024) ms=\(elapsedMs)"
         )
     }
 
@@ -270,23 +279,7 @@ actor StreamPrebuffer {
         }
     }
 
-    private static func preferredExtension(for mime: String, remoteURL: URL) -> String {
-        if mime.contains("flac") { return "flac" }
-        if mime.contains("webm") || mime.contains("opus") || mime.contains("vorbis") { return "webm" }
-        if mime.contains("ogg") { return "ogg" }
-        if mime.contains("mpeg") || mime.contains("mp3") { return "mp3" }
-        let urlExt = remoteURL.pathExtension.lowercased()
-        if ["m4a", "mp4", "mp3", "aac", "flac", "webm", "ogg"].contains(urlExt) {
-            return urlExt == "mp4" ? "m4a" : urlExt
-        }
-        return "m4a"
-    }
 
-    private static func safeFilename(_ videoId: String) -> String {
-        videoId.map { ch in
-            ch.isLetter || ch.isNumber || ch == "-" || ch == "_" ? ch : "_"
-        }.reduce(into: "") { $0.append($1) }
-    }
 }
 
 private final class WaitRace: @unchecked Sendable {
