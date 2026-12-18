@@ -176,12 +176,26 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1.7.0
         with:
           xcode-version: latest-stable
-      - name: Historical playback and consolidation regressions
-        run: |
-          set -euo pipefail
-          bash tests/run-playback-event-lab.sh
-          bash tests/run-consolidation-regressions.sh
+      - name: Historical persistence regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh persistence
+      - name: Historical matching regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh matching
+      - name: Historical queue regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh queue
+      - name: Historical addons regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh addons
+      - name: Historical artwork regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh artwork
+      - name: Historical consolidation regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-consolidation-regressions.sh
       - name: Current canonical carrier matching and recovery
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-matching/CarrierMatchingLab.swift -o "$RUNNER_TEMP/deezer-carrier"
@@ -193,6 +207,7 @@ jobs:
           python3 scripts/deezer-d3-routing/pm01/r7-jio-coalescing.py
           python3 scripts/deezer-d3-routing/pm01/r8-carrier-recovery.py
       - name: Existing release policy suites
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           for suite in station-policy playback-events playlist-import sponsorblock-source-scope download-policy addon-manifest podcast-rss migration-v12 apollo-log-session eclipse-addon-url; do
@@ -201,6 +216,7 @@ jobs:
           done
           echo 'APOLLO_RELEASE_POLICIES_PASS suites=10'
       - name: Verify retained local audio container and staging fixes
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Services/LocalAudioFilePolicy.swift tests/Playback/LocalAudioContainerChecks.swift -o "$RUNNER_TEMP/containers"
@@ -211,7 +227,9 @@ jobs:
           echo 'M6_LOCAL_AUDIO_REGRESSIONS_PASS'
   m6-integration-compile:
     if: contains(github.event.head_commit.message, '[m6-compile]')
-    needs: m6-consolidated-regressions
+    # Compile separately so unrelated harness failures cannot hide app type/link errors.
+    # Both jobs must pass before M6.1 is complete.
+    needs: [artist-evidence, verified-identity-storage]
     runs-on: macos-26
     timeout-minutes: 90
     env:
