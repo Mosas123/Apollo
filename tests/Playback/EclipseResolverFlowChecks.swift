@@ -1,5 +1,10 @@
 import Foundation
 
+// Only the diagnostic sink is stubbed; matching/recovery policy is extracted from production.
+enum Log {
+    struct Sink: Sendable { func info(_ message: String) {} }
+    static let player = Sink()
+}
 enum MusicQualityMode: Sendable { case auto, off, high, cd, lossless }
 enum EclipseStreamGate { enum Priority: Sendable { case normal } }
 struct MusicAddonInstallation: Sendable {
@@ -59,7 +64,7 @@ struct MusicAddonClient: Sendable {
     init(installation: MusicAddonInstallation) throws { fixture = installation.fixture }
     func resolveIdentity(title: String, artist: String, durationSeconds: Int?, isrc: String?) async -> AddonTrack? { await fixture.identity() }
     func lookupRecordingID(isrc: String?) async -> String? { await fixture.isrc() }
-    func search(_ query: String, limit: Int) async throws -> [AddonTrack] { await fixture.search() }
+    func search(_ query: String, limit: Int, requestedQuality: AddonStreamQuality? = nil) async throws -> [AddonTrack] { await fixture.search() }
     func resolveStream(type: String, id: String, preferAtmos: Bool, quality: AddonStreamQuality,
                        allowHiRes: Bool, requireLossless: Bool = false,
                        priority: EclipseStreamGate.Priority) async throws -> AddonStream {
