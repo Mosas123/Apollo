@@ -46,7 +46,7 @@ private final class M2Protocol: URLProtocol, @unchecked Sendable {
         case "/ws/2/release":
             guard query.first(where: { $0.name == "query" })?.value == "(barcode:0196873402772 OR barcode:196873402772)",
                   query.first(where: { $0.name == "limit" })?.value == "3" else { status = 400; break }
-            let ids = mode == "barcode" ? [Self.first] : [Self.first, Self.second]
+            let ids = mode == "empty-search" ? [] : (mode == "barcode" ? [Self.first] : [Self.first, Self.second])
             body = ["offset":0, "count": mode == "truncated" ? 4 : ids.count,
                     "releases":ids.map { ["id":$0] }]
         case "/ws/2/release/\(Self.first)", "/ws/2/release/\(Self.second)":
@@ -59,9 +59,11 @@ private final class M2Protocol: URLProtocol, @unchecked Sendable {
                         ["position":1,"recording":["isrcs":["USSM11915312"]]],
                         ["position":2,"recording":["isrcs":["USSM11915313"]]]
                     ]]]]
+            if mode == "partial-release", id == Self.first { body.removeValue(forKey: "media") }
         case "/ws/2/release-group/\(Self.group)", "/ws/2/release-group/\(Self.other)":
             guard inc == "artist-credits" else { status = 400; break }
-            body = ["id":url.lastPathComponent,"artist-credit":credits]
+            if mode == "group-outage" { status = 503; break }
+            body = ["id":mode == "wrong-group" ? Self.first : url.lastPathComponent,"artist-credit":credits]
         default: status = 400
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
@@ -165,4 +167,76 @@ func runReleaseAssemblyChecks() async throws {
     trace.reset("direct")
     let afterFailure = try await failedClient.identityURL(url, target: "release")
     checkM2("M4 URL failure not retained", afterFailure == firstIDs && trace.read().count == 1)
+
+    // M4.3: same provider evidence can serve many native decisions without
+    // caching the decisions themselves or broadening the candidate policy.
+    let releaseRequests = MusicBrainzReleaseEvidenceRequests()
+    let releaseURLs = MusicBrainzURLRelationRequests()
+    let releaseClient = MusicBrainzClient(session: session, urlRelationRequests: releaseURLs)
+    let anotherClient = MusicBrainzClient(session: session, urlRelationRequests: releaseURLs)
+    trace.reset("direct")
+    async let firstGroup = releaseClient.releaseIdentity(native: native, artist: artist, requests: releaseRequests)
+    async let sameGroup = anotherClient.releaseIdentity(native: native, artist: artist, requests: releaseRequests)
+    let (g1, g2) = try await (firstGroup, sameGroup)
+    checkM2("M4.3 shared URL barcode release and group operations", g1 == .verified(group) && g2 == g1 && trace.read().count == 5 && Set(trace.read()).count == 5)
+
+    let padded = try project(raw.replacingOccurrences(of: "196873402772", with: "0196873402772"))!
+    trace.reset("direct")
+    let warmGroup = try await releaseClient.releaseIdentity(native: padded, artist: artist, requests: releaseRequests)
+    checkM2("M4.3 canonical barcode all warm zero network", warmGroup == g1 && trace.read().isEmpty)
+    let wrongArtist = P.ArtistEvidence(nativeArtistID: native.artistID, decision: .verified(UUID(uuidString: M2Protocol.other)!))
+    let wrongWarm = try await releaseClient.releaseIdentity(native: native, artist: wrongArtist, requests: releaseRequests)
+    checkM2("M4.3 warm provider rows recheck native artist", wrongWarm == .unknown && trace.read().isEmpty)
+    let secondNative = try project(raw.replacingOccurrences(of: "787248701", with: "947476781"), id: 947476781)!
+    let secondGroup = try await releaseClient.releaseIdentity(native: secondNative, artist: artist, requests: releaseRequests)
+    checkM2("M4.3 distinct native album only requests own URL", secondGroup == g1 && trace.read() == ["/ws/2/url"])
+
+    let partialRequests = MusicBrainzReleaseEvidenceRequests()
+    let partialClient = MusicBrainzClient(session: session, urlRelationRequests: .init())
+    trace.reset("partial-release")
+    let partialGroup = try await partialClient.releaseIdentity(native: native, artist: artist, requests: partialRequests)
+    checkM2("M4.3 existing direct URL policy survives missing ordered codes", partialGroup == .verified(group) && trace.read().count == 5)
+    trace.reset("direct")
+    let completedGroup = try await partialClient.releaseIdentity(native: native, artist: artist, requests: partialRequests)
+    checkM2("M4.3 partial release not retained", completedGroup == g1 && trace.read() == ["/ws/2/release/\(M2Protocol.first)"])
+
+    let searchRequests = MusicBrainzReleaseEvidenceRequests()
+    let searchClient = MusicBrainzClient(session: session, urlRelationRequests: .init())
+    trace.reset("truncated")
+    let truncatedGroup = try await searchClient.releaseIdentity(native: native, artist: artist, requests: searchRequests)
+    checkM2("M4.3 truncated discovery abstains", truncatedGroup == .unknown && trace.read().count == 2)
+    trace.reset("direct")
+    let afterTruncated = try await searchClient.releaseIdentity(native: native, artist: artist, requests: searchRequests)
+    checkM2("M4.3 truncated discovery never retained", afterTruncated == g1 && trace.read().count == 4 && trace.read().contains("/ws/2/release"))
+
+    let emptyRequests = MusicBrainzReleaseEvidenceRequests()
+    let emptyClient = MusicBrainzClient(session: session, urlRelationRequests: .init())
+    trace.reset("empty-search")
+    let emptySearch = try await emptyClient.releaseIdentity(native: native, artist: artist, requests: emptyRequests)
+    checkM2("M4.3 empty candidate search preserves direct evidence", emptySearch == g1 && trace.read().count == 4)
+    trace.reset("direct")
+    let afterEmpty = try await emptyClient.releaseIdentity(native: native, artist: artist, requests: emptyRequests)
+    checkM2("M4.3 empty discovery not retained", afterEmpty == g1 && trace.read().count == 2 && trace.read().contains("/ws/2/release"))
+
+    let refusedRequests = MusicBrainzReleaseEvidenceRequests()
+    let refusedClient = MusicBrainzClient(session: session, urlRelationRequests: .init())
+    trace.reset("group-outage")
+    do {
+        _ = try await refusedClient.releaseIdentity(native: native, artist: artist, requests: refusedRequests)
+        checkM2("M4.3 group failure stops without retry", false)
+    } catch MusicBrainzError.http(503) { checkM2("M4.3 group failure stops without retry", trace.read().count == 4) }
+    trace.reset("direct")
+    let afterGroupFailure = try await refusedClient.releaseIdentity(native: native, artist: artist, requests: refusedRequests)
+    checkM2("M4.3 group failure not retained", afterGroupFailure == g1 && trace.read().count == 2 && trace.read().contains("/ws/2/release-group/\(M2Protocol.group)"))
+
+    let invalidRequests = MusicBrainzReleaseEvidenceRequests()
+    let invalidClient = MusicBrainzClient(session: session, urlRelationRequests: .init())
+    trace.reset("wrong-id")
+    do {
+        _ = try await invalidClient.releaseIdentity(native: native, artist: artist, requests: invalidRequests)
+        checkM2("M4.3 mismatched release ID rejected", false)
+    } catch MusicBrainzError.invalidResponse { checkM2("M4.3 mismatched release ID rejected", trace.read().count == 3) }
+    trace.reset("direct")
+    let afterInvalid = try await invalidClient.releaseIdentity(native: native, artist: artist, requests: invalidRequests)
+    checkM2("M4.3 mismatched ID evidence not retained", afterInvalid == g1 && trace.read().count == 3 && trace.read().contains("/ws/2/release/\(M2Protocol.first)"))
 }

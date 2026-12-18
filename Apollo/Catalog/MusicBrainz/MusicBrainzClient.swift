@@ -47,19 +47,22 @@ actor CatalogEvidenceRequests<Key: Hashable & Sendable, Value: Sendable> {
     private let maxWaiters: Int
     private let ttl: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
+    private let retain: @Sendable (Value) -> Bool
     private var entries: [Key: Entry] = [:]
     private var order: [Key] = []
     private var flights: [Key: Flight] = [:]
 
     init(capacity: Int = 128, maxInFlight: Int = 4, maxWaiters: Int = 16,
          ttl: Duration = .seconds(600),
-         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock().now }) {
+         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock().now },
+         retain: @escaping @Sendable (Value) -> Bool = { _ in true }) {
         precondition(capacity > 0 && maxInFlight > 0 && maxWaiters > 0 && ttl > .zero)
         self.capacity = capacity
         self.maxInFlight = maxInFlight
         self.maxWaiters = maxWaiters
         self.ttl = ttl
         self.now = now
+        self.retain = retain
     }
 
     func value(for key: Key, load: @escaping @Sendable () async throws -> Value?) async throws -> Value? {
@@ -119,8 +122,9 @@ actor CatalogEvidenceRequests<Key: Hashable & Sendable, Value: Sendable> {
     private func finish(_ key: Key, token: UUID, result: Result<Value?, Error>) {
         guard let flight = flights[key], flight.token == token else { return }
         flights.removeValue(forKey: key)
+        // Partial but usable evidence may be shared in flight without being retained.
         // Nil includes ambiguity and absence; do not cache it or any failure.
-        if !flight.waiters.isEmpty, case .success(let value?) = result {
+        if !flight.waiters.isEmpty, case .success(let value?) = result, retain(value) {
             entries[key] = Entry(value: value, expiry: now().advanced(by: ttl))
             touch(key)
             while order.count > capacity { entries.removeValue(forKey: order.removeFirst()) }
