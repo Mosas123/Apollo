@@ -507,7 +507,7 @@
 			repositoryURL = "https://github.com/Mosas123/ApoloEngine.git";
 			requirement = {
 				kind = revision;
-				revision = daab31ea0e56ec5346514827d9f3ea8f053ee3d8;
+				revision = 444cee47e4cbae4dfb3332a4f6776b366f429012;
 			};
 		};
 		14B578DA2FF20000006B3990 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {

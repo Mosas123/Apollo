@@ -58,7 +58,7 @@ jobs:
           swiftc -frontend -parse Apollo/Audio/PlaybackManager.swift Apollo/Audio/PlayerController/PlayerController.swift Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/MusicAddons/AddonSourceResolver.swift Apollo/Core/MusicAddons/AddonStreamQualityPolicy.swift Apollo/Core/MusicAddons/MusicAddonClient.swift Apollo/Settings/AudioModeSettings.swift Apollo/Settings/AudioSettingsViews.swift Apollo/Settings/SettingsStore.swift Apollo/Search/SearchParser.swift ApolloTube/ApolloTube/Networking/InnerTubeClient.swift ApolloTube/ApolloTube/Networking/RequestBuilder.swift ApolloTube/ApolloTube/Formatting/DurationFormat.swift
 
   catalogue-integration-compile:
-    name: Catalogue integration compile (no IPA)
+    name: Catalogue integration compile / authorized device beta
     if: github.ref == 'refs/heads/fix/catalogue-score' || github.ref == 'refs/heads/research/apollotube-search-root'
     needs: [checks, carrier-handoff]
     runs-on: macos-26
@@ -80,6 +80,7 @@ jobs:
           path: build/ffmpeg-kit-xcframeworks
           key: ffmpeg-kit-v9.0.2-arm64+sim-openssl-${{ runner.os }}
       - name: Compile and link without IPA packaging
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/research/apollotube-search-root' && contains(github.event.head_commit.message, '[apollo-next-beta-1161]') && github.run_attempt == 1) }}
         env:
           APOLLO_COMPILE_ONLY: '1'
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
@@ -88,3 +89,47 @@ jobs:
           set -euo pipefail
           bash build_ipa.sh
           test ! -e build/Apollo.ipa
+
+      - name: Build one authorized iPhone beta (pins fixed)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/research/apollotube-search-root' && contains(github.event.head_commit.message, '[apollo-next-beta-1161]') && github.run_attempt == 1 }}
+        env:
+          APOLLO_COMPILE_ONLY: '0'
+          CURRENT_PROJECT_VERSION: '1161'
+          FFMPEG_KIT_TAG: v9.0.2
+          EXPECTED_ENGINE: '444cee47e4cbae4dfb3332a4f6776b366f429012'
+          EXPECTED_FFMPEG: '1888b40e32b236b471a87d82595c14e7a9c96287'
+        run: |
+          set -euo pipefail
+          grep -F "revision = ${EXPECTED_ENGINE};" Apollo.xcodeproj/project.pbxproj
+          bash build_ipa.sh
+          python3 - <<'PY'
+          import hashlib, os, pathlib, plistlib, subprocess, zipfile
+          checkouts = pathlib.Path("/Volumes/ApolloBuild/DerivedDataApp/SourcePackages/checkouts")
+          for package, env in (("apoloengine", "EXPECTED_ENGINE"), ("apoloffmpeg", "EXPECTED_FFMPEG")):
+              dirs = [p for p in checkouts.iterdir() if p.is_dir() and p.name.lower() == package]
+              assert len(dirs) == 1, (package, dirs)
+              actual = subprocess.check_output(["git", "-C", str(dirs[0]), "rev-parse", "HEAD"], text=True).strip()
+              assert actual == os.environ[env], (package, actual, os.environ[env])
+              print(f"BETA_PIN_PASS {package}={actual}")
+          ipa = pathlib.Path("build/Apollo.ipa")
+          with zipfile.ZipFile(ipa) as archive:
+              assert archive.testzip() is None
+              p = plistlib.loads(archive.read("Payload/Apollo.app/Info.plist"))
+              assert str(p["CFBundleVersion"]) == "1161", p
+              assert p["CFBundleIdentifier"] == "com.cl0udly.Apollo", p
+              assert "Payload/Apollo.app/" + p["CFBundleExecutable"] in archive.namelist()
+          digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
+          manifest = f"source={os.environ['GITHUB_SHA']}\nengine={os.environ['EXPECTED_ENGINE']}\nffmpeg={os.environ['EXPECTED_FFMPEG']}\nbuild={p['CFBundleVersion']}\nbytes={ipa.stat().st_size}\nsha256={digest}\n"
+          pathlib.Path("build/Apollo-beta-1161-manifest.txt").write_text(manifest)
+          print("APOLLO_NEXT_DEVICE_IPA_PASS", manifest)
+          PY
+      - name: Upload one private beta artifact
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/research/apollotube-search-root' && contains(github.event.head_commit.message, '[apollo-next-beta-1161]') && github.run_attempt == 1 }}
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-ApoloNext-beta-1161
+          path: |
+            build/Apollo.ipa
+            build/Apollo-beta-1161-manifest.txt
+          if-no-files-found: error
+          retention-days: 7
