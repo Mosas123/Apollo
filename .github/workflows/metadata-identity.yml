@@ -164,3 +164,65 @@ jobs:
             -o "$RUNNER_TEMP/deezer-release-evidence"
       - name: Capture exact native release metadata
         run: '"$RUNNER_TEMP/deezer-release-evidence"'
+  m6-consolidated-regressions:
+    if: contains(github.event.head_commit.message, '[m6-compile]')
+    needs: [artist-evidence, verified-identity-storage]
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Historical playback and consolidation regressions
+        run: |
+          set -euo pipefail
+          bash tests/run-playback-event-lab.sh
+          bash tests/run-consolidation-regressions.sh
+      - name: Existing release policy suites
+        run: |
+          set -euo pipefail
+          for suite in station-policy playback-events playlist-import sponsorblock-source-scope download-policy addon-manifest podcast-rss migration-v12 apollo-log-session eclipse-addon-url; do
+            echo "=== $suite ==="
+            bash "scripts/test-$suite.sh"
+          done
+          echo 'APOLLO_RELEASE_POLICIES_PASS suites=10'
+      - name: Verify retained local audio container and staging fixes
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Services/LocalAudioFilePolicy.swift tests/Playback/LocalAudioContainerChecks.swift -o "$RUNNER_TEMP/containers"
+          "$RUNNER_TEMP/containers"
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Services/LocalAudioFilePolicy.swift tests/Playback/LocalAudioFileChecks.swift -o "$RUNNER_TEMP/local-files"
+          "$RUNNER_TEMP/local-files"
+          python3 scripts/deezer-d3-routing/pm01/r8-canonical-staging.py
+          echo 'M6_LOCAL_AUDIO_REGRESSIONS_PASS'
+  m6-integration-compile:
+    if: contains(github.event.head_commit.message, '[m6-compile]')
+    needs: m6-consolidated-regressions
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      FFMPEG_KIT_TAG: v9.0.2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Restore existing FFmpegKit build cache
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-${{ env.FFMPEG_KIT_TAG }}-arm64+sim-openssl-${{ runner.os }}
+      - name: Compile and link without signing or packaging
+        env:
+          APOLLO_COMPILE_ONLY: '1'
+          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          bash build_ipa.sh
+          test ! -e build/Apollo.ipa
+          echo 'M6_INTEGRATION_NO_IPA_PASS'

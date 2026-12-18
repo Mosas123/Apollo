@@ -165,13 +165,8 @@ final class DownloadManager: ObservableObject {
         let sourceName = sourceURL.deletingPathExtension().lastPathComponent
         let title = Self.sanitizeFileName(sourceName)
         let newId = "local:\(UUID().uuidString)"
-        let fileName = LocalAudioFilePolicy.storedFilename(
-            title: title,
-            videoId: newId,
-            fileExtension: sourceURL.pathExtension
-        )
-        let destination = downloadsDir.appendingPathComponent(fileName)
-        try await Task.detached(priority: .userInitiated) {
+        let directory = downloadsDir
+        let destination = try await Task.detached(priority: .userInitiated) {
             let scoped = sourceURL.startAccessingSecurityScopedResource()
             defer {
                 if scoped { sourceURL.stopAccessingSecurityScopedResource() }
@@ -182,14 +177,21 @@ final class DownloadManager: ObservableObject {
                 LocalAudioFilePolicy.isValidAudioSize(properties.fileSize ?? 0)
             else { throw LocalAudioImportError.invalidFile }
 
+            let temporary = directory.appendingPathComponent("\(UUID().uuidString).part")
+            defer { try? FileManager.default.removeItem(at: temporary) }
             do {
-                try FileManager.default.copyItem(
-                    at: sourceURL, to: destination
-                )
+                try FileManager.default.copyItem(at: sourceURL, to: temporary)
+                guard let container = LocalAudioContainer.inspect(temporary) else {
+                    throw LocalAudioImportError.invalidFile
+                }
+                let destination = directory.appendingPathComponent(LocalAudioFilePolicy.storedFilename(
+                    title: title, videoId: newId, fileExtension: container.fileExtension
+                ))
+                try FileManager.default.moveItem(at: temporary, to: destination)
+                return destination
             } catch {
                 // File-provider transfers can fail mid-copy or run out of disk
                 // space. Do not leave a damaged file for the scanner to adopt.
-                try? FileManager.default.removeItem(at: destination)
                 throw error
             }
         }.value
@@ -212,7 +214,7 @@ final class DownloadManager: ObservableObject {
         tracksById[newId] = entity
         apply(tracksById)
         isLoaded = true
-        Log.downloadManager.notice("Imported local audio format=\(sourceURL.pathExtension.lowercased())")
+        Log.downloadManager.notice("Imported local audio format=\(destination.pathExtension.lowercased())")
     }
 
     /// Strips characters illegal on filesystems, trims whitespace/dots and
@@ -566,19 +568,13 @@ extension DownloadManager {
             }
             downloads[videoId] = .downloading(0)
             let resolveElapsed = CFAbsoluteTimeGetCurrent() - resolveStart
-            let format = source.format
+            let requestedFormat = source.format
             Log.downloadManager.debug(
-                "RESOLVE \(String(format: "%.1f", resolveElapsed))s codec=\(source.mimeType) format=\(format.fileExtension)"
+                "RESOLVE \(String(format: "%.1f", resolveElapsed))s codec=\(source.mimeType) format=\(requestedFormat.fileExtension)"
             )
 
-            let fileURL = await fileURL(for: song, fileExtension: format.fileExtension)
-            destinationURL = fileURL
-            if fileManager.fileExists(atPath: fileURL.path) {
-                try? fileManager.removeItem(at: fileURL)
-            }
-
             let tempDownload = fileManager.temporaryDirectory
-                .appendingPathComponent("\(UUID().uuidString).\(format.tempExtension)")
+                .appendingPathComponent("\(UUID().uuidString).\(requestedFormat.tempExtension)")
             defer { try? fileManager.removeItem(at: tempDownload) }
             let dlStart = CFAbsoluteTimeGetCurrent()
             let stallWatcher = Task { [weak self] in
@@ -603,6 +599,7 @@ extension DownloadManager {
                 to: tempDownload,
                 videoId: videoId
             )
+            stallWatcher.cancel()
             let dlElapsed = CFAbsoluteTimeGetCurrent() - dlStart
             let dlSize = (try? tempDownload.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             Log.downloadManager.debug("DOWNLOAD \(String(format: "%.1f", dlElapsed))s \(dlSize / 1024)KB")
@@ -615,6 +612,22 @@ extension DownloadManager {
                 throw DownloadError.incompleteTransfer
             }
 
+            guard let actual = LocalAudioContainer.inspect(tempDownload) else {
+                throw DownloadError.invalidStreamURL
+            }
+            // FFmpeg may remux the source; the actual output is authoritative.
+            let format: DownloadFormat = requestedFormat == .other && actual == .webm
+                ? .other : DownloadFormat(container: actual)
+            let inputURL = tempDownload.deletingPathExtension().appendingPathExtension(actual.fileExtension)
+            if inputURL != tempDownload {
+                try fileManager.moveItem(at: tempDownload, to: inputURL)
+            }
+            defer { try? fileManager.removeItem(at: inputURL) }
+            let fileURL = await fileURL(for: song, fileExtension: format.fileExtension)
+            destinationURL = fileURL
+            if fileManager.fileExists(atPath: fileURL.path) {
+                try fileManager.removeItem(at: fileURL)
+            }
             var artwork = await artworkData
             if let sourceArtwork = source.artworkURL,
                let better = await prefetchArtwork(from: sourceArtwork.absoluteString) {
@@ -629,10 +642,10 @@ extension DownloadManager {
             case .flac:
                 // Lossless stays bit-perfect: no transcode. Embed the cover when
                 // the FLAC muxer allows it, otherwise keep plain metadata.
-                try validateFLACFile(at: tempDownload)
+                try validateFLACFile(at: inputURL)
                 do {
                     try await attachMetadata(
-                        to: tempDownload,
+                        to: inputURL,
                         fileExtension: "flac",
                         title: song.title,
                         artist: artist,
@@ -644,7 +657,7 @@ extension DownloadManager {
                     Log.downloadManager.debug("FLAC artwork skipped: \(error.localizedDescription)")
                     do {
                         try await attachMetadata(
-                            to: tempDownload,
+                            to: inputURL,
                             fileExtension: "flac",
                             title: song.title,
                             artist: artist,
@@ -656,10 +669,10 @@ extension DownloadManager {
                         Log.downloadManager.debug("FLAC tags skipped: \(error.localizedDescription)")
                     }
                 }
-                try fileManager.moveItem(at: tempDownload, to: fileURL)
+                try fileManager.moveItem(at: inputURL, to: fileURL)
             case .mp3:
                 try await attachMetadata(
-                    to: tempDownload,
+                    to: inputURL,
                     fileExtension: "mp3",
                     title: song.title,
                     artist: artist,
@@ -667,16 +680,16 @@ extension DownloadManager {
                     artworkData: artwork,
                     videoId: videoId
                 )
-                try fileManager.moveItem(at: tempDownload, to: fileURL)
+                try fileManager.moveItem(at: inputURL, to: fileURL)
             case .aac:
                 // AVFoundation can open AAC/MP4; validate before remux.
                 let validateStart = CFAbsoluteTimeGetCurrent()
-                try await validateDownloadedFile(at: tempDownload)
+                try await validateDownloadedFile(at: inputURL)
                 Log.downloadManager.debug("VALIDATE \(String(format: "%.1f", CFAbsoluteTimeGetCurrent() - validateStart))s")
 
                 Log.downloadManager.debug("FFMPEG remux (AAC passthrough)...")
                 try await attachMetadata(
-                    to: tempDownload,
+                    to: inputURL,
                     fileExtension: "m4a",
                     title: song.title,
                     artist: artist,
@@ -684,15 +697,15 @@ extension DownloadManager {
                     artworkData: artwork,
                     videoId: videoId
                 )
-                try fileManager.moveItem(at: tempDownload, to: fileURL)
+                try fileManager.moveItem(at: inputURL, to: fileURL)
             case .webm, .ogg, .opus, .caf:
-                try fileManager.moveItem(at: tempDownload, to: fileURL)
+                try fileManager.moveItem(at: inputURL, to: fileURL)
             case .other:
                 // Unknown container: transcode, then validate the generated .m4a.
                 Log.downloadManager.debug("FFMPEG transcode (Opus -> AAC)...")
                 try await processAudio(
                     TranscodeRequest(
-                        inputURL: tempDownload,
+                        inputURL: inputURL,
                         outputURL: fileURL,
                         title: song.title,
                         artist: artist,
@@ -709,6 +722,10 @@ extension DownloadManager {
                     throw error
                 }
                 Log.downloadManager.debug("VALIDATE \(String(format: "%.1f", CFAbsoluteTimeGetCurrent() - validateStart))s")
+            }
+            guard let storedContainer = LocalAudioContainer.inspect(fileURL),
+                  storedContainer.matchesExtension(fileURL.pathExtension) else {
+                throw DownloadError.invalidStreamURL
             }
             Log.downloadManager.debug("FFMPEG \(String(format: "%.1f", CFAbsoluteTimeGetCurrent() - ffmpegStart))s")
 
@@ -785,6 +802,18 @@ extension DownloadManager {
         case mp3
         case aac
         case other
+
+        init(container: LocalAudioContainer) {
+            switch container {
+            case .webm: self = .webm
+            case .ogg: self = .ogg
+            case .caf: self = .caf
+            case .flac: self = .flac
+            case .mp3: self = .mp3
+            case .mp4, .aac: self = .aac
+            default: self = .other
+            }
+        }
 
         var fileExtension: String {
             switch self {
@@ -1458,7 +1487,8 @@ extension DownloadManager {
     // MARK: - Local URL Resolution
 
     func localURL(for videoId: String) async -> URL? {
-        if let track = tracksById[videoId], let url = resolvedURL(for: track) {
+        if let track = tracksById[videoId], let stored = resolvedURL(for: track),
+           let url = verifiedDownloadURL(stored) {
             repairStoredPathIfNeeded(track, url: url)
             return url
         }
@@ -1471,7 +1501,7 @@ extension DownloadManager {
             return nil
         }
 
-        guard let url = resolvedURL(for: entity) else {
+        guard let stored = resolvedURL(for: entity), let url = verifiedDownloadURL(stored) else {
             Log.downloadManager.debug("localURL: \(videoId) file not found (stored=\(entity.localPath))")
             return nil
         }
@@ -1484,6 +1514,23 @@ extension DownloadManager {
         }
         apply(tracksById)
         return url
+    }
+
+    /// Repair legacy mislabeled files in place only inside our Downloads folder.
+    /// Never overwrite an existing destination or mutate an external path.
+    private func verifiedDownloadURL(_ url: URL) -> URL? {
+        guard let container = LocalAudioContainer.inspect(url) else { return nil }
+        if container.matchesExtension(url.pathExtension) { return url }
+        guard url.deletingLastPathComponent().standardizedFileURL == downloadsDir.standardizedFileURL,
+              let info = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+              info.isSymbolicLink != true else { return nil }
+        let corrected = url.deletingPathExtension().appendingPathExtension(container.fileExtension)
+        guard !fileManager.fileExists(atPath: corrected.path) else { return nil }
+        do {
+            try fileManager.moveItem(at: url, to: corrected)
+            Log.downloadManager.notice("LOCAL_AUDIO_REPAIR container=\(container.rawValue)")
+            return corrected
+        } catch { return nil }
     }
 
     private func repairStoredPathIfNeeded(_ track: DownloadedTrackEntity, url: URL) {

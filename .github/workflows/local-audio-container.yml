@@ -1,0 +1,62 @@
+name: Local audio container integrity
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apollo/Audio/Apolo/ApoloAudioBackend.swift'
+      - 'Apollo/Audio/PlaybackManager.swift'
+      - 'Apollo/Audio/StreamPrebuffer.swift'
+      - 'Apollo/Services/DownloadManager.swift'
+      - 'Apollo/Services/LocalAudioFilePolicy.swift'
+      - 'scripts/deezer-d3-routing/pm01/r8-canonical-staging.py'
+      - 'tests/Playback/LocalAudio*Checks.swift'
+      - '.github/workflows/local-audio-container.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-audio:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Container and local-source checks
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Services/LocalAudioFilePolicy.swift tests/Playback/LocalAudioContainerChecks.swift -o "$RUNNER_TEMP/containers"
+          "$RUNNER_TEMP/containers"
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Services/LocalAudioFilePolicy.swift tests/Playback/LocalAudioFileChecks.swift -o "$RUNNER_TEMP/local-files"
+          "$RUNNER_TEMP/local-files"
+      - name: Real encoded audio (generated tone, no network)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            echo "::warning::FFmpeg not available; real encoding checks not run"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/audio-fixtures"
+          mkdir -p "$dir"
+          for pair in 'ogg libopus' 'm4a aac' 'webm libopus' 'flac flac' 'mp3 libmp3lame' 'aac aac' 'wav pcm_s16le' 'aiff pcm_s16be' 'caf pcm_s16le' 'ac3 ac3' 'eac3 eac3'; do
+            read -r ext enc <<< "$pair"
+            ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:sample_rate=48000:duration=1 -c:a "$enc" "$dir/real.$ext"
+          done
+          "$RUNNER_TEMP/containers" "$dir"
+      - name: R8 staging and wiring regressions
+        run: |
+          python3 scripts/deezer-d3-routing/pm01/r8-canonical-staging.py
+          swiftc -frontend -parse Apollo/Services/LocalAudioFilePolicy.swift Apollo/Services/DownloadManager.swift Apollo/Audio/StreamPrebuffer.swift Apollo/Audio/PlaybackManager.swift Apollo/Audio/Apolo/ApoloAudioBackend.swift
+          python3 - <<'PY'
+          from pathlib import Path
+          pre = Path('Apollo/Audio/StreamPrebuffer.swift').read_text()
+          backend = Path('Apollo/Audio/Apolo/ApoloAudioBackend.swift').read_text()
+          download = Path('Apollo/Services/DownloadManager.swift').read_text()
+          assert 'preferredExtension' not in pre
+          assert 'outcome.container.fileExtension' in pre
+          assert 'LocalAudioContainer.inspect(tempURL)' in pre
+          assert 'LocalAudioContainer.inspect(entry.localURL) == entry.container' in pre
+          assert backend.count('LocalAudioFilePolicy.verifiedMIME(for: audioURL') == 2
+          assert backend.count('sourceMIMEType: verifiedMIME') == 2
+          assert 'LocalAudioContainer.inspect(tempDownload)' in download
+          assert 'LocalAudioContainer.inspect(fileURL)' in download
+          assert 'LocalAudioContainer.inspect(temporary)' in download
+          assert 'verifiedDownloadURL(stored)' in download
+          print('LOCAL_AUDIO_WIRING_PASS')
+          PY

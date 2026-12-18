@@ -100,6 +100,6 @@ with tempfile.TemporaryDirectory() as tmp:
     path=Path(tmp)
     swift=path/"Staging.swift"
     swift.write_text(harness+method+test)
-    files=["Apollo/Core/Metadata/TextMatch.swift","Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift","Apollo/Audio/PlaybackIntentGuard.swift","Apollo/Audio/StreamPrebuffer.swift"]
+    files=["Apollo/Core/Metadata/TextMatch.swift","Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift","Apollo/Audio/PlaybackIntentGuard.swift","Apollo/Audio/StreamPrebuffer.swift","Apollo/Services/LocalAudioFilePolicy.swift"]
     subprocess.run(["swiftc","-swift-version","6","-warnings-as-errors","-parse-as-library",*files,str(swift),"-o",str(path/"lab")],check=True)
     subprocess.run([str(path/"lab")],check=True)
