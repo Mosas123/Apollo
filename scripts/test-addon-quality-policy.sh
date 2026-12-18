@@ -25,7 +25,9 @@ grep -Fq 'policy.rank(candidate)' Apollo/Core/MusicAddons/MusicAddonClient.swift
 grep -Fq 'allowHiRes: policy.allowHiRes' Apollo/Audio/PlaybackManager.swift
 
 # Older Lossless selection must not silently opt people into 24-bit music.
-grep -Fq 'preferHiRes = Self.load(Keys.preferHiRes, default: false)' Apollo/Settings/SettingsStore.swift
+grep -Fq 'let savedHiRes = Self.load(Keys.preferHiRes, default: false)' Apollo/Settings/SettingsStore.swift
+grep -Fq 'let migrated = StreamingTier.migrateAudioLimits(cellular:storedCellular,' Apollo/Settings/SettingsStore.swift
+grep -Fq 'preferHiRes = migrated.hiRes' Apollo/Settings/SettingsStore.swift
 if grep -Fq 'default: (d.object(forKey: Keys.legacyPreferLossless)' Apollo/Settings/SettingsStore.swift; then
   echo "Legacy Lossless setting must not enable Hi-Res"
   exit 1

@@ -58,6 +58,15 @@ protocol SettingsOption {}
                 }
             }
         }
+        for tier in [StreamingTier.highEfficiency, .highQuality, .lossless, .hiRes, .auto] {
+            for master in [false,true] {
+                for saved in [false,true] {
+                    let migrated = StreamingTier.migrateAudioLimits(cellular:tier,lossless:master,explicitHiRes:saved)
+                    precondition(migrated.hiRes == (master && (saved || tier == .hiRes)))
+                    precondition(migrated.cellular == (!master && tier.requiresLossless ? .highQuality : tier == .hiRes ? .lossless : tier))
+                }
+            }
+        }
         print("STREAMING_TIER_SELECTION_PASS Auto, Wi-Fi/cellular, independent opt-ins")
     }
 }

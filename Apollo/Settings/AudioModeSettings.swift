@@ -60,6 +60,13 @@ enum StreamingTier: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Preserve only a saved explicit Hi-Res choice, subject to the master.
+    static func migrateAudioLimits(cellular: Self, lossless: Bool, explicitHiRes: Bool) -> (cellular: Self, hiRes: Bool) {
+        let tier: Self = !lossless && cellular.requiresLossless ? .highQuality
+            : cellular == .hiRes ? .lossless : cellular
+        return (tier, lossless && (explicitHiRes || cellular == .hiRes))
+    }
+
     var requiresLossless: Bool {
         self == .lossless || self == .hiRes
     }

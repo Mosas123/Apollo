@@ -221,7 +221,13 @@ actor PlaybackManager {
         let timeout = await playback.requestedTimeout
         precondition(timeout == (download ? nil : Duration.seconds(45)), "unexpected canonical resolution timeout")
         let actual = await playback.calls
-        precondition(actual.sorted() == expected.sorted(), "calls: " + actual.joined(separator: ","))
+        if mode == .auto {
+            // A first-verified race may cancel a peer before its request starts.
+            precondition(actual.contains("tube:auto") && !actual.contains("flac"))
+            precondition(Set(actual).isSubset(of:Set(expected)))
+        } else {
+            precondition(actual.sorted() == expected.sorted(), "calls: " + actual.joined(separator: ","))
+        }
         if expected.first == "flac" && mode != .auto { precondition(actual.first == "flac") }
         precondition(SettingsStore.shared.activeStreamingMode == mode)
     }
@@ -236,7 +242,17 @@ actor PlaybackManager {
         try await run(mode: .high, flac: true, high: true, tube: true, expected: ["high:normal", "tube:high"], expectedQuality: "addon-aac-320")
         SettingsStore.shared.allowAutoLossless = false
         try await run(mode: .auto, flac: true, high: false, tube: true, expected: ["high:normal", "tube:auto"], expectedQuality: "AUDIO_QUALITY_LOW")
+        let autoSeed = SongItem(videoId: "deezer:track:9")
+        let staleAuto = PlaybackManager(flac:true,high:false,tube:true)
+        await staleAuto.installLateFLAC(videoId:autoSeed.videoId)
+        let optedOut = try await staleAuto.resolveCatalogueSong(autoSeed,forDownload:false,downloadQuality:nil)
+        precondition(optedOut.audioQuality == "AUDIO_QUALITY_LOW")
+        let optedOutCalls = await staleAuto.calls
+        precondition(!optedOutCalls.contains("flac"))
         SettingsStore.shared.allowAutoLossless = true
+        let autoFLAC = PlaybackManager(flac:true,high:false,tube:false)
+        let optedIn = try await autoFLAC.resolveCatalogueSong(autoSeed,forDownload:false,downloadQuality:nil)
+        precondition(optedIn.audioQuality == "addon-cd")
         try await run(mode: .off, flac: true, high: true, tube: true, expected: ["tube:auto"], expectedQuality: "AUDIO_QUALITY_LOW")
         try await run(mode: .lossless, flac: true, high: true, tube: true, expected: ["tube:auto:download"], expectedQuality: "AUDIO_QUALITY_LOW", download: true)
         SettingsStore.shared.activeStreamingMode = .lossless

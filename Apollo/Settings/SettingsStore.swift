@@ -676,26 +676,24 @@ final class SettingsStore: @unchecked Sendable {
             atmosMode = .automatic
         }
         let storedCellular: StreamingTier = Self.loadEnum(Keys.cellularStreaming, default: .highEfficiency)
-        cellularStreaming = (d.object(forKey: Keys.losslessEnabled) != nil && !d.bool(forKey: Keys.losslessEnabled) && storedCellular.requiresLossless) ? .highQuality : (storedCellular == .hiRes ? .lossless : storedCellular)
-        // Hi-Res is a SEPARATE opt-in from the old Lossless preference.
-        // Never turn on 24-bit/hi-rate files merely because a previous build
-        // saved "preferLossless". Preserve an explicit modern choice.
-        let savedHiRes = Self.load(Keys.preferHiRes, default: false) || storedCellular == .hiRes
-        let migratedHiRes = savedHiRes && (d.object(forKey: Keys.losslessEnabled) == nil || d.bool(forKey: Keys.losslessEnabled))
-        preferHiRes = migratedHiRes
-        if d.object(forKey: Keys.losslessEnabled) != nil {
-            losslessEnabled = d.bool(forKey: Keys.losslessEnabled)
-        } else {
-            // Read the raw value: referencing self.musicQualityMode here is not
-            // allowed until every stored property has been initialized.
-            let storedMode = d.string(forKey: Keys.musicQualityMode)
-            losslessEnabled = storedMode == MusicQualityMode.auto.rawValue
+        // Infer only the legacy Lossless master, never Hi-Res, from Wi-Fi mode.
+        let storedMode = d.string(forKey: Keys.musicQualityMode)
+        let storedLossless = d.object(forKey: Keys.losslessEnabled) != nil
+            ? d.bool(forKey: Keys.losslessEnabled)
+            : (storedMode == MusicQualityMode.auto.rawValue
                 || storedMode == MusicQualityMode.cd.rawValue
-                || storedMode == MusicQualityMode.lossless.rawValue
+                || storedMode == MusicQualityMode.lossless.rawValue)
+        let savedHiRes = Self.load(Keys.preferHiRes, default: false)
+        let migrated = StreamingTier.migrateAudioLimits(cellular:storedCellular,
+            lossless:storedLossless, explicitHiRes:savedHiRes)
+        cellularStreaming = migrated.cellular
+        preferHiRes = migrated.hiRes
+        losslessEnabled = storedLossless
+        if storedCellular != migrated.cellular {
+            d.set(migrated.cellular.rawValue, forKey: Keys.cellularStreaming)
         }
-        if storedCellular == .hiRes {
-            d.set(StreamingTier.lossless.rawValue, forKey: Keys.cellularStreaming)
-            d.set(migratedHiRes, forKey: Keys.preferHiRes)
+        if savedHiRes != migrated.hiRes {
+            d.set(migrated.hiRes, forKey: Keys.preferHiRes)
         }
         upgradeDuringPlayback = Self.load(Keys.upgradeDuringPlayback, default: true)
         aiProvider = Self.loadString(Keys.aiProvider, default: AIProvider.off.rawValue)
