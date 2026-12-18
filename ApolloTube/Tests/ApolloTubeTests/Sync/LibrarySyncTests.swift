@@ -258,6 +258,29 @@ actor MockSyncStore: LibrarySyncStore {
     func savePodcast(_ podcast: SyncPodcast) async throws {}
 }
 
+// Tests cross the actor boundary with serialized fixtures and scalar results.
+// The two production parser calls still execute on PlaylistDetailService itself.
+fileprivate struct PlaylistFixtureSnapshot: Sendable {
+    let rowCount: Int?
+    let isEmpty: Bool?
+    let continuation: String?
+}
+
+fileprivate extension PlaylistDetailService {
+    func inspectFixture(_ data: Data) throws -> PlaylistFixtureSnapshot {
+        struct InvalidFixture: Error {}
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw InvalidFixture()
+        }
+        let items = extractPlaylistItems(from: json)
+        return PlaylistFixtureSnapshot(
+            rowCount: items?.count,
+            isEmpty: items?.isEmpty,
+            continuation: extractPlaylistContinuation(from: json)
+        )
+    }
+}
+
 @Suite("Playlist continuation shapes")
 struct PlaylistContinuationTests {
     private func service() -> PlaylistDetailService {
@@ -291,46 +314,49 @@ struct PlaylistContinuationTests {
     }
 
     @Test("First page drops the trailing continuation marker but keeps its token")
-    func firstPage() async {
+    func firstPage() async throws {
         let json = playlistPage([track("v1"), track("v2"), continuationItem(token: "tok2")])
         let service = service()
-        let items = await service.extractPlaylistItems(from: json)
-        #expect(items?.count == 2)
-        #expect(await service.extractPlaylistContinuation(from: json) == "tok2")
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.rowCount == 2)
+        #expect(snapshot.continuation == "tok2")
     }
 
     @Test("Later pages read rows and token from appendContinuationItemsAction")
-    func laterPage() async {
+    func laterPage() async throws {
         let json = actionPage([track("v101"), track("v102"), continuationItem(token: "tok3")])
         let service = service()
-        let items = await service.extractPlaylistItems(from: json)
-        #expect(items?.count == 2)
-        #expect(await service.extractPlaylistContinuation(from: json) == "tok3")
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.rowCount == 2)
+        #expect(snapshot.continuation == "tok3")
     }
 
     @Test("Terminal page yields rows and no token")
-    func terminalPage() async {
+    func terminalPage() async throws {
         let json = actionPage([track("v120")])
         let service = service()
-        #expect(await service.extractPlaylistItems(from: json)?.count == 1)
-        #expect(await service.extractPlaylistContinuation(from: json) == nil)
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.rowCount == 1)
+        #expect(snapshot.continuation == nil)
     }
 
     @Test("Shelf continuations array still wins")
-    func shelfContinuations() async {
+    func shelfContinuations() async throws {
         let json = playlistPage(
             [track("v1")],
             continuations: [["nextContinuationData": ["continuation": "shelf-tok"]]]
         )
         let service = service()
-        #expect(await service.extractPlaylistContinuation(from: json) == "shelf-tok")
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.continuation == "shelf-tok")
     }
 
     @Test("Unknown shape yields nothing")
-    func unknown() async {
+    func unknown() async throws {
         let service = service()
-        #expect(await service.extractPlaylistItems(from: [:]) == nil)
-        #expect(await service.extractPlaylistContinuation(from: [:]) == nil)
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: [String: Any]()))
+        #expect(snapshot.rowCount == nil)
+        #expect(snapshot.continuation == nil)
     }
 
     private func singleColumnPlaylistPage(_ shelfContents: [[String: Any]]) -> [String: Any] {
@@ -343,20 +369,20 @@ struct PlaylistContinuationTests {
     }
 
     @Test("Single-column tabbed shelf with itemSection wrapper parses rows")
-    func singleColumnPlaylist() async {
+    func singleColumnPlaylist() async throws {
         let json = singleColumnPlaylistPage([track("v1"), track("v2")])
         let service = service()
-        let items = await service.extractPlaylistItems(from: json)
-        #expect(items?.count == 2)
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.rowCount == 2)
     }
 
     @Test("Empty shelf with no contents key returns an empty snapshot, not an error")
-    func emptyShelf() async {
+    func emptyShelf() async throws {
         let json = singleColumnPlaylistPage([])
         let service = service()
-        let items = await service.extractPlaylistItems(from: json)
-        #expect(items != nil)
-        #expect(items?.isEmpty == true)
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.rowCount != nil)
+        #expect(snapshot.isEmpty == true)
     }
 
     /// Guest (or expired-session) LM browse: messageRenderer + sign-in
@@ -375,10 +401,11 @@ struct PlaylistContinuationTests {
     }
 
     @Test("Sign-in prompt response surfaces the sessionExpired diagnostic")
-    func signInPrompt() async {
+    func signInPrompt() async throws {
         let json = guestSignInPage()
         let service = service()
-        #expect(await service.extractPlaylistItems(from: json) == nil)
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.rowCount == nil)
         #expect(PlaylistDetailService.signInPromptText(in: json) == "Looking for what you've liked?")
         let detail = PlaylistDetailService.diagnoseNoShelf(in: json)
         #expect(detail.contains("keys=contents"))
@@ -393,7 +420,7 @@ struct PlaylistContinuationTests {
     }
 
     @Test("Token nested in commandExecutorCommand is found")
-    func executorToken() async {
+    func executorToken() async throws {
         let nested: [String: Any] = ["continuationItemRenderer": [
             "continuationEndpoint": ["commandExecutorCommand": ["commands": [
                 ["playlistVotingRefreshPopupCommand": [:]],
@@ -402,8 +429,9 @@ struct PlaylistContinuationTests {
         ]]
         let json = playlistPage([track("v1"), nested])
         let service = service()
-        #expect(await service.extractPlaylistItems(from: json)?.count == 1)
-        #expect(await service.extractPlaylistContinuation(from: json) == "exec-tok")
+        let snapshot = try await service.inspectFixture(JSONSerialization.data(withJSONObject: json))
+        #expect(snapshot.rowCount == 1)
+        #expect(snapshot.continuation == "exec-tok")
     }
 }
 
