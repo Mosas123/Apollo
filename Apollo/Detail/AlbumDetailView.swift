@@ -26,6 +26,7 @@ final class AlbumDetailViewModel {
     var catalogueMoreFailed = false
     private var catalogueGeneration = UUID()
     var isSaved = false
+    var verifiedEditions: [DeezerVerifiedAlbumEdition] = []
 
     private let innerTube = InnerTubeClient.apolloShared
 
@@ -34,8 +35,10 @@ final class AlbumDetailViewModel {
     }
 
     /// Fetches album browse page from InnerTube and parses the response.
-    func load(deezerDetails: DeezerDetailComposition? = nil) async {
+    func load(deezerDetails: DeezerDetailComposition? = nil,
+              editionExpansion: DeezerArtistReleaseExpansion? = nil) async {
         catalogueGeneration = UUID()
+        verifiedEditions = []
         initialPage = nil
         catalogue = nil
         nextCatalogueOffset = nil
@@ -68,6 +71,11 @@ final class AlbumDetailViewModel {
                 nextCatalogueOffset = page.nextOffset
                 cataloguePageBound = page.reachedOffsetBound
                 await refreshSavedState()
+                guard catalogueGeneration == generation else { return }
+                isLoading = false
+                if let editionExpansion {
+                    await loadVerifiedEditions(editionExpansion, generation: generation)
+                }
             } catch is CancellationError {
             } catch {
                 if catalogueGeneration == generation && !Task.isCancelled {
@@ -103,6 +111,22 @@ final class AlbumDetailViewModel {
             Log.albumDetailViewModel.error("Failed: \(error)")
             self.error = error
             isLoading = false
+        }
+    }
+
+    private func loadVerifiedEditions(_ expansion: DeezerArtistReleaseExpansion, generation: UUID) async {
+        guard let id = try? DeezerDetailComposition.rawID(browseId, kind: .album) else { return }
+        do {
+            let editions = try await expansion.otherEditions(albumID: id)
+            try Task.checkCancellation()
+            guard catalogueGeneration == generation, album?.browseId == browseId else { return }
+            verifiedEditions = editions
+            Log.albumDetailViewModel.info("CATALOGUE_IDENTITY album verifiedOtherEditions=\(editions.count)")
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled && catalogueGeneration == generation {
+                Log.albumDetailViewModel.info("CATALOGUE_IDENTITY album supplemental unavailable")
+            }
         }
     }
 
@@ -430,6 +454,7 @@ struct AlbumDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.deezerDetails) private var deezerDetails
+    @Environment(\.deezerArtistReleaseExpansion) private var editionExpansion
 
     init(browseId: String) {
         self.browseId = browseId
@@ -474,7 +499,7 @@ struct AlbumDetailView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             guard viewModel.isLoading else { return }
-            await viewModel.load(deezerDetails: deezerDetails)
+            await viewModel.load(deezerDetails: deezerDetails, editionExpansion: editionExpansion)
         }
         .detailRouteSheet(item: $pendingRoute)
         .sheet(isPresented: $showMoreSheet) {
@@ -597,6 +622,16 @@ struct AlbumDetailView: View {
                 }
             }
 
+            if !viewModel.verifiedEditions.isEmpty {
+                carousel(title: "Other Editions") {
+                    ForEach(viewModel.verifiedEditions, id: \.album.id) { edition in
+                        if let item = try? DeezerCatalogueUIMapper.album(from: edition.album) {
+                            albumCard(item, subtitle: editionSubtitle(edition))
+                        }
+                    }
+                }
+            }
+
             if !album.relatedAlbums.isEmpty {
                 carousel(title: "You Might Also Like") {
                     ForEach(album.relatedAlbums.prefix(12), id: \.browseId) { related in
@@ -623,7 +658,15 @@ struct AlbumDetailView: View {
         }
     }
 
-    private func albumCard(_ album: AlbumItem) -> some View {
+    private func editionSubtitle(_ edition: DeezerVerifiedAlbumEdition) -> String? {
+        var parts: [String] = []
+        if edition.explicitLyrics == true { parts.append(String(localized: "Explicit")) }
+        if edition.explicitLyrics == false { parts.append(String(localized: "Non-explicit")) }
+        if let count = edition.trackCount { parts.append(String(localized: "\(count) tracks")) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func albumCard(_ album: AlbumItem, subtitle: String? = nil) -> some View {
         NavigationLink(value: DetailRoute.album(browseId: album.browseId)) {
             VStack(alignment: .leading, spacing: 6) {
                 SmartArtwork(
@@ -639,7 +682,7 @@ struct AlbumDetailView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                     .frame(width: 150, alignment: .leading)
-                Text(album.artists.map(\.name).joined(separator: ", "))
+                Text(subtitle ?? album.artists.map(\.name).joined(separator: ", "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

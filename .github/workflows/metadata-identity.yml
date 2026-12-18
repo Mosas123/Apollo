@@ -14,6 +14,7 @@ on:
       - 'Apollo/Catalog/Deezer/DeezerArtistReleaseExpansion.swift'
       - 'Apollo/ApolloApp.swift'
       - 'Apollo/Detail/ArtistDetailView.swift'
+      - 'Apollo/Detail/AlbumDetailView.swift'
       - 'Apollo/Database/CatalogVerifiedIdentityPersistence.swift'
       - 'Apollo/Database/DatabaseMigrations.swift'
       - 'Apollo/Database/DatabaseService.swift'
@@ -99,6 +100,8 @@ jobs:
           persist-credentials: false
       - name: Test actual v15 migration and GRDB transactions (no app or IPA)
         run: bash scripts/metadata-identity/run-storage-lab.sh
+      - name: Parse album and artist integration (no app or IPA)
+        run: swiftc -frontend -parse Apollo/Detail/AlbumDetailView.swift Apollo/Detail/ArtistDetailView.swift
   live-musicbrainz-evidence:
     # External proof remains a roadmap gate even when this job is not requested.
     # Avoid repeated calls to a provider returning 503 on unrelated offline changes.

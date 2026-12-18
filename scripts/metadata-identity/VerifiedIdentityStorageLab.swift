@@ -362,6 +362,78 @@ struct VerifiedIdentityStorageLab {
             .additionalReleases(artistID: 81764332, referenceTrackID: nil, existingIDs: [])
         let boundedCalls = await trace.take()
         check("M5.2 candidate detail budget bounded", bounded.isEmpty && boundedCalls.filter { $0.hasPrefix("album:") }.count == 2)
+
+        // M5.3a: synthetic distinct native edition, not a live JACKBOYS alias.
+        let siblingID: Int64 = 124362733
+        let sibling = try JSONDecoder().decode(DeezerCatalogueAlbumDetail.self, from: Data(#"{"id":124362733,"title":"JACKBOYS","record_type":"ep","nb_tracks":1,"explicit_lyrics":false,"artist":{"id":81764332,"name":"Jackboys"},"tracks":{"data":[{"id":841897053,"title":"JACKBOYS","artist":{"id":81764332,"name":"Jackboys"}}],"total":1}}"#.utf8))
+        let siblingNative = CatalogReleaseIdentityPolicy.NativeRelease(album: sibling, expectedID: siblingID)!
+        func siblingProof(_ target: UUID) throws -> CatalogVerifiedIdentity {
+            let evidence = CatalogReleaseIdentityPolicy.ReleaseEvidence(releaseID: UUID(), groupID: target,
+                groupArtistIDs: [mbid], releaseArtistIDs: [mbid],
+                deezerURLs: [URL(string: "https://www.deezer.com/album/\(siblingID)")!],
+                barcode: nil, trackCount: 1, orderedISRCs: nil)
+            guard case .verified(let proof) = try CatalogVerifiedIdentity.release(siblingNative, artist: root,
+                assessment: .init(.verified(target), candidates: [evidence]), now: now)
+            else { fatalError("Missing edition proof") }
+            return proof
+        }
+        let sameGroup = try siblingProof(groupID)
+        let differentGroup = try siblingProof(other)
+        let siblingHint = MusicBrainzArtistReleaseHint(albumID: siblingID, groupID: groupID)
+        func editions(_ candidates: [MusicBrainzArtistReleaseHint], allowCandidateArtist: Bool = true,
+                      allowRootRelease: Bool = true, candidateRelease: CatalogVerifiedIdentity? = nil,
+                      staleKey: String? = nil) -> DeezerArtistReleaseExpansion {
+            .init(artist: { id, _ in
+                await trace.record("artist:\(id)")
+                return id == 249619382 ? alias : (allowCandidateArtist ? root : nil)
+            }, hints: { _ in await trace.record("hints"); return candidates },
+            album: { id in
+                await trace.record("album:\(id)")
+                if id == 124362732 { return detail }
+                return id == siblingID ? sibling : nil
+            }, release: { value, _ in
+                await trace.record("release:\(value.id)")
+                return value.id == 124362732 ? (allowRootRelease ? group : nil) : (candidateRelease ?? sameGroup)
+            }, stillCurrent: { $0.fingerprint.key != staleKey })
+        }
+        let acceptedEditions = try await editions([hint, siblingHint, siblingHint])
+            .otherEditions(albumID: 124362732)
+        let editionCalls = await trace.take()
+        check("M5.3 exact same group and artist retains distinct native edition and explicit flag",
+              acceptedEditions.count == 1 && acceptedEditions.first?.album.id == "deezer:album:124362733" &&
+              acceptedEditions.first?.explicitLyrics == false && acceptedEditions.first?.trackCount == 1 &&
+              editionCalls.filter { $0 == "album:124362733" }.count == 1 &&
+              editionCalls.filter { $0 == "album:124362732" }.count == 1)
+        let unverifiedRoot = try await editions([siblingHint], allowRootRelease: false).otherEditions(albumID: 124362732)
+        let rootCalls = await trace.take()
+        check("M5.3 missing root group never browses siblings", unverifiedRoot.isEmpty && !rootCalls.contains("hints"))
+        let mismatchedHint = try await editions([.init(albumID: siblingID, groupID: other)])
+            .otherEditions(albumID: 124362732)
+        let hintCalls = await trace.take()
+        check("M5.3 unrelated hinted group never fetches album", mismatchedHint.isEmpty && !hintCalls.contains("album:124362733"))
+        let conflict = try await editions([siblingHint, .init(albumID: siblingID, groupID: other)])
+            .otherEditions(albumID: 124362732)
+        let conflictCalls = await trace.take()
+        check("M5.3 conflicting hints do not fetch sibling", conflict.isEmpty && !conflictCalls.contains("album:124362733"))
+        let unknownAlias = try await editions([siblingHint], allowCandidateArtist: false).otherEditions(albumID: 124362732)
+        let aliasCalls = await trace.take()
+        check("M5.3 unverified candidate artist cannot reach release evidence",
+              unknownAlias.isEmpty && !aliasCalls.contains("release:124362733"))
+        let wrongProof = try await editions([siblingHint], candidateRelease: differentGroup).otherEditions(albumID: 124362732)
+        _ = await trace.take()
+        check("M5.3 independently verified different group kept separate", wrongProof.isEmpty)
+        let noncurrent = try await editions([siblingHint], staleKey: "release:124362732").otherEditions(albumID: 124362732)
+        let staleEditionCalls = await trace.take()
+        check("M5.3 stale selected release stops discovery", noncurrent.isEmpty && !staleEditionCalls.contains("hints"))
+        let staleSibling = try await editions([siblingHint], staleKey: "release:124362733").otherEditions(albumID: 124362732)
+        _ = await trace.take()
+        check("M5.3 stale sibling proof never displayed", staleSibling.isEmpty)
+        let boundedEditions = try await editions([1,2,3].map { .init(albumID: Int64($0), groupID: groupID) })
+            .otherEditions(albumID: 124362732)
+        let boundedEditionCalls = await trace.take()
+        check("M5.3 maximum two other album details", boundedEditions.isEmpty &&
+              boundedEditionCalls.filter { $0.hasPrefix("album:") }.count == 3)
+
     }
 
 }

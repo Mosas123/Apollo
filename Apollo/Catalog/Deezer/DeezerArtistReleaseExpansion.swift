@@ -69,3 +69,80 @@ struct DeezerArtistReleaseExpansion: Sendable {
         return current
     }
 }
+
+
+/// Other releases in the *same* independently verified release group.
+/// The current native album and every sibling retain their own track list,
+/// identifier, version and explicitness. No representative audio is selected.
+struct DeezerVerifiedAlbumEdition: Sendable {
+    let album: CatalogAlbum
+    let explicitLyrics: Bool?
+    let trackCount: Int?
+}
+
+extension DeezerArtistReleaseExpansion {
+    func otherEditions(albumID: Int64) async throws -> [DeezerVerifiedAlbumEdition] {
+        try Task.checkCancellation()
+        guard albumID > 0, let selected = try await album(albumID), selected.available != false,
+              let native = CatalogReleaseIdentityPolicy.NativeRelease(album: selected, expectedID: albumID),
+              let rootArtist = try await verifiedArtist(for: native, detail: selected),
+              let rootGroup = try await release(native, rootArtist),
+              rootGroup.fingerprint.key == "release:\(albumID)",
+              try await stillCurrent(rootArtist), try await stillCurrent(rootGroup)
+        else { return [] }
+
+        let candidates = try await hints(rootArtist.mbid)
+        let grouped = Dictionary(grouping: candidates, by: \.albumID)
+        var seen: Set<Int64> = [albumID]
+        let siblings = candidates.filter { hint in
+            hint.albumID > 0 && hint.groupID == rootGroup.mbid &&
+                Set(grouped[hint.albumID, default: []].map(\.groupID)).count == 1 &&
+                seen.insert(hint.albumID).inserted
+        }.prefix(Self.maxCandidates)
+        var accepted: [(DeezerVerifiedAlbumEdition, CatalogVerifiedIdentity, CatalogVerifiedIdentity)] = []
+        for hint in siblings {
+            try Task.checkCancellation()
+            guard try await stillCurrent(rootArtist), try await stillCurrent(rootGroup),
+                  let detail = try await album(hint.albumID), detail.available != false,
+                  let candidate = CatalogReleaseIdentityPolicy.NativeRelease(album: detail, expectedID: hint.albumID),
+                  let rowArtist = detail.artist
+            else { continue }
+            let candidateArtist: CatalogVerifiedIdentity
+            if candidate.artistID == native.artistID {
+                candidateArtist = rootArtist
+            } else {
+                guard let proof = try await verifiedArtist(for: candidate, detail: detail),
+                      proof.mbid == rootArtist.mbid else { continue }
+                candidateArtist = proof
+            }
+            guard let candidateGroup = try await release(candidate, candidateArtist),
+                  candidateGroup.fingerprint.key == "release:\(candidate.id)", candidateGroup.mbid == rootGroup.mbid,
+                  try await stillCurrent(candidateArtist), try await stillCurrent(candidateGroup)
+            else { continue }
+            let item = CatalogAlbum(id: DeezerApolloMapper.id(.album, detail.id), source: .deezer,
+                title: detail.title, artists: [DeezerApolloMapper.artist(rowArtist)], releaseDate: detail.releaseDate,
+                artworkURL: DeezerApolloMapper.artwork(detail.coverXL) ?? DeezerApolloMapper.artwork(detail.coverBig),
+                externalURL: nil)
+            accepted.append((.init(album: item, explicitLyrics: detail.explicitLyrics,
+                                   trackCount: detail.trackCount), candidateArtist, candidateGroup))
+        }
+        try Task.checkCancellation()
+        var current: [DeezerVerifiedAlbumEdition] = []
+        for (edition, proof, group) in accepted {
+            if try await stillCurrent(proof), try await stillCurrent(group) { current.append(edition) }
+        }
+        try Task.checkCancellation()
+        guard try await stillCurrent(rootArtist), try await stillCurrent(rootGroup) else { return [] }
+        return current
+    }
+
+    private func verifiedArtist(for native: CatalogReleaseIdentityPolicy.NativeRelease,
+                                detail: DeezerCatalogueAlbumDetail) async throws -> CatalogVerifiedIdentity? {
+        let rows = detail.tracks?.data.filter { $0.artist?.id == native.artistID } ?? []
+        let seed = rows.first { TextMatch.normalize($0.title) == TextMatch.normalize(detail.title) } ?? rows.first
+        guard let proof = try await artist(native.artistID, seed?.id),
+              proof.fingerprint.key == "artist:\(native.artistID)", proof.valid(at: Date())
+        else { return nil }
+        return proof
+    }
+}
