@@ -16,6 +16,7 @@ struct ApolloApp: App {
     // app lifetime if a future approved catalogue contract enables it.
     private let deezerSession: DeezerCatalogueScreenSession?
     private let artistReleaseExpansion: DeezerArtistReleaseExpansion?
+    private let recordingAliasVerifier: CatalogRecordingAliasVerifier?
 
     init() {
         // New process = clean Documents/log.txt; foreground transitions do not
@@ -30,9 +31,15 @@ struct ApolloApp: App {
             throw CatalogError.unsupported
         })
         deezerSession = DeezerCatalogueScreenSession(client:client)
-        artistReleaseExpansion = liveCatalogue.map { catalogue in
-            let scope = CatalogIdentityRequestScope(catalogue: catalogue)
-            return CatalogIdentityStore.resolver(scope: scope).artistReleaseExpansion(catalogue: catalogue)
+        let identityResolver = liveCatalogue.map { catalogue in
+            CatalogIdentityStore.resolver(scope: CatalogIdentityRequestScope(catalogue: catalogue))
+        }
+        if let liveCatalogue, let identityResolver {
+            artistReleaseExpansion = identityResolver.artistReleaseExpansion(catalogue: liveCatalogue)
+            recordingAliasVerifier = identityResolver.recordingAliasVerifier()
+        } else {
+            artistReleaseExpansion = nil
+            recordingAliasVerifier = nil
         }
         Self.resetOldMusicQueueOnce()
         configureNuke()
@@ -84,6 +91,7 @@ struct ApolloApp: App {
                 .environment(settings)
                 .environment(\.downloadManager, DownloadManager.shared)
                 .environment(\.deezerArtistReleaseExpansion, artistReleaseExpansion)
+                .environment(\.catalogRecordingAliasVerifier, recordingAliasVerifier)
         }
     }
 

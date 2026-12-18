@@ -18,6 +18,7 @@ struct VerifiedIdentityStorageLab {
         try storageChecks()
         try await resolverChecks()
         try await artistExpansionChecks()
+        try await recordingAliasChecks()
     }
 
     private static func storageChecks() throws {
@@ -505,6 +506,117 @@ struct VerifiedIdentityStorageLab {
         check("M5.3b contradictory native shelf classification abstains", shelfConflict == nil)
 
 
+    }
+
+
+    private static func recordingAliasChecks() async throws {
+        let trace = ExpansionTrace()
+        let mbid = UUID()
+        let recordingID = UUID()
+        let now = Date()
+        func native(id: Int64, album: Int64, artist: Int64, code: String = "USSM11915312",
+                    explicit: Bool? = true, creditRole: String = "main",
+                    extraCredits: Int = 0) throws -> DeezerRecordingEvidence {
+            var contributors: [[String: Any]] = [["id":artist,"name":"Jackboys","role":creditRole]]
+            for i in 0..<extraCredits {
+                contributors.append(["id":Int64(100 + i),"name":"Guest \(i)","role":"featured"])
+            }
+            var row: [String: Any] = ["id":id,"title":"JACKBOYS","isrc":code,"duration":47,
+                "artist":["id":artist,"name":"Jackboys"],"album":["id":album,"title":"Album \(album)"],
+                "contributors":contributors]
+            if let explicit { row["explicit_lyrics"] = explicit }
+            let payload = try JSONSerialization.data(withJSONObject: row)
+            let detail = try JSONDecoder().decode(DeezerTrackDetail.self, from: payload)
+            return try DeezerRecordingEvidence(detail: detail, expectedID: id)
+        }
+        let left = try native(id: 11, album: 10, artist: 1)
+        let right = try native(id: 22, album: 20, artist: 2)
+        func artistProof(_ id: Int64, _ uuid: UUID) throws -> CatalogVerifiedIdentity {
+            try CatalogVerifiedIdentity.artist(id: id, assessment: .init(.verified(uuid), relations: [
+                .init(musicBrainzID: uuid, deezerURL: URL(string: "https://www.deezer.com/artist/\(id)")!)
+            ]), now: now)!
+        }
+        let first = try artistProof(1, mbid)
+        let second = try artistProof(2, mbid)
+        let homonym = try artistProof(2, UUID())
+        let witness = MusicBrainzIdentityRecording(id: recordingID, title: "JACKBOYS",
+            artistIDs: [mbid], isrcs: ["USSM11915312"], durationMS: 47000)
+        guard let leftNative = left.recordingIdentitySelection, let rightNative = right.recordingIdentitySelection,
+              case .verified(let pairProof) = try CatalogVerifiedIdentity.recording(leftNative,rightNative,
+                  artists: [first,second], assessment: .init(.verified(recordingID),witness: witness), now: now)
+        else { fatalError("Invalid synthetic alias fixture") }
+        func make(_ candidate: DeezerRecordingEvidence, missingArtist: Bool = false,
+                  wrongArtist: Bool = false, wrongPair: Bool = false,
+                  staleKey: String? = nil) -> CatalogRecordingAliasVerifier {
+            .init(exact: { code in await trace.record("exact:\(code)"); return candidate },
+                  artist: { id, track in
+                      await trace.record("artist:\(id):\(track ?? 0)")
+                      if id == 1 { return first }
+                      return missingArtist ? nil : (wrongArtist ? homonym : second)
+                  }, recording: { a,b,_ in
+                      await trace.record("recording:\(a.trackID):\(b.trackID)")
+                      return wrongPair ? first : pairProof
+                  }, stillCurrent: { proof in proof.fingerprint.key != staleKey })
+        }
+        func unverified(_ result: CatalogRecordingAliasResult) -> Bool {
+            if case .unverified = result { return true }
+            return false
+        }
+        func notApplicable(_ result: CatalogRecordingAliasResult) -> Bool {
+            if case .notApplicable = result { return true }
+            return false
+        }
+        let good = try await make(right).verify(left)
+        let calls = await trace.take()
+        guard case .verified(let alias) = good else { fatalError("M5.4 expected alias") }
+        let idOK = alias.selectedID == "deezer:track:11" && alias.alternate.id == "deezer:track:22"
+        let albumOK = alias.alternate.album?.id == "deezer:album:20"
+        let proofOK = alias.proof.mbid == recordingID
+        check("M5.4 exact verified alias keeps selected and alternate IDs", [idOK,albumOK,proofOK].allSatisfy { $0 })
+        check("M5.4 one exact candidate and scoped primary artist witnesses",
+              calls == ["exact:USSM11915312","artist:1:11","artist:2:22","recording:11:22"])
+        let same = try await make(left).verify(left)
+        let sameCalls = await trace.take()
+        check("M5.4 self result not promoted and no artist requests",
+              notApplicable(same) && sameCalls == ["exact:USSM11915312"])
+        let unknownExplicit = try native(id: 11, album: 10, artist: 1, explicit: nil)
+        let unknown = try await make(right).verify(unknownExplicit)
+        let unknownCalls = await trace.take()
+        check("M5.4 missing native explicitness no network", notApplicable(unknown) && unknownCalls.isEmpty)
+        let tooMany = try native(id: 11, album: 10, artist: 1, extraCredits: 6)
+        let budget = try await make(right).verify(tooMany)
+        let budgetCalls = await trace.take()
+        check("M5.4 bounded artist credits before network", notApplicable(budget) && budgetCalls.isEmpty)
+        let wrongCode = try native(id: 22, album: 20, artist: 2, code: "USSM11915313")
+        let otherCode = try await make(wrongCode).verify(left)
+        let otherCalls = await trace.take()
+        check("M5.4 different literal ISRC refused before artist lookup",
+              unverified(otherCode) && otherCalls == ["exact:USSM11915312"])
+        let clean = try native(id: 22, album: 20, artist: 2, explicit: false)
+        let cleanResult = try await make(clean).verify(left)
+        let cleanCalls = await trace.take()
+        check("M5.4 clean explicit mismatch refused before artist lookup",
+              unverified(cleanResult) && cleanCalls == ["exact:USSM11915312"])
+        let incomplete = try native(id: 22, album: 20, artist: 2, creditRole: "unknown")
+        let incompleteResult = try await make(incomplete).verify(left)
+        let incompleteCalls = await trace.take()
+        check("M5.4 incomplete candidate performer evidence abstains",
+              unverified(incompleteResult) && incompleteCalls == ["exact:USSM11915312"])
+        let missingResult = try await make(right, missingArtist: true).verify(left)
+        let missingCalls = await trace.take()
+        check("M5.4 missing artist proof never reaches recording", unverified(missingResult) && !missingCalls.contains("recording:11:22"))
+        let homonymResult = try await make(right, wrongArtist: true).verify(left)
+        let homonymCalls = await trace.take()
+        check("M5.4 different verified artist does not reach recording", unverified(homonymResult) && !homonymCalls.contains("recording:11:22"))
+        let wrongPairResult = try await make(right, wrongPair: true).verify(left)
+        _ = await trace.take()
+        check("M5.4 foreign proof path never returned", unverified(wrongPairResult))
+        let stale = try await make(right, staleKey: pairProof.fingerprint.key).verify(left)
+        _ = await trace.take()
+        check("M5.4 stale recording proof never displayed", unverified(stale))
+        let staleArtist = try await make(right, staleKey: second.fingerprint.key).verify(left)
+        _ = await trace.take()
+        check("M5.4 stale atomic artist proof never displayed", unverified(staleArtist))
     }
 
 }

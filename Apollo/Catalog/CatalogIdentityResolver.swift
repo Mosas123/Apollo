@@ -85,3 +85,86 @@ extension CatalogIdentityResolver {
               stillCurrent: { proof in try await self.isCurrentProof(proof) })
     }
 }
+
+
+/// Metadata-only verified alternative for an explicit canonical song detail.
+/// Never substitutes the selected track, its album, queue or playback URL.
+struct CatalogVerifiedRecordingAlias: Sendable {
+    let selectedID: String
+    let alternate: CatalogTrack
+    let proof: CatalogVerifiedIdentity
+}
+
+enum CatalogRecordingAliasResult: Sendable {
+    case notApplicable
+    case unverified
+    case verified(CatalogVerifiedRecordingAlias)
+}
+
+/// One exact ISRC candidate, bounded complete artist credits, existing
+/// transactional identity resolver. No title search or best-match fallback.
+struct CatalogRecordingAliasVerifier: Sendable {
+    typealias Native = CatalogRecordingIdentityPolicy.NativeRecording
+    static let maxArtists = 6
+    let exact: @Sendable (String) async throws -> DeezerRecordingEvidence
+    let artist: @Sendable (Int64, Int64?) async throws -> CatalogVerifiedIdentity?
+    let recording: @Sendable (Native, Native, [CatalogVerifiedIdentity]) async throws -> CatalogVerifiedIdentity?
+    let stillCurrent: @Sendable (CatalogVerifiedIdentity) async throws -> Bool
+
+    func verify(_ selected: DeezerRecordingEvidence) async throws -> CatalogRecordingAliasResult {
+        try Task.checkCancellation()
+        guard let left = selected.recordingIdentitySelection,
+              left.artistIDs.count <= Self.maxArtists,
+              case .ready(let code) = CatalogRecordingIdentityPolicy.nativePreparation(left, left)
+        else { return .notApplicable }
+        let alternate = try await exact(code)
+        try Task.checkCancellation()
+        if alternate.catalogueID == selected.catalogueID { return .notApplicable }
+        guard let right = alternate.recordingIdentitySelection,
+              left.trackID != right.trackID,
+              left.artistIDs.count == right.artistIDs.count,
+              case .ready = CatalogRecordingIdentityPolicy.nativePreparation(left, right)
+        else { return .unverified }
+        let ids = Set(left.artistIDs + right.artistIDs).sorted()
+        guard ids.count <= Self.maxArtists else { return .unverified }
+        var artists: [CatalogVerifiedIdentity] = []
+        for id in ids {
+            try Task.checkCancellation()
+            // Only an exact primary recording may seed M1 fallback. Other
+            // contributors must have their own direct verified artist proof.
+            let seed: Int64?
+            if id == left.artistIDs.first { seed = left.trackID }
+            else if id == right.artistIDs.first { seed = right.trackID }
+            else { seed = nil }
+            guard let proof = try await artist(id, seed),
+                  proof.fingerprint.key == "artist:\(id)", proof.valid(at: Date())
+            else { return .unverified }
+            artists.append(proof)
+        }
+        let evidence = artists.compactMap { proof -> CatalogRecordingIdentityPolicy.ArtistEvidence? in
+            guard let id = ids.first(where: { proof.fingerprint.key == "artist:\($0)" }) else { return nil }
+            return .init(nativeArtistID: id, decision: .verified(proof.mbid))
+        }
+        guard case .ready = CatalogRecordingIdentityPolicy.prepare(left, right, artists: evidence),
+              let expected = try CatalogIdentityFingerprint.recording(left, right, artists: artists, now: Date()),
+              let proof = try await recording(left, right, artists),
+              proof.fingerprint == expected, proof.path == .recordingISRC,
+              try await stillCurrent(proof)
+        else { return .unverified }
+        for artistProof in artists {
+            guard try await stillCurrent(artistProof) else { return .unverified }
+        }
+        try Task.checkCancellation()
+        guard try await stillCurrent(proof) else { return .unverified }
+        return .verified(.init(selectedID: selected.catalogueID, alternate: alternate.catalogueTrack, proof: proof))
+    }
+}
+
+extension CatalogIdentityResolver {
+    func recordingAliasVerifier() -> CatalogRecordingAliasVerifier {
+        .init(exact: { code in try await self.scope.nativeExactRecording(isrc: code) },
+              artist: { id, track in try await self.artist(id: id, selectedTrackID: track) },
+              recording: { left, right, artists in try await self.recording(left, right, artists: artists) },
+              stillCurrent: { proof in try await self.isCurrentProof(proof) })
+    }
+}

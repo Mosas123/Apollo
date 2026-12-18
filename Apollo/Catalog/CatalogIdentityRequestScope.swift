@@ -24,6 +24,15 @@ struct CatalogIdentityRequestScope: Sendable {
         try await DeezerRecordingEvidenceLoader(catalogue: catalogue).load(trackID: trackID)
     }
 
+    func nativeExactRecording(isrc: String) async throws -> DeezerRecordingEvidence {
+        try Task.checkCancellation()
+        guard case .track(let detail) = try await catalogue.exact(.isrc(isrc)) else {
+            throw CatalogError.invalidResponse
+        }
+        try Task.checkCancellation()
+        return try DeezerRecordingEvidence(detail: detail, expectedID: detail.id)
+    }
+
     func artistIdentity(artistID: Int64, selectedTrackID: Int64? = nil) async throws
         -> CatalogArtistIdentityPolicy.Decision {
         try await DeezerRecordingEvidenceLoader(catalogue: catalogue).artistIdentity(

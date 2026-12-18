@@ -49,9 +49,13 @@ enum CatalogRecordingIdentityPolicy {
         case stop(Decision)
     }
 
-    /// Evaluate native conflict/unknown before spending a provider request.
-    static func prepare(_ left: NativeRecording, _ right: NativeRecording,
-                        artists: [ArtistEvidence]) -> Preparation {
+    enum NativePreparation: Sendable {
+        case ready(code: String)
+        case stop(Decision)
+    }
+
+    /// Native eligibility before any external artist or recording lookup.
+    static func nativePreparation(_ left: NativeRecording, _ right: NativeRecording) -> NativePreparation {
         guard left.trackID > 0, right.trackID > 0,
               left.albumID > 0, right.albumID > 0,
               !left.artistIDs.isEmpty, !right.artistIDs.isEmpty,
@@ -71,6 +75,17 @@ enum CatalogRecordingIdentityPolicy {
               TextMatch.recordingsMatch(left.title, right.title),
               TextMatch.normalize(left.title) == TextMatch.normalize(right.title),
               abs(ld - rd) <= 3000 else { return .stop(.conflict) }
+        return .ready(code: a)
+    }
+
+    /// Evaluate native conflict/unknown before spending a provider request.
+    static func prepare(_ left: NativeRecording, _ right: NativeRecording,
+                        artists: [ArtistEvidence]) -> Preparation {
+        let a: String
+        switch nativePreparation(left, right) {
+        case .ready(let code): a = code
+        case .stop(let decision): return .stop(decision)
+        }
         // Missing credits cannot be made complete from a joined display name.
         guard let lc = verifiedCredits(left, artists), let rc = verifiedCredits(right, artists) else { return .stop(.unknown) }
         // A missing collaborator is unknown, not a verified subset match.
