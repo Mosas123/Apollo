@@ -125,6 +125,10 @@ private func runNativeSharingChecks() async throws {
     let warmCalls = await fixture.calls()
     check("M4.4 native cache warm hit makes no request", warm.catalogueID == "deezer:track:841897052" && warmCalls.count == 1)
 
+    let scope = CatalogIdentityRequestScope(catalogue: catalogue)
+    let scopedNative = try await scope.nativeRecording(trackID: 841897052)
+    let scopedNativeCalls = await fixture.calls()
+    check("M4.5 scope uses the existing native cache", scopedNative.catalogueID == warm.catalogueID && scopedNativeCalls.count == 1)
     let artist = try await catalogue.detail(.artist, id: 249619382)
     guard case .artist(let artistRow) = artist else { fatalError("Wrong artist result") }
     let artistCalls = await fixture.calls()

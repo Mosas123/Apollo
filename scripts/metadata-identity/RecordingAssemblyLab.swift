@@ -133,6 +133,15 @@ func runRecordingAssemblyChecks() async throws {
     let legacy = await client.cachedExactRecording(isrc:ProtocolFixture.code,title:ProtocolFixture.title,artist:"Display A",durationMS:46000)
     let otherCache = await client.cachedExactRecording(isrc:ProtocolFixture.code,title:ProtocolFixture.title,artist:"Display B",durationMS:46000)
     checkAssembly("legacy cache remains untouched", legacy == cached && otherCache == nil)
+    let scope = CatalogIdentityRequestScope(
+        catalogue: DeezerUnifiedCatalogue { _ in fatalError("Unexpected native request in recording lab") },
+        musicBrainzSession: session)
+    trace.reset("good")
+    let scopedFirst = try await scope.recordingIdentity(left, right, artists: evidence)
+    let scopedWarm = try await scope.recordingIdentity(left, right, artists: evidence)
+    checkAssembly("M4.5 scoped recording request shared", scopedFirst == .verified(recording) && scopedWarm == scopedFirst && trace.read().count == 1)
+    let scopedUnknown = try await scope.recordingIdentity(left, right, artists: [evidence[0], evidence[1]])
+    checkAssembly("M4.5 scope never reuses final recording decision", scopedUnknown == .unknown && trace.read().count == 1)
     try await runEvidenceRequestChecks(session: session)
 }
 

@@ -147,6 +147,17 @@ func runAppleReleaseChecks() async throws {
         } catch AppleCatalogError.http(503) {}
     }
     checkApple("M4 HTTP 503 not retained or automatically retried", trace.read().filter { $0 == "US|827425613499" }.count == 2)
+    let unusedNative = DeezerUnifiedCatalogue { _ in fatalError("Unexpected native request in Apple lab") }
+    let scope = CatalogIdentityRequestScope(catalogue: unusedNative, appleSession: session)
+    trace.reset()
+    let scopedUS = try await scope.appleReleaseEvidence(upc: "886448209393")
+    let scopedWarm = try await scope.appleReleaseEvidence(upc: "886448209393", country: "us")
+    checkApple("M4.5 scoped Apple lookup warm", scopedUS?.collectionID == 1492785997 && scopedWarm?.collectionID == scopedUS?.collectionID && trace.read().count == 1)
+    let scopedGB = try await scope.appleReleaseEvidence(upc: "886448209393", country: "GB")
+    checkApple("M4.5 scoped Apple storefront isolation", scopedGB?.country == "GB" && trace.read().count == 2)
+    let independent = CatalogIdentityRequestScope(catalogue: unusedNative, appleSession: session)
+    _ = try await independent.appleReleaseEvidence(upc: "886448209393")
+    checkApple("M4.5 independent Apple scope cold", trace.read().count == 3)
 }
 
 /// Explicit one-off capture against public iTunes, independent of MusicBrainz.

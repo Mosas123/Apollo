@@ -31,7 +31,7 @@ private final class M2Protocol: URLProtocol, @unchecked Sendable {
         switch url.path {
         case "/ws/2/url":
             guard let resource = query.first(where: { $0.name == "resource" })?.value else { status = 400; break }
-            if inc == "artist-rels", resource == "https://www.deezer.com/album/787248701" {
+            if inc == "artist-rels", ["https://www.deezer.com/album/787248701", "https://www.deezer.com/artist/81764332"].contains(resource) {
                 body = ["resource":resource,"relations":[["target-type":"artist","type":"free streaming","ended":false,"artist":["id":Self.artist]]]]
                 break
             }
@@ -239,4 +239,19 @@ func runReleaseAssemblyChecks() async throws {
     trace.reset("direct")
     let afterInvalid = try await invalidClient.releaseIdentity(native: native, artist: artist, requests: invalidRequests)
     checkM2("M4.3 mismatched ID evidence not retained", afterInvalid == g1 && trace.read().count == 3 && trace.read().contains("/ws/2/release/\(M2Protocol.first)"))
+
+    let unusedNative = DeezerUnifiedCatalogue { _ in fatalError("Unexpected native request in release lab") }
+    let scope = CatalogIdentityRequestScope(catalogue: unusedNative, musicBrainzSession: session)
+    trace.reset("direct")
+    let artistFirst = try await scope.artistIdentity(artistID: native.artistID)
+    let artistWarm = try await scope.artistIdentity(artistID: native.artistID)
+    checkM2("M4.5 scoped artist URL shared", artistFirst == .verified(UUID(uuidString: M2Protocol.artist)!) && artistWarm == artistFirst && trace.read().count == 1)
+    trace.reset("direct")
+    let scopedFirst = try await scope.releaseIdentity(native: native, artist: artist)
+    let scopedWarm = try await scope.releaseIdentity(native: native, artist: artist)
+    checkM2("M4.5 scoped release reuses all exact provider requests", scopedFirst == .verified(group) && scopedWarm == scopedFirst && trace.read().count == 5)
+    trace.reset("direct")
+    let independentScope = CatalogIdentityRequestScope(catalogue: unusedNative, musicBrainzSession: session)
+    let independent = try await independentScope.releaseIdentity(native: native, artist: artist)
+    checkM2("M4.5 independent scope cold", independent == scopedFirst && trace.read().count == 5)
 }

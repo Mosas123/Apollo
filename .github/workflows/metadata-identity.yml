@@ -6,6 +6,7 @@ on:
       - 'Apollo/Catalog/CatalogArtistIdentityPolicy.swift'
       - 'Apollo/Catalog/CatalogReleaseIdentityPolicy.swift'
       - 'Apollo/Catalog/CatalogRecordingIdentityPolicy.swift'
+      - 'Apollo/Catalog/CatalogIdentityRequestScope.swift'
       - 'Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift'
       - 'Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift'
       - 'Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift'
@@ -47,6 +48,7 @@ jobs:
             Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
             Apollo/Catalog/CatalogReleaseIdentityPolicy.swift \
             Apollo/Catalog/CatalogRecordingIdentityPolicy.swift \
+            Apollo/Catalog/CatalogIdentityRequestScope.swift \
             Apollo/Catalog/Apple/AppleCatalogClient.swift \
             Apollo/Catalog/Apple/AppleReleaseIdentity.swift \
             Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift \
