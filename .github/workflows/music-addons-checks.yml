@@ -2,7 +2,7 @@ name: Music Addon Foundation Checks
 
 on:
   push:
-    branches: [fix/validated-carrier-handoff, fix/recent-playback-cache, fix/catalogue-auto-recording]
+    branches: [fix/validated-carrier-handoff, fix/recent-playback-cache, fix/catalogue-auto-recording, fix/catalogue-score]
   pull_request:
     paths:
       - "Apollo/Core/MusicAddons/**"
@@ -34,6 +34,12 @@ jobs:
           python3 scripts/deezer-d2-ui/extract_models.py
           swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerCatalogueUIMapper.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Catalog/Deezer/DeezerCarrierHandoff.swift Apollo/Core/Metadata/MusicRecordingSelectionPolicy.swift ApolloTube/ApolloTube/Streaming/PlaybackResult.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$RUNNER_TEMP/CatalogueUIModelDeclarations.swift" scripts/deezer-d3-routing/CarrierHandoffLab.swift -o "$RUNNER_TEMP/deezer-carrier-handoff"
           "$RUNNER_TEMP/deezer-carrier-handoff"
+      - name: Compare scored matching against 130 existing metadata cases
+        run: |
+          set -euo pipefail
+          lab=scripts/deezer-d3-routing/pm01
+          swiftc -swift-version 6 -warnings-as-errors -O -parse-as-library Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift "$lab/SimpleMatchExperiment.swift" "$lab/SimpleMatchComparisonLab.swift" -o "$RUNNER_TEMP/scored-matching"
+          "$RUNNER_TEMP/scored-matching" "$lab/corpus.json" "$lab/real-corpus.json" "$lab/public-holdout.json"
       - name: Existing addon and new reachability regressions
         run: bash tests/run-playback-event-lab.sh addons
       - name: Verify scoped recovery and source race

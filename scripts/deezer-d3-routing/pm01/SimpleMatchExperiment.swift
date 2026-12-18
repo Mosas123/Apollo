@@ -136,8 +136,8 @@ enum SimpleMatchExperiment {
         // Explicit title guests (e.g. Dracula with JENNIE) are not relaxed.
         if !eligible && positive && tight && normal == .performer &&
             TextMatch.normalize(a.title) == TextMatch.normalize(b.title) &&
-            TextMatch.catalogueCollaborationQuery(title:a.title,artists:a.artists) == nil &&
-            TextMatch.catalogueCollaborationQuery(title:b.title,artists:b.artists) == nil &&
+            TextMatch.catalogueCollaborationQuery(title:a.title,artists:Array(a.artists.prefix(1))) == nil &&
+            TextMatch.catalogueCollaborationQuery(title:b.title,artists:Array(b.artists.prefix(1))) == nil &&
             a.title.range(of: #"[\[\]()]"#, options: .regularExpression) == nil &&
             b.title.range(of: #"[\[\]()]"#, options: .regularExpression) == nil {
             let wanted = Set(a.artists.map(TextMatch.normalize))

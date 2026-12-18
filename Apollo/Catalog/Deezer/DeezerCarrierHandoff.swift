@@ -64,7 +64,8 @@ enum DeezerCarrierHandoff {
                 candidateTitle:TextMatch.decodeProviderEntities(candidate.title),
                 candidateAlbum:candidate.jioMetadata?.album.map(TextMatch.decodeProviderEntities),
                 candidateDuration:candidate.jioMetadata == nil ? candidate.durationSeconds : candidate.jioMetadata?.duration,
-                candidateISRC:candidate.isrc)
+                candidateISRC:candidate.isrc,wantedArtists:selected.artists.map(\.name),
+                candidateArtists:(candidate.jioMetadata?.atomicCredits ?? [candidate.artist]).map(TextMatch.decodeProviderEntities))
         }
         return rows.enumerated().sorted { a, b in
             let x = rank(a.element), y = rank(b.element)
@@ -93,7 +94,8 @@ enum DeezerCarrierHandoff {
         func rank(_ row: SongItem) -> Int {
             TextMatch.cataloguePlaybackRank(wantedTitle:selected.title,wantedAlbum:selected.album,
                 wantedDuration:selected.duration,wantedISRC:selected.isrc,candidateTitle:row.title,
-                candidateAlbum:row.album,candidateDuration:row.duration,candidateISRC:row.isrc)
+                candidateAlbum:row.album,candidateDuration:row.duration,candidateISRC:row.isrc,
+                wantedArtists:selected.artists.map(\.name),candidateArtists:row.artists.map(\.name))
         }
         let ordered = rows.enumerated().filter { matches(selected,$0.element) }.sorted { a,b in
             let atvA = a.element.musicVideoType == "MUSIC_VIDEO_TYPE_ATV"
@@ -161,6 +163,15 @@ enum DeezerCarrierHandoff {
         carrier.isrc = nil
         carrier.isVideo = nil
         carrier.musicVideoType = type
+        // If the actual official carrier omits secondary credits, a unique
+        // recording witness with the exact selected Deezer and carrier IDs
+        // supplies that missing evidence only after the independent checks.
+        if rejection(selected,carrier) == "performer",
+           TextMatch.catalogueCorroboratedCreditOmission(wantedTitle:selected.title,wantedArtists:selected.artists.map(\.name),
+            wantedAlbum:selected.album,wantedDuration:selected.duration,candidateTitle:title,candidateArtists:[author],
+            candidateAlbum:nil,candidateDuration:duration) {
+            carrier.artists = selected.artists
+        }
         return bindYouTube(result,carrier:carrier,selected:selected)
     }
 

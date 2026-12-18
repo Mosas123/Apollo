@@ -1018,7 +1018,8 @@ enum AddonSourceResolver {
         if criteria.canonicalArtists != nil {
             return TextMatch.cataloguePlaybackRank(wantedTitle:criteria.title,wantedAlbum:criteria.album,
                 wantedDuration:criteria.duration,wantedISRC:criteria.isrc,candidateTitle:track.title,
-                candidateAlbum:track.album,candidateDuration:track.durationSeconds,candidateISRC:track.isrc) * 20
+                candidateAlbum:track.album,candidateDuration:track.durationSeconds,candidateISRC:track.isrc,
+                wantedArtists:criteria.canonicalArtists ?? [],candidateArtists:[track.artist ?? ""]) * 20
                 + (preferAtmos && track.isAtmos ? 10 : 0) + (preferHiRes && track.isHiRes ? 8 : 0)
                 - (!preferAtmos && track.isAtmosOnly ? 10 : 0) - (!preferHiRes && track.isHiRes ? 8 : 0)
         }

@@ -643,6 +643,19 @@ extension TextMatch {
                versionMarkers(wantedTitle).isEmpty, recheck(wantedTitle,right) == nil { return nil }
         }
 
+        // A provider can render the same unqualified title with different
+        // word spacing (e.g. a joined word). Score 100 after compacting is
+        // useful only with exact recording code, full credits and tight time.
+        if baseline == .title, abs(w-c) <= 2,
+           wantedTitle.range(of:#"[\[\]()]"#,options:.regularExpression) == nil,
+           candidateTitle.range(of:#"[\[\]()]"#,options:.regularExpression) == nil,
+           versionMarkers(wantedTitle).isEmpty, versionMarkers(candidateTitle).isEmpty,
+           catalogueTitleParts(wantedTitle).guest == nil, catalogueTitleParts(candidateTitle).guest == nil {
+            let left = normalize(wantedTitle).replacingOccurrences(of:" ",with:"")
+            let right = normalize(candidateTitle).replacingOccurrences(of:" ",with:"")
+            if left.count >= 6, left == right, recheck(wantedTitle,wantedTitle) == nil { return nil }
+        }
+
         // A soundtrack attribution can be placed after a feature clause.
         // Only an independently corroborated code allows removing this
         // narrow label; edits, named mixes and other version markers survive.
@@ -720,7 +733,13 @@ extension TextMatch {
             candidateAlbum:timed ? nil : candidateAlbum,candidateDuration:candidateDuration,
             confirmedSameCode:sameCode || witnessedAlias,candidateCreditsAreAtomic:candidateCreditsAreAtomic)
         if requiresTiming && !timed && reason == nil { return "missingEvidence" }
-        if let reason { return reason.rawValue }
+        if let reason {
+            guard reason == .performer, sameCode || witnessedAlias,
+                  catalogueCorroboratedCreditOmission(wantedTitle:wantedTitle,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,
+                    wantedDuration:wantedDuration,candidateTitle:candidateTitle,candidateArtists:candidateArtists,
+                    candidateAlbum:candidateAlbum,candidateDuration:candidateDuration,candidateCreditsAreAtomic:candidateCreditsAreAtomic) else { return reason.rawValue }
+            return nil
+        }
         // A different allocation series can occur across catalogues or
         // editions. It is not proof of equivalence: allow a fallback only
         // with literal normalized title, tight timing and the full strict
@@ -738,22 +757,97 @@ extension TextMatch {
         return nil
     }
 
-    /// Rank independently accepted rows. No quality or transport preference
-    /// belongs here. ISRC breaks ties in independently corroborated identity.
+    /// Monochrome-inspired score for ordering metadata candidates, not a
+    /// substitute for recording, version, explicit, media or URL checks.
+    struct CataloguePlaybackScore: Sendable {
+        let title: Int
+        let artists: Int
+        let album: Int
+        var total: Int { title * 50 / 100 + artists * 40 / 100 + album * 10 / 100 }
+    }
+
+    private static func catalogueSimilarity(_ left: String, _ right: String) -> Int {
+        let a = normalize(left), b = normalize(right)
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        if a == b { return 100 }
+        let compactA = a.replacingOccurrences(of:" ",with:"")
+        let compactB = b.replacingOccurrences(of:" ",with:"")
+        if compactA == compactB { return 100 }
+        if compactA.contains(compactB) || compactB.contains(compactA) { return 85 }
+        let x = Set(a.split(separator:" ")), y = Set(b.split(separator:" "))
+        return x.intersection(y).count * 100 / max(x.count,y.count)
+    }
+
+    static func cataloguePlaybackScore(wantedTitle: String, wantedArtists: [String], wantedAlbum: String?,
+        candidateTitle: String, candidateArtists: [String], candidateAlbum: String?) -> CataloguePlaybackScore {
+        let wanted = catalogueTitleParts(wantedTitle), candidate = catalogueTitleParts(candidateTitle)
+        var expected = Set(wantedArtists.map(catalogueCreditKey).filter { !$0.isEmpty })
+        if let guest = wanted.guest, catalogueObservedCredits([guest],expected:expected) == nil {
+            expected.insert(catalogueCreditKey(guest))
+        }
+        // Exact credit coverage, not best single-artist similarity: preserves
+        // atomic bands and penalizes omissions instead of treating them as full.
+        var observed = Set<String>()
+        for row in candidateArtists + [candidate.guest].compactMap({$0}) {
+            if let keys = catalogueObservedCredits([row],expected:expected) { observed.formUnion(keys) }
+            else { observed.insert(catalogueCreditKey(row)) }
+        }
+        observed.remove("")
+        let coverage = expected.isEmpty ? 0 : expected.intersection(observed).count * 100 / max(expected.count,observed.count)
+        return .init(title:catalogueSimilarity(wanted.base,candidate.base),artists:coverage,
+                     album:catalogueSimilarity(wantedAlbum ?? "",candidateAlbum ?? ""))
+    }
+
+    /// A missing credit may be a catalogue omission. Never allow an added
+    /// performer, guessed guest/alias, version mismatch, or primary omission.
+    /// Callers must first establish a positive recording identifier (exact
+    /// raw ISRC, verified alias, or exact official carrier relationship).
+    static func catalogueCorroboratedCreditOmission(wantedTitle: String, wantedArtists: [String], wantedAlbum: String?, wantedDuration: Int?,
+        candidateTitle: String, candidateArtists: [String], candidateAlbum: String?, candidateDuration: Int?,
+        candidateCreditsAreAtomic: Bool = false) -> Bool {
+        let wanted = catalogueTitleParts(wantedTitle), candidate = catalogueTitleParts(candidateTitle)
+        guard wanted.guest == nil, candidate.guest == nil,
+              wanted.base.range(of:#"[\[\]()]"#,options:.regularExpression) == nil,
+              candidate.base.range(of:#"[\[\]()]"#,options:.regularExpression) == nil,
+              versionMarkers(wanted.base).isEmpty, versionMarkers(candidate.base).isEmpty,
+              normalize(wanted.base) == normalize(candidate.base),
+              !normalize(wanted.base).isEmpty,
+              let w = wantedDuration, let c = candidateDuration,
+              (1...86400).contains(w), (1...86400).contains(c), abs(w-c) <= 2,
+              let primary = wantedArtists.first.map(catalogueCreditKey), !primary.isEmpty else { return false }
+        let expected = Set(wantedArtists.map(catalogueCreditKey))
+        let observedCredits: Set<String>?
+        if candidateCreditsAreAtomic {
+            let keys = Set(candidateArtists.map(catalogueCreditKey))
+            observedCredits = !keys.contains("") && keys.isSubset(of:expected) ? keys : nil
+        } else {
+            observedCredits = catalogueObservedCredits(candidateArtists,expected:expected)
+        }
+        guard !expected.contains(""), expected.count > 1,
+              let observed = observedCredits,
+              observed.contains(primary), observed.isStrictSubset(of:expected) else { return false }
+        let score = cataloguePlaybackScore(wantedTitle:wantedTitle,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,
+            candidateTitle:candidateTitle,candidateArtists:candidateArtists,candidateAlbum:candidateAlbum)
+        return score.title == 100 && score.total >= 55
+    }
+
+    /// Preserve exact-title and timing precedence, then recording code and
+    /// the weighted similarity score within the same identity tier.
     static func cataloguePlaybackRank(
         wantedTitle: String, wantedAlbum: String?, wantedDuration: Int?, wantedISRC: String?,
-        candidateTitle: String, candidateAlbum: String?, candidateDuration: Int?, candidateISRC: String?
+        candidateTitle: String, candidateAlbum: String?, candidateDuration: Int?, candidateISRC: String?,
+        wantedArtists: [String] = [], candidateArtists: [String] = []
     ) -> Int {
-        var rank = 0
-        let title = normalize(wantedTitle)
-        if !title.isEmpty && title == normalize(candidateTitle) { rank += 60 }
+        let score = cataloguePlaybackScore(wantedTitle:wantedTitle,wantedArtists:wantedArtists,wantedAlbum:wantedAlbum,
+            candidateTitle:candidateTitle,candidateArtists:candidateArtists,candidateAlbum:candidateAlbum)
+        var timing = 0
         if let w = wantedDuration, let c = candidateDuration, (1...86400).contains(w), (1...86400).contains(c) {
             let difference = abs(w-c)
-            if difference <= 2 { rank += 25 } else if difference <= 6 { rank += 15 } else if difference <= 20 { rank += 5 }
+            if difference <= 2 { timing = 3 } else if difference <= 6 { timing = 2 } else if difference <= 20 { timing = 1 }
         }
-        let album = normalize(wantedAlbum ?? "")
-        let releaseHint = !album.isEmpty && album == normalize(candidateAlbum ?? "") ? 1 : 0
-        return rank * 10 + cataloguePlaybackCodeRank(wanted:wantedISRC,candidate:candidateISRC) * 2 + releaseHint
+        let exact = normalize(catalogueTitleParts(wantedTitle).base) == normalize(catalogueTitleParts(candidateTitle).base) && score.title == 100
+        let code = cataloguePlaybackCodeRank(wanted:wantedISRC,candidate:candidateISRC)
+        return (exact ? 100_000 : 0) + timing * 10_000 + (code + 1) * 1_000 + score.total
     }
 
     /// A carrier (a YouTube upload, say) may only stand in for a catalogue

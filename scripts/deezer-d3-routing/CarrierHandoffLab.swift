@@ -131,6 +131,60 @@ import Foundation
         check("relationship ID accepts only exact music URL",
             CatalogueRecordingWitness.youtubeMusicID("https://music.youtube.com/watch?v=vUw0fWWWP1Y") == "vUw0fWWWP1Y" &&
             CatalogueRecordingWitness.youtubeMusicID("https://example.invalid/watch?v=vUw0fWWWP1Y") == nil)
+        // Recording-specific fixture derived from public MusicBrainz rows.
+        // No live provider stream is requested; score vs album must stay distinct.
+        let justiceArtists = ["Justice","Tame Impala","King Gizzard & The Lizard Wizard","SZA"]
+        var flower = song("deezer:track:4343840832",title:"Flower In A Hurricane",artist:"Justice",duration:221)
+        flower.artists = justiceArtists.map { YTArtist(name:$0,id:nil) }
+        flower.isrc = "USAT22606566"
+        flower.album = "Flower In A Hurricane"
+        var full = song("vUw0fWWWP1Y",title:"Flower In A Hurricane (feat. Tame Impala, King Gizzard & The Lizard Wizard & SZA)",artist:"Justice",duration:221)
+        full.isrc = nil
+        full.album = nil
+        var sparse = full
+        sparse.title = flower.title
+        sparse.isrc = flower.isrc
+        var missing = sparse; missing.isrc = nil
+        var wrongGuest = full; wrongGuest.title = "Flower In A Hurricane (feat. Other)"
+        var scoreVersion = full; scoreVersion.videoId = "JWxoRY7AFSw"; scoreVersion.isrc = "FR6P12602660"; scoreVersion.duration = 225
+        var cover = sparse; cover.artists = [YTArtist(name:"Other",id:nil)]
+        var liveFlower = sparse; liveFlower.title += " (Live)"
+        var delayed = sparse; delayed.duration = 225
+        check("Flower real-shaped full collaboration accepted and no-code missing credits rejected",
+            DeezerCarrierHandoff.matches(flower,full) && !DeezerCarrierHandoff.matches(flower,missing))
+        check("Flower verified code recovers omitted guests but never wrong guest, score, cover, live or duration",
+            DeezerCarrierHandoff.matches(flower,sparse) &&
+            [wrongGuest,scoreVersion,cover,liveFlower,delayed].allSatisfy { !DeezerCarrierHandoff.matches(flower,$0) })
+        let fullScore = TextMatch.cataloguePlaybackScore(wantedTitle:flower.title,wantedArtists:justiceArtists,wantedAlbum:flower.album,
+            candidateTitle:full.title,candidateArtists:full.artists.map(\.name),candidateAlbum:nil)
+        let sparseScore = TextMatch.cataloguePlaybackScore(wantedTitle:flower.title,wantedArtists:justiceArtists,wantedAlbum:flower.album,
+            candidateTitle:sparse.title,candidateArtists:sparse.artists.map(\.name),candidateAlbum:nil)
+        check("50/40/10 score rewards complete atomic credit evidence",
+            fullScore.title == 100 && fullScore.artists == 100 && fullScore.total == 90 &&
+            sparseScore.artists == 25 && sparseScore.total == 60)
+        let flowerWitness = CatalogueRecordingWitness(recordingID:UUID(uuidString:"05d6442f-6b0f-4df6-9a42-7805f6e7bc8c")!,
+            selectedTitle:flower.title,selectedArtists:justiceArtists,selectedDuration:221,selectedISRC:"USAT22606566",
+            recordingTitle:flower.title,recordingArtists:justiceArtists,recordingDurationMS:221000,
+            rawISRCs:["USAT22606566","USAT22606646"],youtubeIDs:["vUw0fWWWP1Y"],exactDeezerRelation:true)!
+        func flowerAudio(id:String = "vUw0fWWWP1Y", author:String = "Justice", title:String = "Flower In A Hurricane",
+            duration:Int = 221, type:String = "MUSIC_VIDEO_TYPE_ATV") -> PlaybackResult {
+            PlaybackResult(streamUrl:"https://example.invalid/audio",itag:251,mimeType:"audio/webm",bitrate:160000,
+                audioQuality:"high",videoId:id,title:title,author:author,duration:duration,expiresInSeconds:3600,
+                clientName:"fixture",musicVideoType:type,hasVideoContent:false,muxedStreamUrl:nil,loudnessDb:nil)
+        }
+        check("Flower exact recording relationship rescues primary-only official response",
+            DeezerCarrierHandoff.bindWitnessYouTube(flowerAudio(),selected:flower,witness:flowerWitness)?.videoId == flower.videoId)
+        check("Flower relationship cannot authorize score, wrong primary, live, wrong time or music video",
+            [flowerAudio(id:"JWxoRY7AFSw"),flowerAudio(author:"Other"),flowerAudio(title:"Flower In A Hurricane (Live)"),
+             flowerAudio(duration:225),flowerAudio(type:"MUSIC_VIDEO_TYPE_OMV")].allSatisfy {
+                DeezerCarrierHandoff.bindWitnessYouTube($0,selected:flower,witness:flowerWitness) == nil
+            })
+        func spacing(_ code:String?) -> String? {
+            TextMatch.cataloguePlaybackRejection(wantedTitle:"Some Thing",wantedArtists:["Artist"],wantedAlbum:nil,
+                wantedDuration:200,wantedISRC:"USAAA2600001",candidateTitle:"Something",candidateArtists:["Artist"],
+                candidateAlbum:nil,candidateDuration:200,candidateISRC:code)
+        }
+        check("compacted title only with exact code and independent artist and timing",spacing("USAAA2600001") == nil && spacing(nil) != nil)
         let original = result(a.videoId)
         let bound = DeezerCarrierHandoff.bindYouTube(original,carrier:a,selected:selected)
         check("original audio URL and canonical queue ID preserved",

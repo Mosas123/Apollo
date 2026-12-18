@@ -48,7 +48,7 @@ struct SimpleMatchComparisonLab {
                 candidateISRC:row.isrc,requiresTiming:provider == "jio") == nil else { return nil }
             return Double(TextMatch.cataloguePlaybackRank(wantedTitle:wanted.title,wantedAlbum:wanted.album,
                 wantedDuration:wanted.duration,wantedISRC:wanted.isrc,candidateTitle:row.title,
-                candidateAlbum:row.album,candidateDuration:row.duration,candidateISRC:row.isrc))
+                candidateAlbum:row.album,candidateDuration:row.duration,candidateISRC:row.isrc,wantedArtists:wanted.artists,candidateArtists:row.artists))
         case "STRICT_FIRST":
             if SimpleMatchExperiment.baseline(wanted,row,provider:provider) != nil { return 4 }
             guard let a = wanted.duration, let b = row.duration,
@@ -149,7 +149,8 @@ struct SimpleMatchComparisonLab {
             }, "guard regression \(id)")
         }
         guard let h10 = hold.first(where:{$0.id == "H10"}), let h13 = hold.first(where:{$0.id == "H13"}) else { fatalError("missing holdout") }
-        precondition(SimpleMatchExperiment.guarded(h10.source,h10.candidate) != nil, "corroborated missing guest")
+        precondition(SimpleMatchExperiment.guarded(h10.source,h10.candidate) != nil, "corroborated missing guest in reference experiment")
+        precondition(value("CENTRAL_PLAYBACK",h10.source,h10.candidate,"addon") != nil, "corroborated missing guest in production")
         precondition(SimpleMatchExperiment.guarded(h13.source,h13.candidate) == nil, "conflicting ISRC")
         // Same recording in a different release with no ISRC. Explicit
         // collaboration and known contradictory ISRC still fail closed.
