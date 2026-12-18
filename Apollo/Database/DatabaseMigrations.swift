@@ -380,4 +380,21 @@ enum DatabaseMigrations {
         for sql in statements { try db.execute(sql:sql) }
     }
 
+    // Additive derived metadata cache; no migration of historical aliases.
+    static let v15: @Sendable (Database) throws -> Void = logged("v15") { db in
+        try db.execute(sql: """
+            CREATE TABLE catalog_verified_identity (
+                scope_key TEXT PRIMARY KEY NOT NULL,
+                fingerprint BLOB NOT NULL,
+                policy_version INTEGER NOT NULL,
+                mbid TEXT NOT NULL,
+                proof_path TEXT NOT NULL,
+                provider_ids BLOB NOT NULL,
+                observed_at DOUBLE NOT NULL,
+                expires_at DOUBLE NOT NULL,
+                revision TEXT NOT NULL
+            )
+            """)
+        try db.execute(sql: "CREATE INDEX idx_catalog_verified_expiry ON catalog_verified_identity(expires_at)")
+    }
 }

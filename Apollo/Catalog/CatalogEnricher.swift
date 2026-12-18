@@ -65,8 +65,8 @@ struct CatalogEnricher: Sendable {
     private let apple = AppleCatalogClient()
     private let musicBrainz = MusicBrainzClient()
 
-    func enrich(_ track: CatalogTrack) async -> CatalogEnrichment {
-        if track.source == .deezer { return await enrichDeezer(track) }
+    func enrich(_ track: CatalogTrack, includeDeezerRecording: Bool = true) async -> CatalogEnrichment {
+        if track.source == .deezer { return await enrichDeezer(track, includeRecording: includeDeezerRecording) }
         var enrichment = CatalogEnrichment()
         let artist = track.artists.first?.name ?? ""
 
@@ -109,11 +109,11 @@ struct CatalogEnricher: Sendable {
 
     /// Selected Deezer detail only: keep canonical fields and recording ID.
     /// No fuzzy identity promotion or guessing an ISRC from another edition.
-    private func enrichDeezer(_ track: CatalogTrack) async -> CatalogEnrichment {
+    private func enrichDeezer(_ track: CatalogTrack, includeRecording: Bool) async -> CatalogEnrichment {
         guard let artist = track.artists.first?.name, !artist.isEmpty,
               track.durationMS > 0 else { return .init() }
         async let appleRows = try? apple.search(term:"\(track.title) \(artist)",entity:.song,limit:5)
-        async let recording = deezerRecording(track,artist:artist)
+        async let recording = deezerRecording(track,artist:artist,enabled:includeRecording)
         let rows = await appleRows ?? []
         let matches = rows.filter { row in
             guard let name = row.artistName, let duration = row.durationMS,
@@ -136,8 +136,8 @@ struct CatalogEnricher: Sendable {
         return result
     }
 
-    private func deezerRecording(_ track: CatalogTrack, artist: String) async -> MusicBrainzRecording? {
-        guard let code = track.isrc else { return nil }
+    private func deezerRecording(_ track: CatalogTrack, artist: String, enabled: Bool) async -> MusicBrainzRecording? {
+        guard enabled, let code = track.isrc else { return nil }
         return try? await musicBrainz.recording(isrc:code,title:track.title,artist:artist,durationMS:track.durationMS)
     }
 

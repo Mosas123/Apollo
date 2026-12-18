@@ -10,12 +10,154 @@ struct MusicBrainzRecording: Identifiable, Hashable, Sendable {
     let score: Int
     // Preserve the provider's individual artist credits; never split a joined display name.
     var creditedPerformers: [String] = []
+    // Keep the atomic MusicBrainz IDs; nil if any credit did not carry a valid ID.
+    var creditedArtistIDs: [UUID]? = nil
+}
+
+/// Strict raw lookup evidence, separate from legacy title/artist-ranked recordings.
+/// The query ISRC is never inserted into the returned code list.
+struct MusicBrainzIdentityRecording: Sendable {
+    let id: UUID
+    let title: String
+    let artistIDs: [UUID]
+    let isrcs: [String]
+    let durationMS: Int?
 }
 
 enum MusicBrainzError: Error, Sendable {
     case invalidResponse
     case http(Int)
 }
+
+/// Request reuse for complete provider evidence, not verified cross-provider aliases.
+enum CatalogEvidenceCapacityError: Error, Sendable { case busy }
+
+actor CatalogEvidenceRequests<Key: Hashable & Sendable, Value: Sendable> {
+    private struct Entry {
+        let value: Value
+        let expiry: ContinuousClock.Instant
+    }
+    private struct Flight {
+        let token: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<Value?, Error>]
+    }
+    private let capacity: Int
+    private let maxInFlight: Int
+    private let maxWaiters: Int
+    private let ttl: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let retain: @Sendable (Value) -> Bool
+    private var entries: [Key: Entry] = [:]
+    private var order: [Key] = []
+    private var flights: [Key: Flight] = [:]
+
+    init(capacity: Int = 128, maxInFlight: Int = 4, maxWaiters: Int = 16,
+         ttl: Duration = .seconds(600),
+         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock().now },
+         retain: @escaping @Sendable (Value) -> Bool = { _ in true }) {
+        precondition(capacity > 0 && maxInFlight > 0 && maxWaiters > 0 && ttl > .zero)
+        self.capacity = capacity
+        self.maxInFlight = maxInFlight
+        self.maxWaiters = maxWaiters
+        self.ttl = ttl
+        self.now = now
+        self.retain = retain
+    }
+
+    func value(for key: Key, load: @escaping @Sendable () async throws -> Value?) async throws -> Value? {
+        try Task.checkCancellation()
+        if let entry = entries[key], entry.expiry > now() {
+            touch(key)
+            return entry.value
+        }
+        entries.removeValue(forKey: key)
+        order.removeAll { $0 == key }
+
+        let waiter = UUID()
+        let value: Value? = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if var flight = flights[key] {
+                    // A canceled operation still draining owns the key until it exits.
+                    guard !flight.waiters.isEmpty, flight.waiters.count < maxWaiters else {
+                        continuation.resume(throwing: CatalogEvidenceCapacityError.busy)
+                        return
+                    }
+                    flight.waiters[waiter] = continuation
+                    flights[key] = flight
+                    return
+                }
+                guard flights.count < maxInFlight else {
+                    continuation.resume(throwing: CatalogEvidenceCapacityError.busy)
+                    return
+                }
+                let token = UUID()
+                let task = Task {
+                    do {
+                        let result = try await load()
+                        try Task.checkCancellation()
+                        finish(key, token: token, result: .success(result))
+                    } catch {
+                        finish(key, token: token, result: .failure(error))
+                    }
+                }
+                flights[key] = Flight(token: token, task: task, waiters: [waiter: continuation])
+            }
+        } onCancel: {
+            Task { await self.cancel(key, waiter: waiter) }
+        }
+        try Task.checkCancellation()
+        return value
+    }
+
+    private func touch(_ key: Key) {
+        order.removeAll { $0 == key }
+        order.append(key)
+    }
+
+    private func finish(_ key: Key, token: UUID, result: Result<Value?, Error>) {
+        guard let flight = flights[key], flight.token == token else { return }
+        flights.removeValue(forKey: key)
+        // Partial but usable evidence may be shared in flight without being retained.
+        // Nil includes ambiguity and absence; do not cache it or any failure.
+        if !flight.waiters.isEmpty, case .success(let value?) = result, retain(value) {
+            entries[key] = Entry(value: value, expiry: now().advanced(by: ttl))
+            touch(key)
+            while order.count > capacity { entries.removeValue(forKey: order.removeFirst()) }
+        }
+        for continuation in flight.waiters.values { continuation.resume(with: result) }
+    }
+
+    private func cancel(_ key: Key, waiter: UUID) {
+        guard var flight = flights[key], let continuation = flight.waiters.removeValue(forKey: waiter) else { return }
+        if flight.waiters.isEmpty { flight.task.cancel() }
+        flights[key] = flight
+        continuation.resume(throwing: CancellationError())
+    }
+
+    // Internal diagnostics for deterministic concurrency regression tests.
+    func pendingWaiters(for key: Key) -> Int { flights[key]?.waiters.count ?? 0 }
+    func hasFlight(for key: Key) -> Bool { flights[key] != nil }
+}
+
+struct MusicBrainzRecordingEvidenceKey: Hashable, Sendable {
+    let canonicalISRC: String
+}
+
+typealias MusicBrainzRecordingEvidenceRequests =
+    CatalogEvidenceRequests<MusicBrainzRecordingEvidenceKey, MusicBrainzIdentityRecording>
+
+struct MusicBrainzURLRelationKey: Hashable, Sendable {
+    enum Target: String, Hashable, Sendable { case artist, release }
+    let resource: String
+    let target: Target
+}
+
+typealias MusicBrainzURLRelationRequests = CatalogEvidenceRequests<MusicBrainzURLRelationKey, Set<UUID>>
 
 actor MusicBrainzTagCache {
     static let shared = MusicBrainzTagCache()
@@ -103,10 +245,18 @@ actor MusicBrainzGate {
 
 struct MusicBrainzClient: @unchecked Sendable {
     private let session: URLSession
-    private let userAgent = "Apollo/0.14.0 (com.cl0udly.Apollo)"
+    private let userAgent = "Apollo/0.14.0 (https://github.com/Mosas123/Apollo)"
 
-    init(session: URLSession = .shared) {
+    private let recordingEvidenceRequests: MusicBrainzRecordingEvidenceRequests?
+    private let urlRelationRequests: MusicBrainzURLRelationRequests?
+
+    // Explicitly scoped injection for the identity laboratory; existing callers unchanged.
+    init(session: URLSession = .shared,
+         recordingEvidenceRequests: MusicBrainzRecordingEvidenceRequests? = nil,
+         urlRelationRequests: MusicBrainzURLRelationRequests? = nil) {
         self.session = session
+        self.recordingEvidenceRequests = recordingEvidenceRequests
+        self.urlRelationRequests = urlRelationRequests
     }
 
     func lookup(
@@ -202,7 +352,8 @@ struct MusicBrainzClient: @unchecked Sendable {
         if candidates.count == 1, let row = candidates.first {
             result = .init(id:row.id,title:row.title,artistCredit:row.artistCredit.map(\.name).joined(separator:", "),
                            lengthMS:row.length,isrcs:[code],releaseDate:nil,score:row.score ?? 0,
-                           creditedPerformers:row.artistCredit.map(\.name))
+                           creditedPerformers:row.artistCredit.map(\.name),
+                           creditedArtistIDs:Self.creditIDs(row.artistCredit))
         } else { result = nil }
         try Task.checkCancellation()
         await MusicBrainzCache.shared.store(result,for:key)
@@ -425,7 +576,8 @@ struct MusicBrainzClient: @unchecked Sendable {
                 isrcs: candidate.isrcs ?? [],
                 releaseDate: candidate.releases?.first?.date,
                 score: candidate.score ?? 0,
-                creditedPerformers: candidate.artistCredit.map(\.name)
+                creditedPerformers: candidate.artistCredit.map(\.name),
+                creditedArtistIDs: Self.creditIDs(candidate.artistCredit)
             )
         }
         return nil
@@ -465,6 +617,14 @@ struct MusicBrainzClient: @unchecked Sendable {
         }
     }
 
+    private static func creditIDs(_ credits: [Response.Recording.ArtistCredit]) -> [UUID]? {
+        let ids = credits.compactMap { credit -> UUID? in
+            guard let id = credit.artist?.id else { return nil }
+            return UUID(uuidString: id)
+        }
+        return !ids.isEmpty && ids.count == credits.count ? ids : nil
+    }
+
     private struct Response: Decodable {
         let recordings: [Recording]
 
@@ -484,10 +644,251 @@ struct MusicBrainzClient: @unchecked Sendable {
 
             struct ArtistCredit: Decodable {
                 let name: String
+                let artist: Artist?
+                struct Artist: Decodable { let id: String? }
             }
 
             struct Release: Decodable {
                 let date: String?
+            }
+        }
+    }
+}
+
+extension MusicBrainzClient {
+    private typealias Identity = CatalogArtistIdentityPolicy
+
+    /// Exact reverse URL lookup, then (only if no direct relationship) one
+    /// independently linked release and a unique ISRC. No artist name search,
+    /// no cache write or fan-out, at most five MusicBrainz requests.
+    /// Failure is surfaced to the caller rather than cached as absence.
+    func artistIdentity(deezerArtistID: Int64,
+                        nativeRecording: CatalogArtistIdentityPolicy.NativeRecording? = nil) async throws
+        -> CatalogArtistIdentityPolicy.Decision {
+        try await artistAssessment(deezerArtistID: deezerArtistID, nativeRecording: nativeRecording).decision
+    }
+
+    func artistAssessment(deezerArtistID: Int64,
+                          nativeRecording: CatalogArtistIdentityPolicy.NativeRecording? = nil) async throws
+        -> CatalogArtistIdentityPolicy.Assessment {
+        try Task.checkCancellation()
+        guard deezerArtistID > 0 else { return .init(.unknown) }
+        let artistURL = URL(string: "https://www.deezer.com/artist/\(deezerArtistID)")!
+        let artistLinks = try await identityURL(artistURL, target: "artist")
+        #if METADATA_IDENTITY_LIVE_PACING
+        print("M1_PACE_ARTIST_LINKS native=\(deezerArtistID) count=\(artistLinks.count)")
+        #endif
+        if !artistLinks.isEmpty {
+            let relations = artistLinks.map { Identity.ArtistRelation(musicBrainzID: $0, deezerURL: artistURL) }
+            return .init(Identity.identify(deezerArtistID: deezerArtistID,
+                relations: relations, recordings: [], complete: true), relations: relations)
+        }
+
+        guard let native = nativeRecording, native.artistID == deezerArtistID,
+              native.albumID > 0, native.durationMS > 0, !native.title.isEmpty else { return .init(.unknown) }
+        let code = native.isrc.uppercased()
+        guard code.range(of: #"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#, options: .regularExpression) != nil
+        else { return .init(.unknown) }
+        let albumURL = URL(string: "https://www.deezer.com/album/\(native.albumID)")!
+        let releaseLinks = try await identityURL(albumURL, target: "release")
+        #if METADATA_IDENTITY_LIVE_PACING
+        print("M1_PACE_RELEASE_LINKS native=\(native.albumID) count=\(releaseLinks.count) ids=\(releaseLinks.map { $0.uuidString }.sorted())")
+        #endif
+        // One Deezer URL may link two MusicBrainz release entries. Neither is
+        // selected as the canonical edition. For artist identity, require every
+        // linked release to independently support the same exact recording witness.
+        guard (1...2).contains(releaseLinks.count) else { return .init(.unknown) }
+        // Reuse the same exact, unfiltered singleton transport as M3.
+        let row: MusicBrainzIdentityRecording?
+        if recordingEvidenceRequests != nil {
+            row = try await exactIdentityRecording(isrc: code)
+        } else if let raw = try await identityRecordingRow(code: code),
+                  let id = UUID(uuidString: raw.id), let credits = Self.creditIDs(raw.artistCredit),
+                  let codes = raw.isrcs, let duration = raw.length {
+            // Preserve the legacy non-scoped M1 interpretation; only the scoped
+            // owner uses the stricter shared M3 raw recording evidence.
+            row = .init(id: id, title: raw.title, artistIDs: credits, isrcs: codes, durationMS: duration)
+        } else { row = nil }
+        guard let row, row.artistIDs.count == 1,
+              let duration = row.durationMS, duration > 0,
+              row.isrcs.contains(where: { $0.uppercased() == code })
+        else { return .init(.unknown) }
+        let recordingID = row.id, recordingArtists = row.artistIDs, isrcs = row.isrcs
+        var witnesses: [Identity.RecordingWitness] = []
+
+        // Stable order makes requests and regression traces deterministic.
+        for releaseID in releaseLinks.sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard let rawRelease = try await identityRequest("release/\(releaseID.uuidString.lowercased())",
+                    items: [.init(name: "inc", value: "recordings+artist-credits")]) else { return .init(.unknown) }
+            let release = try JSONDecoder().decode(IdentityRelease.self, from: rawRelease)
+            guard release.id == releaseID,
+                  let releaseArtists = Self.creditIDs(release.artistCredit) else { throw MusicBrainzError.invalidResponse }
+            let witness = Identity.RecordingWitness(
+                deezerAlbumID: native.albumID, deezerArtistIDs: [native.artistID],
+                deezerISRC: code, deezerTitle: native.title, deezerDurationMS: native.durationMS,
+                musicBrainzReleaseDeezerURL: albumURL, musicBrainzReleaseArtistIDs: releaseArtists,
+                musicBrainzReleaseRecordingIDs: release.media.flatMap { $0.tracks.map(\.recording.id) },
+                musicBrainzRecordingArtistIDs: recordingArtists, musicBrainzRecordingID: recordingID,
+                musicBrainzISRCs: isrcs, musicBrainzRecordingTitle: row.title,
+                musicBrainzDurationMS: duration, uniqueRecording: true)
+            guard Identity.identify(deezerArtistID: deezerArtistID, relations: [],
+                                    recordings: [witness], complete: true) == .verified(recordingArtists[0])
+            else { return .init(.unknown) }
+            witnesses.append(witness)
+        }
+        try Task.checkCancellation()
+        return .init(.verified(recordingArtists[0]), native: native, recordings: witnesses,
+                     releaseIDs: releaseLinks.sorted { $0.uuidString < $1.uuidString })
+    }
+
+    /// No filtering into a singleton; this lookup returns a list, not a ranked search.
+    private func identityRecordingRow(code: String) async throws -> Response.Recording? {
+        guard let data = try await identityRequest("isrc/\(code)",
+            items: [.init(name: "inc", value: "artist-credits+isrcs")]) else { return nil }
+        let payload = try JSONDecoder().decode(IdentityRecordingResponse.self, from: data)
+        #if METADATA_IDENTITY_LIVE_PACING
+        print("M1_PACE_ISRC_ROWS code=\(code) count=\(payload.recordings.count)")
+        #endif
+        guard payload.offset.map({ $0 == 0 }) ?? true,
+              payload.count.map({ $0 == payload.recordings.count }) ?? true,
+              payload.recordingCount.map({ $0 == payload.recordings.count }) ?? true,
+              payload.recordings.count == 1 else { return nil }
+        return payload.recordings.first
+    }
+
+    /// Scoped evidence for metadata identity only. No title search, retry,
+    /// legacy cache read/write, or inferred ISRC/credit. One network request.
+    func exactIdentityRecording(isrc: String) async throws -> MusicBrainzIdentityRecording? {
+        try Task.checkCancellation()
+        guard let code = TextMatch.cataloguePlaybackISRC(isrc) else { return nil }
+        if let requests = recordingEvidenceRequests {
+            return try await requests.value(for: .init(canonicalISRC: code)) {
+                try await self.loadExactIdentityRecording(code: code)
+            }
+        }
+        return try await loadExactIdentityRecording(code: code)
+    }
+
+    private func loadExactIdentityRecording(code: String) async throws -> MusicBrainzIdentityRecording? {
+        guard let row = try await identityRecordingRow(code: code),
+              let id = UUID(uuidString: row.id),
+              !TextMatch.normalize(row.title).isEmpty,
+              let ids = Self.creditIDs(row.artistCredit), Set(ids).count == ids.count,
+              let codes = row.isrcs,
+              codes.contains(where: { TextMatch.cataloguePlaybackISRC($0) == code }),
+              let duration = row.length, duration > 0 else { return nil }
+        return .init(id: id, title: row.title, artistIDs: ids, isrcs: codes, durationMS: duration)
+    }
+
+    private struct IdentityRecordingResponse: Decodable {
+        let recordings: [Response.Recording]
+        let count: Int?
+        let offset: Int?
+        let recordingCount: Int?
+        enum CodingKeys: String, CodingKey {
+            case recordings, count, offset
+            case recordingCount = "recording-count"
+        }
+    }
+
+    func identityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
+        try Task.checkCancellation()
+        if let requests = urlRelationRequests, let type = MusicBrainzURLRelationKey.Target(rawValue: target) {
+            return try await requests.value(for: .init(resource: resource.absoluteString, target: type)) {
+                let ids = try await self.loadIdentityURL(resource, target: target)
+                // Empty includes 404 and no qualifying relations; never retain it.
+                return ids.isEmpty ? nil : ids
+            } ?? []
+        }
+        return try await loadIdentityURL(resource, target: target)
+    }
+
+    private func loadIdentityURL(_ resource: URL, target: String) async throws -> Set<UUID> {
+        guard let data = try await identityRequest("url", items: [
+            .init(name: "resource", value: resource.absoluteString),
+            .init(name: "inc", value: target + "-rels")
+        ]) else { return [] }
+        let response = try JSONDecoder().decode(IdentityURLResponse.self, from: data)
+        guard response.resource == resource.absoluteString else { throw MusicBrainzError.invalidResponse }
+        var ids = Set<UUID>()
+        for row in response.relations where row.targetType == target && row.ended != true {
+            guard ["free streaming", "streaming"].contains(row.type) else { continue }
+            guard let id = target == "artist" ? row.artist?.id : row.release?.id else {
+                throw MusicBrainzError.invalidResponse
+            }
+            ids.insert(id)
+        }
+        return ids
+    }
+
+    func identityRequest(_ path: String, items: [URLQueryItem]) async throws -> Data? {
+        try Task.checkCancellation()
+        var parts = URLComponents(string: "https://musicbrainz.org/ws/2/" + path)
+        parts?.queryItems = items + [.init(name: "fmt", value: "json")]
+        guard let url = parts?.url else { throw MusicBrainzError.invalidResponse }
+        await MusicBrainzGate.shared.wait()
+        try Task.checkCancellation()
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        #if METADATA_IDENTITY_LIVE_PACING
+        let sentAt = Date()
+        let sentClock = ContinuousClock.now
+        print("M1_PACE_SEND unix=\(sentAt.timeIntervalSince1970) path=\(path)")
+        #endif
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw MusicBrainzError.invalidResponse }
+        #if METADATA_IDENTITY_LIVE_PACING
+        let receivedAt = Date()
+        let elapsed = sentClock.duration(to: ContinuousClock.now)
+        let retryAfter = http.value(forHTTPHeaderField: "Retry-After") ?? "none"
+        print("M1_PACE_RECEIVE unix=\(receivedAt.timeIntervalSince1970) path=\(path) HTTP=\(http.statusCode) elapsed=\(elapsed) Retry-After=\(retryAfter)")
+        // Isolated live diagnostic only. Wait after receiving the whole response,
+        // in addition to the unchanged shared gate. Never retry any refusal.
+        if http.statusCode == 404 || (200..<300).contains(http.statusCode) {
+            let pauseClock = ContinuousClock.now
+            try await Task.sleep(for: .seconds(2))
+            print("M1_PACE_WAIT elapsed=\(pauseClock.duration(to: ContinuousClock.now)) path=\(path)")
+        }
+        #endif
+        if http.statusCode == 404 { return nil }
+        // Partial/no-content success is not a complete identity response.
+        guard http.statusCode == 200 else { throw MusicBrainzError.http(http.statusCode) }
+        return data
+    }
+
+    private struct IdentityURLResponse: Decodable {
+        let resource: String
+        let relations: [Relation]
+        struct Relation: Decodable {
+            let type: String
+            let targetType: String
+            let ended: Bool?
+            let artist: Entity?
+            let release: Entity?
+            enum CodingKeys: String, CodingKey {
+                case type, ended, artist, release
+                case targetType = "target-type"
+            }
+        }
+        struct Entity: Decodable { let id: UUID }
+    }
+
+    private struct IdentityRelease: Decodable {
+        let id: UUID
+        let artistCredit: [Response.Recording.ArtistCredit]
+        let media: [Medium]
+        enum CodingKeys: String, CodingKey {
+            case id, media
+            case artistCredit = "artist-credit"
+        }
+        struct Medium: Decodable {
+            let tracks: [Track]
+            struct Track: Decodable {
+                let recording: Recording
+                struct Recording: Decodable { let id: UUID }
             }
         }
     }

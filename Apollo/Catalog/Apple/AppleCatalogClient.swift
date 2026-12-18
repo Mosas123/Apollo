@@ -19,6 +19,10 @@ struct AppleCatalogItem: Identifiable, Hashable, Sendable {
     let genre: String?
     let releaseDate: String?
     let durationMS: Int?
+    // Retain relationship IDs independently of the legacy display ID.
+    var trackID: Int? = nil
+    var collectionID: Int? = nil
+    var artistID: Int? = nil
 }
 
 enum AppleCatalogError: Error, Sendable {
@@ -58,7 +62,7 @@ actor AppleCatalogCache {
 }
 
 struct AppleCatalogClient: @unchecked Sendable {
-    private let session: URLSession
+    let session: URLSession
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -115,7 +119,10 @@ struct AppleCatalogClient: @unchecked Sendable {
                 artworkURL: Self.upscaledArtwork(result.artworkUrl100),
                 genre: result.primaryGenreName,
                 releaseDate: result.releaseDate,
-                durationMS: result.trackTimeMillis
+                durationMS: result.trackTimeMillis,
+                trackID: result.trackId,
+                collectionID: result.collectionId,
+                artistID: result.artistId
             )
         }
 

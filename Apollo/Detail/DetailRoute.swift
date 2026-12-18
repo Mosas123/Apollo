@@ -59,8 +59,8 @@ struct DetailRouteDestinationView: View {
         switch route {
         case .songDetails(let song):
             if DeezerNavigation.blocksSong(song) {
-                if let deezerDetails, let id = DeezerPlaybackBoundary.trackID(song.videoId),
-                   song.catalogID == song.videoId {
+                if DeezerNavigation.canSelectCanonicalSong(song), let deezerDetails,
+                   let id = DeezerPlaybackBoundary.trackID(song.videoId) {
                     DeezerTrackMetadataView(trackID:id,client:deezerDetails.client)
                 } else { deezerUnavailable }
             } else { SongDetailsView(song: song) }
@@ -299,11 +299,23 @@ struct DeezerLocalPlaylistPicker: View {
 
 /// Lazy metadata hydration only for a selected canonical song. Never calls
 /// audio resolvers or writes provider identities into the legacy merger.
+private struct CatalogRecordingAliasVerifierKey: EnvironmentKey {
+    static let defaultValue: CatalogRecordingAliasVerifier? = nil
+}
+extension EnvironmentValues {
+    var catalogRecordingAliasVerifier: CatalogRecordingAliasVerifier? {
+        get { self[CatalogRecordingAliasVerifierKey.self] }
+        set { self[CatalogRecordingAliasVerifierKey.self] = newValue }
+    }
+}
+
 private struct DeezerTrackMetadataView: View {
     let trackID: Int64
     let client: DeezerUnifiedCatalogue
     @State private var track: CatalogTrack?
     @State private var enrichment: CatalogEnrichment?
+    @State private var verifiedAlias: CatalogVerifiedRecordingAlias?
+    @Environment(\.catalogRecordingAliasVerifier) private var aliasVerifier
     @State private var failed = false
 
     var body: some View {
@@ -318,13 +330,25 @@ private struct DeezerTrackMetadataView: View {
                 }
                 Section("Additional metadata") {
                     if let enrichment {
-                        if let mbid = enrichment.mbid { LabeledContent("MusicBrainz recording",value:mbid) }
+                        if let mbid = enrichment.mbid, verifiedAlias == nil {
+                            LabeledContent("MusicBrainz recording (supplemental)",value:mbid)
+                        }
                         if let genre = enrichment.genre { LabeledContent("iTunes genre",value:genre) }
                         if let date = enrichment.releaseDate { LabeledContent("iTunes release date",value:date) }
-                        if enrichment.mbid == nil && enrichment.genre == nil && enrichment.releaseDate == nil {
+                        if verifiedAlias == nil && enrichment.mbid == nil && enrichment.genre == nil && enrichment.releaseDate == nil {
                             Text("No verified additional metadata").foregroundStyle(.secondary)
                         }
                     } else { ProgressView() }
+                    if let alias = verifiedAlias, alias.selectedID == track.id, alias.proof.valid(at: Date()) {
+                        LabeledContent("Verified MusicBrainz recording",value:alias.proof.mbid.uuidString)
+                        LabeledContent("Equivalent Deezer track",value:alias.alternate.id)
+                        if let album = alias.alternate.album,
+                           DeezerDetailTarget(key: album.id, kind: .album) != nil {
+                            NavigationLink(value: DetailRoute.album(browseId: album.id)) {
+                                LabeledContent("Other edition",value:album.title)
+                            }
+                        }
+                    }
                 }
             } else if failed {
                 ContentUnavailableView("Catalogue unavailable",systemImage:"music.note")
@@ -334,6 +358,7 @@ private struct DeezerTrackMetadataView: View {
         .task(id:trackID) {
             track = nil
             enrichment = nil
+            verifiedAlias = nil
             failed = false
             do {
                 let start = ContinuousClock().now
@@ -342,11 +367,34 @@ private struct DeezerTrackMetadataView: View {
                 let elapsed = start.duration(to: ContinuousClock().now).components
                 Log.player.info("CATALOGUE_DETAIL track dataMs=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)")
                 track = evidence.catalogueTrack
+                var includeLegacyRecording = true
+                if let aliasVerifier {
+                    // Avoid a second legacy MB request when a distinct
+                    // native candidate was evaluated or verification failed.
+                    do {
+                        let result = try await aliasVerifier.verify(evidence)
+                        try Task.checkCancellation()
+                        guard track?.id == evidence.catalogueID else { return }
+                        switch result {
+                        case .notApplicable: break
+                        case .unverified: includeLegacyRecording = false
+                        case .verified(let alias):
+                            includeLegacyRecording = false
+                            verifiedAlias = alias
+                            Log.player.info("CATALOGUE_IDENTITY track verifiedRecordingAlias")
+                        }
+                    } catch is CancellationError { return }
+                    catch {
+                        includeLegacyRecording = false
+                        Log.player.info("CATALOGUE_IDENTITY track alias unavailable")
+                    }
+                }
+                try Task.checkCancellation()
                 if let cached = await CatalogIdentityStore.deezerEnrichment(for:evidence.catalogueTrack) {
                     try Task.checkCancellation()
                     enrichment = cached
                 } else {
-                    let extra = await CatalogEnricher().enrich(evidence.catalogueTrack)
+                    let extra = await CatalogEnricher().enrich(evidence.catalogueTrack, includeDeezerRecording: includeLegacyRecording)
                     try Task.checkCancellation()
                     try? await CatalogIdentityStore.saveDeezerEnrichment(extra,for:evidence.catalogueTrack)
                     try Task.checkCancellation()

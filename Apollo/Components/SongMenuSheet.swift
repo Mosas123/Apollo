@@ -114,7 +114,7 @@ struct SongMenuSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
-                } else if DeezerPlaybackBoundary.trackID(song.videoId) != nil, song.catalogID == song.videoId {
+                } else if DeezerNavigation.canSelectCanonicalSong(song) {
                     MenuCard {
                         MenuRow(icon: isLiked ? "heart.slash" : "heart", title: isLiked ? "Unlike" : "Like") {
                             Task { await likeStore.toggle(song: song) }
@@ -161,7 +161,7 @@ struct SongMenuSheet: View {
             .navigationDestination(for: Destination.self) { dest in
                 switch dest {
                 case .details:
-                    SongDetailsView(song: song)
+                    DetailRouteDestinationView(route: .songDetails(song))
                 case .similar:
                     SimilarSongsView(
                         song: song,

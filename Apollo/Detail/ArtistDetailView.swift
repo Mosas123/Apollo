@@ -17,6 +17,16 @@ private func artistDetailShareURL(_ key: String) -> URL? {
     }
 }
 
+private struct DeezerArtistReleaseExpansionKey: EnvironmentKey {
+    static let defaultValue: DeezerArtistReleaseExpansion? = nil
+}
+extension EnvironmentValues {
+    var deezerArtistReleaseExpansion: DeezerArtistReleaseExpansion? {
+        get { self[DeezerArtistReleaseExpansionKey.self] }
+        set { self[DeezerArtistReleaseExpansionKey.self] = newValue }
+    }
+}
+
 // MARK: - View Model
 
 @MainActor
@@ -32,6 +42,7 @@ final class ArtistDetailViewModel {
     var loadingCatalogueRelation: DeezerArtistRelation?
     var failedCatalogueRelation: DeezerArtistRelation?
     private var catalogueGeneration = UUID()
+    var verifiedReleaseGroup: DeezerVerifiedProfileReleaseGroup?
 
     private let innerTube = InnerTubeClient.apolloShared
 
@@ -40,8 +51,10 @@ final class ArtistDetailViewModel {
     }
 
     /// Fetches artist browse page from InnerTube and parses the response.
-    func load(deezerDetails: DeezerDetailComposition? = nil) async {
+    func load(deezerDetails: DeezerDetailComposition? = nil,
+              artistExpansion: DeezerArtistReleaseExpansion? = nil) async {
         catalogueGeneration = UUID()
+        verifiedReleaseGroup = nil
         catalogue = nil
         initialCatalogueArtist = nil
         catalogueCursors = [:]
@@ -74,6 +87,13 @@ final class ArtistDetailViewModel {
                 initialCatalogueArtist = page
                 catalogueCursors = page.cursors
                 artist = value
+                // Native profile is already visible. The optional metadata
+                // operation is tied to the existing view task/generation.
+                isLoading = false
+                if let artistExpansion {
+                    await addVerifiedReleases(artistExpansion, initial: value, generation: generation)
+                    await groupVerifiedReleases(artistExpansion, generation: generation)
+                }
             } catch is CancellationError {
             } catch {
                 if catalogueGeneration == generation && !Task.isCancelled {
@@ -123,6 +143,69 @@ final class ArtistDetailViewModel {
             isLoading = false
         }
     }
+    private func addVerifiedReleases(_ expansion: DeezerArtistReleaseExpansion,
+                                     initial: ArtistDetailInfo, generation: UUID) async {
+        guard let id = try? DeezerDetailComposition.rawID(browseId, kind: .artist) else { return }
+        // Exact primary native row only; M1 reloads and checks full credits.
+        let primary = initial.songs.filter { $0.artists.first?.id == browseId }
+        let reference = primary.first { TextMatch.normalize($0.title) == TextMatch.normalize(initial.name) } ?? primary.first
+        let track = reference.flatMap { try? DeezerDetailComposition.rawID($0.videoId, kind: .track) }
+        let existing = Set((initial.albums + initial.singles).compactMap {
+            try? DeezerDetailComposition.rawID($0.browseId, kind: .album)
+        })
+        do {
+            let additions = try await expansion.additionalReleases(artistID: id, referenceTrackID: track, existingIDs: existing)
+            try Task.checkCancellation()
+            guard catalogueGeneration == generation, var latest = artist else { return }
+            // Pagination may have advanced while verification was running.
+            var seen = Set(latest.albums.map(\.browseId) + latest.singles.map(\.browseId))
+            var count = 0
+            for addition in additions {
+                let row = try DeezerCatalogueUIMapper.album(from: addition.album)
+                guard seen.insert(row.browseId).inserted else { continue }
+                if addition.isSingle { latest.singles.append(row) }
+                else { latest.albums.append(row) }
+                count += 1
+            }
+            if count > 0 { artist = latest }
+            Log.artistDetail.info("CATALOGUE_IDENTITY artist verifiedAdditionalReleases=\(count)")
+        } catch is CancellationError {
+        } catch {
+            // Metadata refusal never clears the original profile or retries.
+            if !Task.isCancelled && catalogueGeneration == generation {
+                Log.artistDetail.info("CATALOGUE_IDENTITY artist supplemental unavailable")
+            }
+        }
+    }
+
+    private func groupVerifiedReleases(_ expansion: DeezerArtistReleaseExpansion, generation: UUID) async {
+        guard !Task.isCancelled, catalogueGeneration == generation, let current = artist,
+              let id = try? DeezerDetailComposition.rawID(browseId, kind: .artist) else { return }
+        let primary = current.songs.filter { $0.artists.first?.id == browseId }
+        let reference = primary.first { TextMatch.normalize($0.title) == TextMatch.normalize(current.name) } ?? primary.first
+        let track = reference.flatMap { try? DeezerDetailComposition.rawID($0.videoId, kind: .track) }
+        func candidates(_ albums: [AlbumItem], isSingle: Bool) -> [DeezerProfileReleaseCandidate] {
+            albums.compactMap { row in
+                guard let albumID = try? DeezerDetailComposition.rawID(row.browseId, kind: .album) else { return nil }
+                return .init(albumID: albumID, title: row.title, isSingle: isSingle)
+            }
+        }
+        let rows = candidates(current.albums, isSingle: false) + candidates(current.singles, isSingle: true)
+        do {
+            let group = try await expansion.groupExistingReleases(artistID: id, referenceTrackID: track, rows: rows)
+            try Task.checkCancellation()
+            guard catalogueGeneration == generation, artist?.browseId == browseId else { return }
+            verifiedReleaseGroup = group
+            if let group { Log.artistDetail.info("CATALOGUE_IDENTITY artist groupedEditions=\(group.editions.count)") }
+        } catch is CancellationError {
+        } catch {
+            // Keep the original arrays and leave all native rows visible.
+            if !Task.isCancelled && catalogueGeneration == generation {
+                Log.artistDetail.info("CATALOGUE_IDENTITY artist edition grouping unavailable")
+            }
+        }
+    }
+
     func loadMoreCatalogue(_ relation: DeezerArtistRelation) async {
         guard let catalogue, let initialCatalogueArtist,
               let target = DeezerDetailTarget(key: browseId, kind: .artist),
@@ -424,6 +507,7 @@ struct ArtistDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.deezerDetails) private var deezerDetails
+    @Environment(\.deezerArtistReleaseExpansion) private var artistReleaseExpansion
 
     @State private var scrollOffset: CGFloat = 0
     @State private var linkCopied = false
@@ -436,6 +520,7 @@ struct ArtistDetailView: View {
     @State private var backdropColors: [Color] = []
     @Environment(\.colorScheme) private var colorScheme
     @State private var linkResetTask: Task<Void, Never>?
+    @State private var editionDestination: DetailRoute?
 
     init(browseId: String) {
         self.browseId = browseId
@@ -476,7 +561,7 @@ struct ArtistDetailView: View {
             .background(artistBackdrop)
             .task {
                 guard viewModel.isLoading else { return }
-                await viewModel.load(deezerDetails: deezerDetails)
+                await viewModel.load(deezerDetails: deezerDetails, artistExpansion: artistReleaseExpansion)
             }
 
             customTopBar
@@ -484,6 +569,9 @@ struct ArtistDetailView: View {
                 .zIndex(1)
         }
         .ignoresSafeArea(.container, edges: .top)
+        }
+        .navigationDestination(item: $editionDestination) { route in
+            DetailRouteDestinationView(route: route)
         }
         .sheet(isPresented: $showInfo) {
             if let artist = viewModel.artist {
@@ -1024,46 +1112,74 @@ struct ArtistDetailView: View {
 
     @ViewBuilder
     private func albumsSection(albums: [AlbumItem]) -> some View {
-        carouselSection(title: "Albums") {
-            ForEach(albums, id: \.browseId) { album in
-                NavigationLink(value: DetailRoute.album(browseId: album.browseId)) {
-                    MediaGridCell(
-                        thumbnailUrl: album.thumbnailUrl,
-                        title: album.title,
-                        subtitle: album.artists.map(\.name).joined(separator: ", "),
-                        size: 156,
-                        artworkSubject: .album(
-                            title: album.title,
-                            artist: album.artists.map(\.name).joined(separator: ", ")
-                        )
-                    )
-                }
-                .buttonStyle(.plain)
-                .contextMenu { AlbumContextMenu(album: album) }
-            }
-        }
+        releaseCarousel(title: "Albums", rows: albums)
     }
 
     @ViewBuilder
     private func singlesSection(singles: [AlbumItem]) -> some View {
-        carouselSection(title: "Singles & EPs") {
-            ForEach(singles, id: \.browseId) { single in
-                NavigationLink(value: DetailRoute.album(browseId: single.browseId)) {
-                    MediaGridCell(
-                        thumbnailUrl: single.thumbnailUrl,
-                        title: single.title,
-                        subtitle: single.artists.map(\.name).joined(separator: ", "),
-                        size: 156,
-                        artworkSubject: .album(
-                            title: single.title,
-                            artist: single.artists.map(\.name).joined(separator: ", ")
-                        )
-                    )
+        releaseCarousel(title: "Singles & EPs", rows: singles)
+    }
+
+    @ViewBuilder
+    private func releaseCarousel(title: String, rows: [AlbumItem]) -> some View {
+        let ids = rows.map(\.browseId)
+        let group = viewModel.verifiedReleaseGroup
+        let now = Date()
+        let representative = group?.representativeID(in: ids, now: now)
+        let visible = Set(group?.visibleIDs(in: ids, now: now) ?? ids)
+        carouselSection(title: title) {
+            ForEach(rows.filter { visible.contains($0.browseId) }, id: \.browseId) { album in
+                if album.browseId == representative, let group {
+                    VStack(alignment: .leading, spacing: 4) {
+                        releaseCard(album)
+                        Menu {
+                            ForEach(group.editions.indices, id: \.self) { index in
+                                let edition = group.editions[index]
+                                Button {
+                                    editionDestination = .album(browseId: edition.album.id)
+                                } label: {
+                                    Text(editionChoice(edition, index: index))
+                                }
+                            }
+                        } label: {
+                            Label("\(group.editions.count) editions", systemImage: "chevron.down")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    releaseCard(album)
                 }
-                .buttonStyle(.plain)
-                .contextMenu { AlbumContextMenu(album: single) }
             }
         }
+    }
+
+    private func releaseCard(_ album: AlbumItem) -> some View {
+        NavigationLink(value: DetailRoute.album(browseId: album.browseId)) {
+            MediaGridCell(
+                thumbnailUrl: album.thumbnailUrl,
+                title: album.title,
+                subtitle: album.artists.map(\.name).joined(separator: ", "),
+                size: 156,
+                artworkSubject: .album(
+                    title: album.title,
+                    artist: album.artists.map(\.name).joined(separator: ", ")
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu { AlbumContextMenu(album: album) }
+    }
+
+    private func editionChoice(_ edition: DeezerVerifiedAlbumEdition, index: Int) -> String {
+        var parts = [edition.album.title]
+        if edition.explicitLyrics == true { parts.append(String(localized: "Explicit")) }
+        if edition.explicitLyrics == false { parts.append(String(localized: "Non-explicit")) }
+        if let count = edition.trackCount { parts.append(String(localized: "\(count) tracks")) }
+        if let date = edition.album.releaseDate { parts.append(date) }
+        // The index distinguishes otherwise identical native edition labels.
+        parts.append(String(localized: "Edition \(index + 1)"))
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder

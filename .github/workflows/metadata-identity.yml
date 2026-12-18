@@ -1,0 +1,329 @@
+name: Metadata identity laboratory
+on:
+  push:
+    branches: [metadata-identity]
+    paths:
+      - 'Apollo/Catalog/CatalogArtistIdentityPolicy.swift'
+      - 'Apollo/Catalog/CatalogReleaseIdentityPolicy.swift'
+      - 'Apollo/Catalog/CatalogRecordingIdentityPolicy.swift'
+      - 'Apollo/Catalog/CatalogIdentityRequestScope.swift'
+      - 'Apollo/Catalog/CatalogVerifiedIdentity.swift'
+      - 'Apollo/Catalog/CatalogIdentity.swift'
+      - 'Apollo/Catalog/CatalogIdentityResolver.swift'
+      - 'Apollo/Catalog/MusicBrainz/MusicBrainzArtistReleaseHints.swift'
+      - 'Apollo/Catalog/Deezer/DeezerArtistReleaseExpansion.swift'
+      - 'Apollo/ApolloApp.swift'
+      - 'Apollo/Detail/ArtistDetailView.swift'
+      - 'Apollo/Detail/AlbumDetailView.swift'
+      - 'Apollo/Detail/DetailRoute.swift'
+      - 'Apollo/Audio/PlayerMenuSheet.swift'
+      - 'Apollo/Components/SongMenuSheet.swift'
+      - 'Apollo/Components/YTItemContextMenu.swift'
+      - 'Apollo/Catalog/CatalogEnricher.swift'
+      - 'Apollo/Database/CatalogVerifiedIdentityPersistence.swift'
+      - 'Apollo/Database/DatabaseMigrations.swift'
+      - 'Apollo/Database/DatabaseService.swift'
+      - 'Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift'
+      - 'Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift'
+      - 'Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift'
+      - 'Apollo/Catalog/Apple/AppleCatalogClient.swift'
+      - 'Apollo/Catalog/Apple/AppleReleaseIdentity.swift'
+      - 'Apollo/Catalog/Deezer/DeezerArtistIdentityEvidence.swift'
+      - 'Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift'
+      - 'scripts/metadata-identity/**'
+      - 'tests/**'
+      - 'scripts/test-*.sh'
+      - 'scripts/deezer-d3-matching/**'
+      - 'scripts/deezer-d3-routing/**'
+      - '.github/workflows/metadata-identity.yml'
+permissions:
+  contents: read
+jobs:
+  artist-evidence:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check fixture integrity
+        run: python3 scripts/metadata-identity/test_baseline.py
+      - name: Check explicit screen route wiring
+        run: python3 scripts/metadata-identity/test_screen_routes.py
+      - name: Compile isolated Swift lab (no app or IPA)
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors \
+            Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \
+            Apollo/Catalog/Apple/AppleCatalogClient.swift \
+            Apollo/Radio/RadioDiscoveryCache.swift \
+            Apollo/Core/Metadata/TextMatch.swift \
+            Apollo/Core/Metadata/MusicVersionPolicy.swift \
+            scripts/metadata-identity/ArtistIdentityLab.swift \
+            -o "$RUNNER_TEMP/artist-identity"
+      - name: Run offline artist identity and provider decoding checks
+        run: '"$RUNNER_TEMP/artist-identity"'
+      - name: Compile native Deezer identity projection lab
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors \
+            Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
+            Apollo/Catalog/CatalogReleaseIdentityPolicy.swift \
+            Apollo/Catalog/CatalogRecordingIdentityPolicy.swift \
+            Apollo/Catalog/CatalogIdentityRequestScope.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzArtistReleaseHints.swift \
+            Apollo/Catalog/Deezer/DeezerArtistReleaseExpansion.swift \
+            Apollo/Catalog/CatalogVerifiedIdentity.swift \
+            Apollo/Catalog/Apple/AppleCatalogClient.swift \
+            Apollo/Catalog/Apple/AppleReleaseIdentity.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \
+            Apollo/Radio/RadioDiscoveryCache.swift \
+            Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift \
+            Apollo/Catalog/Deezer/DeezerCatalogueCore.swift \
+            Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift \
+            Apollo/Catalog/Deezer/DeezerDiscovery.swift \
+            Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift \
+            Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift \
+            Apollo/Catalog/Deezer/DeezerArtistIdentityEvidence.swift \
+            Apollo/Catalog/CatalogueCarrierMatching.swift \
+            Apollo/Core/MusicSources/MusicCatalog.swift \
+            Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift \
+            scripts/metadata-identity/ReleaseIdentityLab.swift \
+            scripts/metadata-identity/ReleaseAssemblyLab.swift \
+            scripts/metadata-identity/AppleReleaseLab.swift \
+            scripts/metadata-identity/RecordingIdentityLab.swift \
+            scripts/metadata-identity/RecordingAssemblyLab.swift \
+            scripts/metadata-identity/DeezerArtistIdentityLab.swift \
+            -o "$RUNNER_TEMP/deezer-artist-identity"
+      - name: Run native Deezer projection lab
+        run: '"$RUNNER_TEMP/deezer-artist-identity"'
+      - name: One-off iTunes exact UPC evidence capture
+        if: contains(github.event.head_commit.message, '[m2-apple-evidence]')
+        run: '"$RUNNER_TEMP/deezer-artist-identity" --live-apple'
+  verified-identity-storage:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test actual v15 migration and GRDB transactions (no app or IPA)
+        run: bash scripts/metadata-identity/run-storage-lab.sh
+      - name: Parse album and artist integration (no app or IPA)
+        run: swiftc -frontend -parse Apollo/Detail/AlbumDetailView.swift Apollo/Detail/ArtistDetailView.swift Apollo/Detail/DetailRoute.swift Apollo/ApolloApp.swift Apollo/Catalog/CatalogEnricher.swift Apollo/Audio/PlayerMenuSheet.swift Apollo/Components/SongMenuSheet.swift Apollo/Components/YTItemContextMenu.swift
+  live-musicbrainz-evidence:
+    # External proof remains a roadmap gate even when this job is not requested.
+    # Avoid repeated calls to a provider returning 503 on unrelated offline changes.
+    if: contains(github.event.head_commit.message, '[m1-live-evidence]')
+    needs: artist-evidence
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile isolated Swift lab (no app or IPA)
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors -D METADATA_IDENTITY_LIVE_PACING \
+            Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \
+            Apollo/Catalog/Apple/AppleCatalogClient.swift \
+            Apollo/Radio/RadioDiscoveryCache.swift \
+            Apollo/Core/Metadata/TextMatch.swift \
+            Apollo/Core/Metadata/MusicVersionPolicy.swift \
+            scripts/metadata-identity/ArtistIdentityLab.swift \
+            -o "$RUNNER_TEMP/artist-identity"
+      - name: Live MusicBrainz evidence against captured Deezer detail
+        run: '"$RUNNER_TEMP/artist-identity" --live'
+  native-release-evidence:
+    if: contains(github.event.head_commit.message, '[m2-native-evidence]')
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile isolated native release capture (no app or IPA)
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors \
+            Apollo/Catalog/CatalogArtistIdentityPolicy.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzClient.swift \
+            Apollo/Catalog/MusicBrainz/MusicBrainzTagPolicy.swift \
+            Apollo/Radio/RadioDiscoveryCache.swift \
+            Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift \
+            Apollo/Catalog/Deezer/DeezerCatalogueCore.swift \
+            Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift \
+            Apollo/Catalog/Deezer/DeezerDiscovery.swift \
+            Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift \
+            Apollo/Catalog/Deezer/DeezerNativeTransport.swift \
+            Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift \
+            Apollo/Catalog/Deezer/DeezerArtistIdentityEvidence.swift \
+            Apollo/Catalog/CatalogueCarrierMatching.swift \
+            Apollo/Core/MusicSources/MusicCatalog.swift \
+            Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift \
+            scripts/metadata-identity/DeezerReleaseEvidenceLab.swift \
+            -o "$RUNNER_TEMP/deezer-release-evidence"
+      - name: Capture exact native release metadata
+        run: '"$RUNNER_TEMP/deezer-release-evidence"'
+  m6-consolidated-regressions:
+    if: contains(github.event.head_commit.message, '[m6-compile]') || contains(github.event.head_commit.message, '[m6-regressions]')
+    needs: [artist-evidence, verified-identity-storage]
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Historical persistence regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh persistence
+      - name: Historical matching regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh matching
+      - name: Historical queue regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh queue
+      - name: Historical addons regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh addons
+      - name: Historical artwork regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-playback-event-lab.sh artwork
+      - name: Historical consolidation regressions
+        if: ${{ !cancelled() }}
+        run: bash tests/run-consolidation-regressions.sh
+      - name: Current canonical carrier matching and recovery
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogModels.swift Apollo/Catalog/CatalogProvider.swift Apollo/Catalog/Deezer/DeezerCatalogueCore.swift Apollo/Catalog/Deezer/DeezerAdvancedSearch.swift Apollo/Catalog/Deezer/DeezerDiscovery.swift Apollo/Catalog/Deezer/DeezerApolloSearchAdapter.swift Apollo/Catalog/Deezer/DeezerRecordingEvidence.swift Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-matching/CarrierMatchingLab.swift -o "$RUNNER_TEMP/deezer-carrier"
+          "$RUNNER_TEMP/deezer-carrier"
+          swiftc -swift-version 6 -warnings-as-errors Apollo/Catalog/CatalogueCarrierMatching.swift Apollo/Catalog/Deezer/DeezerPlaybackBoundary.swift Apollo/Core/MusicSources/MusicCatalog.swift Apollo/Core/Metadata/TextMatch.swift Apollo/Core/Metadata/MusicVersionPolicy.swift scripts/deezer-d3-routing/PlaybackBoundaryLab.swift -o "$RUNNER_TEMP/deezer-playback-boundary"
+          "$RUNNER_TEMP/deezer-playback-boundary"
+          python3 scripts/deezer-d3-routing/catalogue_audio_fallback_lab.py
+          python3 scripts/deezer-d3-routing/catalogue_jio_retry_lab.py
+          python3 scripts/deezer-d3-routing/pm01/r7-jio-coalescing.py
+          python3 scripts/deezer-d3-routing/pm01/r8-carrier-recovery.py
+      - name: Existing release policy suites
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          for suite in station-policy playback-events playlist-import sponsorblock-source-scope download-policy addon-manifest podcast-rss migration-v12 apollo-log-session eclipse-addon-url; do
+            echo "=== $suite ==="
+            bash "scripts/test-$suite.sh"
+          done
+          echo 'APOLLO_RELEASE_POLICIES_PASS suites=10'
+      - name: Verify retained local audio container and staging fixes
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Services/LocalAudioFilePolicy.swift tests/Playback/LocalAudioContainerChecks.swift -o "$RUNNER_TEMP/containers"
+          "$RUNNER_TEMP/containers"
+          swiftc -swift-version 6 -warnings-as-errors -parse-as-library Apollo/Services/LocalAudioFilePolicy.swift tests/Playback/LocalAudioFileChecks.swift -o "$RUNNER_TEMP/local-files"
+          "$RUNNER_TEMP/local-files"
+          python3 scripts/deezer-d3-routing/pm01/r8-canonical-staging.py
+          echo 'M6_LOCAL_AUDIO_REGRESSIONS_PASS'
+  m6-integration-compile:
+    if: contains(github.event.head_commit.message, '[m6-compile]')
+    # Compile separately so unrelated harness failures cannot hide app type/link errors.
+    # Both jobs must pass before M6.1 is complete.
+    needs: [artist-evidence, verified-identity-storage]
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      FFMPEG_KIT_TAG: v9.0.2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Restore existing FFmpegKit build cache
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-${{ env.FFMPEG_KIT_TAG }}-arm64+sim-openssl-${{ runner.os }}
+      - name: Compile and link without signing or packaging
+        env:
+          APOLLO_COMPILE_ONLY: '1'
+          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          bash build_ipa.sh
+          test ! -e build/Apollo.ipa
+          echo 'M6_INTEGRATION_NO_IPA_PASS'
+  m6-device-beta:
+    name: M6.2 authorized private IPA (one attempt)
+    if: github.ref == 'refs/heads/metadata-identity' && github.event_name == 'push' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[m6-beta-once]') && contains(github.event.head_commit.message, '[verified-32]')
+    needs: [artist-evidence, verified-identity-storage]
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      FFMPEG_KIT_TAG: v9.0.2
+      APOLLO_COMPILE_ONLY: '0'
+      APOLLO_PM01_CAPTURE_COMPILE: '0'
+      APOLLO_PM01_CAPTURE_PACKAGE: '0'
+      CURRENT_PROJECT_VERSION: '1155'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Verify exact regression-validated source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/metadata-identity
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          git diff --exit-code 1be0dc71f86328f994cc961db371e58fb8b18899 HEAD -- . ':(exclude).github/workflows/metadata-identity.yml' ':(exclude)docs/METADATA_IDENTITY_CHECKPOINT.md' ':(exclude)docs/METADATA_IDENTITY_ROADMAP.md'
+          grep -F 'revision = e48e9a8243292e7a1e1a6b370a7417da4cd7be08;' Apollo.xcodeproj/project.pbxproj
+          test ! -e build/Apollo.ipa
+          bash -n build_ipa.sh
+          echo 'M6_VERIFIED_32_TREE_PASS'
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: Restore existing FFmpegKit cache (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-${{ env.FFMPEG_KIT_TAG }}-arm64+sim-openssl-${{ runner.os }}
+      - name: Build unsigned test IPA, no publishing
+        run: bash build_ipa.sh
+      - name: Validate and record beta artifact
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, plistlib, shutil, zipfile
+          source = pathlib.Path("build/Apollo.ipa")
+          assert source.is_file() and source.stat().st_size > 0
+          out = pathlib.Path("build/m6-device-beta")
+          out.mkdir(exist_ok=True)
+          ipa = out / "Apollo-M6.2-beta-1155.ipa"
+          shutil.copyfile(source, ipa)
+          with zipfile.ZipFile(ipa) as archive:
+              assert archive.testzip() is None
+              info = plistlib.loads(archive.read("Payload/Apollo.app/Info.plist"))
+              assert str(info["CFBundleVersion"]) == os.environ["CURRENT_PROJECT_VERSION"]
+              assert "Payload/Apollo.app/" + info["CFBundleExecutable"] in archive.namelist()
+          manifest = dict(commit=os.environ["GITHUB_SHA"], build=info["CFBundleVersion"],
+              version=info["CFBundleShortVersionString"], bundle=info["CFBundleIdentifier"],
+              bytes=ipa.stat().st_size, sha256=hashlib.sha256(ipa.read_bytes()).hexdigest())
+          (out / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print("M6_DEVICE_IPA_PASS", json.dumps(manifest))
+          PY
+      - name: Upload only private test artifact
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Apollo-M6.2-beta-1155
+          path: build/m6-device-beta/
+          if-no-files-found: error
+          retention-days: 7

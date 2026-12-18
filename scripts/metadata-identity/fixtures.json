@@ -1,0 +1,929 @@
+{
+  "schema": 1,
+  "source": {
+    "baseline": "012d2d32876e06f5901b401a88fc23734f98b07a",
+    "captures": [
+      "https://github.com/Mosas123/Apollo/actions/runs/49834768414",
+      "https://github.com/Mosas123/Apollo/actions/runs/49849742993"
+    ],
+    "note": "Transcribed subset of captured R4 #173/#174 results; not a complete provider snapshot."
+  },
+  "observed": {
+    "artists": [
+      {
+        "id": "81764332",
+        "name": "JACKBOYS"
+      },
+      {
+        "id": "249619382",
+        "name": "Jackboys"
+      }
+    ],
+    "releases": [
+      {
+        "id": "787248701",
+        "title": "JACKBOYS 2",
+        "trackCount": 17,
+        "releaseDate": "2025-07-13",
+        "artistID": "81764332",
+        "recordType": "album",
+        "mainArtistIDs": [
+          "81764332",
+          "4495513"
+        ]
+      },
+      {
+        "id": "947476781",
+        "title": "JACKBOYS 2",
+        "trackCount": 18,
+        "releaseDate": "2025-07-11",
+        "artistID": "81764332",
+        "recordType": "album",
+        "mainArtistIDs": [
+          "81764332",
+          "4495513"
+        ]
+      },
+      {
+        "id": "124362732",
+        "title": "JACKBOYS",
+        "trackCount": 7,
+        "releaseDate": "2019-12-27",
+        "artistID": "249619382",
+        "recordType": "album",
+        "mainArtistIDs": [
+          "249619382",
+          "4495513"
+        ]
+      },
+      {
+        "id": "991511541",
+        "title": "jackboys 2",
+        "artist": "spiderboyjay",
+        "artistID": "372565261",
+        "recordType": "single"
+      }
+    ],
+    "recordings": [
+      {
+        "id": "841897052",
+        "albumID": "124362732",
+        "title": "JACKBOYS",
+        "seconds": 46,
+        "isrc": "USSM11915312",
+        "primaryArtistID": "249619382",
+        "mainArtistIDs": [
+          "249619382"
+        ],
+        "featuredArtistIDs": []
+      },
+      {
+        "id": "841897062",
+        "albumID": "124362732",
+        "title": "GANG GANG",
+        "seconds": 244,
+        "isrc": "USSM11914990",
+        "primaryArtistID": "249619382",
+        "featuredArtistIDs": [],
+        "mainArtistIDs": [
+          "249619382",
+          "13200787"
+        ]
+      },
+      {
+        "id": "841897042",
+        "albumID": "124362732",
+        "title": "HIGHEST IN THE ROOM (feat. ROSALÍA & Lil Baby) (REMIX)",
+        "seconds": 244,
+        "isrc": "USSM11914991",
+        "primaryArtistID": "4495513",
+        "featuredArtistIDs": [
+          "554792",
+          "398521"
+        ],
+        "mainArtistIDs": [
+          "4495513"
+        ],
+        "titleVersion": "(REMIX)"
+      }
+    ],
+    "musicBrainzArtistMBID": "55814ae1-f5aa-4481-9878-05d9faf98c5a",
+    "apple2019CollectionID": "1492785997",
+    "note": "MB lists both release groups; a shared release group listing is not proof of Deezer artist ID equivalence. Exact external relationships pending."
+  },
+  "cases": [
+    {
+      "id": "A01",
+      "phase": "M1",
+      "kind": "observed",
+      "input": "Two Deezer JACKBOYS IDs, same name and MB artist lists both projects, no verified cross-ID proof yet",
+      "expected": "unknown"
+    },
+    {
+      "id": "A02",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "Different typed artist IDs linked by independently verified authoritative relation and compatible release credits",
+      "expected": "accept"
+    },
+    {
+      "id": "A03",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "Identical artist display names, conflicting authoritative identities",
+      "expected": "reject"
+    },
+    {
+      "id": "A04",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "One candidate is a guest on same release, no proof of artist equivalence",
+      "expected": "unknown"
+    },
+    {
+      "id": "A05",
+      "phase": "M1",
+      "kind": "synthetic",
+      "input": "Provider unavailable or candidate set ambiguous",
+      "expected": "unknown"
+    },
+    {
+      "id": "R01",
+      "phase": "M2",
+      "kind": "observed",
+      "input": "2025 editions have distinct Deezer IDs and 17/18 tracks; no verified release group link yet",
+      "expected": "preserve-separate"
+    },
+    {
+      "id": "R02",
+      "phase": "M2",
+      "kind": "observed",
+      "input": "2019 album 124362732 with seven tracks, Apple 1492785997; verify artist link before supplementing profile",
+      "expected": "preserve-separate"
+    },
+    {
+      "id": "R03",
+      "phase": "M2",
+      "kind": "observed",
+      "input": "spiderboyjay same title, unrelated artist",
+      "expected": "reject"
+    },
+    {
+      "id": "R04",
+      "phase": "M2",
+      "kind": "synthetic",
+      "input": "Verified same release group and different explicit/clean/deluxe editions",
+      "expected": "group-preserve-editions"
+    },
+    {
+      "id": "T01",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Same ISRC, compatible normalized title, primary and featured artists, duration, version",
+      "expected": "accept"
+    },
+    {
+      "id": "T02",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Same title and duration but incompatible verified artists",
+      "expected": "reject"
+    },
+    {
+      "id": "T03",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Same title and artist but conflicting ISRCs with no reconciling evidence",
+      "expected": "unknown"
+    },
+    {
+      "id": "T04",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Explicit and clean, or original and remix with incompatible version",
+      "expected": "reject"
+    },
+    {
+      "id": "T05",
+      "phase": "M3",
+      "kind": "synthetic",
+      "input": "Missing featured credit required by selected source, no further proof",
+      "expected": "unknown"
+    },
+    {
+      "id": "C01",
+      "phase": "M4",
+      "kind": "synthetic",
+      "input": "Provider timeout/429 vs conclusive no-match",
+      "expected": "no-negative-cache-on-error"
+    },
+    {
+      "id": "C02",
+      "phase": "M4",
+      "kind": "synthetic",
+      "input": "Same typed provider key with simultaneous callers",
+      "expected": "coalesce"
+    },
+    {
+      "id": "C03",
+      "phase": "M4",
+      "kind": "synthetic",
+      "input": "Same numeric ID across provider or entity type; different Apple storefront",
+      "expected": "distinct-cache-keys"
+    }
+  ],
+  "m1Evidence": {
+    "note": "Manually transcribed provider web relationships and archived Deezer exact detail, not live API JSON. M0 A01 remains the before-proof control.",
+    "date": "2026-12-17",
+    "artist": {
+      "musicBrainzID": "55814ae1-f5aa-4481-9878-05d9faf98c5a",
+      "directDeezerArtistURL": "https://www.deezer.com/artist/81764332",
+      "source": "https://musicbrainz.org/artist/55814ae1-f5aa-4481-9878-05d9faf98c5a"
+    },
+    "oldRecording": {
+      "deezerTrackID": "841897052",
+      "deezerArtistIDs": [
+        "249619382"
+      ],
+      "deezerReleaseID": "124362732",
+      "isrc": "USSM11915312",
+      "deezerDurationMS": 46000,
+      "musicBrainzDurationMS": 47000,
+      "musicBrainzRecordingID": "682fcb93-48c1-4c7a-9771-3d5afddd001f",
+      "musicBrainzRecordingArtistIDs": [
+        "55814ae1-f5aa-4481-9878-05d9faf98c5a"
+      ],
+      "musicBrainzRecordingTitle": "JACKBOYS",
+      "releaseTrackTitle": "INTRO",
+      "musicBrainzReleaseID": "4ea1844b-5c23-4446-bec0-9e1e2e4d7467",
+      "musicBrainzReleaseArtistIDs": [
+        "55814ae1-f5aa-4481-9878-05d9faf98c5a",
+        "e4a51f17-a57b-47b1-b37b-f552d0f8e9e6"
+      ],
+      "musicBrainzReleaseDeezerURL": "https://www.deezer.com/album/124362732",
+      "uniqueRecordingAtCapture": true,
+      "sources": [
+        "https://github.com/Mosas123/Apollo/actions/runs/49849742993",
+        "https://musicbrainz.org/release/4ea1844b-5c23-4446-bec0-9e1e2e4d7467",
+        "https://musicbrainz.org/recording/682fcb93-48c1-4c7a-9771-3d5afddd001f",
+        "https://musicbrainz.org/isrc/USSM11915312"
+      ]
+    },
+    "appleCorroboration": {
+      "artistID": "1492785998",
+      "collections": [
+        "1492785997",
+        "1826343589",
+        "1887965185"
+      ],
+      "sources": [
+        "https://music.apple.com/us/artist/jackboys/1492785998",
+        "https://music.apple.com/us/album/jackboys/1492785997",
+        "https://music.apple.com/us/album/jackboys-2/1826343589",
+        "https://music.apple.com/us/album/jackboys-2/1887965185"
+      ],
+      "note": "Public Apple artist/collection page evidence; not iTunes Search or Lookup JSON. No automatic promotion based on Apple names."
+    }
+  },
+  "m2Evidence": {
+    "note": "Public web relationships plus archived exact Deezer album detail, not live UPC JSON. Candidate date/count agreement is not authoritative. No runtime release association.",
+    "group2019": {
+      "id": "90c51cee-0079-4d87-9fac-5c2683a438ac",
+      "nativeID": "124362732",
+      "type": "EP",
+      "source": "https://musicbrainz.org/artist/55814ae1-f5aa-4481-9878-05d9faf98c5a"
+    },
+    "group2025": {
+      "id": "7e9b11f2-4625-45e9-96b3-247e8982a270",
+      "source": "https://musicbrainz.org/release-group/7e9b11f2-4625-45e9-96b3-247e8982a270",
+      "observations": [
+        {
+          "mbReleaseID": "2fe39570-22cf-4e88-b2c6-29cc76fc9be0",
+          "linkedDeezerID": "787248701",
+          "barcode": "196873402772",
+          "trackCount": 17,
+          "status": "withdrawn",
+          "source": "https://musicbrainz.org/release/2fe39570-22cf-4e88-b2c6-29cc76fc9be0"
+        },
+        {
+          "mbReleaseID": "1296e39a-8982-42cf-9df7-1b8f14a17b3c",
+          "barcode": "196873402772",
+          "trackCount": 17,
+          "status": "official",
+          "note": "Replacement has longer intro; not proof of identical edition."
+        },
+        {
+          "mbReleaseID": "f3a90dc9-923f-4cd4-9f91-4fed24adb948",
+          "candidateDeezerID": "947476781",
+          "barcode": "196874255995",
+          "trackCount": 18,
+          "releaseDate": "2025-07-11",
+          "status": "unknown",
+          "note": "Native 947476781 UPC, date and track count now corroborate this MB entry (#5), but exact MB Deezer URL and live release verification are still absent. Group candidate only."
+        },
+        {
+          "mbReleaseID": "cc80dac8-83d0-4764-b0e0-835f15775bfe",
+          "linkedDeezerID": "789878991",
+          "barcode": "196873441108",
+          "trackCount": 20,
+          "status": "official",
+          "source": "https://musicbrainz.org/release/cc80dac8-83d0-4764-b0e0-835f15775bfe"
+        }
+      ]
+    },
+    "nativeCapture": {
+      "source": "https://github.com/Mosas123/Apollo/actions/runs/50155957329/job/154665794916",
+      "commit": "95617b74e62fe4bd0614c6a38739a05e18e9b091",
+      "note": "Exact typed album detail projection emitted by the native transport laboratory; no raw response or inferred ISRC. Both 2025 releases have matching ordered title/artist/duration/explicit/version evidence for 17 tracks, not verified recording equivalence.",
+      "releases": [
+        {
+          "artistID": 249619382,
+          "available": true,
+          "contributors": [
+            {
+              "id": 249619382,
+              "role": "Main"
+            },
+            {
+              "id": 4495513,
+              "role": "Main"
+            }
+          ],
+          "explicitLyrics": true,
+          "id": 124362732,
+          "recordType": "album",
+          "releaseDate": "2019-12-27",
+          "returnedTrackCount": 7,
+          "title": "JACKBOYS",
+          "trackCount": 7,
+          "trackListComplete": true,
+          "tracks": [
+            {
+              "albumID": 124362732,
+              "artistID": 4495513,
+              "duration": 244,
+              "explicitLyrics": true,
+              "id": 841897042,
+              "title": "HIGHEST IN THE ROOM (feat. ROSALÍA & Lil Baby) (REMIX)",
+              "titleVersion": "(REMIX)"
+            },
+            {
+              "albumID": 124362732,
+              "artistID": 249619382,
+              "duration": 46,
+              "explicitLyrics": true,
+              "id": 841897052,
+              "title": "JACKBOYS",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 124362732,
+              "artistID": 249619382,
+              "duration": 244,
+              "explicitLyrics": true,
+              "id": 841897062,
+              "title": "GANG GANG",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 124362732,
+              "artistID": 13631667,
+              "duration": 157,
+              "explicitLyrics": true,
+              "id": 841897072,
+              "title": "HAD ENOUGH (feat. Quavo & Offset)",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 124362732,
+              "artistID": 249619382,
+              "duration": 157,
+              "explicitLyrics": true,
+              "id": 841897092,
+              "title": "OUT WEST (feat. Young Thug)",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 124362732,
+              "artistID": 249619382,
+              "duration": 250,
+              "explicitLyrics": true,
+              "id": 841897102,
+              "title": "WHAT TO DO? (feat. Don Toliver)",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 124362732,
+              "artistID": 249619382,
+              "duration": 181,
+              "explicitLyrics": true,
+              "id": 841897112,
+              "title": "GATTI",
+              "titleVersion": ""
+            }
+          ],
+          "upc": "886448209393"
+        },
+        {
+          "artistID": 81764332,
+          "available": true,
+          "contributors": [
+            {
+              "id": 81764332,
+              "role": "Main"
+            },
+            {
+              "id": 4495513,
+              "role": "Main"
+            }
+          ],
+          "explicitLyrics": true,
+          "id": 787248701,
+          "recordType": "album",
+          "releaseDate": "2025-07-13",
+          "returnedTrackCount": 17,
+          "title": "JACKBOYS 2",
+          "trackCount": 17,
+          "trackListComplete": true,
+          "tracks": [
+            {
+              "albumID": 787248701,
+              "artistID": 81764332,
+              "duration": 32,
+              "explicitLyrics": true,
+              "id": 3457399781,
+              "title": "JB2 RADIO",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 184,
+              "explicitLyrics": true,
+              "id": 3457399801,
+              "title": "CHAMPAIN & VACAY",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 222,
+              "explicitLyrics": true,
+              "id": 3457399811,
+              "title": "2000 EXCURSION",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 170,
+              "explicitLyrics": true,
+              "id": 3457399821,
+              "title": "KICK OUT",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 238,
+              "explicitLyrics": true,
+              "id": 3457399831,
+              "title": "DUMBO",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 62201372,
+              "duration": 174,
+              "explicitLyrics": true,
+              "id": 3457399841,
+              "title": "MM3",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 13631667,
+              "duration": 144,
+              "explicitLyrics": true,
+              "id": 3457399851,
+              "title": "VELOUR",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 272,
+              "explicitLyrics": true,
+              "id": 3457399861,
+              "title": "CONTEST",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 13200787,
+              "duration": 184,
+              "explicitLyrics": true,
+              "id": 3457399871,
+              "title": "ILMB",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 272,
+              "explicitLyrics": true,
+              "id": 3457399881,
+              "title": "WHERE WAS YOU",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 13631667,
+              "duration": 129,
+              "explicitLyrics": true,
+              "id": 3457399891,
+              "title": "NO COMMENTS",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 234,
+              "explicitLyrics": true,
+              "id": 3457399901,
+              "title": "BEEP BEEP",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 250,
+              "explicitLyrics": true,
+              "id": 3457399911,
+              "title": "PBT",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 193,
+              "explicitLyrics": true,
+              "id": 3457399921,
+              "title": "SHYNE",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 183,
+              "explicitLyrics": true,
+              "id": 3457399931,
+              "title": "OUTSIDE",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 13631667,
+              "duration": 132,
+              "explicitLyrics": true,
+              "id": 3457399941,
+              "title": "CANT STOP",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 787248701,
+              "artistID": 4495513,
+              "duration": 328,
+              "explicitLyrics": true,
+              "id": 3457399951,
+              "title": "FLORIDA FLOW",
+              "titleVersion": ""
+            }
+          ],
+          "upc": "196873402772"
+        },
+        {
+          "artistID": 81764332,
+          "available": true,
+          "contributors": [
+            {
+              "id": 81764332,
+              "role": "Main"
+            },
+            {
+              "id": 4495513,
+              "role": "Main"
+            }
+          ],
+          "explicitLyrics": true,
+          "id": 947476781,
+          "recordType": "album",
+          "releaseDate": "2025-07-11",
+          "returnedTrackCount": 18,
+          "title": "JACKBOYS 2",
+          "trackCount": 18,
+          "trackListComplete": true,
+          "tracks": [
+            {
+              "albumID": 947476781,
+              "artistID": 81764332,
+              "duration": 32,
+              "explicitLyrics": true,
+              "id": 3921591431,
+              "title": "JB2 RADIO",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 184,
+              "explicitLyrics": true,
+              "id": 3921591441,
+              "title": "CHAMPAIN & VACAY",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 222,
+              "explicitLyrics": true,
+              "id": 3921591451,
+              "title": "2000 EXCURSION",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 170,
+              "explicitLyrics": true,
+              "id": 3921591461,
+              "title": "KICK OUT",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 238,
+              "explicitLyrics": true,
+              "id": 3921591471,
+              "title": "DUMBO",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 62201372,
+              "duration": 174,
+              "explicitLyrics": true,
+              "id": 3921591481,
+              "title": "MM3",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 13631667,
+              "duration": 144,
+              "explicitLyrics": true,
+              "id": 3921591491,
+              "title": "VELOUR",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 272,
+              "explicitLyrics": true,
+              "id": 3921591501,
+              "title": "CONTEST",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 13200787,
+              "duration": 184,
+              "explicitLyrics": true,
+              "id": 3921591511,
+              "title": "ILMB",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 272,
+              "explicitLyrics": true,
+              "id": 3921591521,
+              "title": "WHERE WAS YOU",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 13631667,
+              "duration": 129,
+              "explicitLyrics": true,
+              "id": 3921591531,
+              "title": "NO COMMENTS",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 234,
+              "explicitLyrics": true,
+              "id": 3921591541,
+              "title": "BEEP BEEP",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 250,
+              "explicitLyrics": true,
+              "id": 3921591551,
+              "title": "PBT",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 193,
+              "explicitLyrics": true,
+              "id": 3921591561,
+              "title": "SHYNE",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 183,
+              "explicitLyrics": true,
+              "id": 3921591571,
+              "title": "OUTSIDE",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 13631667,
+              "duration": 132,
+              "explicitLyrics": true,
+              "id": 3921591581,
+              "title": "CANT STOP",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 328,
+              "explicitLyrics": true,
+              "id": 3921591591,
+              "title": "FLORIDA FLOW",
+              "titleVersion": ""
+            },
+            {
+              "albumID": 947476781,
+              "artistID": 4495513,
+              "duration": 156,
+              "explicitLyrics": true,
+              "id": 3921591601,
+              "title": "DA WIZARD",
+              "titleVersion": ""
+            }
+          ],
+          "upc": "196874255995"
+        },
+        {
+          "artistID": 372565261,
+          "available": true,
+          "contributors": [
+            {
+              "id": 372565261,
+              "role": "Main"
+            }
+          ],
+          "explicitLyrics": true,
+          "id": 991511541,
+          "recordType": "single",
+          "releaseDate": "2026-05-27",
+          "returnedTrackCount": 1,
+          "title": "jackboys 2",
+          "trackCount": 1,
+          "trackListComplete": true,
+          "tracks": [
+            {
+              "albumID": 991511541,
+              "artistID": 372565261,
+              "duration": 135,
+              "explicitLyrics": true,
+              "id": 4045507281,
+              "title": "jackboys 2",
+              "titleVersion": ""
+            }
+          ],
+          "upc": "827425613499"
+        }
+      ]
+    },
+    "appleCapture": {
+      "source": "https://github.com/Mosas123/Apollo/actions/runs/50170836358/job/154718118969",
+      "commit": "00f295960ff55c1641055b2664bee1cce5873cc4",
+      "country": "US",
+      "note": "Exact queried UPC provenance, not independently returned barcode. Typed inventory only; no verified cross-provider alias. Unknown means no accepted complete collection in the capture, not proven absence.",
+      "releases": [
+        {
+          "artist": "JACKBOYS & Travis Scott",
+          "artistID": 1492785998,
+          "collectionID": 1492785997,
+          "country": "US",
+          "queriedUPC": "0886448209393",
+          "title": "JACKBOYS",
+          "tracks": [
+            {
+              "artistID": 549236696,
+              "disc": 1,
+              "durationMS": 244874,
+              "explicitness": "explicit",
+              "id": 1492786000,
+              "position": 1,
+              "title": "HIGHEST IN THE ROOM (REMIX) [feat. ROSALÍA & Lil Baby]"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 46837,
+              "explicitness": "explicit",
+              "id": 1492786004,
+              "position": 2,
+              "title": "JACKBOYS"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 244761,
+              "explicitness": "explicit",
+              "id": 1492786005,
+              "position": 3,
+              "title": "GANG GANG"
+            },
+            {
+              "artistID": 1237012992,
+              "disc": 1,
+              "durationMS": 157133,
+              "explicitness": "explicit",
+              "id": 1492786008,
+              "position": 4,
+              "title": "HAD ENOUGH (feat. Quavo & Offset)"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 157712,
+              "explicitness": "explicit",
+              "id": 1492786009,
+              "position": 5,
+              "title": "OUT WEST (feat. Young Thug)"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 250142,
+              "explicitness": "explicit",
+              "id": 1492786012,
+              "position": 6,
+              "title": "WHAT TO DO? (feat. Don Toliver)"
+            },
+            {
+              "artistID": 1492785998,
+              "disc": 1,
+              "durationMS": 181145,
+              "explicitness": "explicit",
+              "id": 1492786018,
+              "position": 7,
+              "title": "GATTI"
+            }
+          ]
+        },
+        {
+          "artist": "spiderboyjay",
+          "artistID": 1876361215,
+          "collectionID": 6773337779,
+          "country": "US",
+          "queriedUPC": "0827425613499",
+          "title": "jackboys 2 - Single",
+          "tracks": [
+            {
+              "artistID": 1876361215,
+              "disc": 1,
+              "durationMS": 135147,
+              "explicitness": "explicit",
+              "id": 6773337784,
+              "position": 1,
+              "title": "jackboys 2"
+            }
+          ]
+        }
+      ],
+      "unknownUPCs": [
+        "196873402772",
+        "196874255995"
+      ]
+    }
+  }
+}

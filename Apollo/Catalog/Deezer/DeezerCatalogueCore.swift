@@ -812,6 +812,12 @@ struct DeezerUnifiedCache {
     }
 }
 
+/// Optional exact-request sharing. One instance belongs to one catalogue/transport.
+/// The catalogue remains the only owner of native cache and admission.
+protocol DeezerExactRequestSharing: Sendable {
+    func share(key: String, load: @escaping @Sendable () async throws -> DeezerUnifiedResult) async throws -> DeezerUnifiedResult
+}
+
 // D1.7 offline integration: one admission and cache owner for all eight routes.
 // Cache keys are generated locally from fixed routes and encoded parameters.
 // No detached work, implicit retry, fallback, disk cache or default live exchange.
@@ -822,11 +828,14 @@ actor DeezerUnifiedCatalogue {
     private var cache: DeezerUnifiedCache
     private var inFlight: Set<String> = []
     private let maxConcurrent: Int
+    private let exactRequestSharing: (any DeezerExactRequestSharing)?
     private let clock = ContinuousClock()
 
     init(exchange: @escaping DeezerTrackHTTPClient.Exchange,
          capacity: Int = 32, ttl: Duration = .seconds(120),
-         emptyTTL: Duration = .seconds(15), maxConcurrent: Int = 2) {
+         emptyTTL: Duration = .seconds(15), maxConcurrent: Int = 2,
+         exactRequestSharing: (any DeezerExactRequestSharing)? = nil) {
+        self.exactRequestSharing = exactRequestSharing
         self.searches = DeezerCatalogueSearch(exchange: exchange)
         self.details = DeezerCatalogueDetails(exchange: exchange)
         self.discovery = DeezerCatalogueDiscovery(exchange: exchange)
@@ -847,6 +856,21 @@ actor DeezerUnifiedCatalogue {
         try Task.checkCancellation()
         cache.insert(result, key: key, now: clock.now)
         return result
+    }
+
+    /// Keep one existing cache and admission limit for all routes. Check warm
+    /// cache before coalescing so unrelated saturated work cannot block a hit.
+    private func resolveExact(_ request: URLRequest,
+                              load: @escaping @Sendable () async throws -> DeezerUnifiedResult) async throws -> DeezerUnifiedResult {
+        guard let sharing = exactRequestSharing else { return try await resolve(request, load: load) }
+        try Task.checkCancellation()
+        guard let key = request.url?.absoluteString else { throw DeezerHTTPError.invalidResponse }
+        if let hit = cache.get(key, now: clock.now) { return hit }
+        return try await sharing.share(key: key) {
+            // Re-enter existing admission/cache owner; cache is checked again
+            // if another caller completed between the first check and admission.
+            try await self.resolve(request, load: load)
+        }
     }
 
     func search(_ kind: DeezerSearchKind, query: String, window: DeezerPageWindow) async throws -> DeezerUnifiedResult {
@@ -889,7 +913,7 @@ actor DeezerUnifiedCatalogue {
     func exact(_ code: DeezerExactCode) async throws -> DeezerUnifiedResult {
         let request = try code.request()
         let client = details
-        return try await resolve(request) {
+        return try await resolveExact(request) {
             try await client.exact(code)
         }
     }
@@ -897,7 +921,7 @@ actor DeezerUnifiedCatalogue {
     func detail(_ kind: DeezerSearchKind, id: Int64) async throws -> DeezerUnifiedResult {
         let request = try DeezerPublicRoutes.detail(kind, id: id)
         let client = details
-        return try await resolve(request) {
+        return try await resolveExact(request) {
             switch kind {
             case .track: return .track(try await client.detail(DeezerTrackDetail.self, id: id))
             case .album: return .album(try await client.detail(DeezerCatalogueAlbumDetail.self, id: id))
