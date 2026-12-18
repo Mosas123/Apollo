@@ -6,23 +6,75 @@ struct CatalogIdentityFingerprint: Equatable, Sendable {
     let key: String
     let data: Data
 
-    private struct ArtistInput: Encodable {
+    private struct ArtistInput: Codable {
         let id: Int64
         let native: CatalogArtistIdentityPolicy.NativeRecording?
     }
-    private struct ArtistBinding: Encodable {
+    private struct ArtistBinding: Codable {
         let id: Int64
         let mbid: UUID
         let fingerprint: Data
     }
-    private struct ReleaseInput: Encodable {
+    private struct ReleaseInput: Codable {
         let native: CatalogReleaseIdentityPolicy.NativeRelease
         let artist: ArtistBinding
     }
-    private struct RecordingInput: Encodable {
+    private struct RecordingInput: Codable {
         let native: [CatalogRecordingIdentityPolicy.NativeRecording]
         let artists: [ArtistBinding]
     }
+    struct RequiredArtist: Sendable {
+        let fingerprint: CatalogIdentityFingerprint
+        let mbid: UUID
+    }
+
+    /// Derive dependencies from the exact fingerprint, never a caller's
+    /// possibly incomplete list of artist tokens.
+    func requiredArtists() -> [RequiredArtist]? {
+        let decoder = JSONDecoder()
+        let bindings: [ArtistBinding]
+        if key.hasPrefix("artist:") {
+            guard let input = try? decoder.decode(ArtistInput.self, from: data),
+                  input.id > 0, key == "artist:\(input.id)",
+                  input.native.map({ $0.artistID == input.id }) ?? true,
+                  (try? Self.artist(id: input.id, native: input.native)) == self else { return nil }
+            return []
+        } else if key.hasPrefix("release:") {
+            guard let input = try? decoder.decode(ReleaseInput.self, from: data),
+                  input.native.id > 0, key == "release:\(input.native.id)",
+                  input.artist.id == input.native.artistID else { return nil }
+            bindings = [input.artist]
+        } else if key.hasPrefix("recording:") {
+            guard let input = try? decoder.decode(RecordingInput.self, from: data),
+                  input.native.count == 2, input.native[0].trackID > 0,
+                  input.native[0].trackID < input.native[1].trackID,
+                  key == "recording:\(input.native[0].trackID):\(input.native[1].trackID)",
+                  Set(input.artists.map(\.id)) == Set(input.native.flatMap(\.artistIDs)),
+                  Set(input.artists.map(\.id)).count == input.artists.count,
+                  !input.artists.isEmpty else { return nil }
+            bindings = input.artists
+        } else { return nil }
+        var result: [RequiredArtist] = []
+        for binding in bindings {
+            let fingerprint = Self(key: "artist:\(binding.id)", data: binding.fingerprint)
+            guard fingerprint.requiredArtists()?.isEmpty == true else { return nil }
+            result.append(.init(fingerprint: fingerprint, mbid: binding.mbid))
+        }
+        return result
+    }
+
+    func accepts(_ path: CatalogVerifiedIdentity.Path) -> Bool {
+        switch path {
+        case .artistURL, .artistReleaseRecording:
+            guard key.hasPrefix("artist:"),
+                  let input = try? JSONDecoder().decode(ArtistInput.self, from: data),
+                  requiredArtists()?.isEmpty == true else { return false }
+            return path == .artistURL ? input.native == nil : input.native != nil
+        case .releaseURL, .releaseBarcodeInventory: return key.hasPrefix("release:") && requiredArtists()?.count == 1
+        case .recordingISRC: return key.hasPrefix("recording:") && requiredArtists()?.isEmpty == false
+        }
+    }
+
     private static func encode<T: Encodable>(_ key: String, _ input: T) throws -> Self {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -74,9 +126,25 @@ struct CatalogVerifiedIdentity: Sendable {
                  providerIDs: [UUID], now: Date, dependencies: [Self] = []) {
         self.fingerprint = fingerprint; self.mbid = mbid; self.path = path
         self.providerIDs = Array(Set(providerIDs)).sorted { $0.uuidString < $1.uuidString }
-        observedAt = now
-        expiresAt = ([now.addingTimeInterval(24 * 60 * 60)] + dependencies.map(\.expiresAt)).min()!
+        // Canonicalize dates to the persisted epoch representation.
+        observedAt = Date(timeIntervalSince1970: now.timeIntervalSince1970)
+        let expiry = ([observedAt.addingTimeInterval(24 * 60 * 60)] + dependencies.map(\.expiresAt)).min()!
+        expiresAt = Date(timeIntervalSince1970: expiry.timeIntervalSince1970)
     }
+    #if canImport(GRDB)
+    /// Only a database snapshot can supply a persisted proof; its original
+    /// observation and expiry are preserved. Callers must obtain snapshots
+    /// through the dependency-aware read transaction, never extend their TTL.
+    init?(persisted validated: CatalogVerifiedIdentityPersistence.ValidatedSnapshot, now: Date) {
+        let snapshot = validated.snapshot
+        guard let value = snapshot.value, snapshot.fingerprint.accepts(value.path),
+              value.observedAt <= now, now < value.expiresAt else { return nil }
+        fingerprint = snapshot.fingerprint
+        mbid = value.mbid; path = value.path; providerIDs = value.providerIDs
+        observedAt = value.observedAt; expiresAt = value.expiresAt
+    }
+    #endif
+
     func valid(at now: Date) -> Bool { now >= observedAt && now < expiresAt }
 
     static func artist(id: Int64, assessment: CatalogArtistIdentityPolicy.Assessment,

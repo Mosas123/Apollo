@@ -160,6 +160,10 @@ extension DatabaseService {
         }
     }
 
+    func writeReturning<T: Sendable>(_ block: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try await dbPool.write { db in try block(db) }
+    }
+
     func read<T: Sendable>(_ block: @escaping @Sendable (Database) throws -> T) async throws -> T {
         try await dbPool.read { db in
             try block(db)

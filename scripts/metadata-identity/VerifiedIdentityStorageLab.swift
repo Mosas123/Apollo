@@ -14,7 +14,12 @@ private func check(_ name: String, _ value: Bool) {
 
 @main
 struct VerifiedIdentityStorageLab {
-    static func main() throws {
+    static func main() async throws {
+        try storageChecks()
+        try await resolverChecks()
+    }
+
+    private static func storageChecks() throws {
         typealias Store = CatalogVerifiedIdentityPersistence
         typealias Artist = CatalogArtistIdentityPolicy
         typealias Release = CatalogReleaseIdentityPolicy
@@ -176,5 +181,89 @@ struct VerifiedIdentityStorageLab {
         try queue.write { db in try Store.save(db, proof: fresh, replacing: freshBase, now: freshTime) }
         let freshCount = try queue.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM catalog_verified_identity") }
         check("successful write prunes expired rows", freshCount == 1)
+
+        // Real transactional rehydration, separate from the M4 raw storage tests.
+        let test = try DatabaseQueue()
+        try test.write { db in
+            try Store.migrate(db)
+            let base = try Store.snapshot(db, fingerprint: first.fingerprint, now: now)
+            let restored = try Store.apply(db, evaluation: .verified(first), replacing: base, now: now)
+            check("M5 artist round trip preserves observation and expiry",
+                  restored?.observedAt == first.observedAt && restored?.expiresAt == first.expiresAt)
+            let releaseBase = try Store.snapshot(db, fingerprint: group.fingerprint, now: later)
+            let groupSaved = try Store.apply(db, evaluation: .verified(group), replacing: releaseBase, now: later)
+            check("M5 dependent release round trip with current artist", groupSaved?.mbid == groupID)
+            let recordingBase = try Store.snapshot(db, fingerprint: recording.fingerprint, now: later)
+            let missingArtist = try Store.apply(db, evaluation: .verified(recording), replacing: recordingBase, now: later)
+            check("M5 missing collaborator row blocks write", missingArtist == nil)
+            let secondBase = try Store.snapshot(db, fingerprint: second.fingerprint, now: now)
+            _ = try Store.apply(db, evaluation: .verified(second), replacing: secondBase, now: now)
+            let recordingSaved = try Store.apply(db, evaluation: .verified(recording), replacing: recordingBase, now: later)
+            check("M5 all exact artist rows permit recording read", recordingSaved?.mbid == recordingID)
+            let oldArtist = try Store.snapshot(db, fingerprint: first.fingerprint, now: later)
+            let unknown = try Store.apply(db, evaluation: .unknown, replacing: oldArtist, now: later)
+            let unchanged = try Store.reusable(db, fingerprint: first.fingerprint, now: later)
+            check("M5 unknown does not erase warm proof", unknown == nil && unchanged?.mbid == artistID)
+            // Same UUID freshly observed after dependent proof: previous dependency epoch is stale.
+            let newest = later.addingTimeInterval(60)
+            let renewed = try CatalogVerifiedIdentity.artist(id: 1, assessment: artistAssessment(1, artistID), now: newest)!
+            _ = try Store.apply(db, evaluation: .verified(renewed), replacing: oldArtist, now: newest)
+            let staleGroup = try Store.reusable(db, fingerprint: group.fingerprint, now: newest)
+            let staleRecording = try Store.reusable(db, fingerprint: recording.fingerprint, now: newest)
+            check("M5 artist refresh invalidates older dependent observations", staleGroup == nil && staleRecording == nil)
+            let lateWrite = try Store.apply(db, evaluation: .verified(group), replacing: releaseBase, now: newest)
+            check("M5 provider result cannot resurrect stale dependency", lateWrite == nil)
+            try db.execute(sql: "UPDATE catalog_verified_identity SET proof_path = 'releaseURL' WHERE scope_key = ?", arguments: [renewed.fingerprint.key])
+            let wrongPath = try Store.reusable(db, fingerprint: renewed.fingerprint, now: newest)
+            check("M5 incompatible persisted proof path rejected", wrongPath == nil)
+        }
     }
+
+    private static func resolverChecks() async throws {
+        typealias Store = CatalogVerifiedIdentityPersistence
+        let queue = try DatabaseQueue()
+        let now = Date()
+        let mbid = UUID()
+        let artist = try CatalogVerifiedIdentity.artist(id: 7,
+            assessment: .init(.verified(mbid), relations: [.init(musicBrainzID: mbid,
+                deezerURL: URL(string: "https://www.deezer.com/artist/7")!)]), now: now)!
+        try await queue.write { db in
+            try Store.migrate(db)
+            let initial = try Store.snapshot(db, fingerprint: artist.fingerprint, now: now)
+            _ = try Store.apply(db, evaluation: .verified(artist), replacing: initial, now: now)
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NoNetwork.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let scope = CatalogIdentityRequestScope(
+            catalogue: DeezerUnifiedCatalogue { _ in fatalError("Warm direct artist must not load a native track") },
+            musicBrainzSession: session)
+        let resolver = CatalogIdentityResolver(scope: scope, read: { fingerprint, now in
+            try await queue.read { db in try Store.reusable(db, fingerprint: fingerprint, now: now) }
+        }, snapshot: { fingerprint, now in
+            try await queue.read { db in try Store.snapshot(db, fingerprint: fingerprint, now: now) }
+        }, apply: { evaluation, snapshot, now in
+            try await queue.write { db in try Store.apply(db, evaluation: evaluation, replacing: snapshot, now: now) }
+        })
+        let warm = try await resolver.artist(id: 7, selectedTrackID: 123)
+        check("M5 resolver warm artist does not touch Deezer or MusicBrainz", warm?.mbid == mbid && warm?.expiresAt == artist.expiresAt)
+        do {
+            _ = try await resolver.artist(id: 8)
+            fatalError("Cold transport failure must propagate")
+        } catch is URLError {
+            let fingerprint = try CatalogIdentityFingerprint.artist(id: 8)
+            let absent = try await queue.read { db in try Store.reusable(db, fingerprint: fingerprint, now: Date()) }
+            check("M5 cold transport failure never creates a persisted alias", absent == nil)
+        }
+    }
+}
+
+private final class NoNetwork: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() {}
 }

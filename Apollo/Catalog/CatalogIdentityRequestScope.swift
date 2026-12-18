@@ -49,6 +49,11 @@ struct CatalogIdentityRequestScope: Sendable {
             guard selectedTrackID > 0 else { return nil }
             native = try await nativeRecording(trackID: selectedTrackID).artistIdentityRecording
         }
+        return try await verifiedArtist(artistID: artistID, native: native)
+    }
+
+    func verifiedArtist(artistID: Int64, native: CatalogArtistIdentityPolicy.NativeRecording?) async throws -> CatalogVerifiedIdentity? {
+        guard artistID > 0 else { return nil }
         let assessment = try await musicBrainz.artistAssessment(deezerArtistID: artistID, nativeRecording: native)
         try Task.checkCancellation()
         return try CatalogVerifiedIdentity.artist(id: artistID, assessment: assessment)

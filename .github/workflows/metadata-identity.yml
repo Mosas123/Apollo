@@ -9,6 +9,7 @@ on:
       - 'Apollo/Catalog/CatalogIdentityRequestScope.swift'
       - 'Apollo/Catalog/CatalogVerifiedIdentity.swift'
       - 'Apollo/Catalog/CatalogIdentity.swift'
+      - 'Apollo/Catalog/CatalogIdentityResolver.swift'
       - 'Apollo/Database/CatalogVerifiedIdentityPersistence.swift'
       - 'Apollo/Database/DatabaseMigrations.swift'
       - 'Apollo/Database/DatabaseService.swift'

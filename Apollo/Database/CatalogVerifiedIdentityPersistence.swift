@@ -62,6 +62,59 @@ enum CatalogVerifiedIdentityPersistence {
                      revision: revision)
     }
 
+    /// A dependent proof must have a current exact artist row for every credit.
+    /// Reverification of an artist after the dependent observation also makes
+    /// the dependent proof stale, even if the UUID happens to be unchanged.
+    private static func dependenciesCurrent(_ db: Database, fingerprint: CatalogIdentityFingerprint,
+                                            observedAt: Date, expiresAt: Date, now: Date) throws -> Bool {
+        guard let required = fingerprint.requiredArtists() else { return false }
+        for artist in required {
+            let current = try snapshot(db, fingerprint: artist.fingerprint, now: now)
+            guard let value = current.value, current.fingerprint.accepts(value.path),
+                  value.mbid == artist.mbid, value.observedAt <= observedAt,
+                  value.expiresAt >= expiresAt else { return false }
+        }
+        return true
+    }
+
+    /// Opaque validation token, only constructed inside the dependency-aware read.
+    struct ValidatedSnapshot: Sendable {
+        let snapshot: Snapshot
+        fileprivate init(_ snapshot: Snapshot) { self.snapshot = snapshot }
+    }
+
+    /// Read all artist dependencies in the same transaction as the alias.
+    static func reusable(_ db: Database, fingerprint: CatalogIdentityFingerprint,
+                         now: Date) throws -> CatalogVerifiedIdentity? {
+        try Task.checkCancellation()
+        let result = try snapshot(db, fingerprint: fingerprint, now: now)
+        guard let value = result.value, fingerprint.accepts(value.path),
+              try dependenciesCurrent(db, fingerprint: fingerprint, observedAt: value.observedAt,
+                                      expiresAt: value.expiresAt, now: now) else { return nil }
+        return CatalogVerifiedIdentity(persisted: ValidatedSnapshot(result), now: now)
+    }
+
+    /// M5 write boundary: reject a dependent proof if an artist changed while
+    /// the provider was working. Return only an authoritative reread.
+    static func apply(_ db: Database, evaluation: CatalogIdentityEvaluation,
+                      replacing snapshot: Snapshot, now: Date) throws -> CatalogVerifiedIdentity? {
+        try Task.checkCancellation()
+        switch evaluation {
+        case .unknown: return nil
+        case .conflict(let conflict):
+            try invalidate(db, conflict: conflict, snapshot: snapshot, now: now)
+            return nil
+        case .verified(let proof):
+            guard proof.fingerprint == snapshot.fingerprint, proof.fingerprint.accepts(proof.path),
+                  try dependenciesCurrent(db, fingerprint: proof.fingerprint, observedAt: proof.observedAt,
+                                          expiresAt: proof.expiresAt, now: now) else { return nil }
+            try save(db, proof: proof, replacing: snapshot, now: now)
+            let result = try reusable(db, fingerprint: proof.fingerprint, now: now)
+            guard result?.mbid == proof.mbid else { return nil }
+            return result
+        }
+    }
+
     /// Must execute within a DB write transaction. Compare revision from before
     /// verification; a delayed positive or conflict cannot replace a newer row.
     static func save(_ db: Database, proof: CatalogVerifiedIdentity,

@@ -70,3 +70,19 @@ extension CatalogIdentityStore {
         }
     }
 }
+
+extension CatalogIdentityStore {
+    static func resolver(scope: CatalogIdentityRequestScope) -> CatalogIdentityResolver {
+        .init(scope: scope, read: { fingerprint, now in
+            try await DatabaseService.shared.read { db in
+                try CatalogVerifiedIdentityPersistence.reusable(db, fingerprint: fingerprint, now: now)
+            }
+        }, snapshot: { fingerprint, now in
+            try await verifiedSnapshot(for: fingerprint, now: now)
+        }, apply: { evaluation, snapshot, now in
+            try await DatabaseService.shared.writeReturning { db in
+                try CatalogVerifiedIdentityPersistence.apply(db, evaluation: evaluation, replacing: snapshot, now: now)
+            }
+        })
+    }
+}

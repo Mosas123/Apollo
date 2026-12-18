@@ -10,6 +10,7 @@ for source in \
   Apollo/Catalog/CatalogRecordingIdentityPolicy.swift \
   Apollo/Catalog/CatalogIdentityRequestScope.swift \
   Apollo/Catalog/CatalogVerifiedIdentity.swift \
+  Apollo/Catalog/CatalogIdentityResolver.swift \
   Apollo/Catalog/Apple/AppleCatalogClient.swift \
   Apollo/Catalog/Apple/AppleReleaseIdentity.swift \
   Apollo/Catalog/MusicBrainz/MusicBrainzReleaseIdentity.swift \
